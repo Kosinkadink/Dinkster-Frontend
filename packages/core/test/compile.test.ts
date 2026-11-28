@@ -6,13 +6,14 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { compile, scopeClosure, type CompileInput } from '../src/compile/compile.js'
+import { compile, documentResolver, scopeClosure, type CompileInput } from '../src/compile/compile.js'
 import { semanticHashOf, sha256Hex } from '../src/compile/hash.js'
 import type { ExecutionScope } from '../src/compile/artifact.js'
 import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, Json, WorkflowDocument } from '../src/format/document.js'
 import type { Diagnostic } from '../src/diagnostics.js'
 import type { LookupAnswerState } from '../src/schema/elaborate.js'
+import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { asConnectionId, asNodeId } from '../src/ids.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
@@ -1041,6 +1042,62 @@ const dynDoc = (parts: {
 
 const dynCompile = (doc: WorkflowDocument, scope: ExecutionScope = { kind: 'full' }) =>
   compile({ ...compileInput(doc, scope), resolve: dynResolve })
+
+it('subgraph lookups read the effective submitted value of an unshown inner sibling', () => {
+  const probe = (id: string, arg: string) => dynInput(id, {
+    type: { kind: 'concrete', name: 'COMBO' }, widget: {
+      widgetType: 'COMBO', options: { options: ['ok'] },
+      looked: { options: { lookup: 'probe.options', args: [arg] } },
+    },
+  })
+  const siblings = ['limited', 'authored', 'hid', 'secret']
+  const schema = dynSchemaOf('Picker', [
+    dynInput('limited', { type: INT, widget: { widgetType: 'INT', options: {}, looked: { min: { formula: '2 + 5' } } } }),
+    dynInput('authored', { type: { kind: 'concrete', name: 'COMBO' }, widget: {
+      widgetType: 'COMBO', options: { options: ['declared'] }, editableOptions: true,
+    } }),
+    dynInput('hid', { type: INT, visible: { formula: 'False' }, widget: { widgetType: 'INT', options: { min: 9 } } }),
+    dynInput('secret', { type: INT, hidden: true, widget: { widgetType: 'INT', options: { min: 13 } } }),
+    ...siblings.map((id) => probe(`reads_${id}`, id)),
+    group('g', 'm', { member: [
+      dynInput('entry', { type: INT, widget: { widgetType: 'INT', options: { min: 3 } } }),
+      probe('pick', 'entry'),
+    ] }, { grows: 'button', minMembers: 1, optionalAfterMinimum: true }),
+  ])
+  const exposed = [...['m0', 'm1'].map((member) => ({
+    id: member, promoted: true, binds: { kind: 'port', node: 'p', port: `g.${member}.pick` },
+  })), ...siblings.map((id) => ({ id: `reads_${id}`, promoted: true, binds: { kind: 'port', node: 'p', port: `reads_${id}` } }))]
+  const resolve = (type: string) => type === 'Picker' ? schema : undefined
+  const lookupAnswers: CompileInput['lookupAnswers'] = () => ({ state: 'ready', answer: ['ok'] })
+  for (const nested of [false, true]) {
+    for (const stored of [false, true]) {
+      const doc = dynDoc({ nodes: { s: { type: nested ? '#outer' : '#sub' } }, subgraphs: {
+        sub: {
+          nodes: { p: { type: 'Picker', values: stored ? { 'g.m1.entry': 11 } : {}, dynamic: {
+            g: { members: ['m0', 'm1'] }, authored: { options: ['first', 'second'] },
+          } } },
+          boundary: { inputs: exposed },
+        },
+        outer: { nodes: { inner: { type: '#sub' } }, boundary: { inputs: exposed.map(({ id }) => ({
+          id, promoted: true, binds: { kind: 'port', node: 'inner', port: id },
+        })) } },
+      } })
+      const result = compile({ ...compileInput(doc, { kind: 'full' }, resolve), lookupAnswers })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) return
+      const inputs = result.artifact.prompt[nested ? 's.inner.p' : 's.p']!.inputs
+      expect([inputs['g.m0.entry'], inputs['g.m1.entry'], ...siblings.map((id) => inputs[id])])
+        .toEqual([3, stored ? 11 : undefined, 7, 'first', 9, undefined])
+      const face = documentResolver(doc, resolve)(nested ? '#outer' : '#sub')!
+      const rows = elabInputsOf(elaborateInterface(face, { values: {} }, undefined, { lookupAnswers: () => undefined }))
+      for (const [id, inner] of [['m0', 'g.m0.entry'], ['m1', 'g.m1.entry'], ...siblings.map((id) => [`reads_${id}`, id])]) {
+        const value = inputs[inner!]
+        expect(rows.find((row) => row.spec.id === id)?.looked?.options)
+          .toMatchObject(value === undefined ? { state: 'waiting' } : { state: 'loading', call: { args: [value] } })
+      }
+    }
+  }
+})
 
 it('submits the saved empty-record selector instead of its display-only placeholder', () => {
   const record = { kind: 'record', types: ['settings'], fields: [] } as const
