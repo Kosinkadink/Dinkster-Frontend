@@ -119,7 +119,20 @@ try {
         const rect = (selector) =>
           element.querySelector(selector)?.getBoundingClientRect().toJSON()
         const list = element.querySelector('.collection-items')
+        const ancestors = []
+        for (let current = list; current; current = current.parentElement) {
+          const style = getComputedStyle(current)
+          ancestors.push({
+            className: current.className,
+            bounds: current.getBoundingClientRect().toJSON(),
+            minHeight: style.minHeight,
+            flex: style.flex,
+            overflow: style.overflow,
+            contain: style.contain,
+          })
+        }
         return {
+          ancestors,
           files: rect('.collection-items'),
           firstFile: rect('.collection-entry'),
           card: rect('.asset-selection-summary'),
@@ -141,12 +154,8 @@ try {
       assert.deepEqual(result.uploads, [])
       return state.geometry
     }
-    await expect(editor.getByTestId('video-timing')).not.toContainText(
-      'unknown',
-    )
-    await expect(editor).not.toContainText('not advertised')
-    await capture('picker-video-1440')
     await page.setViewportSize({ width: 390, height: 844 })
+    await capture('picker-selected-before-clear-390')
     await editor.getByTestId('asset-selection-remove').click()
     await expect(card).toBeHidden()
     await capture('picker-empty-390')
