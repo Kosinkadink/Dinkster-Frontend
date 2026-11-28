@@ -141,9 +141,9 @@ try {
           preview: rect('.asset-video-preview'),
           footer: rect('.product-action-footer'),
           dialog: element.closest('dialog').getBoundingClientRect().toJSON(),
-          scrollTop: list.scrollTop,
-          scrollHeight: list.scrollHeight,
-          clientHeight: list.clientHeight,
+          scrollTop: list?.scrollTop ?? null,
+          scrollHeight: list?.scrollHeight ?? null,
+          clientHeight: list?.clientHeight ?? null,
         }
       })
       state.graphs = await page.evaluate(
@@ -155,7 +155,16 @@ try {
       return state.geometry
     }
     await page.setViewportSize({ width: 390, height: 844 })
-    await capture('picker-selected-before-clear-390')
+    try {
+      await expect(files).toBeVisible()
+      await expect(
+        files.getByTestId('collection-entry').filter({
+          hasText: node.values.video.name,
+        }),
+      ).toBeVisible()
+    } finally {
+      await capture('picker-selected-before-clear-390')
+    }
     await editor.getByTestId('asset-selection-remove').click()
     await expect(card).toBeHidden()
     await capture('picker-empty-390')
