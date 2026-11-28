@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, LibraryStorageCleanup, ModelSettingsState } from '@dinkster/client'
-import { ProductSettingsSection, ProductSwitch, ProductToast } from '@dinkster/ui'
+import { ProductSettingsSection, ProductSwitch } from '@dinkster/ui'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
@@ -14,7 +14,6 @@ export function LibraryStorageSettings(props: {
   const [modelSettings, setModelSettings] = createSignal<ModelSettingsState>()
   const [readingBusy, setReadingBusy] = createSignal(false)
   const [readingError, setReadingError] = createSignal('')
-  const [notification, setNotification] = createSignal<{ readonly message: string }>()
   let readingGeneration = 0
   let readingRequest = 0
   const refreshReading = async (): Promise<void> => {
@@ -38,7 +37,6 @@ export function LibraryStorageSettings(props: {
     const connection = props.connection
     const reset = () => {
       readingGeneration++
-      setNotification(undefined)
       void refreshReading()
     }
     onCleanup(connection.principalGeneration.subscribe(reset))
@@ -53,14 +51,20 @@ export function LibraryStorageSettings(props: {
     const current = () => generation === readingGeneration && request === readingRequest
     setReadingBusy(true)
     setReadingError('')
-    setNotification(undefined)
+    const connection = props.connection
     try {
-      const next = await props.connection.updateModelSettings({ ...state.settings, readFoldersWhileRunning: enabled }, state.revision)
+      const next = await connection.updateModelSettings({ ...state.settings, readFoldersWhileRunning: enabled }, state.revision)
       if (!current()) return
       setModelSettings(next)
-      setNotification({ message: message('storageSettings.readingSaved') })
-    } catch (cause) {
-      if (current()) setReadingError(failureMessage(cause, message('storageSettings.readingSaveFailed')))
+    } catch {
+      if (!current()) return
+      setReadingError(message('storageSettings.readingSaveFailed'))
+      try {
+        const next = await connection.fetchModelSettings()
+        if (current()) setModelSettings(next)
+      } catch {
+        if (current()) setModelSettings({ ...state, changesAllowed: false })
+      }
     } finally {
       if (current()) setReadingBusy(false)
     }
@@ -188,6 +192,5 @@ export function LibraryStorageSettings(props: {
           onClick={() => { void clear() }}>{message('storageSettings.clear')}</ProductButton>
       </ProductActionFooter>
     </div>
-    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </section>
 }

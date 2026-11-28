@@ -167,6 +167,16 @@ it('shows live file and byte reading progress for mounts and grouped model folde
   expect(root.textContent).not.toContain('Reading,')
   expect(root.querySelector('[data-model-location="models"] [role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.2')
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('2 of 10 KB read')
+  const known = mounts
+  mounts = mounts.map((mount) => ({ ...mount, scanProgress: {
+    filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, elapsedSeconds: 0, waitingForRun: true,
+  } }))
+  changed()
+  await vi.waitFor(() => expect(root.querySelectorAll('[role="progressbar"]')).toHaveLength(0))
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('Waiting for the run')
+  expect(root.querySelector('[data-mount-id="input"]')?.textContent).toContain('Waiting for the run')
+  expect(root.textContent).not.toContain('B read')
+  mounts = known
   mounts = mounts.map((mount) => ({ ...mount, scanProgress: { ...mount.scanProgress!, waitingForRun: false } }))
   changed()
   await vi.waitFor(() => expect(root.textContent).not.toContain('Waiting for the run'))

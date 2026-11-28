@@ -184,11 +184,11 @@ export function StorageFolders(props: {
     : message('storagePanel.reading', { done: progress.filesDone, total: progress.filesTotal })
   const scan = (progress: MountScanProgress) => {
     const bytes = formatByteProgress(progress.bytesDone, progress.bytesTotal)
-    return <div class="dinkster-stack">
+    return <Show when={!progress.waitingForRun || progress.bytesTotal > 0}><div class="dinkster-stack">
       <ProductProgress label={readingLabel(progress)}
         value={progress.bytesTotal > 0 ? progress.bytesDone / progress.bytesTotal : undefined} />
       <span class="dinkster-metadata">{message('storagePanel.bytesRead', { done: bytes.received, total: bytes.total })}</span>
-    </div>
+    </div></Show>
   }
   const kinds = (ids: readonly string[]) => {
     const result = new Map<string, number | undefined>()

@@ -258,7 +258,10 @@ describe('SettingsDialog search', () => {
         reclaimableBytes: null, blocked: ['owner_completeness_unknown'], collectionEnabled: false, policyAvailable: true, limitBytes: 8193 })
       if (url.includes('/api/models/settings')) {
         if (init?.method !== 'PUT') return response(state)
-        if (refuse) return response({ error: 'conflict' }, 409)
+        if (refuse) {
+          state = { ...state, settings: { ...state.settings, readFoldersWhileRunning: false }, revision: 'refreshed' }
+          return response({ error: 'conflict' }, 409)
+        }
         const body = JSON.parse(String(init.body)) as { settings: ModelSettingsState['settings']; revision: string }
         if (body.revision !== state.revision) return response({ error: 'conflict' }, 409)
         state = { ...state, settings: body.settings, revision: `${state.revision}-saved` }
@@ -279,14 +282,16 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
     expect(state.settings).toEqual({ version: 1, locations: [folder], downloadLocation: 'studio', readFoldersWhileRunning: true })
     expect(root.querySelector('#library-storage-vaultBytes')?.textContent).toBe('313 bytes')
-    expect(root.textContent).toContain('Folder reading setting saved.')
+    expect(root.textContent).not.toContain('Folder reading setting saved.')
     refuse = true
     toggle.click()
-    await vi.waitFor(() => expect(root.querySelector('#library-storage-reading-message')?.textContent).toContain('Refresh and try again.'))
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    refuse = false
-    ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Refresh')!.click()
+    await vi.waitFor(() => expect(root.querySelector('#library-storage-reading-message')?.textContent).toBe('Could not save. Try again.'))
     await vi.waitFor(() => expect(toggle.disabled).toBe(false))
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    refuse = false
+    toggle.click()
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false))
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
     let finish!: (value: Response) => void
     delayed = new Promise((resolve) => { finish = resolve })
     toggle.click()
