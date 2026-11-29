@@ -1,7 +1,7 @@
-import { createEffect, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductProgress, ProductProjectHeader, ProductTextButton, ProductTextInput } from '@dinkster/ui'
-import { desktopFileBridge } from './desktop-bridge.js'
+import { createFolderChooser } from './ChooseFolder.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type UnusableGraphicsCard } from './setup-job.js'
 import './styles/setup.css'
@@ -22,8 +22,9 @@ export function SetupForm(props: {
     props.onStatusChange?.(setupJobActive(setup.job()) ? 'setting-up' : 'not-set-up')
     onCleanup(() => props.onStatusChange?.(undefined))
   })
-  const [folder, setFolder] = createSignal<string>()
-  const folderForm = createUniqueId()
+  const folderChooser = createFolderChooser()
+  const [typedRoot, setTypedRoot] = createSignal<string>()
+  createEffect(() => setTypedRoot(setup.plan()?.root))
   const [folderBusy, setFolderBusy] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string>()
   const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
@@ -92,18 +93,13 @@ export function SetupForm(props: {
   const replanRoot = async (root: string) => {
     const plan = setup.plan()!
     await setup.refresh({ root, channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) })
-    if (!setup.error()) setFolder(undefined)
   }
   const chooseFolder = async () => {
     setFolderError(undefined)
     setFolderBusy(true)
     try {
-      const bridge = desktopFileBridge()
-      const url = new URL('/', location.href).href
-      if (bridge && (await bridge.fileCapabilities(url)).nativeFolderChoice) {
-        const selected = await bridge.chooseDirectory(url)
-        if (selected) await replanRoot(selected)
-      } else setFolder(setup.plan()!.root)
+      const selected = await folderChooser.choose(setup.plan()!.root)
+      if (selected) await replanRoot(selected)
     } catch (failure) {
       setFolderError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -144,7 +140,15 @@ export function SetupForm(props: {
           <ProductPanel fill="quiet">
           <dl class="setup-facts-rows">
             <dt>{message('setup.folder')}</dt>
-            <dd><span>{setupJobActive(setup.job()) ? setup.job()!.root : plan().root}</span><Show when={canChange()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></dd>
+            <dd><Show when={folderChooser.available() || !canChange()} fallback={<ProductTextInput aria-label={message('setup.folder')} value={typedRoot() ?? plan().root} disabled={busy()}
+              onInput={(event) => setTypedRoot(event.currentTarget.value)}
+              onChange={(event) => {
+                const root = event.currentTarget.value.trim()
+                setTypedRoot(root)
+                if (!root || root === plan().root) return
+                setFolderBusy(true)
+                void replanRoot(root).finally(() => setFolderBusy(false))
+              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />}><span>{setupJobActive(setup.job()) ? setup.job()!.root : plan().root}</span></Show><Show when={canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></dd>
           </dl>
           </ProductPanel>
           <ProductPanel fill="quiet">
@@ -200,7 +204,7 @@ export function SetupForm(props: {
               <>
                 <Show when={setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable()}><ProductButton disabled={busy()} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton disabled={busy()} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || folderBusy()} onClick={() => { void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || folderBusy() || typedRoot() !== plan().root} onClick={() => { void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><ProductButton disabled={setup.changing() || setup.job()?.state === 'cancelling'} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show>
           </div>
@@ -208,14 +212,7 @@ export function SetupForm(props: {
         </section>}
       </Show>
       </ProductPageLoad>
-      <Show when={folder() !== undefined}>
-        <ProductDialog title={message('setup.chooseFolder')} pending={setup.planning()} onDismiss={() => { if (!setup.planning()) setFolder(undefined) }}
-          action={<ProductButton type="submit" form={folderForm} fill="solid" disabled={setup.planning() || folder() === setup.plan()?.root}>{message('setup.reviewFolder')}</ProductButton>}>
-          <form id={folderForm} class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void replanRoot(folder()!) }}>
-            <ProductField label={message('setup.folder')} error={setup.error()?.message ?? ''}>{(attributes) => <ProductTextInput {...attributes} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} disabled={setup.planning()} required />}</ProductField>
-          </form>
-        </ProductDialog>
-      </Show>
+      <folderChooser.Dialog />
     </div>
   )
 }

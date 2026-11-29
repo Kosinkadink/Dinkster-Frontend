@@ -122,7 +122,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         <Show when={displayed().title}><div class="app-tooltip-title">
           {displayed().title}<Show when={displayed().shortcut}>{(keys) => <>{' '}<ProductShortcut keys={keys()} /></>}</Show>
         </div></Show>
-        <For each={displayed().lines}>{(line, index) => <div>
+        <For each={displayed().lines}>{(line, index) => <div data-path={props.tip.element?.hasAttribute('data-tooltip-path') ? '' : undefined}>
           {line}<Show when={index() === 0 && !displayed().title && displayed().shortcut}>{(keys) => <>{' '}<ProductShortcut keys={keys()} /></>}</Show>
         </div>}</For>
         <Show when={displayed().note}>{(note) => <div class="app-tooltip-note">{note()}</div>}</Show>

@@ -536,6 +536,7 @@ export function ProductPath(props: { value: string }) {
       class="dinkster-path"
       tabIndex={shortened() ? 0 : undefined}
       data-tooltip-label={shortened() ? props.value : undefined}
+      data-tooltip-path=""
       onCopy={(event) => {
         if (!event.clipboardData) return
         event.clipboardData.setData('text/plain', props.value)
@@ -554,7 +555,7 @@ export function ProductPathInput(props: Omit<ComponentProps<typeof ProductTextIn
   const [local, input] = splitProps(props, ['value'])
   return (
     <span class="dinkster-path-input" data-filled={local.value ? '' : undefined}>
-      <ProductTextInput {...input} value={local.value} data-tooltip-label={local.value || undefined} />
+      <ProductTextInput {...input} value={local.value} data-tooltip-label={local.value || undefined} data-tooltip-path="" />
       <span class="dinkster-path-input-display" aria-hidden="true" inert>
         <ProductPath value={local.value} />
       </span>

@@ -29,7 +29,11 @@ function installationFactsReply(input: unknown): Response | undefined {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (input) => installationFactsReply(input) ?? new Response(JSON.stringify({
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? new Response(JSON.stringify(url.includes('/supervisor/folders/places')
+    ? { places: [{ kind: 'home', name: 'Home', path: '/custom', freeBytes: null }] }
+    : url.includes('/supervisor/folders?')
+    ? { path: new URL(url, location.href).searchParams.get('path'), parent: '/custom', folders: [] }
+    : {
     plan: { id: 'p1', root: '/install/nightly', channel: 'nightly', variant: 'linux-nvidia',
       buildLabel: 'NVIDIA graphics card build', buildReason: 'Supported card',
       engineRelease: 'r1', baseId: 'b1', detectedCards: [], choices: [], gpus: [],
@@ -864,7 +868,10 @@ it('keeps the chosen installation, starting contents and one project identity ac
   const folder = document.querySelector<HTMLInputElement>('dialog input')!
   folder.value = '/custom/My film files'
   folder.dispatchEvent(new Event('input', { bubbles: true }))
-  button('Use this folder')!.click()
+  folder.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  await settle()
+  button('Choose this folder')!.click()
+  await settle()
   document.querySelector<HTMLInputElement>('input[type="radio"][value="project"]')!.click()
   await settle()
   const installation = document.querySelector<HTMLButtonElement>('#new-project-runs-on')!

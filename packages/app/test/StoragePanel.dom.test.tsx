@@ -1,15 +1,51 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { DinksterConnection, ModelSettingsState, MountDescriptor, MountSettings } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, type ModelSettingsState, type MountDescriptor, type MountSettings } from '@dinkster/client'
 import { canvasTypePaintForTheme } from '@dinkster/canvas'
-import { semanticTokensForTheme } from '@dinkster/core'
-import { RequestFailure } from '@dinkster/client'
+import { asConnectionId, createSignal as createCoreSignal, semanticTokensForTheme } from '@dinkster/core'
 import { StorageFolders, StoragePanel } from '../src/StoragePanel.js'
 import { AppState } from '../src/app-state.js'
 
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
+
+it('loads the current account folders when account discovery supersedes the startup read', async () => {
+  let release!: (response: Response) => void
+  let started!: () => void
+  const pending = new Promise<Response>((resolve) => { release = resolve })
+  const reading = new Promise<void>((resolve) => { started = resolve })
+  let startup = true
+  const mounts = [{ id: 'current', mode: 'read', state: 'ready', path: '/current' }]
+  const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  const connection = new DinksterConnection({
+    id: asConnectionId('storage-account'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/account') return json({ available: true, canStartSignIn: true, signInUnavailableReason: null,
+        signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' })
+      if (path === '/api/mounts') {
+        if (startup) { startup = false; started(); return pending }
+        return json({ mounts, mountChangesAllowed: true })
+      }
+      if (path === '/api/mounts/locations') return json({ mounts })
+      if (path === '/api/models/settings') return json({
+        settings: { version: 1, locations: [], downloadLocation: null }, locations: [], revision: 'current',
+        project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+      })
+      throw new Error(`Unexpected request: ${path}`)
+    },
+  })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await reading
+  await connection.accountStatus()
+  release(json({ mounts: [{ id: 'obsolete', mode: 'read', state: 'ready' }], mountChangesAllowed: true }))
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="current"]')).not.toBeNull())
+  expect(root.querySelector('[data-mount-id="obsolete"]')).toBeNull()
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  expect(root.textContent).not.toContain('Refresh folders')
+})
 
 it('keeps plain folder failures visible, records their detail and retries only the selected grant', async () => {
   let mounts = [
@@ -19,6 +55,7 @@ it('keeps plain folder failures visible, records their detail and retries only t
   ]
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: mounts.map((row) => ({ ...row, path: row.path ?? '/models/loras' })) }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null }, locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora'] }], changesAllowed: true }),
@@ -57,6 +94,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   }
   let refused = true
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: [] }),
     fetchModelSettings: async () => state,
@@ -98,6 +136,7 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   const mounts: MountDescriptor[] = []
   let refused = true
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
@@ -141,6 +180,7 @@ it('shows live file and byte reading progress for mounts and grouped model folde
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
   let changed = () => {}
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null },
@@ -229,6 +269,7 @@ it('groups model grants under one folder and switches project membership without
   }
   let refuseRemoval = true
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => settings,
     fetchMountLocations: async () => ({ mounts: all }),
     fetchModelSettings: async () => models,
@@ -291,7 +332,7 @@ it('groups model grants under one folder and switches project membership without
   expect(root.querySelector('[data-mount-id="renders"]')?.textContent).toContain('New saves go here')
 })
 
-it('aggregates model kinds by count with Other last and updates the pin colors with the theme', async () => {
+it('shows current model sizes without comparing unknown counts as bytes and keeps Other last', async () => {
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
@@ -342,6 +383,41 @@ it('aggregates model kinds by count with Other last and updates the pin colors w
   changed()
   await vi.waitFor(() => expect(rows()).toEqual(['Checkpoints', 'VAEs', 'Other']))
   expect(values()).toEqual(['4', '4', '15'])
+
+  mounts.splice(7)
+  mounts[0] = { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 1 }
+  const bytes = [1024, 2048, 8192, 4096, 512, 256, 0]
+  for (let index = 0; index < mounts.length; index++) {
+    mounts[index] = { ...mounts[index]!, folderSize: { status: 'available', bytes: bytes[index]!, folder: mounts[index]!.id } }
+  }
+  mounts.push({ ...mounts[0]!, id: 'lora-alias' })
+  const total = () => root.querySelector('[data-model-location="models"] .dinkster-row-trailing')?.textContent ?? ''
+  const widths = () => [...root.querySelectorAll('.dinkster-count-bar > svg')].map((segment) => Number.parseFloat(segment.getAttribute('width')!))
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '3 KB', '768 B']))
+  expect(rows()).toEqual(['Checkpoints', 'VAEs', 'LoRAs', 'Other'])
+  expect(total()).toBe('15.8 KB')
+  expect(widths()[0]).toBeCloseTo(8192 / 16128 * 100)
+  expect(widths()[2]).toBeCloseTo(3072 / 16128 * 100)
+
+  mounts[1] = { ...mounts[1]!, folderSize: { status: 'unavailable' } }
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '2 models', '768 B']))
+  expect(total()).toBe('')
+  expect(widths()).toHaveLength(3)
+  expect(widths()[0]).toBeCloseTo(8192 / 13056 * 100)
+
+  mounts[1] = { ...mounts[1]!, folderSize: { status: 'available', bytes: 16384, folder: 'lora-b' } }
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '17 KB', '768 B']))
+  expect(rows()).toEqual(['Checkpoints', 'VAEs', 'LoRAs', 'Other'])
+  expect(total()).toBe('29.8 KB')
+
+  for (let index = 0; index < mounts.length; index++) mounts[index] = { ...mounts[index]!, folderSize: { status: 'unavailable' } }
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['4', '4', '3', '15']))
+  expect(total()).toBe('26 models')
+  expect(widths()).toHaveLength(4)
 })
 
 it('changes mount saving access, requires a usable replacement and preserves a refused change', async () => {
@@ -356,6 +432,7 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   let mountsChanged = () => {}
   let holdRefresh: (() => Promise<void>) | undefined
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, outputMount, revision, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => { await holdRefresh?.(); return { locations: [], settings: { locations: [] }, changesAllowed: true } },
@@ -373,14 +450,20 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-mount-id="${id}"]`)!
   const menu = (id: string) => row(id).querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-  const action = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === label)!
+  const action = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')].find((item) => item.textContent === label)!
   await vi.waitFor(() => expect(row('renders')?.textContent).toContain('New saves go here'))
   expect(row('offline').textContent).toContain('Cannot save here. Dinkster is not allowed to write to this folder.')
   expect(row('offline').textContent).not.toContain('Permission denied')
   menu('offline')
   expect(action('Save new files here')).toBeUndefined()
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  menu('renders'); action('Stop saving to this folder').click()
+  menu('renders')
+  expect(action('Read only').getAttribute('aria-checked')).toBe('false')
+  expect(action('Read only').dataset.role).toBe('neutral')
+  expect(action('Stop using').dataset.role).toBe('remove')
+  expect(action('Stop using').previousElementSibling?.getAttribute('role')).toBe('separator')
+  expect(action('Stop using').nextElementSibling).toBeNull()
+  action('Read only').click()
   const confirm = () => [...row('renders').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Stop saving')!
   expect(row('renders').textContent).toContain('Stop saving to "renders"?')
   expect(confirm().disabled).toBe(true)
@@ -393,9 +476,11 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   expect(row('renders').textContent).not.toContain('No files are deleted, and other projects keep their access.')
   expect([...row('renders').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Stop using')!.disabled).toBe(true)
   ;[...row('renders').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Cancel')!.click()
-  menu('exports'); action('Allow saving to this folder').click()
+  menu('exports')
+  expect(action('Read only').getAttribute('aria-checked')).toBe('true')
+  action('Read only').click()
   await vi.waitFor(() => expect(row('exports').textContent).not.toContain('Read only'))
-  menu('renders'); action('Stop saving to this folder').click()
+  menu('renders'); action('Read only').click()
   expect(row('renders').textContent).toContain('Choose where new files will be saved. Existing files stay in this folder.')
   row('renders').querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
   expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).not.toContain('offline')
@@ -405,7 +490,9 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   expect(row('exports').textContent).toContain('New saves go here')
   expect(root.querySelectorAll('[data-mount-id]')).toHaveLength(3)
   refused = true
-  menu('renders'); action('Allow saving to this folder').click()
+  menu('renders')
+  expect(action('Read only').getAttribute('aria-checked')).toBe('true')
+  action('Read only').click()
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
   expect(root.textContent).not.toContain('Folder settings saved.')
   expect(row('renders').textContent).toContain('Read only')
@@ -435,6 +522,7 @@ it('selects the default save folder from a writable mount menu', async () => {
   ]
   let outputMount = 'renders'
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, outputMount, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
@@ -462,6 +550,7 @@ it('moves only visible Mounts and disables movement at both ends and for a singl
   ]
   let changed = () => {}
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, outputMount: 'alpha', mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
@@ -505,6 +594,7 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     { id: 'plates', mode: 'read', state: 'ready' },
   ]
   const connection = {
+    principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, outputMount: 'renders', mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelSettings: async () => ({ settings: { locations: [] }, locations: [], changesAllowed: true }),

@@ -18,6 +18,7 @@ import { useFieldFocus } from './field-focus.js'
 export interface ProductSelectOption {
   readonly value: string
   readonly label: string
+  readonly detail?: string
   readonly disabled?: boolean
 }
 
@@ -29,6 +30,7 @@ export function ProductSelect(
     | 'children'
     | 'value'
     | 'onChange'
+    | 'onSelect'
     | 'onClick'
     | 'onKeyDown'
     | 'type'
@@ -38,6 +40,7 @@ export function ProductSelect(
     readonly options: readonly ProductSelectOption[]
     readonly value?: string | undefined
     readonly onChange?: (value: string) => void
+    readonly onSelect?: (value: string) => void
     readonly name?: string
   } & (
       | {
@@ -55,6 +58,7 @@ export function ProductSelect(
     'options',
     'value',
     'onChange',
+    'onSelect',
     'name',
     'id',
     'disabled',
@@ -90,9 +94,12 @@ export function ProductSelect(
   const place = () => {
     if (!trigger || !list) return
     const rect = trigger.getBoundingClientRect()
+    const detailed = local.options.some((option) => option.detail !== undefined)
+    if (detailed) list.style.width = 'max-content'
+    const width = detailed ? Math.max(rect.width, list.offsetWidth) : rect.width
     const placed = placeFloatingSurface({
       anchor: rect,
-      surface: { width: rect.width, height: list.scrollHeight + 2 },
+      surface: { width, height: list.scrollHeight + 2 },
       bounds: {
         left: 0,
         top: 0,
@@ -130,6 +137,7 @@ export function ProductSelect(
     close()
     trigger.focus()
     if (next !== previous) local.onChange?.(next)
+    local.onSelect?.(next)
   }
   const move = (delta: -1 | 1) => {
     const count = local.options.length
@@ -366,6 +374,7 @@ export function ProductSelect(
                       {option.label}
                     </span>
                   </span>
+                  <Show when={option.detail}>{(detail) => <span class="dinkster-metadata dinkster-select-detail">{detail()}</span>}</Show>
                   <Show when={option.value === value()}>
                     <Check
                       class="dinkster-canvas-list-check"
