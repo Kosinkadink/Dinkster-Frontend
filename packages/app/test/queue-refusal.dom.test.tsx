@@ -202,21 +202,34 @@ it.each([undefined, 'Connection lost'])('shows sharing progress and its result a
   )
   const share = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Share')!
   expect(share).toBeDefined()
-  share.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('.dinkster-toast-message[data-kind="info"]')?.textContent).toContain('Sharing...'))
-  expect(root.querySelector('.dinkster-toast-subject')?.textContent).toBe('Queue feedback')
-  const progress = root.querySelector('.dinkster-toast-message')!
-  expect(progress.querySelector('.dinkster-toast-lifetime')).toBeNull()
-  expect(app.toastNotifications.get().at(-1)?.persistent).toBe(true)
-  app.showTransientStatus('Another operation')
-  finish(error)
-  await vi.waitFor(() => expect(progress.querySelector('.dinkster-message-copy > span:first-child')?.textContent).toBe(
-    error === undefined ? 'Shared' : 'Share failed: Connection lost',
-  ))
-  expect([...root.querySelectorAll('.dinkster-toast-message')]).toHaveLength(2)
-  expect(root.querySelector('.dinkster-toast-message')).toBe(progress)
-  expect(progress.querySelector('.dinkster-toast-lifetime') !== null).toBe(error === undefined)
-  expect(root.querySelector('[data-testid="status-bar"]')?.textContent).not.toContain('Sharing')
-  expect(root.querySelector('.dinkster-toast-message[data-kind="error"] .dinkster-toast-lifetime')).toBeNull()
-  app.dispose()
+  vi.useFakeTimers()
+  try {
+    share.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    const progress = root.querySelector('.dinkster-toast-message')!
+    expect(progress.textContent).toContain('Sharing...')
+    expect(progress.querySelector('.dinkster-toast-subject')?.textContent).toBe('Queue feedback')
+    expect(progress.querySelector('.dinkster-toast-lifetime')).toBeNull()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(root.querySelector('.dinkster-toast-message')).toBe(progress)
+    app.showTransientStatus('Another operation')
+    finish(error)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(progress.querySelector('.dinkster-message-copy > span:first-child')?.textContent).toBe(
+      error === undefined ? 'Shared' : 'Share failed: Connection lost',
+    )
+    expect([...root.querySelectorAll('.dinkster-toast-message')]).toHaveLength(2)
+    expect(root.querySelector('.dinkster-toast-message')).toBe(progress)
+    expect(progress.querySelector('.dinkster-toast-lifetime') !== null).toBe(error === undefined)
+    expect(root.querySelector('[data-testid="status-bar"]')?.textContent).not.toContain('Sharing')
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(progress.hasAttribute('data-leaving')).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(progress.hasAttribute('data-leaving')).toBe(error === undefined)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(progress.isConnected).toBe(error !== undefined)
+  } finally {
+    app.dispose()
+    vi.useRealTimers()
+  }
 })
