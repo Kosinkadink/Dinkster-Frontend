@@ -1645,6 +1645,8 @@ it('checks Move destinations before starting and follows the original row throug
     expect(rows()[0]!.textContent).toContain('Cancelling move')
     rows()[0]!.click(); await vi.advanceTimersByTimeAsync(0)
     relocated = true
+    globalThis.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
     job = { ...job, state: 'completed', installation: { root: destination, engine: 'main' } }
     await vi.advanceTimersByTimeAsync(750)
     expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Stable')

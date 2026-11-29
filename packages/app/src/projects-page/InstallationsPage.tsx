@@ -233,7 +233,7 @@ export function InstallationsView(props: {
   }
   const jobs = createInstallationJobs((job) => {
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
-    if (job.operation === 'move' && job.state === 'completed' && job.installation && selected()?.root === job.root) {
+    if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
       setChosen(job.installation.root)
     }
     if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
@@ -258,6 +258,9 @@ export function InstallationsView(props: {
       ? `${status} - ${Math.round(Math.min(1, Math.max(0, value.completed / value.total)) * 100)}%` : status
   }
   const selected = () => page.value()?.all.find((row) => row.root === chosen()) ?? page.value()?.all[0]
+  createEffect(() => {
+    if (chosen() === undefined) setChosen(page.value()?.all[0]?.root)
+  })
   const showSetup = () => settingUp() || page.value()?.settingUp || page.value()?.all.length === 0
   const state = (installation: PageInstallation) => {
     const found = page.value()
