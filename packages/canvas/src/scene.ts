@@ -27,7 +27,6 @@ import {
   EMPTY_CONNECTIVITY,
   type ElaborateOptions,
   hasPreviewSurface,
-  innerConstructAddress,
   inputsOf,
   isOccurrenceKeyWithin,
   isPortEndpoint,
@@ -2017,7 +2016,7 @@ export function buildScene(input: BuildSceneInput): Scene {
         const binding = item.binds
         if (binding.kind !== 'construct' && binding.kind !== 'port') return []
         const port = binding.kind === 'construct'
-          ? innerConstructAddress(def, binding, item.id, row.valueKey, (node) => resolveNode(def.id, node, sourcePath))
+          ? row.valueKey.startsWith(`${item.id}.`) ? row.familyOwner?.construct : undefined
           : binding.kind === 'port' && row.valueKey === item.id ? binding.port : undefined
         const source = port === undefined ? undefined : receivingSources?.get(binding.node)?.get(port)
         return source === undefined ? [] : [source]

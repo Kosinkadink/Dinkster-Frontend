@@ -2237,10 +2237,12 @@ export class CanvasRenderer {
     // field shows that value arriving rather than its own dormant one.
     const panelFieldValues = new Map<string, Json>()
     const panel = this.scene.boundaryNodes.find((bnode) => bnode.side === 'inputs' && bnode.fields !== undefined)
-    const sentValue = (from: SceneLinkEnd): Json | undefined => {
+    const sentValue = (from: SceneLinkEnd, to: Extract<SceneLinkEnd, { kind: 'port' }>): Json | undefined => {
       if (panel === undefined || from.kind !== 'boundary' || from.side !== 'inputs') return undefined
       const key = panel.fields!.heads[from.item]
-      const row = panel.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
+      const row = panel.layout.rows.find((candidate) => candidate.kind === 'widget' &&
+        candidate.valueKey.startsWith(`${from.item}.`) && candidate.familyOwner?.construct === to.port)
+        ?? panel.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
       // A dropdown that leads options stays the inner node's editor of the
       // occurrence's choice, as a selector row bound to the boundary does.
       if (row?.kind !== 'widget' || row.selector !== undefined) return undefined
@@ -2250,17 +2252,18 @@ export class CanvasRenderer {
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => {
-      const value = sentValue(link.from)
-      return value === undefined ? [] : [{ value, to: link.to }]
-    })
+    let pending = this.scene.links.filter((link) => link.from.kind === 'boundary' && link.from.side === 'inputs')
+      .map((link) => ({ from: link.from, to: link.to }))
     while (pending.length > 0) {
       const next: typeof pending = []
-      for (const { value, to } of pending) {
-        if (to.kind === 'port') panelFieldValues.set(`${to.node}\u0000${to.port}`, value)
+      for (const { from, to } of pending) {
+        if (to.kind === 'port') {
+          const value = sentValue(from, to)
+          if (value !== undefined) panelFieldValues.set(`${to.node}\u0000${to.port}`, value)
+        }
         else if (to.kind === 'reroute' && !viaReroute.has(to.reroute)) {
           viaReroute.add(to.reroute)
-          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ value, to: link.to })
+          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ from, to: link.to })
         }
       }
       pending = next

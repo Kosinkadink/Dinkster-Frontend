@@ -2399,6 +2399,39 @@ describe('scenesEqual', () => {
 })
 
 describe('an editor on the Inputs panel', () => {
+  it('keeps incoming sources on their concrete numbered member and carries automatic tap values', () => {
+    const FLOAT = { kind: 'concrete' as const, name: 'FLOAT' }
+    const field = (id: string) => ({ kind: 'input' as const, id, type: FLOAT, optional: false,
+      widget: { widgetType: 'FLOAT', options: {}, default: 0 } })
+    const schema: NodeSchema = { type: 'Grouped', displayName: 'Grouped', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 4,
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [field('amount')] }] }
+    const source: NodeSchema = { ...schema, type: 'Source', body: [field('base'),
+      { ...field('amount'), automatic: { formula: 'base * 2' } }] }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'member-sources', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#detail', values: {}, dynamic: { exposed: { members: ['item0'] } } },
+        source: { id: 'source', type: 'Source', values: { base: 5 } },
+      }, links: { incoming: { id: 'incoming', from: { node: 'source', tap: 'amount' }, to: { node: 'first', port: 'exposed.item0.amount' } } } },
+      detail: { id: 'detail', name: 'Detail', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        sample: { id: 'sample', type: 'Grouped', values: {}, dynamic: { items: { members: ['item0'] } } },
+        local: { id: 'local', type: 'Source', values: { amount: 0.9 } },
+      }, links: { localWire: { id: 'localWire', from: { node: 'local', tap: 'amount' }, to: { node: 'sample', port: 'items.item0.amount' } } },
+      boundary: { body: [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'sample', port: 'items' } }] } },
+    }, view: { graphs: {} } })
+    if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document
+    const resolve = documentResolver(document, (type) => type === 'Grouped' ? schema : type === 'Source' ? source : undefined)
+    const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId('first')]),
+    })
+    const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    expect(panel.fields!.wired['exposed.item0.amount']).toEqual({ value: 0.9 })
+    expect(panel.fields!.wired['exposed.item1.amount']).toEqual({ value: 10 })
+    expect(document.graphs.root!.nodes.first!.values).toEqual({})
+  })
+
   it('keeps shared-line notes, unknown text and empty rows local to each entered construct', () => {
     const INT = { kind: 'concrete' as const, name: 'INT' }
     const schema: NodeSchema = { type: 'Noted', displayName: 'Noted', category: 'test', source: 'v3', isOutputNode: true,

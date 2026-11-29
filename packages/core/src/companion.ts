@@ -107,6 +107,7 @@ export function companionSourceOf(
           ? resolveTapValue?.(node.id, endpoint.tap) : undefined
         const stored = node.values[valueKeyOf(input)]
         const value = stored !== undefined ? stored : input.derivedValue !== undefined ? input.derivedValue : fallback !== undefined ? fallback
+          : input.automatic !== undefined ? input.automatic.value
           : input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)
         return value === undefined ? undefined : { kind: 'literal', value }
       }
