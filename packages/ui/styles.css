@@ -1619,6 +1619,8 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-action-wraps='true'] .problem-box-actions { display: block; width: calc(100% - var(--dinkster-space-12) - var(--dinkster-space-4)); }
 .problem-box-line[data-action-wraps='true'] .dinkster-text-button { display: block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; pointer-events: none; text-decoration: none; }
 .problem-box-line[data-action-wraps='true'] .dinkster-text-button > span { pointer-events: auto; text-decoration: underline dotted; box-decoration-break: clone; }
+.problem-box-line[data-action-wraps='true']:not([data-measuring-action='true']) .dinkster-action-label { display: inline; white-space: normal; }
+.problem-box-line[data-action-wraps='true']:not([data-measuring-action='true']) .dinkster-action-label-reserve { display: none; }
 .dinkster-root .problem-box-line[data-action-wraps='true'] .dinkster-text-button:focus-visible { outline: none; }
 .problem-box-line[data-action-wraps='true'] .dinkster-text-button:focus-visible > span { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: var(--dinkster-space-4); }
 .problem-box-line[data-measuring-action='true'] .problem-box-actions { width: max-content; max-width: none; }
