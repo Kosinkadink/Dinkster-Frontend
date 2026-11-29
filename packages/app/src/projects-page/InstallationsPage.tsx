@@ -5,7 +5,6 @@ import {
   ProductErrorBanner,
   ProductList,
   ProductListRow,
-  ProductNotice,
   ProductPageAnswer,
   ProductPageLoad,
   ProductPath,
@@ -191,13 +190,12 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
           <Show when={!space.error() && space.value()?.space.allocatedBytes !== null && space.value()} fallback={message('installations.sizeUnknown')}>
             {(result) => formatByteSize(result().space.allocatedBytes!)}
           </Show>
-        </Show>, action: <Show when={space.error()}><ProductTextButton label={message('common.tryAgain')} disabled={space.pending()} onClick={() => { void space.load(readSpace) }} /></Show> },
+        </Show>, action: <Show when={space.error()}><ProductTextButton label={message('common.tryAgain')} disabled={space.pending()} onClick={() => { void space.load(readSpace) }} /></Show>,
+          note: space.value() && !space.error() && !space.pending()
+            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
     ]} />}
   </ProductPageLoad>
-    <Show when={page.value() && space.value() && !space.error() && !space.pending()}>
-      <ProductNotice>{message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope')}</ProductNotice>
-    </Show>
   </>
 }
 

@@ -286,7 +286,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('Dinkster-Desktop')
   expect(facts().textContent).toContain('3 GB')
-  expect(document.body.textContent).toContain('Size includes the shared software store')
+  expect(facts().textContent).toContain('Size includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
@@ -305,6 +305,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('This computer')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
+  expect(facts().textContent).toContain('Size measures installed software only')
+  expect(facts().textContent).not.toContain('Size includes the shared software store')
   expect(summary().textContent).toContain('Running - Used by 0 projects')
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
