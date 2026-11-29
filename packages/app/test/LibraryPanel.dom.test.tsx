@@ -27,6 +27,73 @@ afterEach(() => {
 })
 
 describe('LibraryPanel', () => {
+  it('sums filtered readers in one status and keeps progress while all readers wait for a run', async () => {
+    const locations = [
+      { id: 'Studio', path: '/models/studio', mode: 'read', visibility: 'default-on', mounts: ['checkpoints', 'loras'], enabled: true, active: true },
+      { id: 'Archive', path: '/models/archive', mode: 'read', visibility: 'default-on', mounts: ['archive'], enabled: true, active: true },
+    ]
+    let phase: 'mixed' | 'waiting' | 'reading' = 'mixed'
+    let ready = false
+    let changed = () => {}
+    const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
+      const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/mounts') return Response.json({ mounts: ['checkpoints', 'loras', 'archive'].map((id) => ({
+        id, mode: 'read', state: ready ? 'ready' : 'scanning', kind: 'model/checkpoint',
+        ...(!ready ? { scanProgress: {
+          filesDone: id === 'checkpoints' ? 2 : id === 'loras' ? 1 : 0, filesTotal: id === 'checkpoints' ? 7 : id === 'loras' ? 4 : 0,
+          bytesDone: id === 'checkpoints' ? 3072 : id === 'loras' ? 1024 : 0, bytesTotal: id === 'checkpoints' ? 8192 : id === 'loras' ? 2048 : 0,
+          elapsedSeconds: 1, waitingForRun: phase === 'waiting' || (phase === 'mixed' && id !== 'archive'),
+        } } : {}),
+      })) })
+      if (path.endsWith('/entries')) return Response.json({ entries: [] })
+      throw new Error(`Unexpected route ${path}`)
+    } })
+    vi.spyOn(connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryModels connection={connection} onOpenStorage={() => {}} onAddModelFolder={() => {}} />, root)
+    const status = () => [...root.querySelectorAll<HTMLElement>('[role="status"]')].filter((row) => row.textContent?.includes('Reading model folders'))
+    const selectFolder = (name: string) => {
+      root.querySelector<HTMLButtonElement>('[aria-label="Model folder"]')!.click()
+      ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!.click()
+    }
+    try {
+      await vi.waitFor(() => expect(status()).toHaveLength(1))
+      expect(status()[0]!.textContent).toContain('3 of 11 files')
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      expect(root.textContent).not.toContain('No matching models')
+      selectFolder('Studio')
+      expect(status()[0]!.textContent).toContain('Waiting for the run')
+      expect(status()[0]!.textContent).not.toContain('files')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      selectFolder('Archive')
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')).toBeNull()
+      expect(status()[0]!.textContent).not.toContain('files')
+      phase = 'waiting'
+      changed()
+      await vi.waitFor(() => expect(status()[0]!.textContent).toContain('Waiting for the run'))
+      expect(status()[0]!.querySelector('[role="progressbar"]')).toBeNull()
+      expect(status()[0]!.textContent).not.toContain('files')
+      selectFolder('All model folders')
+      expect(status()).toHaveLength(1)
+      expect(status()[0]!.textContent).toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      phase = 'reading'
+      changed()
+      await vi.waitFor(() => expect(status()[0]!.textContent).toContain('3 of 11 files'))
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      ready = true
+      changed()
+      await vi.waitFor(() => expect(status()).toHaveLength(0))
+      expect(root.textContent).toContain('No matching models')
+      expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    } finally { dispose(); root.remove() }
+  })
+
   it('unites folder models with exact job versions and removes stopped lines when their records disappear', async () => {
     vi.useFakeTimers()
     const digest = `blake3:${'a'.repeat(64)}`
@@ -370,7 +437,7 @@ describe('LibraryPanel', () => {
       setFocus({ modelLocationId: 'archive' })
       await vi.waitFor(() => expect(root.textContent).toContain('1 model in 1 folder'))
       expect(root.textContent).not.toContain('unique.safetensors')
-      expect(root.textContent).toContain('Reading archive')
+      expect(root.textContent).toContain('Reading model folders')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain('renamed/zeta.safetensors'))
       const action = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
@@ -396,7 +463,8 @@ describe('LibraryPanel', () => {
       expect(action('Cancel').disabled).toBe(false)
       rejectHide = false
       action('Hide in this project').click()
-      await vi.waitFor(() => expect(root.textContent).toContain('No matching models'))
+      await vi.waitFor(() => expect(root.textContent).toContain('0 models in 0 folders'))
+      expect(root.textContent).not.toContain('No matching models')
       expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
     } finally { dispose() }
   })

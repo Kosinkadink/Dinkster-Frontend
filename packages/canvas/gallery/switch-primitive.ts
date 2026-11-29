@@ -377,10 +377,14 @@ export function switchPrimitiveGallery(
   const quickDetailed = switchSchema('Switch', 'IMAGE', ['Quick', 'Detailed'])
   const quick = imageNode('Quick path')
   const detailed = imageNode('Detailed path')
-  const save = schema('Save Image', 'Save Image', [
-    pin('images', 'IMAGE', 'images'),
-    field('filename_prefix', 'filename_prefix', 'STRING', 'Dinkster'),
-  ])
+  const save: NodeSchema = {
+    ...schema('Save Image', 'Save Image', [
+      pin('images', 'IMAGE', 'images'),
+      out('images', 'IMAGE'),
+      field('filename_prefix', 'filename_prefix', 'STRING', 'Dinkster'),
+    ]),
+    isOutputNode: true,
+  }
   const amount = numberPrimitive('Primitive amount', 'Amount', 'FLOAT', 0.4, {
     min: 0,
     max: 1,

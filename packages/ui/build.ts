@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import components from '@dinkster/branding/components' with { type: 'json' }
+import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { semanticCssRoot } from '@dinkster/core/tokens'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
 
@@ -48,6 +49,7 @@ const classes = (await readFile(new URL('styles.css', root), 'utf8'))
     'DINKSTER_TOOLBAR_EXPANDED_WIDTH',
     `${components.layout.toolbarExpandedRowWidth}px`,
   )
+  .replaceAll('DINKSTER_TOAST_TIMEOUT', `${rules.messages.success.timeoutMs}ms`)
 const css = `${fonts.replaceAll("url('/fonts/", "url('./fonts/")}\n${semanticCssRoot}\n:root {\n${declarations(geometry)}\n}\n[data-density="site"] {\n${declarations(siteType)}\n${declarations(siteGeometry)}\n${declarations(siteInteraction)}\n}\n${classes}`
 await writeFile(new URL('dinkster.css', dist), css)
 await cp(new URL('../app/public/fonts/', root), new URL('fonts/', dist), {
