@@ -1,0 +1,55 @@
+import { For, Show, createSignal } from 'solid-js'
+import { ProductProblems, type ProductProblemBlock } from '../src/index.js'
+
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' }) {
+  const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
+  const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
+  const [lastAction, setLastAction] = createSignal('')
+  const examples: readonly ProductProblemBlock[] = [
+    {
+      key: 'item', title: 'Get item', lines: [{
+        key: 'item', kind: 'warning', rowName: 'item', message: 'Only 4 items are known.',
+        actions: [{ id: 'fix', label: 'Use the last item' }],
+      }],
+    },
+    {
+      key: 'sampler', title: 'Sampler', context: 'in Upscale stage', lines: [
+        ...(props.state === 'mixed' ? [{ key: 'count', kind: 'error' as const, rowName: 'count', message: 'Count must be even.', actions: [] }] : []),
+        {
+          key: 'steps', kind: 'warning', rowName: 'steps', message: 'Stored value 12000 is outside 1 to 10000.',
+          actions: [{ id: 'fix', label: 'Use 10000' }],
+        },
+        {
+          key: 'cfg', kind: 'warning', rowName: 'cfg', message: 'Stored value 40 is outside 0 to 30.',
+          actions: [{ id: 'fix', label: 'Use 30' }],
+        },
+      ],
+    },
+  ]
+  const blocks = () => props.state === 'empty' ? [] : examples
+    .filter((block) => scope() === 'workflow' || block.key === 'sampler')
+    .map((block) => ({ ...block, lines: block.lines.filter((line) => !fixed().has(line.key)) }))
+    .filter((block) => block.lines.length > 0)
+    .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
+  const fixAll = () => blocks().length > 0 && blocks().every((block) => block.lines.every((line) => line.actions.length > 0))
+    ? { label: 'Fix all', run: () => setFixed(new Set(blocks().flatMap((block) => block.lines.map((line) => line.key)))) } : undefined
+  return <figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-testid={`problems-${props.state}-${props.width}`}>
+    <ProductProblems label="Problems scope" scope={scope()} workflowLabel="Workflow" selectionLabel="Selection"
+      emptyLabel={scope() === 'workflow' ? 'No problems in this workflow' : 'No problems in the selection'}
+      showOnCanvasLabel="Show on canvas" copyDetailsLabel="Copy details" blocks={blocks()} fixAll={fixAll()}
+      onScopeChange={setScope} onActivate={(block) => setLastAction(`Showing ${block.title}`)}
+      onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
+      onAction={(_block, line) => setFixed((current) => new Set([...current, line.key]))} />
+    <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
+      ? 'All problems have a fix. Selection shows only Sampler.'
+      : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.' : 'No problems in either scope.'}
+      <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
+    </figcaption>
+  </figure>
+}
+
+export function ProblemsGallery() {
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty'] as const}>
+    {(state) => <ProblemsExample width={width} state={state} />}
+  </For>}</For>
+}

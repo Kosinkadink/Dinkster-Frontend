@@ -76,6 +76,20 @@ export function ProblemBox(props: {
       onPointerLeave={() => props.onPointLine?.(undefined)}
     >
       <Show when={props.notice}>{(notice) => <p class="problem-box-notice">{notice()}</p>}</Show>
+      <ProblemLines lines={props.lines} highlighted={props.highlighted}
+        onPointLine={props.onPointLine} onAction={props.onAction} />
+    </div>
+  )
+}
+
+/** The same problem sentence and actions in a node box or a Problems block. */
+export function ProblemLines(props: {
+  readonly lines: readonly ProblemBoxViewLine[]
+  readonly highlighted?: string | undefined
+  readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
+  readonly onAction?: ((line: ProblemBoxViewLine, action: string) => void) | undefined
+}) {
+  return (
       <For each={props.lines}>
         {(line) => (
           <div
@@ -120,6 +134,5 @@ export function ProblemBox(props: {
           </div>
         )}
       </For>
-    </div>
   )
 }

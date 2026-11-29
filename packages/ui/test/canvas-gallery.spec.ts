@@ -1147,6 +1147,40 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
   }
 })
 
+test('Problems blocks keep repairs separate from canvas navigation and expose details through their menu', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await openPage(page, 'problem-box')
+  const sample = page.getByTestId('problems-fixable-compact')
+  const sampler = sample.getByRole('group', { name: 'Sampler', exact: true })
+  await sampler.click({ position: { x: 30, y: 15 } })
+  await expect(sample.getByRole('status')).toHaveText('Showing Sampler')
+  await sample.getByRole('button', { name: 'Use 10000', exact: true }).click()
+  await expect(sample.getByText('Stored value 12000 is outside 1 to 10000.')).toHaveCount(0)
+  await expect(sample.getByRole('status')).toHaveText('Showing Sampler')
+  await sampler.click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: 'Sampler', exact: true })
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(sampler).toBeFocused()
+  await page.keyboard.press('Shift+F10')
+  await expect(menu).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(JSON.parse(copied)).toMatchObject({ key: 'sampler', lines: [{ key: 'cfg' }] })
+  await expect(menu).toHaveCount(0)
+  await sampler.click({ button: 'right' })
+  await sample.getByText('300 px.', { exact: false }).click()
+  await expect(menu).toHaveCount(0)
+  await sample.getByRole('radio', { name: 'Selection', exact: true }).check()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
+  await sample.getByRole('button', { name: 'Fix all', exact: true }).click()
+  await expect(sample.getByText('No problems in the selection', { exact: true })).toBeVisible()
+  await sample.getByRole('radio', { name: 'Workflow', exact: true }).check()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
+  await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+})
+
 for (const theme of ['dark', 'light'] as const) {
   test(`Solver problems name their node once on each surface, ${theme}`, async ({
     page,
