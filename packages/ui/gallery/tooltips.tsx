@@ -2,7 +2,9 @@ import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import {
   attachDomTooltips,
   ProductButton,
+  ProductField,
   ProductPath,
+  ProductPathInput,
   ProductProjectFacts,
   ProductProjectsView,
   ProductSection,
@@ -13,6 +15,7 @@ import {
 
 export function TooltipsGallery() {
   let root!: HTMLDivElement
+  const [folder, setFolder] = createSignal('/home/sam/workspaces/generation-projects/shared-installations/dinkster/nightly')
   const controller = new TooltipController()
   const [tip, setTip] = createSignal(controller.visible)
   controller.register({
@@ -48,6 +51,9 @@ export function TooltipsGallery() {
           [{ label: 'Short path', value: <ProductPath value="/dk" /> }],
         ]} />
         </ProductProjectsView>
+        <ProductField label="Editable folder">{(attributes) =>
+          <ProductPathInput {...attributes} value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />
+        }</ProductField>
       </ProductSection>
       <Show when={tip()}>{(visible) => <ProductTooltip tip={visible()} label="Context help" />}</Show>
     </div>

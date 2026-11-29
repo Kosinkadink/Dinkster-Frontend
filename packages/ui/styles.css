@@ -933,6 +933,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-fact-value:has(.dinkster-path) > .dinkster-page-load-answer { display: block; }
 .dinkster-path { position: relative; display: block; min-width: 0; overflow: clip; font: inherit; font-family: var(--dinkster-font-mono); white-space: pre; user-select: text; }
 .dinkster-path-measure { position: absolute; width: max-content; visibility: hidden; pointer-events: none; white-space: pre; user-select: none; }
+.dinkster-path-input { display: grid; min-width: 0; }
+.dinkster-path-input > .dinkster-input { grid-area: 1 / 1; font-family: var(--dinkster-font-mono); }
+.dinkster-path-input-display { grid-area: 1 / 1; align-self: center; min-width: 0; margin-inline: calc(var(--dinkster-field-value-padding-start) + var(--dinkster-border-width)) calc(var(--dinkster-space-12) + var(--dinkster-border-width)); pointer-events: none; }
+.dinkster-path-input:focus-within > .dinkster-path-input-display { visibility: hidden; }
+.dinkster-path-input[data-filled]:not(:focus-within) > .dinkster-input { color: transparent; }
 .dinkster-project-fact-detail { color: var(--dinkster-text-secondary); }
 .dinkster-project-section { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 .dinkster-project-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); min-height: var(--dinkster-control-compact-height); }
