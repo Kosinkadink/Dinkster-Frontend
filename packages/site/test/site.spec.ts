@@ -60,7 +60,7 @@ async function open(
     window.actions = [];
     window.view = accountView({root:document.getElementById('root'), config:{providers:['github','google']},
       onAction: async control => { window.actions.push(control.text); await new Promise(resolve => { window.finish = resolve }); },
-      onNavigate: id => { window.navigated = id; window.model.state.loading = true; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.render(window.model); },
+      onNavigate: id => { window.navigated = id; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.load(window.model, () => new Promise(resolve => { window.finishRead = () => resolve(window.model); })); },
       onChange: (id, value) => { window.changed = {id, value}; }
     }); window.view.render(window.model);
   </script></body></html>`,
@@ -268,6 +268,11 @@ for (const width of [1280, 1440, 1920, 390]) {
     const card = page.locator('.dinkster-auth-card')
     await expect(card).toBeVisible()
     expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(200)
+    expect(
       await card.evaluate((element) => element.getBoundingClientRect().width),
     ).toBe(Math.min(440, width - 32))
     await expect(page.locator('.dinkster-auth-footer')).toContainText(
@@ -309,6 +314,105 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(
       page.getByRole('button', { name: 'Sign in', exact: true }),
     ).toBeDisabled()
+  })
+}
+
+for (const motion of ['no-preference', 'reduce'] as const) {
+  test(`sign-in card stays anchored and grows downward with ${motion} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await page.setViewportSize({ width: 390, height: 220 })
+    const model: AccountModel = {
+      ...structuredClone(profile),
+      screen: {
+        id: 'sign-in',
+        layout: 'card',
+        blocks: [{ t: 'h1', text: 'Sign in' }],
+      },
+    }
+    await open(page, model)
+    const before = await page.locator('.dinkster-auth-card').boundingBox()
+    expect(before).not.toBeNull()
+    expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(48)
+    const samples = await page.evaluate(async () => {
+      const current = window as unknown as {
+        model: AccountModel
+        view: {
+          load(
+            model: AccountModel,
+            read: () => Promise<AccountModel>,
+          ): Promise<void>
+        }
+      }
+      const next = structuredClone(current.model)
+      next.screen.blocks.push(
+        { t: 'p', text: 'Enter your account details.' },
+        { t: 'field', id: 'username', label: 'Username or email' },
+        { t: 'field', id: 'password', kind: 'password', label: 'Password' },
+        { t: 'button', text: 'Sign in', press: 'commits' },
+      )
+      void current.view.load(current.model, async () => next)
+      const frames: {
+        top: number
+        bottom: number
+        heading: number
+        logo: number
+      }[] = []
+      const start = performance.now()
+      while (performance.now() - start < 350) {
+        await new Promise(requestAnimationFrame)
+        const card = document
+          .querySelector('.dinkster-auth-card')!
+          .getBoundingClientRect()
+        frames.push({
+          top: card.top,
+          bottom: card.bottom,
+          heading: document.querySelector('h1')!.getBoundingClientRect().top,
+          logo: document
+            .querySelector('.dinkster-wordmark')!
+            .getBoundingClientRect().top,
+        })
+      }
+      return frames
+    })
+    expect(new Set(samples.map((frame) => frame.top)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.heading)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.logo)).size).toBe(1)
+    const final = samples.at(-1)!.bottom
+    expect(final).toBeGreaterThan(before!.y + before!.height + 100)
+    if (motion === 'no-preference') {
+      expect(
+        samples.some(
+          (frame) =>
+            frame.bottom > before!.y + before!.height + 1 &&
+            frame.bottom < final - 1,
+        ),
+      ).toBe(true)
+    } else {
+      expect(
+        samples.every(
+          (frame) =>
+            frame.bottom === before!.y + before!.height ||
+            frame.bottom === final,
+        ),
+      ).toBe(true)
+    }
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+    const paragraph = page.getByText('Enter your account details.', {
+      exact: true,
+    })
+    await expect(paragraph).toHaveCSS('margin-top', '0px')
+    await expect(paragraph).toHaveCSS('margin-bottom', '0px')
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight > innerHeight,
+      ),
+    ).toBe(true)
   })
 }
 
@@ -689,7 +793,7 @@ test('navigation marks current immediately during loading', async ({
     'page',
   )
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading...' }),
+    page.getByRole('status').filter({ hasText: 'Loading account...' }),
   ).toBeVisible()
   await expect(page.getByLabel('Display name')).toHaveCount(0)
 })
@@ -768,13 +872,34 @@ for (const width of [1280, 1440, 1920, 390])
       await page.route('**/fixture', (route) =>
         route.fulfill({
           contentType: 'text/html',
-          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['api:read','api:execute'],consentToken:'test-consent-only'});</script></body></html>`,
+          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
         }),
       )
       await page.goto('/fixture')
       await expect(
-        page.getByRole('heading', { name: 'Authorize Example <script> app' }),
+        page.getByRole('heading', {
+          name: 'Let "Example <script> app" use your account?',
+        }),
       ).toBeVisible()
+      await expect(
+        page.getByText('It will be able to:', { exact: true }),
+      ).toHaveCount(1)
+      for (const sentence of [
+        'See your name, picture and email address.',
+        'Stay signed in between visits.',
+        "See your projects and use Dinkster's online services with the access you have in each project.",
+        'Use the permission api:read.',
+      ])
+        await expect(page.getByText(sentence, { exact: true })).toBeVisible()
+      for (const scope of [
+        'email',
+        'offline_access',
+        'openid',
+        'profile',
+        'projects:gateway',
+      ])
+        await expect(page.getByText(scope, { exact: true })).toHaveCount(0)
+      await expect(page.locator('pre')).toHaveCount(0)
       await expect(page.locator('.dinkster-topbar')).toHaveCount(0)
       await expect(page.locator('.dinkster-auth-card')).toBeVisible()
       expect(
