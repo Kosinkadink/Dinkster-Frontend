@@ -284,7 +284,7 @@ export function InstallationsView(props: {
     onCleanup(() => globalThis.removeEventListener('focus', reread))
   })
 
-  return (
+  return <>
     <ProductProjectsView
       narrowPanel={page.error() && !page.value() || showSetup() || narrowDetail() ? 'detail' : 'list'}
       back={{ label: message('projects.place.installations'), onSelect: () => { setSettingUp(false); setNarrowDetail(false) } }}
@@ -349,7 +349,7 @@ export function InstallationsView(props: {
       </ProductPageLoad>
       <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
-      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </ProductProjectsView>
-  )
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
+  </>
 }
