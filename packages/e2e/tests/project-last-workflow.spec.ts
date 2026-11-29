@@ -141,3 +141,117 @@ test('Projects Open restores only this person and project selection without losi
   ])
   await page.screenshot({ path: testInfo.outputPath('dirty-preserved.png') })
 })
+
+for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
+  test(`cold project opening restores once and preserves ${mode} work`, async ({ page }, testInfo) => {
+    let state = mode === 'stopped-then-failed' ? 'stopped' : 'starting'
+    let principalReads = 0
+    let libraryReads = 0
+    let recordName = 'Restored saved workflow'
+    const root = '/installs/cold'
+    await page.routeWebSocket('**/api/events?*', () => {})
+    await page.route('**/supervisor/**', route => {
+      const path = new URL(route.request().url()).pathname
+      return route.fulfill({ json: path.endsWith('/installations')
+        ? { installations: [{ root, frontend: { wire: 2, selected: null, available: true } }] }
+        : path.includes('/setup') ? { activeJob: null }
+          : { protocol: 1, role: 'home', state, installations: 1, open: { root, engine: 'main' } } })
+    })
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
+      if (path === '/api/projects/bookshop') return route.fulfill({ json: { project: projects[0] } })
+      if (path === '/api/principals') {
+        principalReads += 1
+        return state === 'ready'
+          ? route.fulfill({ json: [{ principalId: 'alice', kind: 'person', categories: {}, self: true }] })
+          : route.fulfill({ status: 503, json: { error: 'engine-not-ready', state } })
+      }
+      if (path === '/api/nodes') return state === 'ready'
+        ? route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-opening', schemaWire: 2 }, nodes: {} } })
+        : route.fulfill({ status: 503, json: { error: 'engine-not-ready', state } })
+      if (path === '/api/library/cold-saved') {
+        libraryReads += 1
+        return route.fulfill({ json: {
+          id: 'cold-saved', scope: 'local', name: recordName, digest: 'cold-asset',
+          mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1, project: 'bookshop',
+        } })
+      }
+      if (path === '/api/assets/cold-asset') return route.fulfill({ json: document('cold-saved-document', 'Recovered contents') })
+      return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state } })
+    })
+    await page.goto('/')
+    await expect(page.getByTestId('projects-page')).toBeVisible()
+    await page.evaluate(saved => localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
+      v: 1, active: saved.lineage, tabs: [{ title: 'Previously selected', doc: saved, unsaved: false,
+        library: { recordId: 'cold-saved', revision: 1, baseUrl: '' } }],
+    })), document('cold-saved-document', 'Cached contents'))
+    await openProject(page, projects[0]!.name)
+    await expect(page.locator('.tab')).toHaveCount(1)
+    await expect(page.locator('.tab.active')).toContainText('Untitled')
+    expect(principalReads).toBe(0)
+    expect(libraryReads).toBe(0)
+    const blankId = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
+    if (mode === 'stopped-then-failed') {
+      await expect(page.getByTestId('engine-start')).toBeVisible()
+      state = 'failed'
+      await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'failed', { timeout: 7000 })
+      await expect(page.getByTestId('engine-restart')).toBeVisible()
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)).toBe(blankId)
+      expect(principalReads).toBe(0)
+      state = 'starting'
+    }
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'starting', { timeout: 7000 })
+    await expect(page.locator('.engine-run-starting')).toBeVisible()
+    await expect(page.getByTestId('queue-button')).toBeHidden()
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 147, y: -63, scale: 0.73 }))
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(0)
+    if (mode === 'edited') {
+      await page.evaluate(() => {
+        const app = window.__dinksterTest!.app
+        app.registerSchemas([{
+          type: 'ColdNote', displayName: 'Cold note', category: 'test', source: 'v3', isOutputNode: false,
+          body: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+            widget: { widgetType: 'STRING', default: '', options: {} } }],
+        }] as never)
+        const tab = app.activeTab()!
+        const result = tab.store.dispatch({ command: 'node.add', params: {
+          graphId: tab.store.doc.root, type: 'ColdNote', values: { text: 'Typed before identity was available' }, position: { x: 80, y: 120 },
+        } })
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      })
+    }
+    const draft = await page.evaluate(() => JSON.parse(JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc)))
+    await page.screenshot({ path: testInfo.outputPath(`cold-${mode}-before.png`) })
+    state = 'ready'
+    await expect(page.locator('.tab').filter({ hasText: 'Restored saved workflow' })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'ready')
+    await expect(page.locator('.engine-run-starting')).toHaveCount(0)
+    await expect(page.getByTestId('queue-button')).toBeVisible()
+    expect(await page.evaluate(() => (window.__dinksterTest!.app.tabs.get().find(tab => tab.id === 'cold-saved-document')!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Recovered contents')
+    if (mode === 'edited') {
+      await expect(page.locator('.tab')).toContainText(['Untitled', 'Restored saved workflow'])
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)).toBe(blankId)
+      expect(await page.evaluate(() => JSON.parse(JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc)))).toEqual(draft)
+      expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).flatMap(graph => Object.values(graph.nodes)).map(node => node.values['text']))).toEqual(['Typed before identity was available'])
+    } else {
+      await expect(page.locator('.tab')).toHaveCount(1)
+      await expect(page.locator('.tab.active')).toContainText('Restored saved workflow')
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)).not.toBe(blankId)
+    }
+    expect(principalReads).toBe(1)
+    expect(libraryReads).toBe(1)
+    await page.screenshot({ path: testInfo.outputPath(`cold-${mode}-after.png`) })
+    const restoredIds = await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => tab.id))
+    recordName = 'Must not restore on reconnect'
+    state = 'failed'
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'failed', { timeout: 7000 })
+    await expect(page.locator('.tab')).toHaveCount(restoredIds.length)
+    state = 'ready'
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
+    expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => tab.id))).toEqual(restoredIds)
+    await expect(page.locator('.tab').filter({ hasText: 'Must not restore on reconnect' })).toHaveCount(0)
+    expect(principalReads).toBe(1)
+    expect(libraryReads).toBe(1)
+  })
+}
