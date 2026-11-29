@@ -12,7 +12,6 @@ import {
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
 import { ArrowDown, ArrowUp, ChevronDown, Dice5, Lock, Minus, Plus } from 'lucide-solid'
-import { canvasPaintTokens } from '@dinkster/canvas'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 
 /** A box in screen pixels. */
@@ -465,33 +464,7 @@ export function CanvasRowField(
   },
 ) {
   let fill: HTMLDivElement | undefined
-  let label!: HTMLSpanElement
-  let input!: HTMLInputElement
   const flat = () => props.look === 'flat-title'
-  // Measure the font's own baseline in row units, so the same capital-height
-  // centering as the painter survives fractional ancestor scaling.
-  const alignText = () => {
-    label.style.top = input.style.top = ''
-    if (!flat() || props.wrapLabel === true || label.offsetHeight === 0) return
-    const marker = document.createElement('span')
-    marker.className = 'dinkster-canvas-field-baseline'
-    label.append(marker)
-    const rect = label.getBoundingClientRect()
-    const scale = rect.height / label.offsetHeight
-    const row = label.parentElement!.getBoundingClientRect()
-    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
-    const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
-    const shift = (baseline - marker.getBoundingClientRect().top) / scale
-    marker.remove()
-    label.style.top = input.style.top = `${shift}px`
-  }
-  createEffect(() => {
-    void [props.look, props.wrapLabel, props.label, props.zoomed]
-    alignText()
-  })
-  onMount(() => {
-    void document.fonts.ready.then(() => { if (label.isConnected) alignText() })
-  })
   // In the flat-title look the open field is its row's field grown by one
   // pixel on every side, so the fill spans the row's field inside that.
   createEffect(() => {
@@ -553,12 +526,12 @@ export function CanvasRowField(
           </button>
         )}
       </Show>
-      <span ref={label} class="dinkster-canvas-field-label">{props.label}</span>
+      <span class="dinkster-canvas-field-label">{props.label}</span>
       <Show when={props.mark}>
         <span class="dinkster-canvas-field-mark">{props.mark}</span>
       </Show>
       <input
-        ref={(element) => { input = element; props.inputRef?.(element) }}
+        ref={props.inputRef}
         class="dinkster-canvas-field-input"
         type="text"
         value={props.value}
