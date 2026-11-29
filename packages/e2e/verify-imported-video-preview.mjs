@@ -389,16 +389,28 @@ try {
         state.scrolling = { start, scrolled, restored }
         if (width === 390 && height === 844) {
           await editor
-            .getByRole('radio', { name: 'Names', exact: true })
-            .check()
+            .locator('label')
+            .filter({
+              has: editor.getByRole('radio', { name: 'Names', exact: true }),
+            })
+            .click()
+          await expect(
+            editor.getByRole('radio', { name: 'Names', exact: true }),
+          ).toBeChecked()
           await expect(editor.locator('.collection-items.list')).toBeVisible()
           state.names = await capture()
           await page.screenshot({
             path: join(artifacts, 'presentation-names-390.png'),
           })
           await editor
-            .getByRole('radio', { name: 'Pictures', exact: true })
-            .check()
+            .locator('label')
+            .filter({
+              has: editor.getByRole('radio', { name: 'Pictures', exact: true }),
+            })
+            .click()
+          await expect(
+            editor.getByRole('radio', { name: 'Pictures', exact: true }),
+          ).toBeChecked()
         }
       }
       if (presentationOnly) {
@@ -476,7 +488,9 @@ try {
       assert.equal(state.geometry.menu.width, state.geometry.card.width)
       assert.ok(state.geometry.menu.bottom <= state.geometry.footer.top)
       assert.ok(state.geometry.card.height <= state.geometry.dialog.height / 2)
-      await page.screenshot({ path: join(artifacts, `copy-open-${width}.png`) })
+      await page.screenshot({
+        path: join(artifacts, `copy-open-${width}.png`),
+      })
       await action.click()
       await expect(menu).toHaveCount(0)
       await action.click()
