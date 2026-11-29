@@ -205,6 +205,7 @@ function Gallery() {
   const [storageOpen, setStorageOpen] = createSignal(false)
   const [versionSelected, setVersionSelected] = createSignal(false)
   let versionButton: HTMLButtonElement | undefined
+  let pathMenuContainer: HTMLDivElement | undefined
   let navigationTimer: number | undefined
   onCleanup(() => window.clearTimeout(navigationTimer))
   const navigate = (href: string) => {
@@ -321,7 +322,7 @@ function Gallery() {
             </Match>
             <Match when={route() === '#menu-alignment'}>
               <Section title="Trigger edges" components="ProductMenu">
-                <div class="dinkster-actions">
+                <div class="dinkster-actions" ref={pathMenuContainer}>
                   <ProductMenu label="End actions" align="end" fill="quiet" items={[
                     { label: 'Recommended build', description: 'Matches the detected graphics card.', checked: true, onSelect: () => complete('Recommended build selected') },
                     { label: 'Alternative build', description: 'Use an earlier runtime for this driver.', checked: false, onSelect: () => complete('Alternative build selected') },
@@ -330,9 +331,9 @@ function Gallery() {
                     { label: 'View package', onSelect: () => complete('Package viewed') },
                     { label: 'Unavailable action', disabled: true, onSelect: () => {} },
                   ]} />
-                  <ProductMenu label="Copy path" textAction items={[
-                    { label: '/home/alex/Videos/scene.mp4', onSelect: () => complete('Video location chosen') },
-                    { label: '/home/alex/Archive/scene.mp4', onSelect: () => complete('Archive location chosen') },
+                  <ProductMenu label="Copy path" textAction fitTo={() => pathMenuContainer} items={[
+                    { label: 'imports', description: 'videos/project-with-a-long-name/scene.mp4', descriptionMono: true, onSelect: () => complete('Video location chosen') },
+                    { label: 'output', description: 'archive/scene.mp4', descriptionMono: true, onSelect: () => complete('Archive location chosen') },
                   ]} />
                 </div>
               </Section>
