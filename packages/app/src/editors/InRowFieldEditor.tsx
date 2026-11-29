@@ -388,7 +388,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     alignText()
   })
   onMount(() => {
-    void document.fonts.ready.then(() => { if (live) alignText() })
+    void document.fonts?.ready.then(() => { if (live) alignText() })
   })
 
   return (
