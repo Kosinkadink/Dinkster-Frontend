@@ -1,10 +1,11 @@
 import { render } from 'solid-js/web'
 import { syntheticWorkflow } from '@dinkster/core'
+import { uuidv4 } from '@dinkster/client'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus } from './shell-route.js'
 import { AppState } from './app-state.js'
-import { openProjectEditor } from './project-editor.js'
+import { currentProjectPerson, openProjectEditor, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
@@ -79,8 +80,7 @@ async function bootstrap(): Promise<void> {
     // The projects page shares the editor's frame; it follows the persisted theme and language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!} mountEditor={async (projectId, host, shell, projectName) => {
-      const app = await openProjectEditor(projectId)
-      const { dispose } = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, app)
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, shell, projectName)
       await new Promise(requestAnimationFrame)
       await new Promise(requestAnimationFrame)
       return dispose
@@ -90,9 +90,85 @@ async function bootstrap(): Promise<void> {
   }
   disposeBootTheme()
   const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
-  const app = validProjectId(project) ? await openProjectEditor(project) : new AppState()
-  await startEditor(root, desktopLocale, desktopWindow, undefined, undefined, app)
+  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow)
+  else await startEditor(root, desktopLocale, desktopWindow, undefined)
   revealRoot()
+}
+
+/** A cold editor cannot read a person's recovery until its engine identifies them. */
+async function startProjectEditor(
+  host: HTMLElement,
+  projectId: string,
+  desktopLocale: string | undefined,
+  desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
+  shell?: ShellNavigation,
+  projectName?: string,
+): Promise<() => void> {
+  const home = await readHomeStatus()
+  if (home === undefined || home.state === 'ready') {
+    const app = await openProjectEditor(projectId)
+    return (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, app)).dispose
+  }
+  initializeProjectScope(projectId, `opening-${uuidv4()}`)
+  const pending = new AppState()
+  pending.settings.set('dinkster.theme', document.documentElement.dataset['theme'] ?? 'dark')
+  const original = pending.activeTab()!
+  let current = pending
+  let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, false)).dispose
+  let disposed = false
+  let restoring = false
+  let restored = false
+  const backend = pending.backends.get().find((candidate) => candidate.connection === pending.connection)!
+  const restore = (): void => {
+    if (disposed || restoring || restored || backend.supervisor.get()?.state !== 'ready') return
+    restoring = true
+    void (async () => {
+      const person = await currentProjectPerson()
+      if (disposed) return
+      const untouched = pending.tabs.get().length === 1 && pending.activeTab() === original && original.store.revision === 0
+      const drafts = untouched ? [] : pending.tabs.get().filter((tab) => !tab.execution)
+        .map((tab) => ({ id: tab.id, title: tab.title, document: tab.store.doc }))
+      const active = pending.activeTabId.get()
+      disposeEditor()
+      initializeProjectScope(projectId, person)
+      current = new AppState()
+      restored = true
+      try {
+        await restoreProjectEditor(current)
+      } catch (error) {
+        if (disposed) return
+        // A worker failure must not strand the cold editor or its typed work.
+        console.warn('Shared project recovery unavailable', error)
+        current = new AppState()
+      }
+      if (disposed) return
+      const recovered = current.tabs.get()
+      const recoveredActive = current.activeTabId.get()
+      for (const tab of drafts) {
+        if (disposed) return
+        await current.openDocument(tab.document, tab.title)
+      }
+      if (disposed) return
+      if (drafts.length > 0) {
+        const ids = new Set(drafts.map((tab) => tab.id))
+        current.tabs.set([...current.tabs.get().filter((tab) => ids.has(tab.id)), ...recovered.filter((tab) => !ids.has(tab.id))])
+        current.activeTabId.set(current.tabs.get().some((tab) => tab.id === active) ? active : recoveredActive)
+      }
+      current.flushPersistTabs(true)
+      const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, current)
+      if (disposed) editor.dispose()
+      else disposeEditor = editor.dispose
+    })().catch((error: unknown) => console.warn('Project recovery could not finish', error))
+      .finally(() => { restoring = false })
+  }
+  const unsubscribe = pending.backendsTick.subscribe(restore)
+  restore()
+  return () => {
+    disposed = true
+    unsubscribe()
+    disposeEditor()
+    current.dispose()
+  }
 }
 
 /** Build one project's editor into ``host``; the returned disposer ends it. */
@@ -103,6 +179,7 @@ async function startEditor(
   shell: ShellNavigation | undefined,
   projectName?: string,
   app: AppState = new AppState(),
+  shareWorkspace = true,
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
   const disposeTheme = bindTheme(app.settings)
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
@@ -125,12 +202,16 @@ async function startEditor(
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}
   />, host)
-  void started.then(() => app.enableWorkspaceAuthority()).catch((error: unknown) => {
+  let disposed = false
+  void started.then(() => {
+    if (!disposed && shareWorkspace) return app.enableWorkspaceAuthority()
+  }).catch((error: unknown) => {
     console.warn('Shared editing could not start', error)
   })
   return {
     app,
     dispose: () => {
+      disposed = true
       disposeRender()
       disposeLocale()
       disposeTheme()
