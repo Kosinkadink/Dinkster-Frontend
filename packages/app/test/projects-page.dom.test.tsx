@@ -1706,12 +1706,14 @@ it('builds development sources from structured inputs and keeps plan and start r
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Type or choose a source.')
     edit(inputs()[0]!, ' /work/engine ')
     const switches = () => [...form().querySelectorAll<HTMLButtonElement>('[role="switch"]')]
+    expect(form().textContent).toContain('Run from this folder')
     expect(switches()[0]!.getAttribute('aria-checked')).toBe('false')
     switches()[0]!.click()
     button('Add pack')!.click()
     expect(document.activeElement).toBe(inputs()[1])
     const packInput = inputs()[1]!
     edit(packInput, '/work/pack')
+    expect(form().textContent).toContain('Watch for edits')
     expect(inputs()[1]).toBe(packInput)
     switches()[1]!.click()
     // Released is the default; the editor's source picker switches to a loopback dev server.

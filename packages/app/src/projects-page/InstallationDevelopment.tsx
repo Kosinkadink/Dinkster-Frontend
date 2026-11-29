@@ -83,8 +83,11 @@ function SourceFields(props: {
       }</ProductField>
     </Show>
     <Show when={kind() === 'folder' && props.liveLabel && props.value.location.trim()}>
-      <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
-        onChange={(live) => props.onChange({ ...props.value, live })} />
+      <div class="dinkster-actions">
+        <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
+          onChange={(live) => props.onChange({ ...props.value, live })} />
+        <span>{props.liveLabel}</span>
+      </div>
       <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
     </Show>
   </div>
