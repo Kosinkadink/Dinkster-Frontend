@@ -184,6 +184,7 @@ describe('groupNodeProblems', () => {
       { ...mismatch, data: { ...mismatch.data, sourcePort: 'other' } },
       { ...mismatch, refs: [{ ...refs[0]!, portId: 'other' }] },
       { ...mismatch, refs: [{ ...refs[0]!, graphId: 'other' }] },
+      { ...mismatch, anchor: { occurrence: { node: asNodeId('n5-a1b2'), instancePath: [asNodeId('other')] } } },
       { ...mismatch, severity: 'error' as const },
     ]) expect(groupNodeProblems([other, selected], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([other, selected])
   })

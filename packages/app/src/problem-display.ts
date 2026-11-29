@@ -156,7 +156,7 @@ function diagnosticNodeTargets(
       source: 'ref',
     })
   }
-  if (occurrence !== undefined) {
+  if (occurrence !== undefined && (document === undefined || resolved !== undefined)) {
     targets.push({
       nodeId: occurrence.node,
       ...(resolved === undefined ? {} : { graphId: resolved.graphId }),
