@@ -33,7 +33,7 @@ export function ProductWordmark(props: { theme?: 'dark' | 'light' }) {
 
 /** A standalone site flow has no shell navigation or top bar. */
 export function ProductAuthCard(props: {
-  title: string
+  title: string | undefined
   children: JSX.Element
   footer?: JSX.Element
 }) {
@@ -88,7 +88,9 @@ export function ProductAuthCard(props: {
         <ProductWordmark />
         <section ref={card} class="dinkster-auth-card" aria-label={props.title}>
           <div ref={content} class="dinkster-auth-card-content">
-            <h1 class="dinkster-title">{props.title}</h1>
+            <Show when={props.title}>
+              {(title) => <h1 class="dinkster-title">{title()}</h1>}
+            </Show>
             {props.children}
           </div>
         </section>

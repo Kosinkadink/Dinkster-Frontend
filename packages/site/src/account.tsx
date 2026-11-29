@@ -118,6 +118,7 @@ interface Message {
   link?: AccountControl
 }
 export interface AccountModel {
+  titlePending?: boolean
   screen: {
     id: string
     layout: string
@@ -405,10 +406,11 @@ export function accountView(options: AccountViewOptions) {
                 value={
                   item.value ?? item.values?.[0] ?? item.options?.[0] ?? ''
                 }
-                onChange={(value) =>
-                  change(item.id!, value)
-                }
-                options={(item.options ?? []).map((label, index) => ({ value: item.values?.[index] ?? label, label }))}
+                onChange={(value) => change(item.id!, value)}
+                options={(item.options ?? []).map((label, index) => ({
+                  value: item.values?.[index] ?? label,
+                  label,
+                }))}
               />
             )}
           </ProductField>
@@ -594,7 +596,7 @@ export function accountView(options: AccountViewOptions) {
               }
             >
               <ProductAuthCard
-                title={title()}
+                title={model()!.titlePending ? undefined : title()}
                 footer={
                   <Show when={model()!.screen.footer}>
                     {(footer) => (
@@ -644,7 +646,7 @@ export function accountView(options: AccountViewOptions) {
         state: { ...next.state, flags: { ...next.state.flags } },
       })
     })
-    document.title = `${nextControls.find((item) => item.t === 'h1')?.text ?? 'Account'} | Dinkster`
+    document.title = `${next.titlePending ? 'Account' : (nextControls.find((item) => item.t === 'h1')?.text ?? 'Account')} | Dinkster`
     if (next.state.flash !== lastFlash) {
       lastFlash = next.state.flash
       setNotification(
