@@ -150,7 +150,11 @@ function LibraryDetailRail(props: {
         {(entry) => (
           <>
             <header class="library-detail-header">
-              <span class="library-detail-initials" aria-hidden="true">{initialsOf(entry.title)}</span>
+              <span class="library-detail-initials" aria-hidden="true">
+                <Show when={props.sourceId === 'blueprints'} fallback={initialsOf(entry.title)}>
+                  <ProductIcon icon={BlueprintIcon} />
+                </Show>
+              </span>
               <span>
                 <strong>{entry.title}</strong>
                 <Show when={entry.subtitle}>{(subtitle) => <small>{subtitle()}</small>}</Show>

@@ -59,6 +59,7 @@ describe('LibraryPanel', () => {
       setBlueprintsFocus({})
       await vi.waitFor(() => expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="saved-color-tools"]')!.click()
+      expect(root.querySelector('.library-detail-initials svg')).not.toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"][data-action="remove"]')!.click()
       const dialog = () => root.querySelector<HTMLDialogElement>('dialog')!
       const button = (label: string) => [...dialog().querySelectorAll('button')].find((item) => item.textContent === label)!
