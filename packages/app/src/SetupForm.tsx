@@ -23,6 +23,8 @@ export function SetupForm(props: {
     onCleanup(() => props.onStatusChange?.(undefined))
   })
   const folderChooser = createFolderChooser()
+  const [typedRoot, setTypedRoot] = createSignal<string>()
+  createEffect(() => setTypedRoot(setup.plan()?.root))
   const [folderBusy, setFolderBusy] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string>()
   const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
@@ -134,9 +136,11 @@ export function SetupForm(props: {
           <h1 class="dinkster-title">{message(props.surface === 'editor' ? 'setup.editorTitle' : 'projects.setup.title')}</h1>
           <dl class="setup-facts">
             <dt>{message('setup.folder')}</dt>
-            <dd><Show when={folderChooser.available() || !canChange()} fallback={<ProductTextInput aria-label={message('setup.folder')} value={plan().root} disabled={busy()}
+            <dd><Show when={folderChooser.available() || !canChange()} fallback={<ProductTextInput aria-label={message('setup.folder')} value={typedRoot() ?? plan().root} disabled={busy()}
+              onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
+                setTypedRoot(root)
                 if (!root || root === plan().root) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
@@ -180,7 +184,7 @@ export function SetupForm(props: {
               <>
                 <Show when={setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable()}><ProductButton disabled={busy()} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton disabled={busy()} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || folderBusy()} onClick={() => { void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || folderBusy() || typedRoot() !== plan().root} onClick={() => { void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><ProductButton disabled={setup.changing() || setup.job()?.state === 'cancelling'} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show>
           </div>

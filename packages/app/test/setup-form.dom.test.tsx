@@ -403,7 +403,12 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
   } else {
     expect(button('Choose another folder')).toBeUndefined()
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
     input.value = '/home/user/selected'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
     input.dispatchEvent(new Event('change', { bubbles: true }))
   }
   await vi.advanceTimersByTimeAsync(0)
