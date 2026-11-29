@@ -1816,6 +1816,59 @@ it('offers only the available native Move picker and appends the installation na
   } finally { dispose() }
 })
 
+it('uses browser folder choices as Move parents and exact development sources without starting a job', async () => {
+  const posts: string[] = []
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (init?.method === 'POST') posts.push(url.pathname)
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [{ kind: 'home', name: 'Home', path: '/work', freeBytes: null }] })
+    if (url.pathname.endsWith('/folders')) return Response.json({ path: url.searchParams.get('path') || '/work', parent: '/', folders: [] })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  const menu = async (label: string) => {
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === label)!.click()
+    await settle()
+  }
+  const choose = async (index: number, path?: string) => {
+    ;[...document.querySelectorAll<HTMLButtonElement>('button')].filter((node) => node.textContent === 'Choose folder')[index]!.click()
+    await settle()
+    const dialog = [...document.querySelectorAll('dialog')].at(-1)!
+    if (path === undefined) {
+      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Cancel')!.click()
+    } else {
+      const address = dialog.querySelector<HTMLInputElement>('input')!
+      address.value = path
+      address.dispatchEvent(new Event('input', { bubbles: true }))
+      address.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await settle()
+      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Choose this folder')!.click()
+    }
+    await settle()
+  }
+  try {
+    await settle()
+    await menu('Move to another folder')
+    await choose(0, '/work/moved')
+    expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('/work/moved/Stable')
+    await choose(0)
+    expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('/work/moved/Stable')
+    button('Cancel')!.click()
+    await menu('Use development sources')
+    await choose(0, '/work/engine')
+    button('Add pack')!.click()
+    await choose(1, '/work/custom-pack')
+    const form = document.querySelector('form')!
+    form.querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent === 'Folder')!.click()
+    await choose(2, '/work/editor')
+    await choose(0)
+    expect([...form.querySelectorAll<HTMLInputElement>('input')].map((input) => input.value)).toEqual(['/work/engine', '/work/custom-pack', '/work/editor'])
+    expect(posts).toEqual([])
+  } finally { dispose() }
+})
+
 it('reviews maintenance again after rejection but discovers a lost start without submitting another action', async () => {
   vi.useFakeTimers()
   let job: Record<string, unknown> | null = null

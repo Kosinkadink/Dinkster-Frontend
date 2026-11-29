@@ -1,11 +1,11 @@
-import { createEffect, createSignal, createUniqueId, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductPanel,
   ProductPath, ProductPathInput, ProductProjectSection, ProductTextButton,
 } from '@dinkster/ui'
-import { desktopFileBridge } from '../desktop-bridge.js'
+import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs } from './InstallationRestore.js'
 
@@ -25,18 +25,10 @@ export function InstallationMove(props: {
   const [size, setSize] = createSignal<number | null>(null)
   const [free, setFree] = createSignal<number | null>(null)
   const [choosing, setChoosing] = createSignal(false)
-  const [canChoose, setCanChoose] = createSignal(false)
-  const bridge = desktopFileBridge()
-  const folderUrl = new URL('/', location.href).href
+  const folderChooser = createFolderChooser()
   let input!: HTMLInputElement
   let disposed = false
   onCleanup(() => { disposed = true })
-  onMount(async () => {
-    try {
-      const capabilities = await bridge?.fileCapabilities(folderUrl)
-      if (!disposed) setCanChoose(capabilities?.nativeFolderChoice === true)
-    } catch { /* A missing native picker leaves the path field available. */ }
-  })
   const busy = () => props.jobs.changing() || choosing()
   const edit = (value: string) => { setDestination(value); setInvalid(undefined) }
   const readSize = async () => {
@@ -70,11 +62,11 @@ export function InstallationMove(props: {
     edit(`${parent.replace(/[\\/]+$/u, '')}${separator}${props.name}`)
   }
   const choose = async () => {
-    if (busy() || !canChoose() || !bridge) return
+    if (busy() || !folderChooser.available()) return
     setChoosing(true)
     setError(undefined)
     try {
-      const parent = await bridge.chooseDirectory(folderUrl)
+      const parent = await folderChooser.choose(destination())
       if (!disposed && parent) picked(parent)
     } catch { if (!disposed) setError(message('projects.new.folderFailed')) }
     finally { if (!disposed) setChoosing(false) }
@@ -99,7 +91,7 @@ export function InstallationMove(props: {
       input.focus()
     } else setError(message('installations.move.failed'))
   }
-  return <ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
+  return <><ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
       action={<ProductButton type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
       <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
       <form id={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
@@ -109,8 +101,8 @@ export function InstallationMove(props: {
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
           <ProductField label={message('installations.folder')} error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
-          <Show when={canChoose()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
+          <Show when={folderChooser.available()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
         </ProductProjectSection></ProductPanel>
       </form>
-    </ProductDialog>
+    </ProductDialog><folderChooser.Dialog /></>
 }

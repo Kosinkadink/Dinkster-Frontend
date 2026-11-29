@@ -6,7 +6,7 @@ import {
   ProductSwitch, ProductTextButton,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
-import { desktopFileBridge } from '../desktop-bridge.js'
+import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
 
@@ -100,25 +100,17 @@ export function InstallationDevelopment(props: {
   const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
   const [error, setError] = createSignal<string>()
   const [picking, setPicking] = createSignal(false)
-  const [canChoose, setCanChoose] = createSignal(false)
-  const bridge = desktopFileBridge()
-  const folderUrl = new URL('/', location.href).href
+  const folderChooser = createFolderChooser()
   let form!: HTMLFormElement
   let disposed = false
   onCleanup(() => { disposed = true })
-  onMount(async () => {
-    try {
-      const capabilities = await bridge?.fileCapabilities(folderUrl)
-      if (!disposed) setCanChoose(capabilities?.nativeFolderChoice === true)
-    } catch { /* A missing native picker leaves the source fields available. */ }
-  })
   const busy = () => props.jobs.changing() || picking()
   const edited = () => { setErrors({}); setError(undefined) }
-  const choose = async (_current: string) => {
-    if (busy() || !bridge || !canChoose()) return undefined
+  const choose = async (current: string) => {
+    if (busy() || !folderChooser.available()) return undefined
     setPicking(true)
     try {
-      const chosen = await bridge.chooseDirectory(folderUrl)
+      const chosen = await folderChooser.choose(current)
       return disposed ? undefined : chosen
     }
     catch { if (!disposed) setError(message('projects.new.folderFailed')); return undefined }
@@ -167,12 +159,12 @@ export function InstallationDevelopment(props: {
     <form ref={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
       <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.engine')}>
         <SourceFields prefix="engine" value={engine()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.runFolder')}
-          onChange={(value) => { edited(); setEngine(value) }} onChoose={canChoose() ? choose : undefined} />
+          onChange={(value) => { edited(); setEngine(value) }} onChoose={folderChooser.available() ? choose : undefined} />
       </ProductProjectSection></ProductPanel>
       <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.packs')}>
         <Index each={packs()}>{(row, index) => <div class="dinkster-row-main">
           <div class="dinkster-row-copy"><SourceFields prefix={`packs.${index}`} value={row()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.watch')}
-            onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={canChoose() ? choose : undefined} /></div>
+            onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={folderChooser.available() ? choose : undefined} /></div>
           <ProductIconButton label={message('installations.development.removePack')} icon={X} intent="remove" disabled={busy()}
             onClick={() => { edited(); setPacks((values) => values.filter((_, position) => position !== index)) }} />
         </div>}</Index>
@@ -184,10 +176,11 @@ export function InstallationDevelopment(props: {
           value={editorKind()} disabled={busy()} options={(['released', 'folder', 'git', 'dev'] as const).map((value) => ({ value, label: message(`installations.development.editor.${value}`) }))}
           onChange={(value) => { edited(); setEditor(emptySource()); setEditorKind(value as 'released' | 'folder' | 'git' | 'dev') }} />}</ProductField>
         <Show when={editorKind() !== 'released'}><SourceFields prefix="editor" kind={editorKind() as 'folder' | 'git' | 'dev'} value={editor()} busy={busy()} errors={errors()}
-          onChange={(value) => { edited(); setEditor(value) }} onChoose={canChoose() ? choose : undefined} /></Show>
+          onChange={(value) => { edited(); setEditor(value) }} onChoose={folderChooser.available() ? choose : undefined} /></Show>
       </ProductProjectSection></ProductPanel>
       <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
         <ProductButton type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
     </form>
+    <folderChooser.Dialog />
   </div>
 }
