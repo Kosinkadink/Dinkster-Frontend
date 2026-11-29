@@ -118,9 +118,9 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   const notice = page.getByTestId('fixes-notice')
   await expect(noticeTitle(page)).toHaveText('2 things were adjusted')
   await expect.poll(() => page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
     const line = document.querySelector('[data-testid=fixes-notice] .dinkster-fixes-line')!.getBoundingClientRect()
-    return Math.abs((line.left + line.right - canvas.left - canvas.right) / 2) < 1 && Math.abs(canvas.bottom - line.bottom - 10) < 1
+    return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-line.png') })
   await openRailPanel(page, 'Problems')
@@ -150,12 +150,11 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-review.png') })
   await page.setViewportSize({ width: 700, height: 900 })
   await expect.poll(() => page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
     const line = document.querySelector('[data-testid=fixes-notice] .dinkster-fixes-line')!.getBoundingClientRect()
     const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
-    const corner = document.querySelector('.canvas-corner-controls')!.getBoundingClientRect()
-    return Math.abs((line.left + line.right - canvas.left - canvas.right) / 2) < 1 &&
-      line.bottom < corner.top && review.left >= canvas.left && review.right <= canvas.right
+    return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1 &&
+      review.left >= content.left && review.right <= content.right
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-narrow.png') })
   await page.setViewportSize({ width: 1440, height: 900 })

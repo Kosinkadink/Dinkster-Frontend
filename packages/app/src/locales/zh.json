@@ -1454,7 +1454,6 @@
   "modelPresence.unchecked": "无法检查 {backend} 上的模型。未获取任何文件。",
   "problems.assetReplacementUnavailable": "当前视图中此已存储资产没有可编辑的 ASSET 行。请先显示输入或断开连线，再进行替换。",
   "problems.action.open": "显示问题",
-  "problems.action.dismiss": "关闭",
   "problems.importedPacks.title": "缺少第一方节点包",
   "problems.importedPacks.hint": "此工作流已打开且可编辑。这些节点需要尚未安装在所选后端上的节点包。",
   "problems.importedPacks.installable": "可安装",
