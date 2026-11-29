@@ -12,9 +12,14 @@ const artifacts = process.env.DINKSTER_TRANSFER_ARTIFACTS
 const mount = process.env.DINKSTER_TRANSFER_MOUNT
 const expectedPolicy = process.env.DINKSTER_TRANSFER_POLICY
 const surfaceFilter = process.env.DINKSTER_TRANSFER_SURFACE
+const narrowRefusal = process.env.DINKSTER_TRANSFER_NARROW_REFUSAL === '1'
 assert.ok(
   surfaceFilter === undefined || ['field', 'canvas'].includes(surfaceFilter),
   'DINKSTER_TRANSFER_SURFACE must be field or canvas when set',
+)
+assert.ok(
+  !narrowRefusal ||
+    (surfaceFilter === 'canvas' && expectedPolicy === 'limited'),
 )
 const surfaces = surfaceFilter ? [surfaceFilter] : ['field', 'canvas']
 if (
@@ -43,13 +48,19 @@ else
     Number.isSafeInteger(policy?.['media/video']) && policy['media/video'] > 0,
   )
 const refused = policy !== null && size > policy['media/video']
+assert.ok(
+  !narrowRefusal || refused,
+  'Narrow refusal must never admit an upload',
+)
 const expectedHash = createHash('sha256')
 for await (const chunk of createReadStream(file)) expectedHash.update(chunk)
 const sha256 = expectedHash.digest('hex')
 await mkdir(artifacts, { recursive: true })
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({
-  viewport: { width: 1440, height: 950 },
+  viewport: narrowRefusal
+    ? { width: 390, height: 844 }
+    : { width: 1440, height: 950 },
 })
 page.setDefaultTimeout(30_000)
 const evidence = {
@@ -59,6 +70,7 @@ const evidence = {
   surfaces,
   policy,
   refused,
+  narrowRefusal,
   pageErrors: [],
   results: [],
   attempts: [],
@@ -249,6 +261,12 @@ try {
         'status' in tab.store
       )
     }, surface)
+    if (narrowRefusal) {
+      await page.evaluate(() =>
+        window.__dinksterTest.app.dock.setOpen('right', false),
+      )
+      await expect(page.getByTestId('graph-canvas')).toBeVisible()
+    }
     const before = await page.evaluate(() =>
       JSON.stringify(window.__dinksterTest.app.activeTab().store.doc),
     )
@@ -413,12 +431,14 @@ try {
         await page.locator('#video-transfer-source').evaluate((input) => {
           const transfer = new DataTransfer()
           transfer.items.add(input.files[0])
-          document.querySelector('[data-testid=graph-canvas]').dispatchEvent(
+          const canvas = document.querySelector('[data-testid=graph-canvas]')
+          const bounds = canvas.getBoundingClientRect()
+          canvas.dispatchEvent(
             new DragEvent('drop', {
               bubbles: true,
               cancelable: true,
-              clientX: 420,
-              clientY: 320,
+              clientX: bounds.left + bounds.width / 2,
+              clientY: bounds.top + bounds.height / 2,
               dataTransfer: transfer,
             }),
           )
@@ -439,6 +459,42 @@ try {
           })
         }
         await expect(notice).toContainText(/This engine takes videos up to/i)
+        if (narrowRefusal) {
+          await expect(notice).toBeVisible()
+          evidence.refusalGeometry = await notice.evaluate((element) => {
+            const bounds = element.getBoundingClientRect()
+            return {
+              bounds: bounds.toJSON(),
+              viewport: { width: innerWidth, height: innerHeight },
+              scrollWidth: element.scrollWidth,
+              clientWidth: element.clientWidth,
+              hit: element.contains(
+                document.elementFromPoint(
+                  bounds.left + bounds.width / 2,
+                  bounds.top + bounds.height / 2,
+                ),
+              ),
+            }
+          })
+          const { bounds, viewport, hit, scrollWidth, clientWidth } =
+            evidence.refusalGeometry
+          assert.ok(bounds.width > 0 && bounds.height > 0)
+          assert.ok(
+            bounds.left >= 0 &&
+              bounds.top >= 0 &&
+              bounds.right <= viewport.width &&
+              bounds.bottom <= viewport.height,
+          )
+          assert.ok(
+            scrollWidth <= clientWidth,
+            'Refusal must not clip horizontally',
+          )
+          assert.equal(
+            hit,
+            true,
+            'Refusal must not be covered by another panel',
+          )
+        }
         assert.equal(
           await page.evaluate(() =>
             JSON.stringify(window.__dinksterTest.app.activeTab().store.doc),
@@ -528,11 +584,13 @@ try {
       await page.screenshot({
         path: join(artifacts, `${surface}-${expectedPolicy}-after.png`),
       })
-      await page.setViewportSize({ width: 390, height: 844 })
-      await page.screenshot({
-        path: join(artifacts, `${surface}-${expectedPolicy}-narrow.png`),
-      })
-      await page.setViewportSize({ width: 1440, height: 950 })
+      if (!narrowRefusal) {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.screenshot({
+          path: join(artifacts, `${surface}-${expectedPolicy}-narrow.png`),
+        })
+        await page.setViewportSize({ width: 1440, height: 950 })
+      }
       evidence.results.push({
         surface,
         uploads: uploads.length,
