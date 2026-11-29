@@ -1543,7 +1543,11 @@ export function App(props: {
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
-      canFocusNode={(exec, id) => liveTabOf(exec) !== undefined && documentIdentityOf(id, exec.artifact?.provenance.toSource) !== undefined}
+      canFocusNode={(exec, id) => {
+        const tab = liveTabOf(exec)
+        const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
+        return tab !== undefined && identity !== undefined && resolveNodeOccurrence(tab.store.doc, identity.occurrence) !== undefined
+      }}
       filterRequest={executionLogFocus}
       onFilterApplied={(token) => app.consumeExecutionLogFocus(token)}
     />

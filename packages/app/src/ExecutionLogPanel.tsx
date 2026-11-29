@@ -24,6 +24,7 @@ export interface ExecutionLogRow {
   readonly level: ExecutionLogRowLevel
   readonly message: string
   readonly timestamp: number
+  readonly order?: number
   readonly runtimeNodeId?: string
   readonly origin?: ExecutionLogEntry['origin']
   /** 'log' = wire log record; 'diagnostic' = run error report entry. */
@@ -49,6 +50,7 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
     level: entry.level,
     message: entry.message,
     timestamp: entry.timestamp,
+    order: entry.seq,
     ...(entry.runtimeNodeId !== undefined ? { runtimeNodeId: entry.runtimeNodeId } : {}),
     ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
     source: 'log' as const,
@@ -73,10 +75,11 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
     const steps = (report.step ?? 0) - (report.initialStep ?? 0)
     return {
       source: 'progress', level: 'info', message: '', timestamp: report.startedAt, runtimeNodeId: id,
+      order: (report.afterLogSeq ?? -1) + 0.5,
       progress: { ...report, seconds, ...(elapsed > 0 && steps > 0 ? { rate: steps / elapsed } : {}), state },
     }
   })
-  return [...logs, ...progress, ...diagnostics].sort((a, b) => a.timestamp - b.timestamp)
+  return [...logs, ...progress, ...diagnostics].sort((a, b) => a.timestamp - b.timestamp || (a.order ?? Infinity) - (b.order ?? Infinity))
 }
 
 export interface ExecutionLogPanelProps {

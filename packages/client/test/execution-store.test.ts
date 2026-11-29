@@ -43,6 +43,7 @@ describe('reported progress lines', () => {
       for (const event of normalizer.normalize(wire)) store.apply(event)
     }
     receive({ type: 'run_started', jobId: 'reports' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'log', seq: 7, data: { level: 'info', message: 'Before progress' } })
     receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 2, total: 17, text: 'Sampling' } })
     now = 2600
     receive({ type: 'node_event', jobId: 'reports', nodeId: 'decoder', event: 'progress', data: { step: 3, text: 'Decoding' } })
@@ -50,20 +51,20 @@ describe('reported progress lines', () => {
     receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 8, total: 17, text: 'Refining' } })
     store.apply({ kind: 'nodeStates', execution, timestamp: 5000, snapshot: true, nodes: { sampler: { state: 'running', value: 0.1 } } })
     expect(store.get(execution)?.progressReports).toEqual({
-      sampler: { step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2 },
-      decoder: { step: 3, text: 'Decoding', startedAt: 2600, updatedAt: 2600, initialStep: 3 },
+      sampler: { step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7 },
+      decoder: { step: 3, text: 'Decoding', startedAt: 2600, updatedAt: 2600, initialStep: 3, afterLogSeq: 7 },
     })
     now = 7000
     receive({ type: 'node_finished', jobId: 'reports', nodeId: 'sampler' })
     expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
-      step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, endedAt: 7000,
+      step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7, endedAt: 7000,
     })
-    expect(store.get(execution)?.logs).toEqual([])
+    expect(store.get(execution)?.logs.map((log) => log.message)).toEqual(['Before progress'])
     now = 8000
     receive({ type: 'node_started', jobId: 'reports', nodeId: 'sampler' })
     receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 1, total: 3 } })
     expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
-      step: 1, total: 3, startedAt: 8000, updatedAt: 8000, initialStep: 1,
+      step: 1, total: 3, startedAt: 8000, updatedAt: 8000, initialStep: 1, afterLogSeq: 7,
     })
   })
 })

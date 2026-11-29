@@ -94,6 +94,8 @@ export interface ExecutionProgressReport {
   readonly startedAt: number
   readonly updatedAt: number
   readonly initialStep?: number
+  /** Last ordinary log before this line began; resolves same-millisecond ties. */
+  readonly afterLogSeq?: number
   readonly endedAt?: number
 }
 
@@ -619,6 +621,7 @@ export class ExecutionStore {
               ...progress.report,
               startedAt: first ? event.timestamp : previous.startedAt,
               updatedAt: event.timestamp,
+              afterLogSeq: first ? state.logs.at(-1)?.seq ?? -1 : previous.afterLogSeq ?? -1,
               ...(first
                 ? progress.report.step === undefined ? {} : { initialStep: progress.report.step }
                 : previous.initialStep === undefined ? {} : { initialStep: previous.initialStep }),

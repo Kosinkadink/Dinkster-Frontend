@@ -152,16 +152,18 @@ afterEach(() => {
 
 describe('executionLogRows', () => {
 
-  it('orders a run-end diagnostic by endedAt among later log records', () => {
+  it('orders progress between same-millisecond logs and diagnostics at run end', () => {
     const rows = executionLogRows(entry({
       endedAt: 2_500,
       logs: [
         { level: 'info', message: 'early', timestamp: 2_000, seq: 1 },
-        { level: 'info', message: 'late', timestamp: 3_000, seq: 2 },
+        { level: 'info', message: 'after progress', timestamp: 2_000, seq: 2 },
+        { level: 'info', message: 'late', timestamp: 3_000, seq: 3 },
       ],
+      progressReports: { sampler: { step: 3, total: 7, startedAt: 2_000, updatedAt: 2_100, afterLogSeq: 1 } },
       errors: [diag('error', 'runtime', 'runtime.X', 'failed')],
     }))
-    expect(rows.map((row) => row.message)).toEqual(['early', 'failed', 'late'])
+    expect(rows.map((row) => row.source === 'progress' ? 'progress' : row.message)).toEqual(['early', 'progress', 'after progress', 'failed', 'late'])
   })
 })
 

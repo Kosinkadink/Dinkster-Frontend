@@ -182,7 +182,7 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', /auf Leinwand zeigen\]/)
   await page.getByTestId('execution-log-run-select').click()
   await expect(page.getByRole('option').first()).toContainText('[STATUS-FEHLER]')
-  await expect(page.getByRole('listbox')).not.toContainText(seed.execution.prompt)
+  await expect(page.getByRole('listbox', { name: '[Lauf]', exact: true })).not.toContainText(seed.execution.prompt)
   await page.keyboard.press('Escape')
   await settlePaint(page)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)

@@ -27,6 +27,11 @@ async function installFixture(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: {}, nodes: {} } }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ json: {} }))
+  await page.route('/memory/status*', (route) => route.fulfill({ json: {
+    devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+    memoryGovernor: null, leases: null,
+  } }))
 }
 
 async function setEntries(page: Page, value: readonly ProofLogEntry[]): Promise<void> {
