@@ -121,6 +121,7 @@ import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
+import { LogGallery } from './log.js'
 import { FolderBrowserGallery } from './folder-browser.js'
 import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
@@ -588,6 +589,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#models'}>
               <ModelsGallery />
+            </Match>
+            <Match when={route() === '#log'}>
+              <LogGallery />
             </Match>
             <Match when={route() === '#run-controls'}>
               <Section title="Run controls" components="RunActivityControl, WorkflowQueueControl, RunRow, RunSection, ProductCancelButton">
