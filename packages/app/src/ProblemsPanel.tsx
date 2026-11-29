@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import { ChevronRight } from 'lucide-solid'
-import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
+import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
@@ -14,7 +14,6 @@ import type { useSelectionContext } from './selection-context.js'
 import { contextProblems } from './problem-context.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
-import { ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
@@ -253,8 +252,20 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
-      const context = groupId === undefined ? group.graphId === doc.root ? undefined : graph?.name
-        : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
+      const parents: string[] = []
+      let parentGraph = doc.graphs[doc.root]
+      for (const id of group.instancePath ?? []) {
+        if (parentGraph === undefined) break
+        const parent = parentGraph.nodes[id]
+        if (parent === undefined) break
+        const parentSchema = resolveNode(parentGraph.id, parent)
+        parents.push(parent.title || parentSchema?.displayName || parent.type)
+        const child = subgraphDefIdOf(parent.type)
+        parentGraph = child === undefined ? undefined : doc.graphs[child]
+      }
+      const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
+      const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
+        (group.graphId === doc.root ? undefined : graph?.name)
       return { key: group.key, title: node?.title || schema?.displayName || node?.type || message('problems.scope.workflow'),
         ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
     })
@@ -271,8 +282,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   }
 
   return (
-    <section ref={panel} class="rail-section" tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
-      <ProductPanelHeader title={message('shell.panel.problems.title')} />
+    <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
       <ProductProblems label={message('shell.panel.problems.title')} scope={selectionOnly() ? 'selection' : 'workflow'}
         workflowLabel={message('problems.scope.workflow')} selectionLabel={message('problems.scope.selection')}
         emptyLabel={missingPacks().length > 0 || missingModels() !== undefined ? '' : message(selectionOnly() ? 'problems.emptySelection' : 'problems.emptyWorkflow')}

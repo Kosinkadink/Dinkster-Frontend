@@ -5965,9 +5965,14 @@ export class AppState {
     if (tab.execution || this.registryForTab(tab) === undefined || options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size) return []
     const { lookupAnswers, resolve } = options
     const fixes = new Map<string, StoredProblemFix>()
+    // Keep definition-only causes: promoted fields can hide a definition's stored values.
+    const occurrenceCauses = new Set<string>()
     for (const place of this.tabNodePlaces(tab, document)) {
       const host = { ...createActionHost(this, undefined, place, resolve), ...(lookupAnswers === undefined ? {} : { lookupAnswers }) }
       for (const fix of [...storedNumberFixes(document, place, host), ...storedRuleFixes(document, place, host)]) {
+        const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
+        if (place.instancePath?.length) occurrenceCauses.add(cause)
+        else if (place.graphId !== document.root && occurrenceCauses.has(cause)) continue
         const key = problemFixKey(fix)
         if (!fixes.has(key)) fixes.set(key, fix)
       }

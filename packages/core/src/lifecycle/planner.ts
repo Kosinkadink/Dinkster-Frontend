@@ -1556,7 +1556,7 @@ export function flattenShellRefusalDiagnostic(
     'error',
     'command',
     code,
-    'subgraph.flatten: occurrence shell mode or region contract cannot be flattened',
+    node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
       anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(nodeId) } },

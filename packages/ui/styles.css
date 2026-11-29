@@ -1614,7 +1614,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--dinkster-space-4); padding: var(--dinkster-space-4); overflow-wrap: anywhere; }
 .dinkster-problem-block-heading > span { color: var(--dinkster-text-secondary); }
 .dinkster-problem-block .problem-box-line { padding-inline: var(--dinkster-space-4); border: none; overflow-wrap: anywhere; }
-.dinkster-problems-empty { padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); }
+.dinkster-problems-empty { padding: var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-problems-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-16); width: 300px; max-width: 100%; }
 .dinkster-problems-gallery[data-width='wide'] { width: 520px; }
 .dinkster-fixes-notice { position: relative; display: grid; justify-items: center; gap: var(--dinkster-space-4); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
@@ -2076,13 +2076,6 @@ button.dinkster-row-main { cursor: pointer; }
 .product-panel-header-count { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .product-panel-header-actions { display: flex; flex-wrap: wrap; gap: var(--dinkster-space-4); }
 
-.problems-selection-control {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dinkster-space-4);
-  white-space: nowrap;
-}
-
 .problems-group {
   margin: 6px 0;
 }
@@ -2124,8 +2117,7 @@ button.dinkster-row-main { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 
-.problems-group-count,
-.problems-group-severity {
+.problems-group-count {
   color: var(--dinkster-text-secondary);
   font-size: var(--dinkster-type-metadata-size);
 }
@@ -2138,14 +2130,7 @@ button.dinkster-row-main { cursor: pointer; }
   content: ')';
 }
 
-.problems-group-items {
-  margin-left: 8px;
-  min-width: 0;
-  user-select: text;
-}
-
-.problems-group-header,
-.problem-show-on-canvas {
+.problems-group-header {
   user-select: none;
 }
 
@@ -2211,9 +2196,6 @@ button.dinkster-row-main { cursor: pointer; }
   white-space: pre-wrap;
 }
 
-.problem-show-on-canvas {
-  margin-top: 6px;
-}
 .dinkster-template-states { display: grid; grid-template-columns: repeat(auto-fill, 236px); gap: 14px; }
 .dinkster-template-states > div { display: grid; gap: 6px; }
 .dinkster-template-states .dinkster-template-tiles { padding: 0; overflow: visible; }

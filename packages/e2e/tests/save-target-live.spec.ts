@@ -129,9 +129,9 @@ test('two viewers see missing save targets fixed and restored together in one un
     expect(await peer.evaluate((session) =>
       (window.__dinksterTest!.app as unknown as { joinCollabSession(id: string): Promise<string | undefined> }).joinCollabSession(session), shared.session!)).toBeUndefined()
     await openRailPanel(page, 'Problems')
-    const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'saveTarget.mountsMissing' })
-    await expect(problem).toHaveCount(1)
-    await problem.locator('summary').click()
+    // The offer is one problem referring to both nodes; its line sits in the first node's block.
+    const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line')
+      .filter({ has: page.getByTestId('problem-box-apply-problem-fix') }).first()
     const action = problem.getByRole('button', { name: 'Use project default for all', exact: true })
     await expect(action).toBeVisible()
     const offeredRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)

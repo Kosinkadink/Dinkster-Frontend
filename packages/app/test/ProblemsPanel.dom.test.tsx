@@ -216,7 +216,7 @@ describe('ProblemsPanel browser interactions', () => {
     const { root, unmount } = mountPanel(undefined, () => [])
     expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
-    expect(root.querySelector('h2')!.textContent).toBe('[Probleme]')
+    expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
     expect(root.textContent).toContain('[Workflow]')
     expect(root.textContent).toContain('[Keine Probleme.]')
     unmount()

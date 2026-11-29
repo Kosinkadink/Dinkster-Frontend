@@ -157,7 +157,7 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
 
   // One list behind the tab, the box and Problems: 2 + 1 causes.
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel').locator('details.problem')).toHaveCount(3)
+  await expect(page.getByTestId('problems-panel').getByTestId('problem-box-line')).toHaveCount(3)
 
   // A minimized node keeps every problem's tab, including a field check on a
   // row it no longer draws.
