@@ -1142,6 +1142,7 @@ export function NodeOutputPager(props: {
   const style = () => ({
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
