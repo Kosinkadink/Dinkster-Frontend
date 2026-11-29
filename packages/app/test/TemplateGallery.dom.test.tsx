@@ -96,6 +96,54 @@ describe('Template collection', () => {
 })
 
 describe('TemplatesPage', () => {
+  it('waits for folder settings before drawing the catalog answer', async () => {
+    const app = new AppState()
+    const backend = app.libraryBackend()!
+    backend.templatesEnabled.set(true)
+    let refresh!: () => void
+    vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
+      refresh = listener
+      return () => {}
+    })
+    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+      { pack: 'native', id: 'starter', name: 'Coordinated starter', digest: 'sha256:a' },
+    ] })
+    const settings = {
+      settings: { version: 1 as const, locations: [], downloadLocation: null },
+      locations: [], revision: 'r1', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    }
+    let answer!: (value: typeof settings) => void
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
+      onBlank={() => {}} onOpenStorage={() => {}} />, host)
+    try {
+      await vi.waitFor(() => expect(host.textContent).toContain('Loading starter templates...'))
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[data-group="all"]')).toBeNull()
+      expect(host.querySelector('.dinkster-skeleton')).toBeNull()
+      const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+      search.focus()
+      answer(settings)
+      await vi.waitFor(() => expect(host.textContent).toContain('Coordinated starter'))
+      expect(document.activeElement).toBe(search)
+      expect(host.querySelector('[data-group="all"]')?.textContent).toContain('1')
+      let failRefresh!: (reason: Error) => void
+      vi.mocked(backend.connection.fetchModelSettings).mockReturnValueOnce(new Promise((_, reject) => { failRefresh = reject }))
+      refresh()
+      await vi.waitFor(() => expect(failRefresh).toBeDefined())
+      expect(host.textContent).toContain('Coordinated starter')
+      expect(document.activeElement).toBe(search)
+      failRefresh(new Error('Refresh unavailable'))
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
+      expect(host.textContent).toContain('Coordinated starter')
+      expect(document.activeElement).toBe(search)
+    } finally { dispose(); app.dispose() }
+  })
+
   it('selects without opening, searches across groups and opens with missing models', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
@@ -249,7 +297,7 @@ describe('TemplatesPage', () => {
         expect(host.querySelector('.dinkster-template-detail')).toBeNull()
         expect(host.querySelector('input[type="search"]')).not.toBeNull()
         failure = next
-        ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
+        ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
       }
       await vi.waitFor(() => expect(host.textContent).toContain('No model folder yet'))
       expect(host.querySelector('form')).toBeNull()

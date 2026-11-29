@@ -8,6 +8,7 @@ import {
   ProductTemplateDownload,
   ProductTemplatesPage,
   ProductTextButton,
+  createPageLoad,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -17,7 +18,6 @@ import { useAppMessage } from './locale.js'
 import type { ModelDownloadState } from './model-downloads.js'
 import { activeProjectId } from './projects.js'
 import { WorkflowPicture } from './projects-page/workflow-picture.js'
-import { ProductEmptyState } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
@@ -39,17 +39,13 @@ export function TemplatesPage(props: {
   const settingsTick = useSignal(props.app.settings.changed)
   const downloadTasks = useSignal(props.app.modelDownloadTasks)
   const backend = () => props.backend ?? props.app.libraryBackend()
-  const [entries, setEntries] = createSignal<readonly CollectionEntry[]>([])
-  const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
-  const [loadFailed, setLoadFailed] = createSignal('')
   const [refresh, setRefresh] = createSignal(0)
   const [group, setGroup] = createSignal('all')
   const [search, setSearch] = createSignal('')
   const [selected, setSelected] = createSignal<string>()
   const [view, setView] = createSignal<'result' | 'workflow'>('result')
   const [opening, setOpening] = createSignal(false)
-  const [noFolders, setNoFolders] = createSignal<boolean>()
   const [pictures, setPictures] = createSignal<ReadonlyMap<string, string>>(new Map())
   const [documents, setDocuments] = createSignal<ReadonlyMap<string, WorkflowDocument>>(new Map())
   const bodies = new Map<CollectionEntry, Promise<WorkflowDocument | undefined>>()
@@ -62,6 +58,30 @@ export function TemplatesPage(props: {
     activeTabId()
     const owner = backend()
     return owner !== undefined && props.app.backends.get().includes(owner) && owner.templatesEnabled.get()
+  })
+  const owner = createMemo(() => available() ? backend() : undefined)
+  const load = createMemo(() => {
+    const current = owner()
+    const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()
+    const read = async () => {
+      if (!current) return { entries: [], noFolders: false }
+      try {
+        const [catalog, settings] = await Promise.all([
+          templatesSource(props.app, () => current).page({ query: '', limit: Number.MAX_SAFE_INTEGER }),
+          current.connection.fetchModelSettings(),
+        ])
+        return { entries: catalog.items, noFolders: settings.locations.length === 0 }
+      } catch (reason) {
+        throw new Error(failureMessage(reason, message('templatesPage.loadFailed')))
+      }
+    }
+    return { page, read }
+  })
+  const entries = () => load().page.value()?.entries ?? []
+  const noFolders = () => load().page.value()?.noFolders
+  createEffect(() => {
+    load().page.value()
+    setRequirements(new Map())
   })
 
   const project = activeProjectId()
@@ -110,7 +130,6 @@ export function TemplatesPage(props: {
       await transfers.refresh()
       if (live && backend() === owner && (results.some((result) => result.status === 'rejected') ||
         targets.some((row) => props.app.modelDownloadStateFor(owner, row.requirement, project).get()?.error !== undefined))) {
-        setLoadFailed('')
         setError(message('templatesPage.stopError'))
       }
     } finally {
@@ -119,39 +138,12 @@ export function TemplatesPage(props: {
   }
 
   createEffect(() => {
-    backendTick()
-    activeTabId()
     settingsTick()
     refresh()
-    const owner = backend()
-    let live = true
-    onCleanup(() => { live = false })
-    setEntries([])
-    setRequirements(new Map())
-    setLoading(true)
-    setNoFolders(undefined)
     setError('')
-    setLoadFailed('')
-    if (!owner?.templatesEnabled.get()) {
-      setLoading(false)
-      return
-    }
-    onCleanup(owner.connection.onMountsChanged(() => setRefresh((value) => value + 1)))
-    // Groups and search operate on the entire collection, never a truncated first page.
-    void templatesSource(props.app, backend).page({ query: '', limit: Number.MAX_SAFE_INTEGER }).then((page) => {
-      if (!live) return
-      setEntries(page.items)
-      setLoading(false)
-    }).catch((reason: unknown) => {
-      if (!live) return
-      setLoadFailed(failureMessage(reason, message('templatesPage.loadFailed')))
-      setLoading(false)
-    })
-    void owner.connection.fetchModelSettings().then((settings) => {
-      if (live) setNoFolders(settings.locations.length === 0)
-    }).catch((reason: unknown) => {
-      if (live) setLoadFailed(failureMessage(reason, message('templatesPage.loadFailed')))
-    })
+    const current = owner()
+    if (current) onCleanup(current.connection.onMountsChanged(() => setRefresh((value) => value + 1)))
+    void load().page.load(load().read)
   })
 
   createEffect(() => {
@@ -298,7 +290,6 @@ export function TemplatesPage(props: {
     reviewCurrent = current
     setOpening(true)
     setError('')
-    setLoadFailed('')
     try {
       const requirements = await modelRequirements(entry, owner)
       if (!current()) return
@@ -323,7 +314,6 @@ export function TemplatesPage(props: {
     if (opening() || !entry || !owner || entry.owner !== owner.id || !available()) return
     setOpening(true)
     setError('')
-    setLoadFailed('')
     try {
       const opened = await props.onOpen(entry)
       if (live && !opened) setError(message('templateGallery.openError', { name: entry.title }))
@@ -341,8 +331,9 @@ export function TemplatesPage(props: {
       </ProductErrorBanner>
     </Show>
     <ProductTemplatesPage
+      load={load()}
       title={message('templatesPage.title')}
-      groups={loading() || loadFailed() ? [] : groups()}
+      groups={groups()}
       group={group()}
       onGroup={setGroup}
       searchLabel={message('templatesPage.search')}
@@ -352,10 +343,7 @@ export function TemplatesPage(props: {
         setSearch(value)
       }}
       leave={<ProductButton disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
-      templates={loadFailed() ? [] : loading() ? undefined : shown().map(tile)}
-      error={loadFailed() ? <ProductEmptyState tone="error" title={loadFailed()} action={
-        <ProductButton onClick={() => setRefresh((value) => value + 1)}>{message('templateGallery.retry')}</ProductButton>
-      } /> : undefined}
+      templates={load().page.value() === undefined ? undefined : shown().map(tile)}
       selected={current()?.id}
       onSelect={(id) => { setSelected(id); setView('result') }}
       onOpen={(id) => { void open(id) }}
@@ -363,7 +351,7 @@ export function TemplatesPage(props: {
       loadingLabel={message('templateGallery.loading')}
       empty={message(entries().length === 0 ? 'templatesPage.empty' : 'templatesPage.noMatches')}
     >
-      <Show when={!loadFailed() && current()}>
+      <Show when={current()}>
         {(entry) => <ProductTemplateDetail
           template={tile(entry())}
           drawing={drawing}
