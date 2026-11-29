@@ -52,6 +52,6 @@ export function AppToasts(props: {
     props.app.toastNotifications.update((current) => current.filter((item) => item.id !== id))
     if (id === project()?.id) props.app.projectPackNotification.set(undefined)
     if (id === `refusal:${queueRefusal()?.id}`) props.app.queueRefusal.set(undefined)
-  }} adjusted={<Show when={props.tab()?.id} keyed>{() => <FixesNotice app={props.app} tab={props.tab()!} />}</Show>}
+  }} adjusted={<Show when={props.tab()?.id} keyed>{(_id) => <FixesNotice app={props.app} tab={props.tab()!} />}</Show>}
   onDismissAdjusted={dismissAdjusted()} />
 }
