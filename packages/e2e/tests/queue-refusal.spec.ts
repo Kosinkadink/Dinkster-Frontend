@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { nativeTest as test, expect, waitForWorkspaceReady } from './fixtures.js'
+import { nativeTest as test, expect, mockProjectPacks, waitForWorkspaceReady } from './fixtures.js'
 
 const catalog = JSON.parse(readFileSync(new URL('../../core/fixtures/dinkster-nodes-comfy.json', import.meta.url), 'utf8'))
 const workflow = JSON.parse(readFileSync(new URL('../../app/test/fixtures/unresolved-output-dependency.json', import.meta.url), 'utf8'))
@@ -7,7 +7,9 @@ const workflow = JSON.parse(readFileSync(new URL('../../app/test/fixtures/unreso
 for (const width of [1440, 900]) {
   test(`refused Queue explains problems and opens the panel at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 700 })
+    await mockProjectPacks(page)
     await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
+    await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
     await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
     await page.route('/api/composition', (route) => route.fulfill({ json: {} }))
     await page.routeWebSocket('**/api/events?*', () => {})

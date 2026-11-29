@@ -745,7 +745,7 @@ test('latent without a valid workflow uploads canonically and inserts Load Laten
   await expect(page.getByRole('dialog', { name: 'Edit latent asset' })).toBeVisible()
   await expect(editor.getByTestId('asset-schema-metadata')).toContainText('Single latent')
   await expect(editor.getByTestId('asset-schema-metadata')).toContainText('data/latent')
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('1 GiB per file')
+  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('1 GB per file')
   await expect(editor.getByRole('region', { name: 'Latents' })).toBeVisible()
   await expect(editor.getByTestId('collection-search')).toHaveAttribute('aria-label', 'Search latents')
   await expect(editor).toContainText('No latents yet')
