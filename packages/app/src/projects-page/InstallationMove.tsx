@@ -69,7 +69,12 @@ export function InstallationMove(props: {
       const parent = await folderChooser.choose(destination())
       if (!disposed && parent) picked(parent)
     } catch { if (!disposed) setError(message('projects.new.folderFailed')) }
-    finally { if (!disposed) setChoosing(false) }
+    finally {
+      if (!disposed) {
+        setChoosing(false)
+        input.focus()
+      }
+    }
   }
   const apply = async () => {
     if (busy()) return

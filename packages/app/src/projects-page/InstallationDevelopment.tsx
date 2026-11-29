@@ -68,8 +68,12 @@ function SourceFields(props: {
     }</ProductField>
     <Show when={props.onChoose && kind() === 'folder'}><ProductTextButton label={message('installations.move.chooseFolder')}
       disabled={props.busy} onClick={async () => {
-        const chosen = await props.onChoose?.(props.value.location)
-        if (chosen) changeLocation(chosen)
+        try {
+          const chosen = await props.onChoose?.(props.value.location)
+          if (chosen && input.isConnected) changeLocation(chosen)
+        } finally {
+          if (input.isConnected) input.focus()
+        }
       }} /></Show>
     <Show when={kind() === 'git'}>
       <ProductField label={message('installations.version')} error={props.errors[`${props.prefix}.version`] ?? lookupError() ?? ''}>{(attributes) =>

@@ -1832,9 +1832,11 @@ it('uses browser folder choices as Move parents and exact development sources wi
     await settle()
   }
   const choose = async (index: number, path?: string) => {
+    const field = [...document.querySelectorAll<HTMLInputElement>('form input')][index]!
     ;[...document.querySelectorAll<HTMLButtonElement>('button')].filter((node) => node.textContent === 'Choose folder')[index]!.click()
     await settle()
     const dialog = [...document.querySelectorAll('dialog')].at(-1)!
+    dialog.querySelector<HTMLInputElement>('input')!.focus()
     if (path === undefined) {
       ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Cancel')!.click()
     } else {
@@ -1846,6 +1848,7 @@ it('uses browser folder choices as Move parents and exact development sources wi
       ;[...dialog.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent === 'Choose this folder')!.click()
     }
     await settle()
+    expect(document.activeElement).toBe(field)
   }
   try {
     await settle()
