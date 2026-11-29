@@ -114,7 +114,7 @@ async function startProjectEditor(
   pending.settings.set('dinkster.theme', document.documentElement.dataset['theme'] ?? 'dark')
   const original = pending.activeTab()!
   let current = pending
-  let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, false)).dispose
+  let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, { shareWorkspace: false })).dispose
   let disposed = false
   let restoring = false
   let restored = false
@@ -155,7 +155,7 @@ async function startProjectEditor(
         current.activeTabId.set(current.tabs.get().some((tab) => tab.id === active) ? active : recoveredActive)
       }
       current.flushPersistTabs(true)
-      const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, current)
+      const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, current, { stillWanted: () => !disposed })
       if (disposed) editor.dispose()
       else disposeEditor = editor.dispose
     })().catch((error: unknown) => console.warn('Project recovery could not finish', error))
@@ -179,7 +179,7 @@ async function startEditor(
   shell: ShellNavigation | undefined,
   projectName?: string,
   app: AppState = new AppState(),
-  shareWorkspace = true,
+  options: { readonly shareWorkspace?: boolean; readonly stillWanted?: () => boolean } = {},
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
   const disposeTheme = bindTheme(app.settings)
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
@@ -194,6 +194,12 @@ async function startEditor(
     Promise.race([app.loadKeptSchemas(), new Promise((resolve) => setTimeout(resolve, 1000))]),
     projectName ?? app.connection.getProject(activeProjectId()).then((project) => project.name, () => undefined),
   ])
+  if (options.stillWanted?.() === false) {
+    disposeLocale()
+    disposeTheme()
+    app.dispose()
+    return { app, dispose: () => {} }
+  }
   const started = app.start()
 
   const disposeRender = render(() => <App
@@ -204,7 +210,7 @@ async function startEditor(
   />, host)
   let disposed = false
   void started.then(() => {
-    if (!disposed && shareWorkspace) return app.enableWorkspaceAuthority()
+    if (!disposed && options.shareWorkspace !== false) return app.enableWorkspaceAuthority()
   }).catch((error: unknown) => {
     console.warn('Shared editing could not start', error)
   })
