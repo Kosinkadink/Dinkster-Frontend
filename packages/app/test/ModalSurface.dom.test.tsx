@@ -529,6 +529,12 @@ describe('ASSET widget modal integration', () => {
         const native = capabilities.importFile && capabilities.importProgress
         await vi.waitFor(() => expect(mounted.root.textContent).toContain(native ? 'Any size' : 'Up to 7 MB'))
         expect(mounted.root.textContent).not.toContain(native ? 'Up to 7 MB' : 'Any size')
+        const browse = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse folders')!
+        browse.click()
+        expect(mounted.root.textContent).not.toMatch(/uploads up to/i)
+        await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-editor"]')).not.toBeNull())
+        if (!native) await vi.waitFor(() => expect(mounted.root.textContent).toContain('Uploads up to 7 MB per file'))
+        else await vi.waitFor(() => expect(mounted.root.textContent).not.toMatch(/uploads up to/i))
         expect(mounted.dispatchTo).not.toHaveBeenCalled()
       } finally { dispose(); delete window.dinksterDesktop }
     }

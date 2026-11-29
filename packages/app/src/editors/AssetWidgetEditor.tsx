@@ -230,7 +230,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const classifiedLatent = ed.spec?.widgetType === 'ASSET' && uploadKind === 'data/latent'
   const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
   const assetUploadLimitLabel = policy.label === undefined ? undefined : `${policy.label} per file`
-  const [nativeImport, setNativeImport] = createSolidSignal(false)
+  const [nativeImport, setNativeImport] = createSolidSignal<boolean>()
   void nativeFileImportAvailable(uploadBackend.baseUrl).then((available) => {
     if (pickerContextCurrent()) setNativeImport(available)
   })
@@ -673,7 +673,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           label={assetUploading() ? 'Uploading...' : message('assets.quickList.add')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
         {summary}
-        <Show when={!nativeImport() && assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
+        <Show when={nativeImport() === false && assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
