@@ -1,4 +1,4 @@
-import { ProductLogRow, ProductProgress, ProductSection } from '../src/index.js'
+import { ProductLogRow, ProductMiddleText, ProductProgress, ProductSection } from '../src/index.js'
 
 export function LogGallery() {
   return <ProductSection title="Log lines">
@@ -7,7 +7,7 @@ export function LogGallery() {
       <ProductLogRow time="13:31:05" source="CLIP Text Encode" severity={{ level: 'warning', label: 'Warning' }}>
         Prompt is 91 tokens long; the last 14 are cut off
       </ProductLogRow>
-      <ProductLogRow time="13:31:06" source="KSampler">
+      <ProductLogRow time="13:31:06" source={<ProductMiddleText text="A sampling node with a long descriptive name" />}>
         Step 12 of 30
         <ProductProgress label="Step 12 of 30" value={0.4} />
       </ProductLogRow>

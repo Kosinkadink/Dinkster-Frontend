@@ -1,4 +1,36 @@
-import { Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
+
+/** Keeps both ends of a name visible, with the full name available only when cut. */
+export function ProductMiddleText(props: { readonly text: string }) {
+  let element!: HTMLSpanElement
+  const [visible, setVisible] = createSignal(props.text)
+  const measure = () => {
+    const text = props.text
+    const width = element.clientWidth
+    if (width === 0) return
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) return
+    context.font = getComputedStyle(element).font
+    if (context.measureText(text).width <= width) { setVisible(text); return }
+    const characters = Array.from(text)
+    let low = 0
+    let high = characters.length
+    const shortened = (count: number) => characters.slice(0, Math.ceil(count / 2)).join('') + '...' + characters.slice(characters.length - Math.floor(count / 2)).join('')
+    while (low < high) {
+      const count = Math.ceil((low + high) / 2)
+      if (context.measureText(shortened(count)).width <= width) low = count
+      else high = count - 1
+    }
+    setVisible(shortened(low))
+  }
+  createEffect(() => { props.text; queueMicrotask(measure) })
+  onMount(() => {
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
+  return <span ref={element} class="dinkster-middle-text" data-tooltip-label={visible() === props.text ? undefined : props.text}>{visible()}</span>
+}
 
 /** A log's facts share one filled feed; severity is never conveyed by color alone. */
 export function ProductLogRow(props: {
