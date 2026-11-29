@@ -351,7 +351,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   time={<LogTimestamp class="execution-log-time" timestamp={row().timestamp} />}
                   source={nodeButton(row())}
                   severity={row().level === 'info' ? undefined : { level: row().level as 'warning' | 'error', label: message(`executionLog.level.${row().level}`) }}
-                  detail={<Show when={row().runtime}>{(runtime) => <>
+                  detail={row().runtime === undefined ? undefined : <Show when={row().runtime}>{(runtime) => <>
                     <Show when={runtime().hints?.length}><RuntimeErrorHints hints={runtime().hints!} /></Show>
                     <pre class="traceback">{runtime().traceback.join('\n')}</pre>
                     <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>

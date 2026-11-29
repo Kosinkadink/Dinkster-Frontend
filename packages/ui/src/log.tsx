@@ -29,7 +29,9 @@ export function ProductMiddleText(props: { readonly text: string }) {
     observer.observe(element)
     onCleanup(() => observer.disconnect())
   })
-  return <span ref={element} class="dinkster-middle-text" data-tooltip-label={visible() === props.text ? undefined : props.text}>{visible()}</span>
+  return <span ref={element} class="dinkster-middle-text" data-full-text={props.text} data-tooltip-label={visible() === props.text ? undefined : props.text}>
+    <span>{visible()}</span>
+  </span>
 }
 
 /** A log's facts share one filled feed; severity is never conveyed by color alone. */

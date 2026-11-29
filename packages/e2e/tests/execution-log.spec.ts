@@ -18,13 +18,13 @@ interface Seed {
 }
 
 /** Open a workflow, register a run, and feed it log events plus one error report. */
-async function seedRun(page: Page): Promise<Seed> {
+async function seedRun(page: Page, workflowName = 'Execution log proof'): Promise<Seed> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'execution-log-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  const seed = await page.evaluate(async () => {
+  const seed = await page.evaluate(async (workflowName) => {
     const bridge = window.__dinksterTest!
     bridge.app.registerSchemas([
       {
@@ -45,7 +45,7 @@ async function seedRun(page: Page): Promise<Seed> {
     ])
     const diagnostics = (await bridge.app.openDocument(
       bridge.syntheticWorkflow({ chains: 1, chainLength: 4, reroutes: false }),
-      'Execution log proof',
+      workflowName,
     ))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     const tab = bridge.app.activeTab()!
@@ -86,13 +86,32 @@ async function seedRun(page: Page): Promise<Seed> {
       },
     })
     return { execution, firstNode: nodeIds[0]!, lastNode: nodeIds[2]! }
-  })
+  }, workflowName)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab !== undefined && 'status' in tab.store
   })
   return seed
 }
+
+test('run name returns in full when the Log has room again', async ({ page }) => {
+  const name = 'Northern observatory calibration and photogrammetry expedition - final copper-wing panorama'
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await seedRun(page, name)
+  await page.getByTestId('bottom-panel-toggle').click()
+  await page.getByTestId('log-scope').click()
+  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  const label = page.locator('.execution-log-run-label .dinkster-middle-text')
+  await expect(label).toHaveText(name)
+  const suffix = await page.locator('.execution-log-run-label > span:last-child').innerText()
+  await page.setViewportSize({ width: 760, height: 1000 })
+  await expect(label).toHaveText(/^Northern.*\.\.\..*panorama$/)
+  await expect(label).toHaveAttribute('data-tooltip-label', name)
+  await expect(page.locator('.execution-log-run-label > span:last-child')).toHaveText(suffix)
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await expect(label).toHaveText(name)
+  await expect(label).not.toHaveAttribute('data-tooltip-label')
+})
 
 test('execution log panel shows live records and changes mounted chrome locale', async ({ page, request }) => {
   let objectInfoRequests = 0
