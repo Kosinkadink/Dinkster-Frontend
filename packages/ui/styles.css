@@ -1540,7 +1540,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block-heading > span { color: var(--dinkster-text-secondary); }
 .dinkster-problem-block .problem-box-line { padding-inline: var(--dinkster-space-4); border: none; overflow-wrap: anywhere; }
 .dinkster-problems-empty { padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); }
-.dinkster-problems-gallery { display: grid; gap: var(--dinkster-space-16); width: 300px; max-width: 100%; }
+.dinkster-problems-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-16); width: 300px; max-width: 100%; }
 .dinkster-problems-gallery[data-width='wide'] { width: 520px; }
 .dinkster-fixes-notice { position: relative; display: grid; justify-items: center; gap: var(--dinkster-space-4); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-fixes-line { max-width: 100%; flex-direction: column; white-space: nowrap; }

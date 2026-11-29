@@ -1182,6 +1182,7 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await sample.getByText('Workflow', { exact: true }).click()
   await expect(sample.getByRole('radio', { name: 'Workflow', exact: true })).toBeChecked()
   await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
+  await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
 })
 

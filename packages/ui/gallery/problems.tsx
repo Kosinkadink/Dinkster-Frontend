@@ -32,7 +32,10 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     .filter((block) => block.lines.length > 0)
     .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
   const fixAll = () => blocks().length > 0 && blocks().every((block) => block.lines.every((line) => line.actions.length > 0))
-    ? { label: 'Fix all', run: () => setFixed(new Set(blocks().flatMap((block) => block.lines.map((line) => line.key)))) } : undefined
+    ? { label: 'Fix all', run: () => {
+      const keys = blocks().flatMap((block) => block.lines.map((line) => line.key))
+      setFixed((current) => new Set([...current, ...keys]))
+    } } : undefined
   return <figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-testid={`problems-${props.state}-${props.width}`}>
     <ProductProblems label="Problems scope" scope={scope()} workflowLabel="Workflow" selectionLabel="Selection"
       emptyLabel={scope() === 'workflow' ? 'No problems in this workflow' : 'No problems in the selection'}
