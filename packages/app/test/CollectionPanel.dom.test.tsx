@@ -102,7 +102,7 @@ describe('CollectionPanel folder navigation', () => {
     } finally { dispose() }
   })
 
-  it('continues a scroll page once and discards it when the search changes', async () => {
+  it.each(['collection-items', 'collection-panel'])('continues a scroll page once from %s and discards it when the search changes', async (scrollSurface) => {
     let finish!: () => void
     const requests: CollectionPageRequest[] = []
     const source: CollectionSource = {
@@ -123,7 +123,7 @@ describe('CollectionPanel folder navigation', () => {
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(60))
       expect(root.querySelector('[data-testid="collection-more"]')).toBeNull()
-      const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
+      const viewport = root.querySelector<HTMLElement>(`[data-testid="${scrollSurface}"]`)!
       Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
       viewport.scrollTop = 800
       viewport.dispatchEvent(new Event('scroll'))

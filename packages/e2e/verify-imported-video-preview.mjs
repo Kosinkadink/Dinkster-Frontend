@@ -22,6 +22,15 @@ const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
 const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
 const filtersOnly = process.env.DINKSTER_PREVIEW_FILTERS === '1'
+const presentationOnly = process.env.DINKSTER_PREVIEW_PRESENTATION === '1'
+assert.ok(
+  !presentationOnly ||
+    (surface === 'field' &&
+      !filtersOnly &&
+      !copyOnly &&
+      !layoutOnly &&
+      !controlsOnly),
+)
 assert.ok(
   !filtersOnly ||
     (surface === 'field' && !copyOnly && !layoutOnly && !controlsOnly),
@@ -29,10 +38,20 @@ assert.ok(
 assert.ok(!copyOnly || (surface === 'field' && !layoutOnly && !controlsOnly))
 assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
-const viewports = [
-  [1440, 950],
-  [390, 844],
-].filter(
+const viewports = (
+  presentationOnly
+    ? [
+        [1440, 950],
+        [560, 844],
+        [559, 844],
+        [390, 844],
+        [390, 600],
+      ]
+    : [
+        [1440, 950],
+        [390, 844],
+      ]
+).filter(
   ([width]) =>
     !layoutOnly && (!requestedWidth || width === Number(requestedWidth)),
 )
@@ -222,7 +241,7 @@ try {
     const state = { width, height, completed: false }
     result.states.push(state)
     await page.setViewportSize({ width, height })
-    if (filtersOnly) {
+    if (filtersOnly || presentationOnly) {
       const editor = page.getByTestId('asset-editor')
       await expect(editor.getByTestId('collection-search')).toBeVisible()
       const inspect = () =>
@@ -285,7 +304,110 @@ try {
           attribute: element.closest('[data-description-mono]') !== null,
         })),
       )
+      if (presentationOnly) {
+        for (const font of state.fonts)
+          assert.match(font.font, /Noto Sans Mono/)
+        state.actions = await editor
+          .locator('.asset-selection-actions')
+          .evaluate((element) => {
+            const copy = [...element.querySelectorAll('button')].find(
+              (button) => button.textContent === 'Copy path',
+            )
+            const clear = element.querySelector(
+              '[data-testid="asset-selection-remove"]',
+            )
+            return {
+              copy: copy.getBoundingClientRect().toJSON(),
+              clear: clear.getBoundingClientRect().toJSON(),
+              shared:
+                copy.classList.contains('dinkster-text-button') &&
+                clear.classList.contains('dinkster-text-button'),
+            }
+          })
+        assert.equal(state.actions.shared, true)
+        assert.ok(state.actions.copy.right < state.actions.clear.left)
+        assert.ok(Math.abs(state.actions.copy.y - state.actions.clear.y) < 1)
+        await page.screenshot({
+          path: join(artifacts, `presentation-menu-${width}-${height}.png`),
+        })
+      }
       await page.keyboard.press('Escape')
+      if (presentationOnly && width < 560) {
+        const panel = editor.getByTestId('collection-panel')
+        const capture = () =>
+          panel.evaluate((element) => ({
+            panel: element.getBoundingClientRect().toJSON(),
+            scrollTop: element.scrollTop,
+            toolbar: element
+              .querySelector('.collection-toolbar')
+              .getBoundingClientRect()
+              .toJSON(),
+            row: element
+              .querySelector('[data-entry]')
+              .getBoundingClientRect()
+              .toJSON(),
+            card: document
+              .querySelector('[data-testid="asset-selection-summary"]')
+              .getBoundingClientRect()
+              .toJSON(),
+            footer: document
+              .querySelector('.asset-editor > .product-action-footer')
+              .getBoundingClientRect()
+              .toJSON(),
+            bodyScroll: document.querySelector('.asset-editor-body').scrollTop,
+          }))
+        await panel.evaluate((element) => {
+          element.scrollTop = 0
+        })
+        const start = await capture()
+        assert.equal(start.bodyScroll, 0)
+        assert.ok(start.toolbar.top >= start.panel.top)
+        await page.screenshot({
+          path: join(artifacts, `presentation-top-${width}-${height}.png`),
+        })
+        await panel.evaluate((element) => {
+          element.scrollTop +=
+            element.querySelector('[data-entry]').getBoundingClientRect().top -
+            element.getBoundingClientRect().top
+        })
+        const scrolled = await capture()
+        assert.ok(scrolled.scrollTop > 0)
+        assert.ok(scrolled.toolbar.bottom <= scrolled.panel.top)
+        assert.ok(scrolled.row.top >= scrolled.panel.top - 1)
+        assert.ok(scrolled.row.bottom <= scrolled.panel.bottom + 1)
+        assert.deepEqual(scrolled.card, start.card)
+        assert.deepEqual(scrolled.footer, start.footer)
+        assert.equal(scrolled.bodyScroll, 0)
+        await page.screenshot({
+          path: join(artifacts, `presentation-scrolled-${width}-${height}.png`),
+        })
+        await panel.evaluate((element) => {
+          element.scrollTop = 0
+        })
+        const restored = await capture()
+        assert.equal(restored.toolbar.top, start.toolbar.top)
+        state.scrolling = { start, scrolled, restored }
+        if (width === 390 && height === 844) {
+          await editor
+            .getByRole('radio', { name: 'Names', exact: true })
+            .check()
+          await expect(editor.locator('.collection-items.list')).toBeVisible()
+          state.names = await capture()
+          await page.screenshot({
+            path: join(artifacts, 'presentation-names-390.png'),
+          })
+          await editor
+            .getByRole('radio', { name: 'Pictures', exact: true })
+            .check()
+        }
+      }
+      if (presentationOnly) {
+        state.graphs = await page.evaluate(
+          () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+        )
+        assert.deepEqual(state.graphs, document.graphs)
+        assert.deepEqual(result.uploads, [])
+      }
       state.completed = true
       continue
     }

@@ -935,6 +935,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={inspectedModelDetail() ?? selectionDetailModel()} keyed>
                 {(detail) => <LogicalModelVariantFacts detail={detail} />}
               </Show>
+              <div class="asset-selection-actions">
               <Show when={uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
                 {(backend) => <Show when={assetSelection()[0]} keyed>{(ref) => <AssetFileLocation compact connection={backend.connection}
                   backendUrl={backend.baseUrl} digest={ref.digest} name={ref.name} project={project}
@@ -944,16 +945,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 {/* Clearing only stages an empty selection: nothing commits
                     before the footer commit, Cancel restores the stored
                     value. */}
-                <button
-                  type="button"
-                  class="asset-selection-remove"
+                <ProductTextButton
+                  label={message('assets.selection.clear')}
                   data-testid="asset-selection-remove"
                   disabled={assetUploading()}
                   onClick={() => { void stageAssetSelection(() => [], () => { setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview() }) }}
-                >
-                  <Icon icon={X} /> {message('assets.selection.clear')}
-                </button>
+                />
               </Show>
+              </div>
             </section>
             </div>
             <Show when={classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true}>

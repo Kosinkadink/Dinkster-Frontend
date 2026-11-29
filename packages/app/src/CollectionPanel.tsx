@@ -465,8 +465,10 @@ export function CollectionPanel(props: {
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
     if (entry == null) return
-    const viewport = entry.closest<HTMLElement>('.collection-items')
-    const scrolls = viewport !== null && /^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY)
+    let viewport = entry.parentElement
+    while (viewport && rootEl?.contains(viewport) && !/^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY))
+      viewport = viewport.parentElement
+    const scrolls = viewport !== null && rootEl?.contains(viewport) === true
     if (focus) entry.focus({ preventScroll: scrolls })
     if (viewport === null || !scrolls) return
     const entryRect = entry.getBoundingClientRect()
@@ -865,6 +867,11 @@ export function CollectionPanel(props: {
       </>
     : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>
 
+  const loadNearEnd = (viewport: HTMLElement): void => {
+    if (props.pagination === 'scroll' && !loading() && cursor() !== undefined
+      && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= viewport.clientHeight / 2) runPage(true)
+  }
+
   return (
     <div
       class="collection-panel"
@@ -874,6 +881,7 @@ export function CollectionPanel(props: {
       data-detail-placement={props.detailPlacement ?? 'rail'}
       ref={rootEl}
       onKeyDown={keydown}
+      onScroll={(event) => loadNearEnd(event.currentTarget)}
     >
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
@@ -948,11 +956,7 @@ export function CollectionPanel(props: {
             data-testid="collection-items"
             data-mode={mode()}
             role="listbox"
-            onScroll={(event) => {
-              const viewport = event.currentTarget
-              if (props.pagination === 'scroll' && !loading() && cursor() !== undefined
-                && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= viewport.clientHeight / 2) runPage(true)
-            }}
+            onScroll={(event) => loadNearEnd(event.currentTarget)}
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
