@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Json, WorkflowDocument } from '../src/format/document.js'
-import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { type MenuActionItem, type MenuContext, type MenuItem, type MenuTarget } from '../src/menus/contract.js'
 import { resetMenuContributions } from '../src/menus/reset-items.js'
 import { defaultValuesOf } from '../src/schema/body.js'
@@ -130,13 +130,13 @@ describe('reset menu contributions', () => {
       expect(valuesOf(contribution.resolve({ ...context, target: { kind: 'editor', nodeId: 'n1', inputId: 'target', part } })[0]!).params.values).toEqual(expected)
     }
     const graph = context.doc.graphs.g0!
-    const wired = { ...context, doc: { ...context.doc, graphs: { g0: { ...graph, links: {
-      wire: { id: 'wire', from: { node: asNodeId('source'), port: 'value' }, to: { node: asNodeId('n1'), port: 'mount' } },
-    } } } } } as MenuContext
+    const wired: MenuContext = { ...context, doc: { ...context.doc, graphs: { g0: { ...graph, links: {
+      wire: { id: asLinkId('wire'), from: { node: asNodeId('source'), port: asPortId('value') }, to: { node: asNodeId('n1'), port: asPortId('mount') } },
+    } } } } }
     expect(valuesOf(contribution.resolve(wired)[0]!).params.values).toEqual({ name: 'images/default' })
-    expect(contribution.resolve({ ...wired, target: { kind: 'editor', nodeId: 'n1', inputId: 'target', part: 'mount' } })[0]!.disabled).toBe(true)
+    expect(contribution.resolve({ ...wired, target: { kind: 'editor', nodeId: 'n1', inputId: 'target', part: 'mount' } })).toEqual([])
     const defaults = ctx({ kind: 'editor', nodeId: 'n1', inputId: 'target' }, { mount: null, name: 'images/default' })
-    expect(contribution.resolve(defaults)[0]!.disabled).toBe(true)
+    expect(contribution.resolve(defaults)).toEqual([])
   })
 
   it('widget reset writes that widget LIVE default; disabled when unmodified', () => {

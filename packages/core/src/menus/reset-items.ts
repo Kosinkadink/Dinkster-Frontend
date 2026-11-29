@@ -98,15 +98,17 @@ export function resetMenuContributions(
         const widgets = resettableWidgetsOf(elaborated, node.values).filter((widget) =>
           ids.includes(widget.item.spec.id) && !connectivity.isInputConnected(widget.item.spec.id) &&
           !widget.item.readOnly && !widget.item.disabled)
-        return [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, widgets)]
+        return widgets.some((widget) => widget.modified)
+          ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, widgets)] : []
       }
       // Older schemas store both parts in one SAVE_TARGET input.
       const widget = resettableWidgetsOf(elaborated, node.values).find((widget) =>
         widget.item.spec.id === target.inputId && widget.item.spec.widget?.widgetType === 'SAVE_TARGET')
       if (!widget) return []
       if (connectivity.isInputConnected(target.inputId) || widget.item.readOnly || widget.item.disabled)
-        return [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [])]
-      if (target.part === undefined) return [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [widget])]
+        return []
+      if (target.part === undefined) return widget.modified
+        ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [widget])] : []
       const stored = node.values[widget.valueKey] ?? widget.defaultValue
       const declared = widget.defaultValue
       if ((!isSaveTarget(stored) && !isProjectDefaultTarget(stored)) ||
@@ -116,8 +118,8 @@ export function resetMenuContributions(
       const partDefault = key === 'prefix' ? declared.prefix : isSaveTarget(declared) ? declared.mount : undefined
       if (partDefault === undefined) delete value[key]
       else value[key] = partDefault
-      const item = resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [])
-      return [{ ...item, disabled: key === 'prefix' ? stored.prefix === partDefault : (isSaveTarget(stored) ? stored.mount : undefined) === partDefault, action: {
+      if (key === 'prefix' ? stored.prefix === partDefault : (isSaveTarget(stored) ? stored.mount : undefined) === partDefault) return []
+      return [{ id: 'core.editor.reset', label: 'Reset to default', action: {
         kind: 'command', invocation: { command: 'node.setValues', params: {
           graphId: ctx.graphId, nodeId: node.id, values: { [widget.valueKey]: value },
         } },

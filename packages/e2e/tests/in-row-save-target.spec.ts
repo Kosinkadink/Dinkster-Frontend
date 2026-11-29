@@ -278,10 +278,29 @@ test('Project default stores no mount, an empty target shows its default name, a
     [mount, { prefix: 'renders/portrait' }],
     [prefix, { mount: 'output', prefix: 'ComfyUI' }],
   ] as const) {
+    await mount(page).focus()
     await part(page).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
     await expect.poll(() => target(page)).toEqual(expected)
     expect(await undo(page)).toBe(true)
+  }
+  await prefix(page).focus()
+  await page.evaluate(() => document.addEventListener('contextmenu', (event) => {
+    document.querySelector<HTMLInputElement>('.dinkster-canvas-target-input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
+  }, { once: true }))
+  await prefix(page).click({ button: 'right' })
+  await expect(prefix(page)).toHaveAttribute('data-context-menu-prevented', 'false')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
+  for (const part of [undefined, mount, prefix]) {
+    await mount(page).focus()
+    if (part === undefined) await page.mouse.click(point.x, point.y, { button: 'right' })
+    else await part(page).click({ button: 'right' })
+    await expect(page.getByRole('menuitem', { name: 'Reset to default', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Rename...', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
   }
 })
 

@@ -203,9 +203,14 @@ export function NodeEditorSpaceOverlay(props: {
   const shown = () => dragged() ?? stored()
   const grown = () => shown() - stored()
   let drag: { readonly pointerId: number; readonly y: number; readonly height: number } | undefined
+  let typingAtContextPress: boolean | undefined
   const resizeBar = (event: Event): HTMLElement | undefined =>
     event.target instanceof Element ? event.target.closest<HTMLElement>('.dinkster-canvas-editor-resize') ?? undefined : undefined
   const press = (event: PointerEvent): void => {
+    if (event.button === 2 && props.saveTargetMenu !== undefined) {
+      const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
+      typingAtContextPress = field !== null && field === document.activeElement
+    }
     const bar = resizeBar(event)
     if (bar === undefined || event.button !== 0 || props.item.row.picture === undefined) return
     event.preventDefault()
@@ -251,6 +256,11 @@ export function NodeEditorSpaceOverlay(props: {
     }))
   }
   const forwardContextMenu = (event: MouseEvent): void => {
+    const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
+    const typing = props.saveTargetMenu === undefined ? field === document.activeElement : typingAtContextPress ?? field === document.activeElement
+    typingAtContextPress = undefined
+    if (typing && field !== null && !field.matches(':disabled, [readonly]') &&
+        (!(field instanceof HTMLInputElement) || ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(field.type))) return
     if (props.saveTargetMenu !== undefined) {
       event.preventDefault()
       event.stopPropagation()
@@ -258,9 +268,6 @@ export function NodeEditorSpaceOverlay(props: {
       props.saveTargetMenu(event, part === 'mount' || part === 'name' ? part : undefined)
       return
     }
-    const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
-    if (field === document.activeElement && field !== null && !field.matches(':disabled, [readonly]') &&
-        (!(field instanceof HTMLInputElement) || ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(field.type))) return
     event.preventDefault()
     event.stopPropagation()
     props.canvas.dispatchEvent(new MouseEvent('contextmenu', {

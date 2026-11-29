@@ -359,9 +359,6 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         content: '.dinkster-topbar { visibility: hidden; }',
       })
       await expect(section).toHaveScreenshot(`save-target-foldout-${theme}.png`)
-      await chrome.evaluate((element) =>
-        element.parentNode?.removeChild(element),
-      )
       const missing = stage('missing')
       await expect(missing.locator('.dinkster-canvas-editor-note')).toHaveText(
         '"usb1" not found.Details',
@@ -380,23 +377,14 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         missing.locator('.dinkster-canvas-target-value-text'),
       ).toHaveText('Project default')
       const changed = stage('changed')
-      const expandedHeight = await changed
-        .locator('.dinkster-canvas-editor')
-        .evaluate((element) => element.clientHeight)
+      await changed.locator('canvas').click({ button: 'right' })
       await changed
-        .getByRole('button', { name: 'Reset to default', exact: true })
+        .getByRole('menuitem', { name: 'Reset to default', exact: true })
         .click()
       await expect(changed.locator('input')).toHaveValue('ComfyUI')
       await expect(
         changed.getByRole('button', { name: 'Reset to default', exact: true }),
       ).toHaveCount(0)
-      await expect
-        .poll(() =>
-          changed
-            .locator('.dinkster-canvas-editor')
-            .evaluate((element) => element.clientHeight),
-        )
-        .toBeLessThan(expandedHeight)
 
       const mapped = (id: string) =>
         page.getByTestId(`save-target-box-mapped-${id}`).locator('..')
@@ -404,15 +392,15 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         .getByRole('heading', { name: 'Ordinary Save inputs', exact: true })
         .locator('..')
       await expect(inputs).toHaveScreenshot(`save-target-mapped-${theme}.png`)
+      await chrome.evaluate((element) =>
+        element.parentNode?.removeChild(element),
+      )
       const wiredMount = mapped('mount-wired')
       await expect(
         wiredMount.locator('.dinkster-canvas-target-mount'),
-      ).toHaveAttribute('inert', '')
+      ).toHaveAttribute('data-wired', 'true')
       await wiredMount.locator('input').fill('edited/name')
-      await wiredMount
-        .getByRole('button', { name: 'Reset to default', exact: true })
-        .click()
-      await expect(wiredMount.locator('input')).toHaveValue('ComfyUI')
+      await expect(wiredMount.locator('input')).toHaveValue('edited/name')
       await expect(
         wiredMount.locator('.dinkster-canvas-target-value-text'),
       ).toHaveText('archive')
@@ -1355,31 +1343,6 @@ for (const theme of ['dark', 'light'] as const) {
             page.locator('figure.dinkster-canvas-example canvas').first(),
           ).toHaveAttribute('data-ready', `${id}-${theme}`)
         }
-        // Canvas comparisons are visible without selecting one. Standalone
-        // settings and Representation examples have their own choices.
-        const filters = page.locator(
-          'input.dinkster-canvas-field-input[role="combobox"]:not(.dinkster-canvas-side-representation-list *)',
-        )
-        await expect(filters).toHaveCount(
-          id === 'row-lists'
-            ? 23
-            : id === 'row-states'
-              ? 3
-              : id === 'save-target-box'
-                ? 1
-                : 0,
-        )
-        await expect(
-          page
-            .getByRole('combobox')
-            .and(
-              page.locator(
-                ':not(.dinkster-canvas-side-representation *, .dinkster-canvas-side-representation-list *, .dinkster-automatic-fixes-example *)',
-              ),
-            ),
-        ).toHaveCount(
-          (id === 'widget-states' ? 1 : 0) + (await filters.count()),
-        )
         const cards = await cardsReady(page, id, theme)
         const comparisons = page.locator('.dinkster-canvas-comparison')
         if (

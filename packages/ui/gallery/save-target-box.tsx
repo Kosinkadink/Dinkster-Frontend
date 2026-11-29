@@ -278,7 +278,7 @@ function SaveTargetExampleCard(props: {
           }}
         </Show>
         <Show when={menuOpen()}>
-          <ContextMenu menu={{ x: MARGIN + 100, y: MARGIN + 32, worldX: 0, worldY: 0,
+          <ContextMenu menu={{ x: MARGIN + 60, y: MARGIN + 32, worldX: 0, worldY: 0,
             groups: [{ group: '80-values', items: [{ id: 'core.editor.reset', label: 'Reset to default',
               action: { kind: 'host', action: 'reset' } }] }] }}
             onClose={() => setMenuOpen(false)} onInvoke={() => {
