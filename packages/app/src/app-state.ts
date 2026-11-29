@@ -3767,7 +3767,9 @@ export class AppState {
           previous !== execution.status &&
           terminal.includes(execution.status)
         ) {
-          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'))
+          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'), {
+            subject: { icon: Workflow, name: execution.workflowName ?? this.tabTitleFor(execution.ref) },
+          }, `cancel:${key}`)
           this.log(
             execution.status === 'error' ? 'error' : 'info',
             this.backendFor(execution.ref.connection)?.label ?? String(execution.ref.connection),
@@ -10488,12 +10490,12 @@ export class AppState {
     const execution = this.store.get(ref)
     const subject = { icon: Workflow, name: execution?.workflowName ?? this.tabTitleFor(ref) }
     if (!execution || (execution.status !== 'running' && execution.status !== 'queued')) {
-      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info', subject })
+      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info', subject }, `cancel:${key}`)
       return
     }
     const backend = this.backendFor(ref.connection)
     if (!backend) {
-      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject })
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
       return
     }
     this.cancellingExecutions.set(new Set([...this.cancellingExecutions.get(), key]))
@@ -10503,9 +10505,9 @@ export class AppState {
       this.showTransientStatus(t(state === 'completed' || state === 'failed'
         ? 'execution.cancel.finished'
         : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'),
-      { tone: state === 'cancelled' || current === 'cancelled' ? 'success' : 'info', subject })
+      { tone: state === 'cancelled' || current === 'cancelled' ? 'success' : 'info', subject }, `cancel:${key}`)
     } catch {
-      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject })
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
     } finally {
       const pending = new Set(this.cancellingExecutions.get())
       pending.delete(key)

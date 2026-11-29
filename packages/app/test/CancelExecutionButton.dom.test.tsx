@@ -36,6 +36,7 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
     app.createWorkflow()
     vi.spyOn(backend.connection, 'cancel').mockImplementation(async () => {
       if (outcome === 'unavailable') throw new Error('offline')
+      if (outcome === 'cancelled') app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 2 })
       return outcome
     })
     const root = document.createElement('div')
@@ -48,7 +49,8 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
     expect(button.getAttribute('aria-label')).toBe('Cancel run')
     button.click()
     await vi.waitFor(() => expect(app.cancellingExecutions.get().size).toBe(0))
-    expect(button.disabled).toBe(false)
+    if (outcome !== 'cancelled') expect(button.disabled).toBe(false)
+    expect(app.toastNotifications.get()).toHaveLength(1)
     expect(app.toastNotifications.get().at(-1)?.message).toContain(
       outcome === 'completed' || outcome === 'failed' ? 'already finished'
         : outcome === 'cancelled' ? 'Cancelled'
@@ -56,6 +58,12 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
     )
     expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'unavailable')
     expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('Submitted workflow')
+    if (outcome === 'running') {
+      app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 2 })
+      expect(app.toastNotifications.get()).toHaveLength(1)
+      expect(app.toastNotifications.get()[0]?.message).toBe('Cancelled')
+      expect(app.toastNotifications.get()[0]?.subject?.name).toBe('Submitted workflow')
+    }
   },
 )
 })
