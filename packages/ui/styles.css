@@ -419,6 +419,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-confirmation-items > li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-confirmation-outcome { flex-shrink: 0; margin-left: auto; color: var(--dinkster-text-secondary); }
 .dinkster-dialog::backdrop { background: var(--dinkster-modal-backdrop); }
+.dinkster-dialog:has(.dinkster-folder-browser) { width: min(var(--dinkster-folder-dialog-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-folder-browser { display: grid; gap: var(--dinkster-space-12); }
 .dinkster-folder-surface { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: calc(min(280px, 45dvh) + var(--dinkster-input-primary-height) + var(--dinkster-space-24)); min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .dinkster-folder-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.7fr); align-items: center; gap: var(--dinkster-space-8); }
