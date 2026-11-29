@@ -1628,7 +1628,7 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
 .problem-box-actions > .dinkster-text-button:disabled { color: var(--dinkster-text-disabled); text-decoration: none; cursor: default; }
 .dinkster-problem-box-frame { position: relative; }
-.dinkster-problems { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
+.dinkster-problems { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-8); min-width: 0; }
 .dinkster-problems-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); flex-wrap: wrap; }
 .dinkster-problem-block { min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); cursor: pointer; }
 .dinkster-context-menu:hover > .dinkster-problem-block, .dinkster-context-menu[aria-expanded='true'] > .dinkster-problem-block { background: var(--dinkster-interaction-hover); }
