@@ -8,6 +8,7 @@ import { widgetValueText } from '@dinkster/canvas'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
+import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState } from '@dinkster/client'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
@@ -52,7 +53,7 @@ import { AppView } from './AppView.js'
 import { GlslEditor } from './GlslEditor.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductToast, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
@@ -112,7 +113,6 @@ import {
   ShellRegionIcon,
   ShellResizeHandle,
   ShellTooltip,
-  TransientStatus,
   windowBarPlatform,
 } from './ShellChrome.js'
 import { PanelDragOverlay } from './PanelDragOverlay.js'
@@ -521,7 +521,6 @@ export function App(props: {
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
-  const queueRefusal = useSignal(app.queueRefusal)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
@@ -554,9 +553,7 @@ export function App(props: {
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
   const catalogSetupRequested = useSignal(app.nodeCatalogSetupRequested)
   const projectNeedsReview = useSignal(app.projectNeedsReview)
-  const projectPackNotification = useSignal(app.projectPackNotification)
   const placementStatus = useSignal(app.placementStatus)
-  const transientStatus = useSignal(app.transientStatus)
   const detachedWorkflowIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
     entry.kind === 'workflow' ? [entry.workflowId] : []))
   const detachedPanelIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
@@ -3101,14 +3098,15 @@ export function App(props: {
             }}
             onShare={(tab) => {
               app.activeTabId.set(tab.id)
-              app.showTransientStatus(message('shell.share.sharing', { title: tab.title }))
+              const subject = { icon: workflowTabIcon(tab, false), name: tab.title }
+              app.showTransientStatus(message('shell.share.sharing'), { tone: 'info', subject })
               const board = boardForTab(tab.id)
               const sharing = board ? app.boards.share(board.id).then(() => undefined, (reason: unknown) =>
                 failureMessage(reason, 'The board could not be shared.')) : app.shareActiveTab()
               void sharing.then((error) => {
                 app.showTransientStatus(error === undefined
-                  ? message('shell.share.shared', { title: tab.title })
-                  : message('shell.share.failed', { error }))
+                  ? message('shell.share.shared')
+                  : message('shell.share.failed', { error }), error === undefined ? { subject } : { tone: 'error', persistent: true, subject })
               })
             }}
             onPopOut={managedContext().kind === 'primary' ? (tab) => { if (!isPageTab(tab)) popOutWorkflow(tab) } : undefined}
@@ -3443,7 +3441,6 @@ export function App(props: {
           </Show>
         </>}
       />
-      <ProductToast notification={projectPackNotification()} onDismiss={() => app.projectPackNotification.set(undefined)} />
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
       <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) => <ProjectNeedsPrompt app={app} review={review} />}</Show>
@@ -3582,6 +3579,8 @@ export function App(props: {
                 <div class="editor-split-drop-preview" data-testid="split-drop-preview" style={rectStyle(rect())} />
               )}
             </Show>
+            <AppToasts app={app} tab={activeTab} problems={problemsIndicator}
+              openProblems={() => setPanelOpen(app.panels, app.dock, 'problems', 'right', true)} />
           </div>
           <Show when={bottomOpen()}>
             <section
@@ -3664,35 +3663,9 @@ export function App(props: {
       )}</Show>
 
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
-      <Show when={queueRefusal() !== undefined && queueRefusal() === activeTab() && problemsIndicator()}>{(summary) => (
-        <ProductEmptyState
-          class="queue-refusal-toast"
-          testId="queue-refusal-toast"
-          tone="error"
-          title={message('problems.queueRefused')}
-          hint={<>
-            <span>{summary().label}</span>
-            <span>{message('problems.severityCounts', {
-              errors: problemDiagnostics().filter((problem) => problem.severity === 'error').length,
-              warnings: problemDiagnostics().filter((problem) => problem.severity === 'warning').length,
-              info: problemDiagnostics().filter((problem) => problem.severity === 'info').length,
-            })}</span>
-          </>}
-          action={<>
-            <ProductButton size="compact" onClick={() => {
-              setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
-              app.queueRefusal.set(undefined)
-            }}>{message('problems.action.open')}</ProductButton>
-            <ProductButton size="compact" variant="ghost" onClick={() => app.queueRefusal.set(undefined)}>
-              {message('problems.action.dismiss')}
-            </ProductButton>
-          </>}
-        />
-      )}</Show>
-      <TransientStatus message={transientStatus()} />
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
         setupStatus={setupStatus}
-        visible={statusBarVisible} placement={placementStatus} transient={transientStatus}
+        visible={statusBarVisible} placement={placementStatus}
         context={() => {
           const tab = activeTab()
           const view = selectionContext()

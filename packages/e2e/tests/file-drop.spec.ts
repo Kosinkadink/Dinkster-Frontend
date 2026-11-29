@@ -710,10 +710,10 @@ test('latent without a valid workflow uploads canonically and inserts Load Laten
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as unknown as {
       problems: { set: (problems: readonly unknown[]) => void }
-      transientStatus: { set: (status: string | undefined) => void }
+      toastNotifications: { set: (items: readonly never[]) => void }
     }
     app.problems.set([])
-    app.transientStatus.set(undefined)
+    app.toastNotifications.set([])
   })
 
   await page.setViewportSize({ width: 390, height: 844 })

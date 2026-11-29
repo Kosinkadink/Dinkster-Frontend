@@ -25,14 +25,6 @@ export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   return <ProductTooltip tip={props.tip} label={message('shell.contextHelp')} />
 }
 
-export function TransientStatus(props: { readonly message: string | undefined }) {
-  return (
-    <span class="status-announcer" data-testid="transient-status" aria-live="polite" role="status">
-      {props.message ?? ''}
-    </span>
-  )
-}
-
 export function ShellRegionIcon(props: { readonly region: ShellRegion; readonly active: boolean }) {
   const panelRect = () => props.region === 'left'
     ? { x: 2, y: 2, width: 5, height: 16 }

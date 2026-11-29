@@ -43,11 +43,12 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
     button.click()
     await vi.waitFor(() => expect(app.cancellingExecutions.get().size).toBe(0))
     expect(button.disabled).toBe(false)
-    expect(app.transientStatus.get()).toContain(
+    expect(app.toastNotifications.get().at(-1)?.message).toContain(
       outcome === 'completed' || outcome === 'failed' ? 'already finished'
         : outcome === 'cancelled' ? 'Cancelled'
           : outcome === 'running' ? 'Cancellation requested' : 'Could not cancel',
     )
+    expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'unavailable')
   },
 )
 })

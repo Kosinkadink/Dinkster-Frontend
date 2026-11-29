@@ -36,7 +36,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   }
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={problem}
     setupStatus={setupStatus}
-    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined} transient={() => undefined}
+    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined}
     extensions={<span>Extension state</span>} openPanel={(id) => opened.push(id)} openRuns={() => opened.push('workflow')}
     openAppLog={() => opened.push('app-log')} />, root)
   expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
@@ -115,7 +115,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={() => {}} openRuns={() => {}} openAppLog={open} />, root)
   const background = () => root.querySelector<HTMLButtonElement>('[data-testid="status-background"]')
   expect(background()).toBeNull()
@@ -214,7 +214,7 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => undefined} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={(id) => opened.push(id)} openRuns={() => {}} openAppLog={() => {}} />, root)
   await vi.waitFor(() => expect(root.querySelector('[data-testid="status-memory"]')).not.toBeNull())
   const memoryButton = root.querySelector<HTMLButtonElement>('[data-testid="status-memory"]')!
