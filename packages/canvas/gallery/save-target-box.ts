@@ -27,7 +27,7 @@ const saveTargetInput = (optional: boolean, tooltip?: string) =>
 /** The node the save target page opens its row on; its target declares a tooltip. */
 export const saveTargetSchema: NodeSchema = {
   type: 'Save image',
-  displayName: 'Save image',
+  displayName: 'Save Image',
   category: 'gallery',
   source: 'v3',
   isOutputNode: true,
