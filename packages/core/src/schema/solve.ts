@@ -4,10 +4,11 @@
  * Solves MatchType variables over one graph definition's ELABORATED
  * topology. Strictly advisory and strictly downstream: results color pins
  * and noodles, badge conflicts, and refine drop-target highlighting - they
- * are NEVER written back into the document or schema, and NEVER feed
- * elaboration (the anti-oscillation DAG: document -> elaboration -> solving
- * -> rendering). Conflicting links are marked, not auto-disconnected: a
- * stale document must stay loadable and fixable.
+ * are never written back into the document or authored schema, and never
+ * feed the same graph's elaboration (document -> elaboration -> solving
+ * -> rendering). Boundary derivation may project a child definition's solved
+ * outputs into its parent's schema. Conflicting links are marked, not
+ * auto-disconnected: a stale document must stay loadable and fixable.
  *
  * Semantics (matching backend V3 validation):
  * - '*' (wildcard) imposes NO constraint. It is not a type variable; it
@@ -55,8 +56,9 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import type { GraphDef, LinkData, NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
-import { admittedInputType, assetCoercible, atomNamesOf, coercionTargetsOf, typesCompatible } from './type-relations.js'
+import { admittedInputType, assetCoercible, atomNamesOf, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
+import { typeAtomDisplayLabel, typeDisplayAliases, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -68,38 +70,42 @@ import {
 import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
 
 /** Type words used by solver problems on every surface; never a type variable's storage name. */
-export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value'): string {
+export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
   if (type.kind === 'concrete') {
     const parsed = typeExprFromTypeId(type.name)
-    if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form)
+    if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form, names)
     const words: Readonly<Record<string, readonly [string, string, string]>> = {
       IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
       STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
       FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
       BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],
     }
-    const shown = type.name === 'comfy.IMAGE' ? 'IMAGE' : type.name === 'comfy.MASK' ? 'MASK' : type.name
-    const [name, value, plural] = Object.hasOwn(words, shown) ? words[shown]! : [shown, shown, `${shown} values`]
+    const shown = typeAtomDisplayLabel(type.name, names)
+    const builtin = typeDisplayAliases[type.name] ?? type.name
+    const [name, value, plural] = Object.hasOwn(words, builtin) ? words[builtin]! : [shown, shown, `${shown} values`]
     return form === 'name' ? name : form === 'plural' ? plural : form === 'one'
-      ? `one ${shown === 'LATENT' ? 'latent value' : shown === 'STRING' ? 'text value' : name}` : value
+      ? `one ${builtin === 'LATENT' ? 'latent value' : builtin === 'STRING' ? 'text value' : name}` : value
   }
-  if (type.kind === 'union') return type.names.map((name) => typeProblemWords(typeExprFromTypeId(name), form)).join(' or ')
+  if (type.kind === 'union') return type.names.map((name) => typeProblemWords(typeExprFromTypeId(name), form, names)).join(' or ')
   if (type.kind === 'variable') return type.allowedTypes?.length
-    ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form)).join(' or ')
+    ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form, names)).join(' or ')
     : 'any type'
   if (type.kind === 'wildcard') return 'any type'
-  if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form)
+  if (type.kind === 'record') return `record ${type.name}`
+  if (type.kind === 'record_field') return 'a record field'
+  if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form, names)
   if (type.kind === 'tuple') return `${form === 'plural' ? 'groups' : form === 'name' ? 'group' : 'a group'} of ${type.elements.length} values`
   if (type.kind === 'asset') {
-    const element = typeProblemWords(type.element, form === 'plural' ? 'plural' : 'name')
+    const element = typeProblemWords(type.element, form === 'plural' ? 'plural' : 'name', names)
     return `${form === 'plural' || form === 'name' || element === 'latent data' || element === 'text' ? 'stored' : 'a stored'} ${element}`
   }
-  return `${form === 'plural' ? `${type.kind}s` : form === 'name' ? type.kind : `a ${type.kind}`} of ${typeProblemWords(type.element, 'plural')}`
+  return `${form === 'plural' ? `${type.kind}s` : form === 'name' ? type.kind : `a ${type.kind}`} of ${typeProblemWords(type.element, 'plural', names)}`
 }
 
 /** Every variable occurring in `t`, including inside list/asset elements. */
 function* nestedVariablesOf(t: TypeExpr): Generator<TypeExpr & { kind: 'variable' }> {
   if (t.kind === 'variable') yield t
+  else if (t.kind === 'record' && t.templateId !== undefined) yield { kind: 'variable', templateId: t.templateId }
   else if (t.kind === 'tuple') for (const element of t.elements) yield* nestedVariablesOf(element)
   else if (t.kind === 'tuple_element' && t.element !== undefined) yield* nestedVariablesOf(t.element)
   else if (t.kind === 'list' || t.kind === 'asset' || t.kind === 'stream') yield* nestedVariablesOf(t.element)
@@ -182,6 +188,8 @@ interface VarRecord {
   sources: EdgeSource[]
   /** Authoritative stored slot choices constraining this class. */
   slotBindings: SlotBindingSource[]
+  /** Record-bearing producer declarations cannot be rebuilt from runtime IDs. */
+  recordTypes: Map<string, TypeExpr>
 }
 
 const varKeyOf = (node: NodeId, templateId: string): string => `${node.length}:${node}${templateId}`
@@ -201,6 +209,7 @@ class VarStore {
         constrained: false,
         sources: [],
         slotBindings: [],
+        recordTypes: new Map(),
       })
       return
     }
@@ -226,11 +235,13 @@ class VarStore {
     return rec
   }
 
-  constrain(key: VarKey, atoms: readonly string[], source: EdgeSource): void {
+  constrain(key: VarKey, atoms: readonly string[], source: EdgeSource, producer?: TypeExpr): void {
     const root = this.find(key)
     root.domain = intersect(root.domain, atoms)
     root.constrained = true
     root.sources.push(source)
+    const id = producer === undefined ? undefined : canonicalTypeIdOf(producer)
+    if (id !== undefined && containsRecord(producer!) && atoms.includes(id)) root.recordTypes.set(id, producer!)
   }
 
   bind(key: VarKey, atom: string, source: SlotBindingSource): void {
@@ -254,6 +265,7 @@ class VarStore {
     winner.constrained = winner.constrained || loser.constrained
     winner.sources.push(...loser.sources, source)
     winner.slotBindings.push(...loser.slotBindings)
+    for (const [name, type] of loser.recordTypes) winner.recordTypes.set(name, type)
   }
 
   roots(): IterableIterator<VarRecord> {
@@ -322,6 +334,9 @@ export function solveGraphTypes(
   resolve: SchemaResolver,
   options: SolveOptions = {},
 ): SolveResult {
+  const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
+  const typeDescription = (...types: readonly TypeExpr[]): string =>
+    [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
   const diagnostics: Diagnostic[] = []
   const linkVerdicts = new Map<LinkId, EdgeVerdict>()
   const netSinkVerdicts = new Map<string, EdgeVerdict>()
@@ -466,7 +481,7 @@ export function solveGraphTypes(
       : `the ${side} ${rowLabel(ref, side)} of ${nodeTitles.get(ref.node) ?? 'the connected node'}`
   const problem = (
     severity: Diagnostic['severity'], code: string, ref: PortRef, side: 'input' | 'output',
-    nodeMessage: string, rest: Pick<Diagnostic, 'anchor' | 'data'> = {},
+    nodeMessage: string, rest: Pick<Diagnostic, 'accessibleDescription' | 'anchor' | 'data'> = {},
   ): Diagnostic => diag(severity, 'schema', code, `${nodeTitles.get(ref.node) ?? 'Node'}: ${nodeMessage}`, {
     ...rest,
     anchor: { ...rest.anchor, port: ref },
@@ -492,8 +507,9 @@ export function solveGraphTypes(
     }
     if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node) }
     if (type.kind !== 'variable') return type
-    const resolution = vars.resolutionOf(varKeyOf(node, type.templateId))
-    if (resolution.kind === 'resolved') return resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name)
+    const key = varKeyOf(node, type.templateId)
+    const resolution = vars.resolutionOf(key)
+    if (resolution.kind === 'resolved') return vars.find(key).recordTypes.get(resolution.name) ?? (resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name))
     if (resolution.kind === 'ambiguous') return { kind: 'union', names: resolution.names }
     return type
   }
@@ -560,7 +576,7 @@ export function solveGraphTypes(
   ): void => {
     const fromType = typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
-    if (fromType !== undefined && toType !== undefined && hasTuple(fromType))
+    if (fromType !== undefined && toType !== undefined && (hasTuple(fromType) || [...nestedVariablesOf(fromType)].length > 0))
       dependentEdges.push({ fromType, toType, from, to, source })
     if (fromType === undefined || toType === undefined) {
       setVerdict(source, 'unknown')
@@ -634,6 +650,25 @@ export function solveGraphTypes(
       return
     }
 
+    if (fromType.kind !== 'variable' && toType.kind !== 'variable' && cardinalityOf(fromType) === cardinalityOf(toType)) {
+      const recordProblem = recordConnectionProblem(fromType, toType)
+      if (recordProblem !== undefined && !(allowCoercion && assetCoercible(fromType, toType))) {
+        setVerdict(source, 'mismatch')
+        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordProblem, {
+          anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+        }))
+        return
+      }
+      if (fromType.kind === 'record' && toType.kind === 'record') {
+        if (toType.templateId !== undefined) {
+          // The constraint checks a subset, but Change passes the whole producer record on.
+          vars.constrain(varKeyOf(to.node, toType.templateId), [fromType.name], source, fromType)
+        }
+        setVerdict(source, 'ok')
+        return
+      }
+    }
+
     if (fromType.kind === 'tuple' && toType.kind === 'tuple') {
       if (fromType.elements.length !== toType.elements.length) {
         setVerdict(source, 'mismatch')
@@ -676,7 +711,8 @@ export function solveGraphTypes(
       setVerdict(source, 'mismatch')
       const code = cf === 'list' ? 'solve.listIntoScalar' : 'solve.scalarIntoList'
       diagnostics.push(
-        problem('error', code, to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${typeProblemWords(toType, ct === 'list' ? 'value' : 'one')}, but ${producer} sends ${typeProblemWords(fromType, cf === 'list' ? 'value' : 'one')}.`, {
+        problem('error', code, to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(toType, ct === 'list' ? 'value' : 'one')}, but ${producer} sends ${words(fromType, cf === 'list' ? 'value' : 'one')}.`, {
+          accessibleDescription: typeDescription(toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }),
       )
@@ -687,6 +723,13 @@ export function solveGraphTypes(
       ? fromVariableKeys?.get(fromType.templateId) ?? varKeyOf(from.node, fromType.templateId)
       : undefined
     const toVar = toType.kind === 'variable' ? varKeyOf(to.node, toType.templateId) : undefined
+
+    // A structural consumer does not rename a generic producer's record.
+    // Recheck its complete producer declaration once input bindings resolve.
+    if (fromVar !== undefined && containsRecord(toType)) {
+      setVerdict(source, 'ok')
+      return
+    }
 
     if (fromVar !== undefined && toVar !== undefined) {
       if (source.kind === 'projectedInput' && fromVariableKeys !== undefined) vars.merge(toVar, fromVar, source)
@@ -718,7 +761,7 @@ export function solveGraphTypes(
           if (coerced.some((n) => declared.includes(n))) atoms = coerced
         }
       }
-      vars.constrain(varKey, atoms, source)
+      vars.constrain(varKey, atoms, source, toVar === undefined ? undefined : fromType)
       // A type outside the variable's allowlist is an ordinary mismatch: a
       // registered type equivalence may still admit it on the server.
       const allowed = toVar === undefined ? undefined : atomNamesOf(toType)
@@ -736,7 +779,7 @@ export function solveGraphTypes(
     if (fromType.kind === toType.kind && (fromType.kind === 'list' || fromType.kind === 'asset' || fromType.kind === 'stream')) {
       const a = atomNamesOf(fromType)
       const b = atomNamesOf(toType)
-      if (a === undefined || b === undefined) {
+      if (a === undefined || b === undefined || containsRecord(fromType) || containsRecord(toType)) {
         // Shared-constructor peel is free: the coercion budget is inherited
         // (that is the elementwise lift when a list element then decodes).
         // A closed heterogeneous list binds its runtime element marker, not
@@ -773,7 +816,8 @@ export function solveGraphTypes(
           // Mixed-cardinality union with no matching members left: mismatch.
           setVerdict(source, 'mismatch')
           diagnostics.push(
-            problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${typeProblemWords(origin?.toType ?? toType)}, but ${producer} sends ${typeProblemWords(origin?.fromType ?? fromType)}.`, {
+            problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
+              accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
               anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
               data: { sourceNode: from.node, sourcePort: from.port },
             }),
@@ -798,7 +842,8 @@ export function solveGraphTypes(
     }
     setVerdict(source, 'mismatch')
     diagnostics.push(
-      problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${typeProblemWords(origin?.toType ?? toType)}, but ${producer} sends ${typeProblemWords(origin?.fromType ?? fromType)}.`, {
+      problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
+        accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
         anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         data: { sourceNode: from.node, sourcePort: from.port },
       }),
@@ -962,14 +1007,15 @@ export function solveGraphTypes(
       const labels = inputLabels.get(node)
       const named = [...brought]
         .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
-        .map(([port, types]) => `the input ${labels?.get(port) ?? port} is ${[...types].map((type) => typeProblemWords(typeExprFromTypeId(type))).join(' or ')}`)
-      return { key, node, into, message: `The inputs must be the same type, but ${named.join(' and ')}.` }
+        .map(([port, types]) => `the input ${labels?.get(port) ?? port} is ${[...types].map((type) => words(typeExprFromTypeId(type))).join(' or ')}`)
+      return { key, node, into, accessibleDescription: [...new Set([...brought.values()].flatMap((types) => [...types]))].join(', '), message: `The inputs must be the same type, but ${named.join(' and ')}.` }
     })
   }
   const refused = new Set<VarRecord>()
   const onNode = (conflict: ReturnType<typeof conflicts>[number]) => {
     const last = conflict.into.at(-1)!
     return {
+      accessibleDescription: conflict.accessibleDescription,
       anchor: { port: last.to, ...(last.source.kind === 'link' ? { link: last.source.id } : {}) },
       data: { node: conflict.node, edges: conflict.into.map((feed) => sourceLabel(feed.source)) },
     }
@@ -1012,19 +1058,22 @@ export function solveGraphTypes(
     if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
       const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = `${capitalized(rowLabel(target, 'input'))} is set to ${typeProblemWords(selected, 'name')}, but ${incoming === undefined
-        ? `the input ${declared === undefined ? rowLabel(target, 'input') : rowLabel({ node: ownerNode, port: asPortId(declared[0]) }, 'input')} needs ${typeProblemWords(declared?.[1] ?? { kind: 'wildcard' }, 'name')}`
-        : `${origin} sends ${typeProblemWords(incoming.fromType)}`}.`
+      message = `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
+        ? `the input ${declared === undefined ? rowLabel(target, 'input') : rowLabel({ node: ownerNode, port: asPortId(declared[0]) }, 'input')} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}`
+        : `${origin} sends ${words(incoming.fromType)}`}.`
     } else if (incoming !== undefined && outgoing !== undefined) {
-      message = `${capitalized(rowLabel(incoming.to, 'input'))} receives ${typeProblemWords(incoming.fromType)}, but its output feeds the input ${rowLabel(outgoing.to, 'input')} of ${nodeTitles.get(outgoing.to.node)}, which needs ${typeProblemWords(outgoing.toType)}.`
+      message = `${capitalized(rowLabel(incoming.to, 'input'))} receives ${words(incoming.fromType)}, but its output feeds the input ${rowLabel(outgoing.to, 'input')} of ${nodeTitles.get(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
     } else if (incoming !== undefined) {
       const origin = incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = `${capitalized(rowLabel(target, 'input'))} needs ${typeProblemWords(incoming.toType)}, but ${origin} sends ${typeProblemWords(incoming.fromType)}.`
+      message = `${capitalized(rowLabel(target, 'input'))} needs ${words(incoming.toType)}, but ${origin} sends ${words(incoming.fromType)}.`
     } else {
-      message = `${capitalized(rowLabel(target, side))} must match the connected inputs, but ${edges.map((edge) => `the input ${rowLabel(edge.to, 'input')} of ${nodeTitles.get(edge.to.node)} needs ${typeProblemWords(edge.toType)}`).join(' and ')}.`
+      message = `${capitalized(rowLabel(target, side))} must match the connected inputs, but ${edges.map((edge) => `the input ${rowLabel(edge.to, 'input')} of ${nodeTitles.get(edge.to.node)} needs ${words(edge.toType)}`).join(' and ')}.`
     }
     diagnostics.push(
       problem('warning', 'solve.varConflict', target, side, message, {
+        accessibleDescription: typeDescription(...edges.flatMap((edge) => [edge.toType, edge.fromType]),
+          ...(declared === undefined ? [] : [declared[1]]),
+          ...root.slotBindings.flatMap(({ ref }) => specializedSlots.filter((slot) => slot.ref.node === ref.node && slot.ref.port === ref.port).map((slot) => slot.selectedType))),
         ...(firstLink ? { anchor: { link: firstLink.id } } : firstProjected ? { anchor: { port: firstProjected.to } } : firstSlotBinding ? { anchor: { port: firstSlotBinding.ref } } : {}),
         data: {
           edges: root.sources.map(sourceLabel),
@@ -1042,7 +1091,7 @@ export function solveGraphTypes(
   // topology tracing policy used by edge checks, including all selector
   // candidates, and abstain for generic or wildcard producers.
   const isKnown = (type: TypeExpr): boolean =>
-    type.kind === 'concrete' || type.kind === 'union' || ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && isKnown(type.element))
+    type.kind === 'concrete' || type.kind === 'record' || type.kind === 'union' || ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && isKnown(type.element))
   const reroutes = buildRerouteIndex(def)
   const checkProducer = (slot: typeof specializedSlots[number], from: Parameters<typeof traceEndpointAll>[1]): void => {
     for (const trace of traceEndpointAll(def, from, reroutes)) {
@@ -1051,7 +1100,8 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
-      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', `${capitalized(rowLabel(slot.ref, 'input'))} is set to ${typeProblemWords(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${typeProblemWords(solved)}.`, {
+      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', `${capitalized(rowLabel(slot.ref, 'input'))} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`, {
+        accessibleDescription: typeDescription(slot.selectedType, solved),
         anchor: { port: slot.ref },
         data: { sourceNode: trace.ref.node, sourcePort: trace.ref.port },
       }))

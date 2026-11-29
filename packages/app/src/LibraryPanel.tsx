@@ -1,14 +1,17 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
+import { ProductSegmented } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { initialsOf } from './collections.js'
 import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
 import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
+import { ProductMenu } from '@dinkster/ui'
+import { Ellipsis } from 'lucide-solid'
 
-const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints'])
+const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
 type LibraryMessage = (key: string, params?: MessageParams) => string
 
@@ -20,8 +23,13 @@ interface LibraryBackendContext {
 
 export interface LibraryPanelProps {
   readonly sources: readonly CollectionSource[]
+  readonly models?: (() => JSX.Element) | undefined
+  readonly modelsFocus?: object | undefined
+  readonly blueprintsFocus?: object | undefined
+  readonly onSourceChange?: (id: string) => void
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
+  readonly catalogRecovery?: JSX.Element
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
   /** Entry actions; a blueprint's rename carries the new name as `value`. */
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string, value?: string) => void | boolean | Promise<boolean | void>
@@ -30,7 +38,8 @@ export interface LibraryPanelProps {
 }
 
 function LibrarySourceControl(props: {
-  readonly sources: readonly CollectionSource[]
+  readonly sources: readonly Pick<CollectionSource, 'id' | 'label'>[]
+  readonly segmented?: boolean
   readonly selectedId: () => string
   readonly select: (id: string) => void
   readonly message: LibraryMessage
@@ -53,7 +62,7 @@ function LibrarySourceControl(props: {
     selectAt(next)
   }
   return (
-    <>
+    <Show when={props.sources.length > 1}>
       <div class="library-source-tabs" role="group" aria-label={props.message('library.source.collections')} ref={controls}>
         <For each={props.sources}>
           {(source, index) => (
@@ -73,15 +82,24 @@ function LibrarySourceControl(props: {
           )}
         </For>
       </div>
-      <ProductSelect
+      <Show when={props.segmented} fallback={<ProductSelect
         class="library-source-select"
         testId="library-source-select"
         ariaLabel={props.message('library.source.collection')}
         selectedId={props.selectedId()}
         options={props.sources.map((source) => ({ id: source.id, label: source.label, value: source.id }))}
         onSelect={(option) => props.select(option.value)}
-      />
-    </>
+      />}>
+        <div class="library-source-segmented">
+          <ProductSegmented
+            label={props.message('library.source.collection')}
+            value={props.selectedId()}
+            options={props.sources.map((source) => ({ value: source.id, label: source.label }))}
+            onChange={props.select}
+          />
+        </div>
+      </Show>
+    </Show>
   )
 }
 
@@ -120,13 +138,14 @@ function LibraryDetailRail(props: {
     <aside
       class="library-detail-rail"
       data-testid="library-detail-rail"
+      data-selected={props.entry !== undefined}
       aria-label={props.message('library.detail.selected')}
       ref={(element) => { rail = element }}
     >
       <Show
         when={props.entry}
         keyed
-        fallback={<ProductEmptyState title={props.message('library.detail.empty.title')} hint={props.message('library.detail.empty.description')} />}
+        fallback={<ProductEmptyState title={props.message('library.detail.empty.title')} />}
       >
         {(entry) => (
           <>
@@ -136,7 +155,12 @@ function LibraryDetailRail(props: {
                 <strong>{entry.title}</strong>
                 <Show when={entry.subtitle}>{(subtitle) => <small>{subtitle()}</small>}</Show>
               </span>
+              <Show when={entry.diagnostics}>{(diagnostics) => <ProductMenu
+                icon={Ellipsis} iconOnly fill="quiet" label={props.message('library.detail.actions')}
+                items={[{ label: props.message('library.detail.copy'), onSelect: () => { void navigator.clipboard.writeText(diagnostics()) } }]}
+              />}</Show>
             </header>
+            <Show when={entry.description}>{(description) => <p>{description()}</p>}</Show>
             <Show when={(entry.badges ?? []).length > 0}>
               <div class="library-detail-badges" aria-label={props.message('library.detail.attributes')}>
                 <For each={entry.badges}>{(badge) => <span>{badge}</span>}</For>
@@ -145,7 +169,7 @@ function LibraryDetailRail(props: {
             <Show when={(entry.details ?? []).length > 0}>
               <dl class="library-detail-facts">
                 <For each={entry.details}>
-                  {(detail) => <><dt>{detail.label}</dt><dd>{detail.text}</dd></>}
+                  {(detail) => <><dt aria-description={detail.title}>{detail.label}</dt><dd aria-description={detail.title}>{detail.text}</dd></>}
                 </For>
               </dl>
             </Show>
@@ -188,9 +212,6 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   if (props.state.kind === 'loading') {
     return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} hint={props.message('library.state.loading.directDetail', { source: props.state.sourceLabel, backend: props.backend.label })} />
   }
-  if (props.state.kind === 'error') {
-    return <ProductEmptyState tone="error" title={props.message('library.state.unavailable.title', { source: props.state.sourceLabel })} hint={props.state.message ?? props.message('library.state.unavailable.directDetail', { source: props.state.sourceLabel, backend: props.backend.label })} />
-  }
   if (props.state.kind === 'no-match') {
     return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: source() })} hint={props.message('library.state.noMatch.directDetail')} />
   }
@@ -206,6 +227,11 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   if (props.state.sourceLabel === 'Blueprints') {
     return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} hint={props.message('library.state.noBlueprints.detail')} />
   }
+  if (props.state.sourceLabel === 'Boards') {
+    return props.backend.protocol === 'v1'
+      ? <ProductEmptyState title={props.message('library.state.savedBoardsUnavailable.title')} hint={props.message('library.state.savedBoardsUnavailable.detail')} />
+      : <ProductEmptyState title={props.message('library.state.noSavedBoards.title')} hint={props.message('library.state.noSavedBoards.detail', { backend: props.backend.label })} />
+  }
   if (props.backend.protocol === 'v1') {
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} hint={props.message('library.state.savedWorkflowsUnavailable.detail')} />
   }
@@ -218,9 +244,6 @@ function ActivityState(props: { readonly state: CollectionPanelState; readonly b
   if (props.state.kind === 'loading') {
     return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: noun() })} hint={durable ? props.message('library.state.loading.runsDetail', { backend: props.backend.label }) : props.message('library.state.loading.historyDetail')} />
   }
-  if (props.state.kind === 'error') {
-    return <ProductEmptyState tone="error" title={props.message('library.state.unavailable.title', { source: props.state.sourceLabel })} hint={props.state.message ?? props.message('library.state.unavailable.activityDetail', { source: noun() })} />
-  }
   if (props.state.kind === 'no-match') {
     return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: noun() })} hint={props.message(durable ? 'library.state.noMatch.runsDetail' : 'library.state.noMatch.historyDetail')} />
   }
@@ -232,12 +255,10 @@ function ActivityState(props: { readonly state: CollectionPanelState; readonly b
 
 function inheritedState(state: CollectionPanelState, message: LibraryMessage) {
   return <ProductEmptyState
-    tone={state.kind === 'error' ? 'error' : state.kind === 'loading' ? 'loading' : 'empty'}
+    tone={state.kind === 'loading' ? 'loading' : 'empty'}
     title={state.kind === 'loading'
       ? message('library.inherited.loading')
-      : state.kind === 'error'
-        ? state.message
-        : state.kind === 'no-match'
+      : state.kind === 'no-match'
           ? message('library.inherited.noMatches')
           : state.kind === 'no-compatible'
             ? message('library.inherited.noCompatible')
@@ -256,6 +277,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const settleTimers = new Set<ReturnType<typeof setTimeout>>()
   let panelRoot: HTMLDivElement | undefined
   let displayedSourceId: string | undefined
+  let selectCollection: (id: string) => void = () => {}
   let requestSequence = 0
   let latestFirstPageRequest = 0
   const afterCollectionSettles = (action: () => void): void => {
@@ -345,12 +367,21 @@ export function LibraryPanel(props: LibraryPanelProps) {
     },
   })))
   createEffect(() => {
-    if (!props.sources.some((source) => source.id === sourceId())) {
+    if (!(props.models && sourceId() === 'models') && !props.sources.some((source) => source.id === sourceId())) {
       setSourceId(props.sources[0]?.id ?? '')
       setTransitionSourceId(undefined)
     }
   })
-  const sourceLabel = () => props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
+  createEffect(() => {
+    if (props.modelsFocus === undefined || !props.models) return
+    setSourceId('models')
+    setTransitionSourceId(undefined)
+  })
+  createEffect(() => {
+    if (props.blueprintsFocus === undefined) return
+    untrack(() => selectSource('blueprints', selectCollection))
+  })
+  const sourceLabel = () => sourceId() === 'models' ? message('library.models.title') : props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
   const directSource = () => DIRECT_LIBRARY_SOURCES.has(sourceId())
   const activitySource = () => ACTIVITY_SOURCES.has(sourceId())
   const transitioning = () => transitionSourceId() === sourceId()
@@ -409,18 +440,44 @@ export function LibraryPanel(props: LibraryPanelProps) {
         <strong>{props.backend().label}</strong>
         <span role="status">{props.backend().protocol === 'dinkster' ? 'Dinkster' : 'ComfyUI'} - {props.backend().status}</span>
       </div>
+      <Show when={props.models}>
+        <div class="library-collection-control">
+          <LibrarySourceControl
+            sources={[...props.sources, { id: 'models', label: message('library.models.title') }]}
+            selectedId={sourceId}
+            segmented
+            select={(id) => {
+              props.onSourceChange?.(id)
+              if (id === 'models') {
+                setTransitionSourceId(undefined)
+                setSourceId(id)
+              } else if (sourceId() === 'models') {
+                setSourceId(id)
+                selectCollection(id)
+              } else selectSource(id, selectCollection)
+            }}
+            message={message}
+          />
+        </div>
+      </Show>
+      <div class="library-collection-body" hidden={sourceId() === 'models'}>
       <CollectionPanel
         sources={panelSources()}
-        sourceRail={({ selectedId, select }) => <LibrarySourceControl
+        sourceRail={({ selectedId, select }) => {
+          selectCollection = select
+          return <Show when={!props.models}><LibrarySourceControl
           sources={props.sources}
           selectedId={selectedId}
           select={(id) => selectSource(id, select)}
           message={message}
-        />}
+        /></Show>
+        }}
         modeKey="dinkster.library.view.v1"
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         searchPlaceholder={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
-        renderState={(state) => directSource()
+        renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
+          ? props.catalogRecovery
+          : directSource()
           ? <DirectLibraryState state={state} backend={props.backend()} message={message} />
           : activitySource()
             ? <ActivityState state={state} backend={props.backend()} message={message} />
@@ -458,6 +515,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
       />
+      </div>
+      <Show when={sourceId() === 'models'}>{props.models?.()}</Show>
       <Show when={removing()}>
         {(entry) => (
           <ProductConfirmationDialog

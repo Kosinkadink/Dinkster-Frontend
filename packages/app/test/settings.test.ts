@@ -1,6 +1,6 @@
 /** Registry behavior is tested without Solid or a browser storage implementation. */
 import { describe, expect, it } from 'vitest'
-import { captureKeydown, initialSettingsCategory, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
+import { captureKeydown, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
 
 function storage(seed?: string): Storage {
   const data = new Map<string, string>(seed ? [[SETTINGS_STORAGE_KEY, seed]] : [])
@@ -144,11 +144,6 @@ describe('settings registry', () => {
     registry.set('test.valid', Number.POSITIVE_INFINITY)
     expect(registry.get('test.valid')).toBe(5)
   })
-
-  it('selects the first populated derived category initially', () => {
-    expect(initialSettingsCategory([setting], (definition) => new SettingsRegistry(storage()).categoryOf(definition))).toBe('canvas.grid')
-    expect(initialSettingsCategory([], () => 'unused')).toBe('keybindings')
-  })
 })
 
 describe('keybindings', () => {
@@ -189,6 +184,21 @@ describe('keybindings', () => {
     expect(captureKeydown(event('k', { ctrlKey: true }))).toEqual({ kind: 'complete', combo: 'ctrl+k' })
     expect(captureKeydown(event('Escape'))).toEqual({ kind: 'cancel' })
   })
+  it('matches and captures physical number-row shortcuts across shifted characters and layouts', () => {
+    const keys = new KeybindingRegistry(new SettingsRegistry(storage()))
+    keys.register({ command: 'blank', combo: 'Ctrl+Shift+1' })
+    keys.register({ command: 'templates', combo: 'Cmd+Shift+2' })
+    const blank = event('!', { code: 'Digit1', ctrlKey: true, shiftKey: true })
+    const templates = event('e', { code: 'Digit2', metaKey: true, shiftKey: true })
+    expect(keys.match(blank)).toBe('blank')
+    expect(keys.match(templates)).toBe('templates')
+    expect(captureKeydown(blank)).toEqual({ kind: 'complete', combo: 'ctrl+shift+1' })
+    expect(captureKeydown(templates)).toEqual({ kind: 'complete', combo: 'meta+shift+2' })
+    expect(keys.match(event('@', { code: 'Digit2', ctrlKey: true, shiftKey: true }))).toBeUndefined()
+    expect(keys.match(event('1', { code: 'Numpad1', ctrlKey: true, shiftKey: true }))).toBe('blank')
+    keys.register({ command: 'help', combo: 'Ctrl+/' })
+    expect(keys.match(event('/', { code: 'Slash', ctrlKey: true }))).toBe('help')
+  })
   it('matches normalized modifiers and gives overrides precedence', () => {
     const settings = new SettingsRegistry(storage())
     const keys = new KeybindingRegistry(settings)
@@ -197,6 +207,17 @@ describe('keybindings', () => {
     keys.set('save', 'Alt+S')
     expect(keys.match(event('s', { ctrlKey: true }))).toBeUndefined()
     expect(keys.match(event('s', { altKey: true }))).toBe('save')
+    keys.register({ command: 'blank', combo: 'Alt+N' })
+    keys.register({ command: 'templates', combo: 'Alt+T' })
+    const blank = event('Dead', { code: 'KeyN', altKey: true })
+    const templates = event('\u2020', { code: 'KeyT', altKey: true })
+    expect(keys.match(blank)).toBe('blank')
+    expect(keys.match(templates)).toBe('templates')
+    expect(captureKeydown(blank)).toEqual({ kind: 'complete', combo: 'alt+n' })
+    expect(captureKeydown(templates)).toEqual({ kind: 'complete', combo: 'alt+t' })
+    expect(keys.match(event('Dead', { code: 'KeyN', altKey: true, shiftKey: true }))).toBeUndefined()
+    keys.register({ command: 'plainSave', combo: 'Ctrl+S' })
+    expect(keys.match(event('s', { code: 'KeyN', ctrlKey: true }))).toBe('plainSave')
   })
 
   it('suppresses text-input events unless a binding explicitly opts in', () => {

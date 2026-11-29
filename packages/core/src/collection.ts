@@ -25,6 +25,11 @@ export interface CollectionEntry {
   readonly id: string
   readonly title: string
   readonly subtitle?: string
+  readonly description?: string
+  /** Diagnostic text available through Copy details, never rendered as facts. */
+  readonly diagnostics?: string
+  /** Kind label shown only when the visible list contains different kinds. */
+  readonly kind?: string
   /** Small status/type chips ('running', 'registry', '24 nodes'). */
   readonly badges?: readonly string[]
   /**
@@ -43,7 +48,7 @@ export interface CollectionEntry {
    */
   readonly thumbRender?: (signal?: AbortSignal) => Promise<string>
   /** Label/text pairs for the details rail; order is display order. */
-  readonly details?: readonly { readonly label: string; readonly text: string }[]
+  readonly details?: readonly { readonly label: string; readonly text: string; readonly title?: string }[]
   /**
    * Presentation-only children hidden behind an expandable parent row.
    * Children remain ordinary entries, so their details and actions retain
@@ -82,6 +87,8 @@ export interface CollectionEntry {
 
 export interface CollectionPage {
   readonly items: readonly CollectionEntry[]
+  /** A partial source failure; successful entries remain usable beside shared Retry. */
+  readonly error?: string
   /** Opaque cursor for the NEXT page; absent = exhausted. */
   readonly cursor?: string
   /** Total matches for the query, when the source knows it cheaply. */
@@ -145,10 +152,11 @@ export interface CollectionSource {
   page(req: CollectionPageRequest): Promise<CollectionPage>
 }
 
-/** Default weighted fields: title dominates, subtitle and badges assist. */
+/** Default weighted fields: title dominates, description and tags assist. */
 export const defaultEntryFields = (e: CollectionEntry): SearchField[] => [
   { text: e.title, weight: 3 },
   ...(e.subtitle !== undefined ? [{ text: e.subtitle, weight: 2 }] : []),
+  ...(e.description !== undefined ? [{ text: e.description, weight: 2 }] : []),
   ...(e.badges ?? []).map((b) => ({ text: b, weight: 1 })),
 ]
 

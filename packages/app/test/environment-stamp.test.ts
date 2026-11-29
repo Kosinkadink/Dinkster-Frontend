@@ -541,7 +541,7 @@ describe('workflow-open requirements', () => {
       if (scenario === 'shared' || scenario === 'isolated' || scenario.endsWith('-reconnect')) {
         await app.applyReviewedProjectPacks(review, prepared)
         expect(saved).toEqual(['kept', 'newpack', 'other-window'])
-        expect(app.successNotification.get()).toBeDefined()
+        expect(app.projectPackNotification.get()).toBeDefined()
         expect(app.projectNeedsReview.get()?.needs.unknown).toEqual([{ scope: 'local', id: 'unreadable' }])
       } else {
         if (scenario === 'reconnect-timeout') {
@@ -551,7 +551,7 @@ describe('workflow-open requirements', () => {
           await failed
         } else await expect(app.applyReviewedProjectPacks(review, prepared)).rejects.toThrow()
         expect(saved).toEqual(['kept'])
-        expect(app.successNotification.get()).toBeUndefined()
+        expect(app.projectPackNotification.get()).toBeUndefined()
       }
       await expect(app.applyReviewedProjectPacks(review, prepared)).rejects.toThrow()
       expect(installations).toBe(['expired', 'stale-before', 'unscoped'].includes(scenario) ? 0 : 1)
@@ -673,6 +673,12 @@ describe('workflow-open requirements', () => {
     expect(prepared).toBe(false)
     app.registerSchemas([{ ...backend.registry.get()!.resolve('std.a')!, type: 'unidentified.node' }])
     await vi.waitFor(() => expect(app.projectNeedsReview.get()).toMatchObject({ errors: [] }))
+    vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+      packs: [{ pack: 'absent', version: '3.0' }], extra: [], unknown: [],
+    })
+    await app.checkProjectNeeds(backend)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    expect(prepared).toBe(false)
   })
 
   it('discards needs for a workflow replaced during the read', async () => {

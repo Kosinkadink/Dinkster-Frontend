@@ -10,6 +10,7 @@
  * against the captured graph.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { DinksterConnection } from '@dinkster/client'
 import { asConnectionId, boundaryOf } from '@dinkster/core'
 import {
@@ -84,6 +85,18 @@ describe('saved blueprint search', () => {
 })
 
 describe('BlueprintBodyCache', () => {
+
+  it('loads the exact blueprint bytes named by a persisted card and refuses changed bytes at the same URL', async () => {
+    const text = JSON.stringify(validBody, null, 2)
+    const digest = `sha256:${createHash('sha256').update(text).digest('hex')}`
+    const fetchFn = vi.fn(async () => textResponse(text))
+    const connection = new DinksterConnection({ id: asConnectionId('card-blueprints'), baseUrl: 'http://b', clientId: 'test', fetchFn })
+    expect((await connection.fetchBlueprintBody('pack', 'bp', digest))?.graphs.g0?.nodes.n0?.type).toBe('EmptyImage')
+    fetchFn.mockImplementation(async () => textResponse(text.replace('EmptyImage', 'OtherImage')))
+    expect(await connection.fetchBlueprintBody('pack', 'bp', digest)).toBeUndefined()
+    fetchFn.mockImplementation(async () => textResponse(text))
+    expect(await connection.fetchBlueprintBody('pack', 'bp', `blake3:${digest.slice(7)}`)).toBeUndefined()
+  })
 
   it('404, unparseable JSON, and invalid documents are definitive per digest', async () => {
     for (const [response, digest] of [

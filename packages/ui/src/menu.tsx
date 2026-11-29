@@ -23,6 +23,7 @@ import {
 } from 'lucide-solid'
 import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { ProductShortcut } from './shortcut.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -36,6 +37,7 @@ export interface ProductAttention {
 
 export interface ProductMenuItem {
   label: string
+  accessibleDescription?: string
   /** Non-interactive visible content; label still names the item. */
   labelContent?: JSX.Element
   description?: string
@@ -44,6 +46,8 @@ export interface ProductMenuItem {
   disabled?: boolean
   checked?: boolean
   attention?: ProductAttention | undefined
+  /** Shortcut keys rendered with the shared key chips at the row's end. */
+  keys?: readonly string[] | undefined
   /** A second action at the row's end, shown on hover and keyboard focus. */
   rowAction?: { label: string; icon: LucideIcon; onSelect: () => void }
   onSelect: () => void
@@ -76,6 +80,7 @@ interface MenuIdentity {
 function Menu(props: {
   triggerName: string
   menuName: string
+  contextMenu?: boolean
   items: readonly MenuEntry[]
   identity: MenuIdentity | undefined
   account?: boolean
@@ -83,6 +88,7 @@ function Menu(props: {
   rail?: boolean | undefined
   project?: boolean
   iconOnly?: boolean | undefined
+  windowAction?: boolean | undefined
   fill?: 'quiet' | undefined
   align?: 'start' | 'end' | undefined
   busy?: boolean
@@ -100,17 +106,23 @@ function Menu(props: {
   const entries = createMemo(() => {
     const search = props.filter ? query().trim().toLocaleLowerCase() : ''
     return search
-      ? props.items.filter((entry) => menuItem(entry)?.label.toLocaleLowerCase().includes(search))
+      ? props.items.filter((entry) => {
+        const item = menuItem(entry)
+        return item !== undefined && [item.label, item.accessibleDescription ?? '']
+          .some((text) => text.toLocaleLowerCase().includes(search))
+      })
       : props.items
   })
   const id = createUniqueId()
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
   let menu!: HTMLDivElement
+  let contextPoint: DOMRect | undefined
+  let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
     setOpen(false)
-    if (restoreFocus) trigger.focus()
+    if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
@@ -157,7 +169,7 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = trigger.getBoundingClientRect()
+      const anchor = contextPoint ?? trigger.getBoundingClientRect()
       const surface = menu.getBoundingClientRect()
       const margin = tokens.space[8]
       const bounds = {
@@ -211,6 +223,11 @@ function Menu(props: {
       focusInitialItem(last)
     })
   }
+  const showContext = (x: number, y: number) => {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    contextPoint = new DOMRect(x, y, 0, 0)
+    show()
+  }
   // Dismissal listeners exist only while the menu is open, so a page with
   // many menus does not run one handler per menu on every press.
   createEffect(() => {
@@ -233,14 +250,28 @@ function Menu(props: {
   })
   return (
     <div
-      class="dinkster-menu-anchor"
+      class={props.windowAction ? 'dinkster-menu-anchor dinkster-window-action' : 'dinkster-menu-anchor'}
+      data-context-menu={props.contextMenu || undefined}
       data-project={props.project ? '' : undefined}
       ref={root}
+      onContextMenu={(event) => {
+        if (!props.contextMenu) return
+        event.preventDefault()
+        event.stopPropagation()
+        showContext(event.clientX, event.clientY)
+      }}
+      onKeyDown={(event) => {
+        if (!props.contextMenu || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        const anchor = (event.target as HTMLElement).getBoundingClientRect()
+        showContext(anchor.left, anchor.bottom)
+      }}
       onFocusOut={(event) => {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
-      <button
+      <Show when={!props.contextMenu} fallback={props.children}><button
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
         data-fill={props.fill}
@@ -256,7 +287,7 @@ function Menu(props: {
             : props.triggerName
         }
         aria-busy={props.busy || undefined}
-        title={props.title}
+        data-tooltip-label={props.title ?? (props.iconOnly ? props.triggerName : undefined)}
         aria-expanded={props.onTrigger ? undefined : open()}
         aria-controls={open() ? id : undefined}
         onClick={() =>
@@ -277,7 +308,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </button>
+      </button></Show>
       <Show when={open()}>
         <div
           ref={menu}
@@ -399,6 +430,7 @@ function Menu(props: {
                         }
                         aria-checked={item().checked}
                         aria-describedby={item().description ? descriptionId : undefined}
+                        aria-description={item().accessibleDescription}
                         tabindex="-1"
                         aria-label={(() => {
                           const attention = item().attention
@@ -407,6 +439,7 @@ function Menu(props: {
                             : item().description || item().labelContent !== undefined ? item().label : undefined
                         })()}
                         class="dinkster-menu-item"
+                        data-tooltip-label={props.project ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
                         data-description={item().description ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
@@ -426,7 +459,7 @@ function Menu(props: {
                         >
                           <ProductIcon icon={Check} />
                         </Show>
-                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
+                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
                             <span class="dinkster-menu-item-copy" data-custom-label={item().labelContent !== undefined ? '' : undefined}>
                               <span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>
@@ -436,6 +469,9 @@ function Menu(props: {
                         </Show>
                         <Show when={item().attention}>
                           {(attention) => <Attention attention={attention()} />}
+                        </Show>
+                        <Show when={item().keys}>
+                          {(keys) => <span class="dinkster-menu-item-keys" aria-hidden="true"><ProductShortcut keys={keys()} /></span>}
                         </Show>
                       </button>
                     )
@@ -452,7 +488,7 @@ function Menu(props: {
                               class="dinkster-menu-item dinkster-menu-row-action"
                               data-active={props.filter && activeItem()?.id === `${descriptionId}-action` ? '' : undefined}
                               aria-label={`${action().label}: ${item().label}`}
-                              title={action().label}
+                              data-tooltip-label={action().label}
                               onClick={() => {
                                 close(true)
                                 action().onSelect()
@@ -479,6 +515,14 @@ function Menu(props: {
   )
 }
 
+export function ProductContextMenu(props: {
+  label: string
+  items: readonly (ProductMenuItem | 'separator')[]
+  children: JSX.Element
+}) {
+  return <Menu triggerName={props.label} menuName={props.label} items={props.items} identity={undefined} contextMenu>{props.children}</Menu>
+}
+
 export function ProductMenu(props: {
   label: string
   /** Non-interactive visible content; label and triggerName keep their names. */
@@ -489,6 +533,8 @@ export function ProductMenu(props: {
   identity?: MenuIdentity
   icon?: LucideIcon
   iconOnly?: boolean
+  /** Uses the same chrome wrapper as ProductWindowAction. */
+  windowAction?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
   /** The preferred trigger edge, before viewport clamping. */
@@ -505,6 +551,7 @@ export function ProductMenu(props: {
       items={props.items}
       identity={props.identity}
       iconOnly={props.iconOnly}
+      windowAction={props.windowAction}
       fill={props.fill}
       align={props.align}
       attention={props.attention}
@@ -512,7 +559,7 @@ export function ProductMenu(props: {
       filter={props.filter}
     >
       <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <Show when={!props.iconOnly}><span class="dinkster-menu-label" data-compact={!!props.icon}>
+      <Show when={!props.iconOnly}><span class="dinkster-menu-label" data-compact={!!props.icon} data-tooltip-visible-label>
         {props.labelContent ?? props.label}
       </span></Show>
     </Menu>
@@ -714,7 +761,7 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name">
+      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
         {props.name}
       </span>
     </Menu>

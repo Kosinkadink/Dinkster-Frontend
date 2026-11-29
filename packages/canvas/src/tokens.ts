@@ -3,11 +3,14 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+
+export { typeDisplayAliases } from '@dinkster/core'
 
 /** Fixed paint geometry shared with layout and hit testing. */
 export const canvasPaintTokens = {
   detailMinScale: 0.3,
+  attachedMaxWidth: CANVAS_ATTACHED_MAX_WIDTH,
   imageOpacityScale: IMAGE_OPACITY_MAX,
   editor: {
     imageCompare: { initialSplit: 50, percentScale: 100, dividerColor: '#ffffff', dividerWidth: 2 },
@@ -46,7 +49,7 @@ export const canvasPaintTokens = {
   },
   viewport: { initialOffset: 40, fitMargin: 60, minFitScale: 0.1, maxFitScale: 2 },
   keyboardFocus: { stroke: 1, outset: 2 },
-  graphCache: { tilePixels: 512, bleedPixels: 2 },
+  graphCache: { tilePixels: 512, bleedPixels: 2, detailMaxScale: 0.5 },
   badge: {
     radius: 3,
     baselineOffset: 0.5,
@@ -144,6 +147,8 @@ export const canvasPaintTokens = {
     textOutputMaxRows: 6,
     /** Rows an open text result shows at least. */
     textOutputMinRows: 2,
+    /** Waveform, two transport rows and padding, without the caption. */
+    audioPreview: { minWidth: 240, minHeight: 126 },
     /**
      * The bar of a node whose preview is open: the text box's bar
      * (`widget.textBoxEdge`), its top `barRise` above the node's bottom edge
@@ -645,7 +650,7 @@ export const canvasPaintTokens = {
     staleValueStroke: 1.5,
     companion: { stroke: 1, underlineOffset: canvasSemanticTokens.space[4] },
     fallbackValueWidthPadding: canvasSemanticTokens.space[8],
-    fallback: { opacity: 0.75, textInset: 4, labelRatio: 0.45, valueRatio: 0.5 },
+    fallback: { opacity: 0.75, textInset: 4 },
     /**
      * A button on a node (a group's add row, a declared button): its outline,
      * the room kept beside its words, how far a disabled one fades, and a
@@ -765,12 +770,11 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
 /** Minimum zoom for text detail and transient media DOM. */
 export const CANVAS_DETAIL_MIN_SCALE = canvasPaintTokens.detailMinScale
 
-/** Typed presentation density derived from the two shared Canvas thresholds. */
-export type CanvasDetailLevel = 'overview' | 'content' | 'controls'
+/** Node content and its controls share the configured detail threshold. */
+export type CanvasDetailLevel = 'overview' | 'controls'
 
-export function canvasDetailLevel(scale: number, mediaControlMinScale: number, detailMinScale: number = CANVAS_DETAIL_MIN_SCALE): CanvasDetailLevel {
-  if (scale >= mediaControlMinScale) return 'controls'
-  return scale >= detailMinScale ? 'content' : 'overview'
+export function canvasDetailLevel(scale: number, detailMinScale: number = CANVAS_DETAIL_MIN_SCALE): CanvasDetailLevel {
+  return scale >= detailMinScale ? 'controls' : 'overview'
 }
 
 export type NodeLook = 'original' | 'flat-title'
@@ -806,6 +810,7 @@ export interface RowGeometry {
 }
 
 export interface DesignTokens {
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly rowHeight: number
   readonly headerHeight: number
   readonly padX: number
@@ -818,7 +823,6 @@ export interface DesignTokens {
   readonly previewGap: number
   readonly mediaTransportHeight: number
   readonly detailMinScale: number
-  readonly mediaControlMinScale: number
   readonly nodeMinWidth: number
   readonly nodeMaxAutoWidth: number
   readonly pinRadius: number
@@ -1019,6 +1023,18 @@ export const previousCanvasTypePaint: Pick<DesignTokens, 'typeColors' | 'typeFal
   typeFallbackLightness: 62,
 }
 
+/** Engine model kinds reuse the named pin colors in every theme. */
+export const modelKindColorMap: Readonly<Record<string, string>> = {
+  'model/checkpoint': 'MODEL',
+  'model/diffusion': 'MODEL',
+  'model/text-encoder': 'CLIP',
+  'model/vae': 'VAE',
+  'model/controlnet': 'CONTROL_NET',
+  'model/lora': 'LATENT',
+  'model/upscale': 'IMAGE',
+  'model/upscaler': 'IMAGE',
+}
+
 /** A field's box inset from the node's edge in the default look; a pin's name lines up with the field's label inside it. */
 const defaultFieldInsetX = 8
 
@@ -1033,7 +1049,6 @@ export const defaultTokens: DesignTokens = {
   previewGap: 6,
   mediaTransportHeight: 64,
   detailMinScale: CANVAS_DETAIL_MIN_SCALE,
-  mediaControlMinScale: 0.75,
   nodeMinWidth: 140,
   nodeMaxAutoWidth: 420,
   pinRadius: 5.5,
@@ -1181,34 +1196,18 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
 }
 
 /**
- * Display aliases for the existing ComfyUI image and mask bridges.
- * Consulted by BOTH the label and the color lookup so name and color
- * can never disagree. Presentation only - never use these for compatibility
- * decisions; type ids in documents, wire payloads, and persistence are
- * unchanged.
- */
-export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freeze(
-  // Null prototype so lookups by arbitrary type names (e.g. 'constructor')
-  // can never resolve to inherited Object.prototype members.
-  Object.assign(Object.create(null) as Record<string, string>, {
-    'comfy.IMAGE': 'IMAGE',
-    'comfy.MASK': 'MASK',
-  }),
-)
-
-const EMPTY_ALIASES: Readonly<Record<string, string>> = Object.freeze(Object.create(null))
-
-/**
  * Display label for a canonical type-id STRING: the base element is aliased
  * through typeDisplayAliases while list/asset wrappers are kept. Presentation
  * only - the input remains the canonical value for matching and persistence.
  */
-export const typeIdDisplayLabel = (typeId: string): string => {
+export const typeIdDisplayLabel = (typeId: string, names?: TypeDisplayNames): string => {
   const listInner = parseListTypeId(typeId)
-  if (listInner !== undefined) return `list<${typeIdDisplayLabel(listInner)}>`
+  if (listInner !== undefined) return `list<${typeIdDisplayLabel(listInner, names)}>`
   const assetInner = parseAssetTypeId(typeId)
-  if (assetInner !== undefined) return `asset<${typeIdDisplayLabel(assetInner)}>`
-  return typeDisplayAliases[typeId] ?? typeId
+  if (assetInner !== undefined) return `asset<${typeIdDisplayLabel(assetInner, names)}>`
+  const streamInner = parseStreamTypeId(typeId)
+  if (streamInner !== undefined) return `stream<${typeIdDisplayLabel(streamInner, names)}>`
+  return typeAtomDisplayLabel(typeId, names)
 }
 
 /** Stable fallback color for unlisted data types. */
@@ -1242,34 +1241,38 @@ export interface PresentedType {
   readonly label: string
   readonly color: string
   readonly tooltip: string
+  readonly tooltipDetail?: string
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
-const typeExprLabelWith = (type: TypeExpr, aliases: Readonly<Record<string, string>>): string => {
+const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string): string => {
   switch (type.kind) {
-    case 'concrete': return aliases[type.name] ?? type.name
-    case 'union': return type.names.map((name) => aliases[name] ?? name).join(' | ')
+    case 'concrete': {
+      const parsed = typeExprFromTypeId(type.name)
+      return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom)
+    }
+    case 'record': return type.name
+    case 'record_field': return 'Record field'
+    case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom)).join(' | ')
     case 'wildcard': return 'Any'
-    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, aliases)}`).join(', ')}>`
-    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, aliases)}[${type.index}]`
+    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom)}`).join(', ')}>`
+    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, atom)}[${type.index}]`
     case 'variable':
       return type.allowedTypes !== undefined && type.allowedTypes.length > 0
-        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, aliases)).join(' | ')
+        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, atom)).join(' | ')
         : type.templateId
-    case 'list': return `list<${typeExprLabelWith(type.element, aliases)}>`
-    case 'asset': return `asset<${typeExprLabelWith(type.element, aliases)}>`
-    case 'stream': return `stream<${typeExprLabelWith(type.element, aliases)}>`
+    case 'list': return `list<${typeExprLabelWith(type.element, atom)}>`
+    case 'asset': return `asset<${typeExprLabelWith(type.element, atom)}>`
+    case 'stream': return `stream<${typeExprLabelWith(type.element, atom)}>`
   }
 }
-
-const typeExprLabel = (type: TypeExpr): string => typeExprLabelWith(type, typeDisplayAliases)
 
 /**
  * Canonical (unaliased) rendering of a TypeExpr. Use for values that must
  * later match canonical type ids (e.g. search filter tokens), never for
  * user-facing labels.
  */
-export const typeExprCanonicalLabel = (type: TypeExpr): string => typeExprLabelWith(type, EMPTY_ALIASES)
+export const typeExprCanonicalLabel = (type: TypeExpr): string => typeExprLabelWith(type, (id) => id)
 
 /**
  * One presentation boundary for pin labels, colors, and tooltip hints.
@@ -1302,16 +1305,15 @@ export function presentedType(
       tooltip: `Match type ${type.templateId}; every ${type.templateId} port on this node resolves together.`,
     }
   }
-  const label = typeExprLabel(type)
+  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))
   return {
     ...(canonicalName !== undefined ? { canonicalName } : {}),
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
-    // An aliased display name keeps the canonical id visible as secondary
-    // technical detail so the underlying type is never hidden.
-    tooltip: canonicalName !== undefined && typeDisplayAliases[canonicalName] !== undefined
-      ? `${label} (${canonicalName})`
-      : label,
+    tooltip: label,
+    ...(label !== typeExprCanonicalLabel(type)
+      ? { tooltipDetail: canonicalName ?? typeExprCanonicalLabel(type) }
+      : {}),
   }
 }
 
