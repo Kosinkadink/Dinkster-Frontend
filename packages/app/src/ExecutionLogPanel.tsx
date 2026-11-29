@@ -356,7 +356,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                       : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count() })
                         : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })
                     return <>
-                      <Show when={progress().text && progress().total !== undefined}>{progress().text}, </Show>{text()}
+                      <Show when={progress().text && (progress().state === 'completed' || (progress().total ?? 0) > 0)}>{progress().text}, </Show>{text()}
                       <Show when={progress().state === 'running'}>
                         <span class="execution-log-pace">
                           <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}, </>}</Show>

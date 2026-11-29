@@ -182,6 +182,12 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)[1]!.textContent).toContain('A later message')
     const progressRow = rowsOf(root)[0]
     setActive({ ...active(), progressReports: {
+      sampler: { step: 4, total: 0, text: 'Loading', startedAt: 1000, updatedAt: 2000 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.querySelector('.dinkster-log-message')!.textContent!.match(/Loading/g)).toHaveLength(1)
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    setActive({ ...active(), progressReports: {
       sampler: { step: 7, total: 13, startedAt: 1000, updatedAt: 8000, initialStep: 1 },
     } })
     await flush()
