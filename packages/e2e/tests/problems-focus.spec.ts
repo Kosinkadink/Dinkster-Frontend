@@ -2,7 +2,7 @@ import { expect, openRailPanel, test, waitForWorkspaceReady } from './fixtures.j
 import { evidencePath } from './evidence-output.js'
 
 test.beforeEach(async ({ page }, testInfo) => {
-  if (testInfo.title.startsWith('Problems locale, disclosure')) {
+  if (testInfo.title.startsWith('Problems locale, text selection')) {
     await page.route('/api/diagnostics*', (route) => route.fulfill({
       json: { compatSkips: [{ packId: 'raw-pack', nodeId: 'RawNode', reason: 'raw compatibility refusal' }] },
     }))
@@ -42,13 +42,11 @@ test.beforeEach(async ({ page }, testInfo) => {
   await openRailPanel(page, 'Problems')
 })
 
-test('explicit Show on canvas centers and selects a warned node', async ({ page }) => {
-  const row = page.getByTestId('problems-panel')
-    .locator('details.problem[data-activatable="true"]', { hasText: /solve\./ }).first()
-  await expect(row).toBeVisible()
-  await row.locator('summary').click()
-  await expect(row).toHaveAttribute('open', '')
-  await row.getByRole('button', { name: 'Show on canvas' }).click()
+test('Show on canvas from a block menu centers and selects a warned node', async ({ page }) => {
+  const block = page.getByTestId('problems-panel').getByRole('group', { name: 'Problem Target' })
+  await expect(block).toBeVisible()
+  await block.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
 
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -71,8 +69,8 @@ test('a link-only problem selects and centers the anchored link', async ({ page 
       message: 'Target input: connected types do not match', anchor: { link: 'bad' },
     }])
   })
-  const row = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'runtime.link' })
-  await row.locator('summary').click()
+  await page.getByTestId('problems-panel').getByRole('group')
+    .filter({ hasText: 'Target input: connected types do not match' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-link-selection', '1')
   await expect.poll(() => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -86,7 +84,7 @@ test('a link-only problem selects and centers the anchored link', async ({ page 
   })).toBeLessThan(2)
 })
 
-test('Problems locale, disclosure, selection, clipboard, and explicit canvas action remain independent', async ({ context, page, request }) => {
+test('Problems locale, text selection, Copy details, and canvas activation remain independent', async ({ context, page, request }) => {
   let objectInfoRequests = 0
   let diagnosticRequests = 0
   page.on('request', (event) => {
@@ -124,43 +122,37 @@ test('Problems locale, disclosure, selection, clipboard, and explicit canvas act
   })
 
   const panel = page.getByTestId('problems-panel')
-  const error = panel.locator('details.problem', { hasText: 'runtime.browserProof' })
-  const warning = panel.locator('details.problem', { hasText: 'runtime.warningProof' })
-  await error.locator('summary').click()
-  await warning.locator('summary').click()
-  await expect(error).toHaveAttribute('open', '')
-  await expect(error.locator('.runtime-error-hints')).toContainText('Keep browser copy native.')
-  await expect(error.locator('.traceback')).toContainText('Traceback line two')
-  await expect(warning).toHaveAttribute('open', '')
-  await expect(warning.locator('.runtime-error-hints')).toContainText('Nested warning guidance is fully disclosed.')
-  await expect(warning.locator('.traceback')).toContainText('Warning traceback')
-  const compatSkips = panel.locator('.problems-group[data-section="packs"]')
-  await expect(compatSkips).toContainText('raw-pack: RawNode')
-  await expect(compatSkips).toContainText('raw compatibility refusal')
-  await warning.locator('summary').click()
-  await expect(warning).not.toHaveAttribute('open', '')
-  await warning.locator('summary').click()
+  const error = panel.getByRole('group', { name: 'Problem Source' })
+  const warning = panel.getByRole('group', { name: 'Problem Target' })
+  await expect(error).toContainText('A long selectable browser proof error message.')
+  await expect(warning).toContainText('Warning with nested guidance.')
+  // Codes, hints and tracebacks are for bug reports: Copy details carries them, the panel does not draw them.
+  await expect(panel).not.toContainText('runtime.browserProof')
+  await expect(panel).not.toContainText('Traceback line two')
+  await error.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details' }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const details = await page.evaluate(() => navigator.clipboard.readText())
+  expect(details).toContain('runtime.browserProof')
+  expect(details).toContain('Traceback line two')
+  expect(details).toContain('Keep browser copy native.')
+  expect(details).not.toContain('runtime.warningProof')
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '0')
 
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await panel.screenshot({ path: evidencePath('issue-457', 'problems-static-i18n-en.png'), animations: 'disabled' })
 
-  const errorSummary = error.locator('summary')
-  await errorSummary.evaluate((summary) => {
+  await error.locator('.problem-box-message').evaluate((message) => {
     const range = document.createRange()
-    range.selectNodeContents(summary)
+    range.selectNodeContents(message)
     const selection = document.getSelection()
     selection?.removeAllRanges()
     selection?.addRange(range)
   })
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('A long selectable browser proof error message.')
-  await expect(error).toHaveAttribute('open', '')
-  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
 
   await panel.evaluate((element) => { element.dataset['localeIdentity'] = 'panel' })
   await error.evaluate((element) => { element.dataset['localeIdentity'] = 'error' })
-  await error.locator('.runtime-error-hint').evaluate((element) => { element.dataset['localeIdentity'] = 'hint' })
   const objectInfoRequestsBeforeLocaleChange = objectInfoRequests
   const diagnosticRequestsBeforeLocaleChange = diagnosticRequests
   const localeModule = await (await request.get('/src/locale.ts')).text()
@@ -170,28 +162,19 @@ test('Problems locale, disclosure, selection, clipboard, and explicit canvas act
     const { registerCatalog, setLocale } = await import(i18nModule)
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.selection.only': '[Nur Auswahl]',
+      'problems.scope.workflow': '[Arbeitsablauf]',
+      'problems.scope.selection': '[Auswahl]',
       'problems.action.showOnCanvas': '[Auf Leinwand zeigen]',
-      'problems.section.packs': '[Pakete und Backend]',
-      'problems.empty': '[Keine Probleme.]',
-      'problems.hint.code': '[Diagnosecode: {code}]',
+      'problems.action.copyDetails': '[Details kopieren]',
     })
     setLocale('de-DE')
   }, { i18nModule: new URL(i18nModule!, page.url()).href })
-  await expect(panel.locator('h2')).toHaveText('[Probleme]')
-  await expect(error.getByRole('button', { name: '[Auf Leinwand zeigen]' })).toBeVisible()
-  await expect(panel.getByRole('checkbox', { name: '[Nur Auswahl]' })).toBeVisible()
-  await expect(error.locator('.runtime-error-hint-code')).toHaveAttribute('aria-label', '[Diagnosecode: repair]')
-  await expect(compatSkips.locator('.problems-group-title')).toHaveText('[Pakete und Backend]')
+  await expect(panel.getByRole('radio', { name: '[Arbeitsablauf]' })).toBeChecked()
+  await expect(panel.getByRole('radio', { name: '[Auswahl]' })).toBeVisible()
   await expect(panel).toHaveAttribute('data-locale-identity', 'panel')
   await expect(error).toHaveAttribute('data-locale-identity', 'error')
-  await expect(error.locator('.runtime-error-hint')).toHaveAttribute('data-locale-identity', 'hint')
-  await expect(error).toHaveAttribute('open', '')
-  await expect(error).toContainText('runtime.browserProof')
   await expect(error).toContainText('A long selectable browser proof error message.')
-  await expect(error).toContainText('Keep browser copy native.')
-  await expect(compatSkips).toContainText('raw-pack: RawNode')
-  await expect(compatSkips).toContainText('raw compatibility refusal')
+  await expect(panel).toContainText('raw-pack: RawNode - raw compatibility refusal')
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('A long selectable browser proof error message.')
   await page.waitForTimeout(50)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)
@@ -202,19 +185,18 @@ test('Problems locale, disclosure, selection, clipboard, and explicit canvas act
     canvas.focus()
     if (document.activeElement !== canvas) throw new Error('canvas did not take focus')
   })
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('A long selectable browser proof error message.')
-
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+c' : 'Control+c')
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('A long selectable browser proof error message.')
-  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '0')
   await page.evaluate(() => document.getSelection()?.removeAllRanges())
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await panel.screenshot({ path: evidencePath('issue-457', 'problems-static-i18n-de-DE.png'), animations: 'disabled' })
 
-  await error.locator('summary').click()
-  await expect(error).not.toHaveAttribute('open', '')
-  await error.locator('summary').click()
-  await error.getByRole('button', { name: '[Auf Leinwand zeigen]' }).click()
+  await error.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: '[Details kopieren]' })).toBeVisible()
+  await page.getByRole('menuitem', { name: '[Auf Leinwand zeigen]' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual(['source'])
 
   await page.evaluate(() => {
     document.getSelection()?.removeAllRanges()

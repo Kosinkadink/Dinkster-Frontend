@@ -1231,16 +1231,10 @@ for (const theme of ['dark', 'light'] as const) {
       })
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
-      await expect(card.locator('.problems-group-title')).toHaveText(
-        'This workflow',
-      )
-      await expect(card.locator('.problem-message')).toHaveText(
-        `${title}: ${sentence}`,
-      )
-      await expect(card.locator('.problem')).toHaveAttribute(
-        'data-severity',
-        kind,
-      )
+      const panel = card.getByRole('group', { name: title, exact: true })
+      await expect(panel.locator('.dinkster-problem-block-heading')).toHaveText(title)
+      await expect(panel.locator('.problem-box-text')).toHaveText(sentence)
+      await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }
   })
 

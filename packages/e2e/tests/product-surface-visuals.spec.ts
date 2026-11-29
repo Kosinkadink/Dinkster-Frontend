@@ -1321,7 +1321,7 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery.locator('form')).toHaveCount(0)
 })
 
-test('Problems Selection only explains an empty selection and absent document', async ({ page }) => {
+test('Problems Selection explains an empty selection and absent document', async ({ page }) => {
   await boot(page)
   await closeGallery(page)
   await page.evaluate(async () => {
@@ -1333,8 +1333,9 @@ test('Problems Selection only explains an empty selection and absent document', 
   })
   await openRail(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  await panel.getByRole('checkbox', { name: 'Selection only' }).check()
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Nothing selected')
+  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
+  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
+  await expect(panel).toContainText('No problems in the selection')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await screenshot(page, `problems-selection-empty-${width}`)
@@ -1343,7 +1344,7 @@ test('Problems Selection only explains an empty selection and absent document', 
     const app = window.__dinksterTest!.app as unknown as { tabs: { set(value: readonly unknown[]): void } }
     app.tabs.set([])
   })
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Nothing selected')
+  await expect(panel).toContainText('No problems in the selection')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await screenshot(page, `problems-selection-no-document-${width}`)

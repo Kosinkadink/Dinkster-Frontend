@@ -101,17 +101,19 @@ export function ProblemLines(props: {
             if (!element.isConnected) return
             if (!actions || line().actions.length !== 1) {
               delete element.dataset.actionsBelow
+              delete element.dataset.actionWraps
               return
             }
             const style = getComputedStyle(element)
             const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-            const actionWidth = actions.getBoundingClientRect().width
             element.dataset.measuringAction = 'true'
+            const actionWidth = actions.getBoundingClientRect().width
             const range = document.createRange()
             range.selectNodeContents(text)
             const messageWidth = range.getBoundingClientRect().width
             delete element.dataset.measuringAction
             const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
+            element.dataset.actionWraps = String(actionWidth > width - iconWidth - parseFloat(style.columnGap))
             // A long fix gets its own line instead of squeezing the message beside it.
             element.dataset.actionsBelow = String(actionWidth > width / 3 &&
               messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)

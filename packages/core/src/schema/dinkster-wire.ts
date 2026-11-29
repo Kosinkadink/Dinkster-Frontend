@@ -402,7 +402,9 @@ function checkWidgetFields(descriptor: Record<string, unknown>, allowed: readonl
     return
   }
   for (const field of unknown) {
-    diags.push(diag('warning', 'schema', 'schema.widget.unknownField', `${where}: unknown field '${field}'`))
+    diags.push(diag('warning', 'schema', 'schema.widget.unknownField', `${where}: unknown field '${field}'`, {
+      data: { nodeMessage: 'Some field settings are not recognized by this version. The node can still be used.' },
+    }))
   }
 }
 
