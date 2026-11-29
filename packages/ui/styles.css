@@ -420,21 +420,24 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-confirmation-outcome { flex-shrink: 0; margin-left: auto; color: var(--dinkster-text-secondary); }
 .dinkster-dialog::backdrop { background: var(--dinkster-modal-backdrop); }
 .dinkster-folder-browser { display: grid; gap: var(--dinkster-space-12); }
-.dinkster-folder-surface { min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
+.dinkster-folder-surface { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: calc(min(280px, 45dvh) + var(--dinkster-input-primary-height) + var(--dinkster-space-24)); min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .dinkster-folder-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.7fr); align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-folder-bar > .dinkster-select-trigger { width: 100%; }
 .dinkster-folder-path { min-width: 0; }
 .dinkster-folder-path > .dinkster-input { width: 100%; font-family: var(--dinkster-font-mono); }
-.dinkster-folder-surface > .dinkster-field-error { margin-top: var(--dinkster-space-8); }
-.dinkster-folder-list { height: min(280px, 45dvh); overflow: auto; margin-top: var(--dinkster-space-8); }
+.dinkster-folder-surface > .dinkster-field-error { grid-row: 2; margin-top: var(--dinkster-space-8); }
+.dinkster-folder-list { grid-row: 3; min-height: 0; overflow: auto; margin-top: var(--dinkster-space-8); }
+.dinkster-folder-list:focus-visible { outline: none; }
 .dinkster-folder-list > .dinkster-button { display: flex; justify-content: flex-start; width: 100%; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-8); border-color: transparent; border-radius: var(--dinkster-radius-small); background: transparent; text-align: left; }
 .dinkster-folder-list > .dinkster-button:hover { background: var(--dinkster-interaction-hover); }
+.dinkster-folder-list > .dinkster-button:focus-visible { background: var(--dinkster-interaction-hover); outline: var(--dinkster-border-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(-1 * var(--dinkster-border-width)); }
 .dinkster-folder-list > .dinkster-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-folder-list .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
 .dinkster-folder-new { display: flex; align-items: center; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-8); min-height: var(--dinkster-menu-row-height); }
 .dinkster-folder-new > .dinkster-input { width: 100%; min-width: 0; }
 .dinkster-folder-footer { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); }
 @media (width < 520px) {
+  .dinkster-folder-surface { height: calc(min(280px, 45dvh) + var(--dinkster-input-primary-height) * 2 + var(--dinkster-space-32)); }
   .dinkster-folder-bar { grid-template-columns: minmax(0, 1fr) auto; }
   .dinkster-folder-path { grid-column: 1 / -1; }
 }

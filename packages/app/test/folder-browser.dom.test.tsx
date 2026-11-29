@@ -111,12 +111,20 @@ it('navigates folders and typed paths, retains the shown folder on failure, and 
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     'This folder does not exist.',
   )
-  expect(field('Folder path').value).toBe('/disk')
+  expect(field('Folder path').value).toBe('/missing')
+  expect(button('Choose this folder').disabled).toBe(true)
+  button('Choose this folder').click()
+  expect(chosen).toBeUndefined()
   expect(button('renders')).toBeDefined()
   await enter('Folder path', '/private')
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     'Cannot open this folder.',
   )
+  expect(field('Folder path').value).toBe('/private')
+  field('Folder path').value = '/disk'
+  field('Folder path').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Choose this folder').disabled).toBe(false)
   button('New folder').click()
   await settle()
   expect(document.activeElement).toBe(field('Folder name'))

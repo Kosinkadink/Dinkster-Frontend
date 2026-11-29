@@ -10,7 +10,6 @@ test('folder browser keeps keyboard navigation and place menus separate from cho
   await expect(path).toHaveValue('/home/sam/dinkster')
   const list = dialog.getByRole('group', { name: 'Folders', exact: true })
   await list.focus()
-  await page.keyboard.press('ArrowDown')
   await expect(
     list.getByRole('button', { name: 'cpu-test', exact: true }),
   ).toBeFocused()
@@ -41,6 +40,23 @@ test('folder browser keeps keyboard navigation and place menus separate from cho
   await places.click()
   await dialog.getByRole('option').filter({ hasText: '/mnt/fast' }).click()
   await expect(path).toHaveValue('/mnt/fast')
+  await path.fill('/missing')
+  await path.press('Enter')
+  await expect(path).toHaveValue('/missing')
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'This folder does not exist.',
+  )
+  await expect(
+    list.getByRole('button', { name: 'datasets', exact: true }),
+  ).toBeVisible()
+  await expect(
+    dialog.getByRole('button', { name: 'Choose this folder', exact: true }),
+  ).toBeDisabled()
+  await path.fill('/mnt/fast')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(
+    dialog.getByRole('button', { name: 'Choose this folder', exact: true }),
+  ).toBeEnabled()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(page.getByLabel('Chosen folder')).toHaveText('')

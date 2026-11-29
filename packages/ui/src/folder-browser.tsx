@@ -73,7 +73,7 @@ export function ProductFolderDialog(props: {
         )
     } catch (failure) {
       if (request !== generation) return
-      setDraft(listing()?.path ?? '')
+      setDraft(path)
       setError(
         failure instanceof ProductFolderError && failure.reason === 'not-found'
           ? strings.folderMissing
@@ -195,7 +195,10 @@ export function ProductFolderDialog(props: {
                 value={draft()}
                 disabled={busy()}
                 spellcheck={false}
-                onInput={(event) => setDraft(event.currentTarget.value)}
+                onInput={(event) => {
+                  setDraft(event.currentTarget.value)
+                  setError(undefined)
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter') return
                   event.preventDefault()
@@ -218,6 +221,12 @@ export function ProductFolderDialog(props: {
             role="group"
             aria-label={strings.folderContents}
             tabIndex={0}
+            onFocus={(event) => {
+              if (event.target === list)
+                list
+                  .querySelector<HTMLButtonElement>('button:not(:disabled)')
+                  ?.focus()
+            }}
           >
             <Show when={newName() !== undefined}>
               <div class="dinkster-folder-new">
@@ -230,7 +239,11 @@ export function ProductFolderDialog(props: {
                   aria-label={strings.folderName}
                   value={newName()}
                   disabled={busy()}
-                  onInput={(event) => setNewName(event.currentTarget.value)}
+                  onInput={(event) => {
+                    setNewName(event.currentTarget.value)
+                    if (error() === strings.folderCreateFailed)
+                      setError(undefined)
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
                       event.preventDefault()
@@ -279,7 +292,6 @@ export function ProductFolderDialog(props: {
             disabled={busy() || !listing()}
             onClick={() => {
               setNewName('')
-              setError(undefined)
               queueMicrotask(() => nameField?.focus())
             }}
           />
@@ -290,8 +302,10 @@ export function ProductFolderDialog(props: {
             <ProductButton
               intent="add"
               fill="solid"
-              disabled={busy() || !listing()}
-              onClick={() => props.onChoose(listing()!.path)}
+              disabled={busy() || !listing() || !!error()}
+              onClick={() => {
+                if (!error()) props.onChoose(listing()!.path)
+              }}
             >
               {strings.folderChoose}
             </ProductButton>
