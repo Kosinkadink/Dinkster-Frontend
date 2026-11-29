@@ -388,12 +388,7 @@ try {
         assert.equal(restored.toolbar.top, start.toolbar.top)
         state.scrolling = { start, scrolled, restored }
         if (width === 390 && height === 844) {
-          await editor
-            .locator('label')
-            .filter({
-              has: editor.getByRole('radio', { name: 'Names', exact: true }),
-            })
-            .click()
+          await editor.getByText('Names', { exact: true }).click()
           await expect(
             editor.getByRole('radio', { name: 'Names', exact: true }),
           ).toBeChecked()
@@ -402,12 +397,7 @@ try {
           await page.screenshot({
             path: join(artifacts, 'presentation-names-390.png'),
           })
-          await editor
-            .locator('label')
-            .filter({
-              has: editor.getByRole('radio', { name: 'Pictures', exact: true }),
-            })
-            .click()
+          await editor.getByText('Pictures', { exact: true }).click()
           await expect(
             editor.getByRole('radio', { name: 'Pictures', exact: true }),
           ).toBeChecked()
