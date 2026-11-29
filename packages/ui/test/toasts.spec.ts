@@ -30,7 +30,6 @@ test('the stack keeps staying notices visible, unfolds on request, and clears wi
   await page.getByRole('button', { name: '4 adjusted', exact: true }).click()
   await stack.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(stack.getByRole('region', { name: 'Adjusted in this workflow', exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
   for (let index = 0; index < 4; index++) await page.getByRole('button', { name: 'Show timed toast', exact: true }).click()
   await stack.getByRole('button', { name: 'Clear all', exact: true }).click()
   await page.getByRole('button', { name: 'Show timed toast', exact: true }).click()

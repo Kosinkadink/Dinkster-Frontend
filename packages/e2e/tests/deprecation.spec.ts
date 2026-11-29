@@ -157,6 +157,20 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
       review.left >= content.left && review.right <= content.right
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-narrow.png') })
+  await page.setViewportSize({ width: 900, height: 900 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.dock.setOpen('left', false)
+    app.dock.setOpen('right', true)
+    app.shell.previewSize('right', 500)
+  })
+  await expect.poll(() => page.evaluate(() => {
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
+    const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
+    return content.width < 360 && review.left >= content.left && review.right <= content.right
+  })).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('fixes-notice-resized-panel.png') })
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.keyboard.press('Escape')
   await notice.getByRole('button', { name: 'Undo', exact: true }).click()

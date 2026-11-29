@@ -3547,6 +3547,7 @@ export function App(props: {
             class="editor-split-region"
             data-testid="editor-split-region"
             ref={setRegionElement}
+            style={{ '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))` }}
           >
             <For each={paneList()}>
               {(pane) => <EditorGroupPane groupId={pane.id} />}
