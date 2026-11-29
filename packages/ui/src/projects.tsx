@@ -475,6 +475,7 @@ export interface ProductProjectFact {
   label: string
   value: JSX.Element
   detail?: string | undefined
+  note?: JSX.Element
   action?: JSX.Element
 }
 
@@ -580,6 +581,9 @@ export function ProductProjectFacts(props: {
                       </div>
                       {item.action}
                     </dd>
+                    <Show when={item.note}>
+                      <dd class="dinkster-project-fact-note">{item.note}</dd>
+                    </Show>
                   </div>
                 )}
               </For>
