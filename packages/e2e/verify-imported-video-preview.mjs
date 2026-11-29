@@ -21,6 +21,11 @@ assert.ok(!requestedWidth || ['1440', '390'].includes(requestedWidth))
 const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
 const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
+const filtersOnly = process.env.DINKSTER_PREVIEW_FILTERS === '1'
+assert.ok(
+  !filtersOnly ||
+    (surface === 'field' && !copyOnly && !layoutOnly && !controlsOnly),
+)
 assert.ok(!copyOnly || (surface === 'field' && !layoutOnly && !controlsOnly))
 assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
@@ -217,6 +222,73 @@ try {
     const state = { width, height, completed: false }
     result.states.push(state)
     await page.setViewportSize({ width, height })
+    if (filtersOnly) {
+      const editor = page.getByTestId('asset-editor')
+      await expect(editor.getByTestId('collection-search')).toBeVisible()
+      const inspect = () =>
+        editor.evaluate((element) => {
+          const nodes = [
+            '.collection-toolbar',
+            '.asset-browser-navigation',
+            '.collection-items',
+            '.asset-selection-summary',
+            '.product-action-footer',
+          ]
+          return nodes.map((selector) => {
+            const target = element.querySelector(selector)
+            const ancestors = []
+            for (
+              let current = target;
+              current;
+              current = current.parentElement
+            ) {
+              const style = getComputedStyle(current)
+              ancestors.push({
+                className: current.className,
+                bounds: current.getBoundingClientRect().toJSON(),
+                scrollTop: current.scrollTop,
+                scrollHeight: current.scrollHeight,
+                clientHeight: current.clientHeight,
+                overflow: style.overflow,
+                display: style.display,
+                flex: style.flex,
+                minHeight: style.minHeight,
+              })
+            }
+            return { selector, ancestors }
+          })
+        })
+      state.initial = await inspect()
+      await page.screenshot({
+        path: join(artifacts, `filters-initial-${width}.png`),
+      })
+      const location = editor.getByTestId('asset-file-location')
+      const action = location.getByRole('button', {
+        name: 'Copy path',
+        exact: true,
+      })
+      await action.scrollIntoViewIfNeeded()
+      state.afterScroll = await inspect()
+      await page.screenshot({
+        path: join(artifacts, `filters-after-scroll-${width}.png`),
+      })
+      await action.click()
+      const descriptions = location.locator('.dinkster-menu-item-description')
+      await expect(descriptions.first()).toBeVisible()
+      state.fonts = await descriptions.evaluateAll((elements) =>
+        elements.map((element) => ({
+          text: element.textContent,
+          font: getComputedStyle(element).fontFamily,
+          mono: getComputedStyle(element).getPropertyValue(
+            '--dinkster-font-mono',
+          ),
+          attribute: element.closest('[data-description-mono]') !== null,
+        })),
+      )
+      await page.keyboard.press('Escape')
+      state.completed = true
+      continue
+    }
     if (copyOnly) {
       const query = new URLSearchParams({
         digest: node.values.video.digest,
