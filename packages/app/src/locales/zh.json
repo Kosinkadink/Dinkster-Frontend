@@ -725,7 +725,7 @@
   "assets.selection.clear": "清除选择",
   "assets.selection.made": "修改时间",
   "assets.selection.folder": "文件夹",
-  "assets.selection.reveal": "在此电脑上显示",
+  "assets.selection.reveal": "在文件夹中显示",
   "assets.selection.copyPath": "复制路径",
   "assets.scope.subfolders": "{path}，包含子文件夹",
   "assets.scope.this": "{path}，仅此文件夹",

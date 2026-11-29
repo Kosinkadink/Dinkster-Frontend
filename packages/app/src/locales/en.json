@@ -710,7 +710,7 @@
   "assets.selection.picture": "Picture",
   "assets.selection.made": "Made",
   "assets.selection.folder": "Folder",
-  "assets.selection.reveal": "Show on this computer",
+  "assets.selection.reveal": "Show in folder",
   "assets.selection.copyPath": "Copy path",
   "assets.scope.subfolders": "{path}, with subfolders",
   "assets.scope.this": "{path}, this folder only",

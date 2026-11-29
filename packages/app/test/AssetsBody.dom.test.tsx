@@ -461,12 +461,12 @@ describe('Shared asset selection', () => {
       expect(root.querySelector('[data-testid="asset-rail-details"]')?.textContent).toContain('output-job')
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
       expect(copy).toHaveBeenCalledWith('/server/output/kept.bin')
-      const button = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')
+      const button = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')
       if (reveal) {
         expect(button).toBeDefined()
         await vi.waitFor(() => expect(button!.disabled).toBe(false))
         button!.click()
-        await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://remote.test:3639/', { digest, scope: 'local', project: 'default' }))
+        await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://remote.test:3639/', { digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
       }
       else expect(button).toBeUndefined()
     } finally { dispose() }

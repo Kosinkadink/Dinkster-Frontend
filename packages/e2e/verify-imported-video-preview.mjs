@@ -24,6 +24,7 @@ const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
 const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
 const locationsOnly = process.env.DINKSTER_PREVIEW_LOCATIONS === '1'
+const wordingOnly = process.env.DINKSTER_PREVIEW_WORDING === '1'
 const filtersOnly = process.env.DINKSTER_PREVIEW_FILTERS === '1'
 const presentationOnly = process.env.DINKSTER_PREVIEW_PRESENTATION === '1'
 const tileRowOnly = process.env.DINKSTER_PREVIEW_TILE_ROW === '1'
@@ -54,6 +55,18 @@ assert.ok(
       !controlsOnly),
 )
 assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
+assert.ok(
+  !wordingOnly ||
+    (surface === 'field' &&
+      requestedWidth === '390' &&
+      !requestedHeight &&
+      !locationsOnly &&
+      !presentationOnly &&
+      !filtersOnly &&
+      !copyOnly &&
+      !layoutOnly &&
+      !controlsOnly),
+)
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
 const viewports = (
   presentationOnly
@@ -110,7 +123,7 @@ page.on('request', (request) => {
 })
 
 try {
-  if (locationsOnly)
+  if (locationsOnly || wordingOnly)
     await page.addInitScript(() => {
       window.__locationRevealCalls = []
       window.dinksterDesktop = {
@@ -565,6 +578,29 @@ try {
       state.completed = true
       continue
     }
+    if (wordingOnly) {
+      const location = page
+        .getByTestId('asset-editor')
+        .getByTestId('asset-file-location')
+      const reveal = location.getByRole('button', {
+        name: 'Show in folder',
+        exact: true,
+      })
+      await expect(reveal).toBeVisible()
+      await expect(location).not.toContainText('Show on this computer')
+      await reveal.scrollIntoViewIfNeeded()
+      await page.screenshot({
+        path: join(artifacts, 'location-wording-390.png'),
+      })
+      state.graphs = await page.evaluate(
+        () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+      )
+      assert.deepEqual(state.graphs, document.graphs)
+      assert.deepEqual(result.uploads, [])
+      state.nativeShellExecuted = false
+      state.completed = true
+      continue
+    }
     if (locationsOnly) {
       const query = new URLSearchParams({
         digest: node.values.video.digest,
@@ -593,7 +629,7 @@ try {
         exact: true,
       })
       const reveal = location.getByRole('button', {
-        name: 'Show on this computer',
+        name: 'Show in folder',
         exact: true,
       })
       await expect(copy).toHaveCount(1)
@@ -605,7 +641,7 @@ try {
       state.entries = []
       for (const [label, action] of [
         ['Copy path', copy],
-        ['Show on this computer', reveal],
+        ['Show in folder', reveal],
       ]) {
         await action.click()
         const menu = location.getByRole('menu', { name: label, exact: true })

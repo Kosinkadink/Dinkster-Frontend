@@ -38,7 +38,7 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/archive/scene.mp4'))
       expect(copy).toHaveBeenCalledTimes(1)
       expect(root.querySelector('[role="menu"]')).toBeNull()
-      const reveal = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')!
+      const reveal = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!
       reveal().click()
       await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
       ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')][1]!.click()
