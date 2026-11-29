@@ -76,7 +76,7 @@ const registry = buildDinksterRegistry(C0, nodesPayload)
 const liveRegistry = buildDinksterRegistry(C0, liveNodesPayload)
 const ref = (jobId: string): ExecutionRef => ({ connection: C0, prompt: asPromptId(jobId) })
 
-it('names types from catalog ownership and installed collisions without borrowing storage identity', () => {
+it('keeps pack type names plain without borrowing storage identity', () => {
   const payload = {
     ...nodesPayload,
     typeOwners: {
@@ -92,8 +92,8 @@ it('names types from catalog ownership and installed collisions without borrowin
   }
   const first = buildDinksterRegistry(C0, payload)
   const label = (id: string) => typeAtomDisplayLabel(id, first.typeDisplayNames)
-  expect(label('seg-pack.SEGS')).toBe('SEGS (seg-pack)')
-  expect(label('other-pack.SEGS')).toBe('SEGS (other-pack)')
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+  expect(label('other-pack.SEGS')).toBe('SEGS')
   expect(label('absent-pack.SEGS')).toBe('SEGS')
   expect(label('seg-pack.Mixed.Case')).toBe('Mixed.Case')
   expect(label('wrong-prefix.Name')).toBe('wrong-prefix.Name')
@@ -104,7 +104,7 @@ it('names types from catalog ownership and installed collisions without borrowin
   expect(first.hash).toBe(buildDinksterRegistry(C0, { ...payload, typeOwners: {} }).hash)
   const second = buildDinksterRegistry(C0, { ...payload, packs: { 'seg-pack': payload.packs['seg-pack'] } })
   expect(typeAtomDisplayLabel('seg-pack.SEGS', second.typeDisplayNames)).toBe('SEGS')
-  expect(label('seg-pack.SEGS')).toBe('SEGS (seg-pack)')
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
 })
 
 const jsonResponse = (status: number, body: unknown): Response =>

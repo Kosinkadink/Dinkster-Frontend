@@ -127,16 +127,18 @@ describe('canvas tooltip provider', () => {
     expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual(['Model used for sampling.'])
   })
 
-  it('keeps the canonical pack type in existing pin and reroute help', () => {
-    const typeDisplayNames = new Map([['seg-pack.SEGS', 'SEGS (seg-pack)']])
+  it('names the owning pack only in pin provenance, never from storage or an unowned name', () => {
+    const typeDisplayNames = typeDisplayNamesForCatalog(new Map([['seg-pack.SEGS', 'seg-pack'], ['SEGS', null]]), new Set(['seg-pack']))
     const type = { kind: 'list', element: { kind: 'concrete', name: 'seg-pack.SEGS' } }
     const target = { kind: 'pin', hit: { node, direction: 'in', portId: 'model', pin: { label: 'model' }, type } }
     expect(resolveCanvasTooltip(target, { detailed: false }, { ...context, typeDisplayNames }))
-      .toMatchObject({ lines: ['list<SEGS (seg-pack)>', expect.any(String)], lineDetails: { 0: 'list<seg-pack.SEGS>' } })
+      .toMatchObject({ lines: ['list<SEGS>', expect.any(String)], lineDetails: { 0: 'From seg-pack' } })
     expect(resolveCanvasTooltip({ kind: 'reroute', hit: { reroute: { typeName: 'seg-pack.SEGS' } } },
-      { detailed: false }, { typeDisplayNames })).toMatchObject({ lines: ['SEGS (seg-pack)'], lineDetails: { 0: 'seg-pack.SEGS' } })
+      { detailed: false }, { typeDisplayNames })).toEqual({ title: 'Reroute', lines: ['SEGS'] })
     expect(resolveCanvasTooltip({ kind: 'reroute', hit: { reroute: { typeName: 'unowned.Value' } } },
       { detailed: false }, { typeDisplayNames })).toEqual({ title: 'Reroute', lines: ['unowned.Value'] })
+    expect(resolveCanvasTooltip({ ...target, hit: { ...target.hit, type: { kind: 'concrete', name: 'SEGS' } } },
+      { detailed: false }, { ...context, typeDisplayNames })?.lineDetails).toBeUndefined()
   })
 
   it('identifies maybe-absent outputs before they are connected', () => {
@@ -286,8 +288,8 @@ describe('canvas tooltip provider', () => {
     ]), new Set(['seg-pack', 'other-pack']))
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link } }, { detailed: false }, { typeDisplayNames })).toEqual({
       title: 'Settings',
-      lines: ['noise: INT', 'images: list<IMAGE>', 'details: Details', 'segments: SEGS (seg-pack)', 'others: list<SEGS (other-pack)>'],
-      lineDetails: { 3: 'seg-pack.SEGS', 4: 'list<other-pack.SEGS>' },
+      lines: ['noise: INT', 'images: list<IMAGE>', 'details: Details', 'segments: SEGS', 'others: list<SEGS>'],
+      lineEnds: { 3: 'seg-pack', 4: 'other-pack' },
     })
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link: {
       fromType: record, mismatch: true, diagnostics: [{ severity: 'warning', message: 'Field noise must be STRING, got INT' }],
@@ -316,7 +318,7 @@ describe('canvas tooltip provider', () => {
     })
   })
 
-  it('keeps canonical mismatch IDs beside their messages in wire and pin help', () => {
+  it('names both owners in same-name refusal help without drawing stored IDs', () => {
     const schemas: Record<string, NodeSchema> = {
       Producer: { type: 'Producer', displayName: 'Producer', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'seg-pack.SEGS' } }] },
@@ -334,14 +336,13 @@ describe('canvas tooltip provider', () => {
     const warning = { severity: 'warning', message: 'Earlier warning' }
     const wire = resolveCanvasTooltip({ kind: 'link', hit: { link: { mismatch: true, diagnostics: [warning, ...diagnostics] } } },
       { detailed: false }, { typeDisplayNames })
-    expect(wire).toMatchObject({ lines: ['Earlier warning', 'Consumer: In needs SEGS (other-pack), but Producer sends SEGS (seg-pack).'],
-      lineDetails: { 1: 'other-pack.SEGS, seg-pack.SEGS' } })
-    expect(wire?.lineDetails?.[0]).toBeUndefined()
+    expect(wire).toEqual({ title: 'Type mismatch', lines: ['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.'] })
+    expect(diagnostics[0]?.accessibleDescription).toBe('other-pack.SEGS, seg-pack.SEGS')
     const pin = resolveCanvasTooltip({ kind: 'pin', hit: { node: { node: graph.nodes['c'] }, direction: 'in', portId: 'in',
       pin: { label: 'in' }, type: { kind: 'concrete', name: 'other-pack.SEGS' } }, diagnostics: [warning, ...diagnostics] },
       { detailed: false }, { typeDisplayNames, resolveSchema: resolve })
     expect(pin?.lines?.slice(-2)).toEqual(wire?.lines)
-    expect(pin?.lineDetails).toEqual({ 0: 'other-pack.SEGS', 3: 'other-pack.SEGS, seg-pack.SEGS' })
+    expect(pin?.lineDetails).toEqual({ 0: 'From other-pack' })
   })
 
   it('adds numeric constraints and the input doc to detailed widget content', () => {

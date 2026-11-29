@@ -1327,9 +1327,9 @@ describe('lens capability paint', () => {
 
     const named = paintWith(emptyScene({ links: [typedLensLink('custom', 'list<seg-pack.SEGS>')] }), (renderer) => {
       renderer.setLensCapabilities({ typeAdornments: true })
-      renderer.setTypeDisplayNames(new Map([['seg-pack.SEGS', 'SEGS (seg-pack)']]))
+      renderer.setTypeDisplayNames(new Map([['seg-pack.SEGS', 'SEGS']]))
     })
-    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<SEGS (seg-pack)>')).toBe(true)
+    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<SEGS>')).toBe(true)
     expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
   })
 

@@ -58,7 +58,7 @@ import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
-import { typeAtomDisplayLabel, typeDisplayAliases, type TypeDisplayNames } from './type-presentation.js'
+import { typeAtomDisplayLabel, typeDisplayAliases, typeIdOwner, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -335,6 +335,15 @@ export function solveGraphTypes(
   options: SolveOptions = {},
 ): SolveResult {
   const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
+  const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
+    const expectedId = canonicalTypeIdOf(expected)
+    const actualId = canonicalTypeIdOf(actual)
+    if (expectedId === undefined || actualId === undefined || expectedId === actualId || words(expected, 'name') !== words(actual, 'name')) return undefined
+    const expectedOwner = typeIdOwner(expectedId, resolve.typeDisplayNames)
+    const actualOwner = typeIdOwner(actualId, resolve.typeDisplayNames)
+    if (expectedOwner === undefined && actualOwner === undefined) return undefined
+    return `Expected ${words(expected)}${expectedOwner === undefined ? '' : ` from ${expectedOwner}`}; got ${words(actual)}${actualOwner === undefined ? '' : ` from ${actualOwner}`}.`
+  }
   const typeDescription = (...types: readonly TypeExpr[]): string =>
     [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
   const diagnostics: Diagnostic[] = []
@@ -842,7 +851,7 @@ export function solveGraphTypes(
     }
     setVerdict(source, 'mismatch')
     diagnostics.push(
-      problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
+      problem('warning', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, origin?.fromType ?? fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
         accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
         anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         data: { sourceNode: from.node, sourcePort: from.port },
@@ -1005,10 +1014,14 @@ export function solveGraphTypes(
       }
       const order = [...(portTypes.get(node)?.inputs.keys() ?? [])]
       const labels = inputLabels.get(node)
+      const distinct = [...new Set([...brought.values()].flatMap((types) => [...types]))]
+      const sameNameMessage = distinct.length === 2
+        ? sameNameRefusal(typeExprFromTypeId(distinct[0]!), typeExprFromTypeId(distinct[1]!)) : undefined
+      const owners = typeListOwners(distinct, resolve.typeDisplayNames)
       const named = [...brought]
         .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
-        .map(([port, types]) => `the input ${labels?.get(port) ?? port} is ${[...types].map((type) => words(typeExprFromTypeId(type))).join(' or ')}`)
-      return { key, node, into, accessibleDescription: [...new Set([...brought.values()].flatMap((types) => [...types]))].join(', '), message: `The inputs must be the same type, but ${named.join(' and ')}.` }
+        .map(([port, types]) => `the input ${labels?.get(port) ?? port} is ${[...types].map((type) => `${words(typeExprFromTypeId(type))}${owners.has(type) ? ` from ${owners.get(type)}` : ''}`).join(' or ')}`)
+      return { key, node, into, accessibleDescription: distinct.join(', '), message: sameNameMessage ?? `The inputs must be the same type, but ${named.join(' and ')}.` }
     })
   }
   const refused = new Set<VarRecord>()
@@ -1058,14 +1071,14 @@ export function solveGraphTypes(
     if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
       const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
+      message = (incoming === undefined ? undefined : sameNameRefusal(selected, incoming.fromType)) ?? `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
         ? `the input ${declared === undefined ? rowLabel(target, 'input') : rowLabel({ node: ownerNode, port: asPortId(declared[0]) }, 'input')} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}`
         : `${origin} sends ${words(incoming.fromType)}`}.`
     } else if (incoming !== undefined && outgoing !== undefined) {
-      message = `${capitalized(rowLabel(incoming.to, 'input'))} receives ${words(incoming.fromType)}, but its output feeds the input ${rowLabel(outgoing.to, 'input')} of ${nodeTitles.get(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
+      message = sameNameRefusal(outgoing.toType, incoming.fromType) ?? `${capitalized(rowLabel(incoming.to, 'input'))} receives ${words(incoming.fromType)}, but its output feeds the input ${rowLabel(outgoing.to, 'input')} of ${nodeTitles.get(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
     } else if (incoming !== undefined) {
       const origin = incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = `${capitalized(rowLabel(target, 'input'))} needs ${words(incoming.toType)}, but ${origin} sends ${words(incoming.fromType)}.`
+      message = sameNameRefusal(incoming.toType, incoming.fromType) ?? `${capitalized(rowLabel(target, 'input'))} needs ${words(incoming.toType)}, but ${origin} sends ${words(incoming.fromType)}.`
     } else {
       message = `${capitalized(rowLabel(target, side))} must match the connected inputs, but ${edges.map((edge) => `the input ${rowLabel(edge.to, 'input')} of ${nodeTitles.get(edge.to.node)} needs ${words(edge.toType)}`).join(' and ')}.`
     }

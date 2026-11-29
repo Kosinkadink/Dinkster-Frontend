@@ -64,12 +64,12 @@ describe('deriveDataPanels: output rows', () => {
     const panels = deriveDataPanels({
       nodes: [node('a')],
       execNodes: { a: done({ imgs: { typeId: 'list<seg-pack.SEGS>', length: 4 } }) },
-      typeDisplayNames: new Map([['seg-pack.SEGS', 'SEGS (seg-pack)']]),
+      typeDisplayNames: new Map([['seg-pack.SEGS', 'SEGS']]),
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
     expect(panels['a']).toEqual([{
-      label: 'imgs', text: 'list<SEGS (seg-pack)> [4]', tone: 'muted', accessibleDescription: 'list<seg-pack.SEGS>',
+      label: 'imgs', text: 'list<SEGS> [4]', tone: 'muted', accessibleDescription: 'list<seg-pack.SEGS>',
     }])
   })
 

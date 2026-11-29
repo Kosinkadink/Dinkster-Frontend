@@ -18,6 +18,7 @@ import { elaborateInterface } from '../src/schema/elaborate.js'
 import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
 import { netSinkKey, solveGraphTypes } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -219,14 +220,14 @@ describe('solver problems in the reader\'s words', () => {
     const from = source({ kind: 'concrete', name: 'seg-pack.IMAGE' })
     const to = sink({ kind: 'list', element: { kind: 'concrete', name: 'other-pack.SEGS' } })
     const resolve = Object.assign((type: string) => type === from.type ? from : type === to.type ? to : undefined, {
-      typeDisplayNames: new Map([['seg-pack.IMAGE', 'IMAGE'], ['other-pack.SEGS', 'SEGS (other-pack)']]),
+      typeDisplayNames: new Map([['seg-pack.IMAGE', 'IMAGE'], ['other-pack.SEGS', 'SEGS']]),
     })
     const result = solveGraphTypes(defOf({
       nodes: { source: { type: from.type }, sink: { type: to.type } },
       links: { wire: { from: ['source', 'source_internal'], to: ['sink', 'target_internal'] } },
     }), resolve)
     expect(result.diagnostics.map((problem) => problem.message))
-      .toEqual(['Decode: Samples needs a list of SEGS (other-pack) values, but Load images sends one IMAGE.'])
+      .toEqual(['Decode: Samples needs a list of SEGS values, but Load images sends one IMAGE.'])
     expect(result.diagnostics[0]?.accessibleDescription).toBe('list<other-pack.SEGS>, seg-pack.IMAGE')
   })
 
@@ -264,17 +265,23 @@ describe('solver problems in the reader\'s words', () => {
     expect(problem?.message).toBe(`Pick value: ${message}`)
   })
 
-  it('names both conflicting inputs without the type variable', () => {
+  it.each([
+    ['IMAGE', 'LATENT', 'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.'],
+    ['seg-pack.SEGS', 'other-pack.SEGS', 'Expected SEGS from seg-pack; got SEGS from other-pack.'],
+  ])('names conflicting inputs %s and %s without the type variable', (first, second, message) => {
     const same = T('private_template')
     const target = named('Switch', [{ ...input('first_internal', same), displayName: 'branch 1' }, { ...input('second_internal', same), displayName: 'branch 2' }])
-    const img = source(image)
-    const lat = { ...source(latent), type: 'Latent producer' }
+    const img = source({ kind: 'concrete', name: first })
+    const lat = { ...source({ kind: 'concrete', name: second }), type: 'Second producer' }
     const def = defOf({
       nodes: { a: { type: img.type }, b: { type: lat.type }, c: { type: target.type } },
       links: { l0: { from: ['a', 'source_internal'], to: ['c', 'first_internal'] }, l1: { from: ['b', 'source_internal'], to: ['c', 'second_internal'] } },
     })
-    const problem = solveGraphTypes(def, (type) => type === img.type ? img : type === lat.type ? lat : target).diagnostics.find((diagnostic) => diagnostic.code === 'solve.varConflict')
-    expect(problem?.message).toBe('Switch: The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.')
+    const resolve = Object.assign((type: string) => type === img.type ? img : type === lat.type ? lat : target, {
+      typeDisplayNames: typeDisplayNamesForCatalog(new Map([['seg-pack.SEGS', 'seg-pack'], ['other-pack.SEGS', 'other-pack']]), new Set(['seg-pack', 'other-pack'])),
+    })
+    const problem = solveGraphTypes(def, resolve).diagnostics.find((diagnostic) => diagnostic.code === 'solve.varConflict')
+    expect(problem?.message).toBe(`Switch: ${message}`)
     expect(problem?.anchor?.port?.node).toBe('c')
   })
 

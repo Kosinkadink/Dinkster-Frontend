@@ -67,16 +67,16 @@ describe('defaultTokens', () => {
     const comfyImage = presentedType(defaultTokens, { kind: 'concrete', name: 'comfy.IMAGE' })
     expect(comfyImage.label).toBe('IMAGE')
     expect(comfyImage.tooltip).toBe('IMAGE')
-    expect(comfyImage.tooltipDetail).toBe('comfy.IMAGE')
+    expect(comfyImage.canonicalName).toBe('comfy.IMAGE')
     const comfyMask = presentedType(defaultTokens, { kind: 'concrete', name: 'comfy.MASK' })
     expect(comfyMask.label).toBe('MASK')
     expect(comfyMask.tooltip).toBe('MASK')
-    expect(comfyMask.tooltipDetail).toBe('comfy.MASK')
+    expect(comfyMask.canonicalName).toBe('comfy.MASK')
     // Unaliased types keep their raw label and plain tooltip.
     const plain = presentedType(defaultTokens, { kind: 'concrete', name: 'dinkster.brand_new' })
     expect(plain.label).toBe('dinkster.brand_new')
     expect(plain.tooltip).toBe('dinkster.brand_new')
-    expect(plain.tooltipDetail).toBeUndefined()
+    expect(plain.canonicalName).toBe('dinkster.brand_new')
   })
 
   it('never treats inherited object members as aliases', () => {

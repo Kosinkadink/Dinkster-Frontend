@@ -3,7 +3,7 @@ import { createMemo, createSignal, type JSX } from 'solid-js'
 import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
+import { registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
 import '../src/locale.js'
 
@@ -53,22 +53,21 @@ describe('NodePalette shared search', () => {
       entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),
       entry('b', 'Mixed case', 'Naming', 'IMAGE', 'seg-pack.Mixed.Case'),
       entry('c', 'Segments', 'Naming', 'IMAGE', 'seg-pack.SEGS'),
-    ], { typeDisplayNames: new Map([
-      ['other-pack.SEGS', 'SEGS (other-pack)'], ['seg-pack.SEGS', 'SEGS (seg-pack)'],
-      ['seg-pack.Mixed.Case', 'Mixed.Case'],
-    ]) })
+    ], { typeDisplayNames: typeDisplayNamesForCatalog(new Map([
+      ['other-pack.SEGS', 'other-pack'], ['seg-pack.SEGS', 'seg-pack'], ['seg-pack.Mixed.Case', 'seg-pack'],
+    ]), new Set(['other-pack', 'seg-pack'])) })
     try {
       button(view.root, 'Gives').click()
       await flush()
       const labels = () => [...view.root.querySelectorAll('[role="menuitemcheckbox"]')].map(row => row.textContent)
-      expect(labels()).toEqual(['Mixed.Case', 'SEGS (other-pack)', 'SEGS (seg-pack)'])
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSother-pack', 'SEGSseg-pack'])
       const field = view.root.querySelector<HTMLInputElement>('[placeholder="Find a type"]')!
       const filter = (query: string) => {
         field.value = query
         field.dispatchEvent(new InputEvent('input', { bubbles: true }))
       }
       filter('seg-pack')
-      expect(labels()).toEqual(['Mixed.Case', 'SEGS (seg-pack)'])
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSseg-pack'])
       filter('Mixed.Case')
       expect(labels()).toEqual(['Mixed.Case'])
     } finally { view.dispose() }

@@ -8,7 +8,7 @@ import {
   autoConnectTarget, cardinalityOf, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters,
   rankSearch, schemaInputTypes, schemaMatchesLinkDrop,
-  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, typeExprFromTypeId,
+  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, typeExprFromTypeId, typeIdOwner, typeListOwners,
   type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
@@ -269,7 +269,7 @@ export function NodePalette(props: {
       for (const type of (direction === 'in' ? descriptor?.boundaryInputs : descriptor?.boundaryOutputs) ?? []) found.add(type)
     }
     return productSearchTypeOptions(found, (type) =>
-      productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames)))
+      `${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}\0${typeIdOwner(type, props.typeDisplayNames) ?? ''}`)
   }
   const typeShape = (type: string) => cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' as const : 'circle' as const
   let searchInput!: HTMLInputElement
@@ -289,12 +289,15 @@ export function NodePalette(props: {
       searchInput.focus({ preventScroll: true })
     }
     const label = () => message(direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')
+    const options = () => typeOptions(direction === 'takes' ? 'in' : 'out')
+    const owners = () => typeListOwners(options(), props.typeDisplayNames)
     return <ProductMenu fill="quiet" align="end"
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
-      items={typeOptions(direction === 'takes' ? 'in' : 'out').map((type) => ({
+      items={options().map((type) => ({
           label: `${label()} ${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}`,
           accessibleDescription: type,
+          detail: owners().get(type),
           labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} />,
           checked: selected(type),
           onSelect: () => change(type),
