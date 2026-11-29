@@ -7740,8 +7740,12 @@ export class AppState {
   }
 
   /** Toasts own their visible lifetime, including pointer and keyboard holds. */
-  showTransientStatus(message: string, options: Omit<ProductToastNotification, 'message'> = {}): void {
-    this.toastNotifications.update((items) => [...items, { ...options, id: `status:${++this.toastSequence}`, message }])
+  showTransientStatus(message: string, options: Omit<ProductToastNotification, 'message'> = {}, replace?: string): string {
+    const notification = { ...options, id: replace ?? `status:${++this.toastSequence}`, message }
+    this.toastNotifications.update((items) => items.some((item) => item.id === notification.id)
+      ? items.map((item) => item.id === notification.id ? notification : item)
+      : [...items, notification])
+    return notification.id
   }
 
   /**
@@ -8326,7 +8330,6 @@ export class AppState {
       if (native) {
         const result = await native.saveFile(new TextEncoder().encode(text), filename)
         if (result.status === 'closed') {
-          this.showTransientStatus(`Save closed: ${filename}`, { tone: 'info' })
           return false
         }
         this.clearAdjustmentNotice(tab.id)
@@ -10483,13 +10486,14 @@ export class AppState {
     const key = executionKey(ref)
     if (this.cancellingExecutions.get().has(key)) return
     const execution = this.store.get(ref)
+    const subject = { icon: Workflow, name: execution?.workflowName ?? this.tabTitleFor(ref) }
     if (!execution || (execution.status !== 'running' && execution.status !== 'queued')) {
-      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info' })
+      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info', subject })
       return
     }
     const backend = this.backendFor(ref.connection)
     if (!backend) {
-      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true })
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject })
       return
     }
     this.cancellingExecutions.set(new Set([...this.cancellingExecutions.get(), key]))
@@ -10499,9 +10503,9 @@ export class AppState {
       this.showTransientStatus(t(state === 'completed' || state === 'failed'
         ? 'execution.cancel.finished'
         : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'),
-      state === 'cancelled' || current === 'cancelled' ? {} : { tone: 'info' })
+      { tone: state === 'cancelled' || current === 'cancelled' ? 'success' : 'info', subject })
     } catch {
-      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true })
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject })
     } finally {
       const pending = new Set(this.cancellingExecutions.get())
       pending.delete(key)

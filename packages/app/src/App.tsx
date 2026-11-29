@@ -3099,14 +3099,14 @@ export function App(props: {
             onShare={(tab) => {
               app.activeTabId.set(tab.id)
               const subject = { icon: workflowTabIcon(tab, false), name: tab.title }
-              app.showTransientStatus(message('shell.share.sharing'), { tone: 'info', subject })
+              const notification = app.showTransientStatus(message('shell.share.sharing'), { tone: 'info', persistent: true, subject })
               const board = boardForTab(tab.id)
               const sharing = board ? app.boards.share(board.id).then(() => undefined, (reason: unknown) =>
                 failureMessage(reason, 'The board could not be shared.')) : app.shareActiveTab()
               void sharing.then((error) => {
                 app.showTransientStatus(error === undefined
                   ? message('shell.share.shared')
-                  : message('shell.share.failed', { error }), error === undefined ? { subject } : { tone: 'error', persistent: true, subject })
+                  : message('shell.share.failed', { error }), error === undefined ? { subject } : { tone: 'error', persistent: true, subject }, notification)
               })
             }}
             onPopOut={managedContext().kind === 'primary' ? (tab) => { if (!isPageTab(tab)) popOutWorkflow(tab) } : undefined}

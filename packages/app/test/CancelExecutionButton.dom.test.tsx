@@ -4,6 +4,7 @@ import { asPromptId } from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { CancelExecutionButton } from '../src/CancelExecutionButton.js'
 import { useSignal } from '../src/solid-adapter.js'
+import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -24,10 +25,15 @@ it.each(['queued', 'running', 'completed', 'error', 'interrupted', 'cancelled'] 
 
 it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)(
   'reports the %s cancellation outcome and releases the pending control', async (outcome) => {
-    const app = new AppState()
+    const app = prepareWorkflowApp(new AppState())
     const backend = app.backends.get()[0]!
     const ref = { connection: backend.id, prompt: asPromptId('job') }
+    const submitted = app.createWorkflow()
+    const compiled = app.compileTab(submitted)
+    if (!compiled?.ok) throw new Error('Cancellation workflow did not compile')
+    app.store.register(ref, compiled.artifact, 1, { workflowName: 'Submitted workflow' })
     app.store.apply({ kind: 'started', execution: ref, timestamp: 1 })
+    app.createWorkflow()
     vi.spyOn(backend.connection, 'cancel').mockImplementation(async () => {
       if (outcome === 'unavailable') throw new Error('offline')
       return outcome
@@ -49,6 +55,7 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
           : outcome === 'running' ? 'Cancellation requested' : 'Could not cancel',
     )
     expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'unavailable')
+    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('Submitted workflow')
   },
 )
 })
