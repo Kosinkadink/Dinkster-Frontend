@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'sol
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
 import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
-import { desktopFileBridge } from './desktop-bridge.js'
+import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductField } from './ProductForm.js'
@@ -17,8 +17,8 @@ type StatusMessage = { readonly key: string } | { readonly raw: string }
 
 /**
  * Folder grant form shared by the desktop management dialog and the
- * browser template gallery. Only a shell-reported capability enables the native
- * picker; otherwise the operator types a path on the backend machine.
+ * browser template gallery. The shared chooser uses the shell's native picker
+ * or the backend's available folders; typed backend paths remain editable.
  */
 export function MountFolderForm(props: {
   readonly connection: MountFolderConnection
@@ -36,27 +36,23 @@ export function MountFolderForm(props: {
   const [mode, setMode] = createSignal<'read' | 'readwrite'>('read')
   const [kind, setKind] = createSignal('')
   const [shared, setShared] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
+  const [submitting, setSubmitting] = createSignal(false)
+  const [choosing, setChoosing] = createSignal(false)
+  const busy = (): boolean => submitting() || choosing()
   const [status, setStatus] = createSignal<StatusMessage>()
-  const [nativeChoice, setNativeChoice] = createSignal(false)
+  const folderChooser = createFolderChooser(() => backendUrl() ?? '')
   let generation = 0
-  createEffect(on(() => [backendUrl(), connection()] as const, ([url]) => {
-    const bridge = desktopFileBridge()
-    let active = true
-    setNativeChoice(false)
+  createEffect(on(() => [backendUrl(), connection()] as const, () => {
     setMountPath('')
     setMountId('')
     setMode(props.variant === 'storage' ? 'readwrite' : 'read')
     setKind('')
     setShared(false)
     setStatus(undefined)
-    setBusy(false)
+    setSubmitting(false)
+    setChoosing(false)
     generation++
-    onCleanup(() => { active = false; generation++ })
-    if (url === undefined || !bridge?.chooseDirectory) return
-    void bridge.fileCapabilities(new URL(url || '/', window.location.href).href).then((capabilities) => {
-      if (active) setNativeChoice(capabilities.nativeFolderChoice)
-    }).catch(() => undefined)
+    onCleanup(() => { generation++ })
   }))
 
   const enterPath = (next: string): void => {
@@ -66,18 +62,17 @@ export function MountFolderForm(props: {
   }
 
   const choose = async (): Promise<void> => {
-    const url = props.backendUrl
-    if (!nativeChoice() || url === undefined) return
+    if (busy() || !folderChooser.available()) return
     const request = generation
-    setBusy(true)
+    setChoosing(true)
     setStatus(undefined)
     try {
-      const path = await desktopFileBridge()!.chooseDirectory(new URL(url || '/', window.location.href).href)
+      const path = await folderChooser.choose(mountPath())
       if (request === generation && path) enterPath(path)
     } catch (error) {
       if (request === generation) setStatus({ raw: failureMessage(error, message('request.folderSelectFailed')) })
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) setChoosing(false)
     }
   }
 
@@ -85,7 +80,7 @@ export function MountFolderForm(props: {
     const path = mountPath().trim()
     if (busy() || !mountId().trim() || !path) return
     const request = generation
-    setBusy(true)
+    setSubmitting(true)
     setStatus(undefined)
     try {
       await props.connection.addMount(mountId().trim(), path, mode(), { project: activeProjectId(), shared: shared(), kind: kind().trim() })
@@ -98,7 +93,7 @@ export function MountFolderForm(props: {
       if (request === generation) setStatus({ raw: props.variant === 'storage'
         ? folderFailureMessage(error, props.onFailure) : failureMessage(error, message('request.folderGrantFailed')) })
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) setSubmitting(false)
     }
   }
 
@@ -108,6 +103,7 @@ export function MountFolderForm(props: {
   }
 
   return (
+    <>
     <Show when={props.variant === 'storage'} fallback={<>
       <div class="project-folder-grant-options">
         <ProductField controlId="folder-purpose" label={message('projectFolders.purpose')} layout="stack">
@@ -122,7 +118,7 @@ export function MountFolderForm(props: {
         <label class="project-folder-shared"><ProductCheckbox checked={shared()} disabled={busy()} ariaLabel={message('projectFolders.shared')} onChange={setShared} />{message('projectFolders.shared')}</label>
         <p>{message('projectFolders.projectOnly')}</p>
       </div>
-      <Show when={nativeChoice()} fallback={
+      <Show when={folderChooser.available()} fallback={
         <form class="desktop-mount-form desktop-mount-form-typed" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
           <label for="desktop-mount-path">{message('importAssetResolution.fact.path')}</label>
           <ProductTextInput id="desktop-mount-path" value={mountPath()} onInput={(event) => enterPath(event.currentTarget.value)} required />
@@ -151,7 +147,7 @@ export function MountFolderForm(props: {
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions">
             <SharedInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-            <Show when={nativeChoice()}><ProductTextButton label={message('storagePanel.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
+            <Show when={folderChooser.available()}><ProductTextButton label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
           </div>}
         </SharedField>
         <SharedField label={message('storagePanel.mountName')}>
@@ -161,9 +157,11 @@ export function MountFolderForm(props: {
           onChange={(checked) => setMode(checked ? 'readwrite' : 'read')} /><span>{message('storagePanel.allowSaving')}</span></div>
         <div class="dinkster-dialog-actions">
           <Show when={props.onCancel}><SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
-          <SharedButton type="submit" intent="add" fill="solid" pending={busy()} disabled={!mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
+          <SharedButton type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
         </div>
       </form>
     </Show>
+    <folderChooser.Dialog />
+    </>
   )
 }
