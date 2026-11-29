@@ -27,6 +27,7 @@ import {
   EMPTY_CONNECTIVITY,
   type ElaborateOptions,
   hasPreviewSurface,
+  innerConstructAddress,
   inputsOf,
   isOccurrenceKeyWithin,
   isPortEndpoint,
@@ -2007,8 +2008,24 @@ export function buildScene(input: BuildSceneInput): Scene {
     // A value the owner receives by a wire outside the subgraph is not
     // edited here; a document literal on that wire is shown instead.
     const wiredFields: Record<string, { value?: Json }> = {}
+    const receivingSources = input.occurrence === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
+      document: input.document, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node],
+    })
     const drivenByGraph = new Map<string, ReturnType<typeof companionSourcesOf>>()
     for (const row of [...outsideRows.values()].flat()) {
+      const receiving = boundaryItems(def.boundary, 'inputs').flatMap((item) => {
+        const binding = item.binds
+        if (binding.kind !== 'construct' && binding.kind !== 'port') return []
+        const port = binding.kind === 'construct'
+          ? innerConstructAddress(def, binding, item.id, row.valueKey, (node) => resolveNode(def.id, node, sourcePath))
+          : binding.kind === 'port' && row.valueKey === item.id ? binding.port : undefined
+        const source = port === undefined ? undefined : receivingSources?.get(binding.node)?.get(port)
+        return source === undefined ? [] : [source]
+      })[0]
+      if (receiving !== undefined) {
+        wiredFields[row.valueKey] = receiving.kind === 'literal' ? { value: receiving.value } : {}
+        continue
+      }
       const owner = row.familyOwner
       const graph = owner === undefined ? undefined : input.document.graphs[owner.graphId]
       if (owner === undefined || graph === undefined || owner.valueKey === undefined) continue

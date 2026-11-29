@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { documentResolver } from '../src/compile/compile.js'
+import { companionSourcesOf } from '../src/companion.js'
 import {
   asGraphDefId,
   asLinkId,
@@ -189,8 +190,15 @@ describe('deriveMirrorEstimates', () => {
       }).get('math')?.outputs.float
       expect(nestedEstimate('first')).toBe(9.1)
       expect(nestedEstimate('second')).toBe(2.1)
+      const arriving = (owner: string) => companionSourcesOf(detail, undefined, undefined, documentResolver(document, resolve), {
+        document, instancePath: [owner, 'detail'],
+      }).get('math')?.get('values.a')
+      expect(arriving('first')).toEqual({ kind: 'literal', value: 0.9 })
+      expect(arriving('second')).toEqual({ kind: 'literal', value: 0.2 })
       Object.assign(document, { occurrenceTopologies: {} })
       expect(nestedEstimate('first')).toBe(2.1)
+      expect(arriving('first')).toEqual({ kind: 'literal', value: 0.2 })
+      expect(portrait.nodes.known!.values.steps).toBe(0.2)
     }
   })
 

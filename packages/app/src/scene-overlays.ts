@@ -956,31 +956,26 @@ export function deriveSceneOverlays(args: {
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
-    runtimeIdsOf: ownRuntimeIds,
+    runtimeIdsOf: (nodeId: string, path?: readonly string[]) => {
+      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return ownRuntimeIds?.(nodeId) ?? []
+      if (exec === undefined) return []
+      return occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource }).own.get(nodeId) ?? []
+    },
     exactProducer: args.exactProducer,
     retainedRuntimeIds: args.retainedRuntimeIds,
     ...(exec?.artifact?.provenance.outputAliases !== undefined
       ? { outputAliases: exec.artifact.provenance.outputAliases }
       : {}),
   }
-  const currentProducerValue = (nodeId: string, outputId: string): Json | undefined => {
-    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true)
+  const currentProducerValue = (nodeId: string, outputId: string, path?: readonly string[]): Json | undefined => {
+    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
     anyMirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           enabled: nodeMirrorsOn,
-          producerValue: (nodeId, outputId, path) => {
-            if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return currentProducerValue(nodeId, outputId)
-            if (exec === undefined) return undefined
-            const sourceOccurrences = occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource })
-            const display = recordedProducerDisplay({
-              ...recordedProducerArgs,
-              runtimeIdsOf: (id) => sourceOccurrences.own.get(id) ?? [],
-            }, nodeId, outputId, true)
-            return display?.stale === true ? undefined : display?.value
-          },
+          producerValue: currentProducerValue,
           ...(args.doc === undefined || instancePath === undefined ? {} : {
             occurrence: { document: args.doc, instancePath },
           }),
@@ -989,6 +984,7 @@ export function deriveSceneOverlays(args: {
 
   const derived = deriveCompanions({
     def: args.def,
+    ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
     tapValueOf,
     resolveSchema: args.resolveSchema,

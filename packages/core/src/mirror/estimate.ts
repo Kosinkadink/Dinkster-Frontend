@@ -10,11 +10,9 @@
  * compile, hashing, submission, or any authoritative path, and every failure
  * degrades to "no estimate" rather than an error surface.
  */
-import { companionSourceOf } from '../companion.js'
+import { companionOccurrenceGraph, companionSourceOf } from '../companion.js'
 import type { GraphDef, Json, WorkflowDocument } from '../format/document.js'
-import { asLinkId, asNodeId, asPortId, isRerouteRef, isWidgetTapRef, portRefKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
-import { effectiveOccurrenceTopology } from '../compile/effective-topology.js'
-import { occurrenceDynamicView } from '../compile/occurrence-view.js'
+import { asPortId, portRefKey } from '../ids.js'
 import { buildRerouteIndex } from '../reroute.js'
 import {
   buildGraphConnectivity,
@@ -114,39 +112,6 @@ export function deriveMirrorEstimates(
   return deriveGraphMirrorEstimates(def, resolveSchema, options, new Map())
 }
 
-function mirrorGraphOf(
-  stored: GraphDef,
-  resolveSchema: (type: string) => NodeSchema | undefined,
-  options: MirrorEstimateOptions,
-) {
-  const path = options.occurrence?.instancePath
-  const document = options.occurrence?.document
-  const view = document !== undefined && path !== undefined
-    ? occurrenceDynamicView(document, resolveSchema, path)
-    : undefined
-  const topology = document !== undefined && path !== undefined && path.length > 0
-    ? effectiveOccurrenceTopology(document, resolveSchema, {
-        instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!),
-      })
-    : undefined
-  const def: GraphDef = view === undefined && topology === undefined ? stored : {
-    ...stored,
-    nodes: Object.fromEntries(Object.entries(stored.nodes).map(([id, node]) => [id, {
-      ...node,
-      values: view?.values.get(id) ?? node.values,
-      ...(view?.dynamic.get(id) === undefined ? {} : { dynamic: view.dynamic.get(id)! }),
-    }])),
-    ...(topology === undefined ? {} : {
-      links: Object.fromEntries(topology.links.map((link, ordinal) => {
-        const id = asLinkId(`mirror${ordinal}`)
-        return [id, { id, from: link.from.endpoint, to: link.to.endpoint }]
-      })),
-      nets: {},
-    }),
-  }
-  return { def, topology }
-}
-
 function deriveGraphMirrorEstimates(
   stored: GraphDef,
   resolveSchema: (type: string) => NodeSchema | undefined,
@@ -159,46 +124,7 @@ function deriveGraphMirrorEstimates(
   if (previous !== undefined) return previous
   const estimates = new Map<string, MirrorEstimate>()
   scopes.set(scope, estimates)
-  const { def } = mirrorGraphOf(stored, resolveSchema, options)
-  const endpointValue = (graph: GraphDef, sourcePath: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): Json | undefined => {
-    const document = options.occurrence!.document
-    const key = JSON.stringify([graph.id, sourcePath, endpoint])
-    if (visited.has(key)) return undefined
-    const next = new Set([...visited, key])
-    const occurrenceOptions = { ...options, occurrence: { document, instancePath: sourcePath } }
-    const { def: sourceDef, topology } = mirrorGraphOf(graph, resolveSchema, occurrenceOptions)
-    const sourceIndex = buildRerouteIndex(sourceDef)
-    const target = isWidgetTapRef(endpoint) ? { node: endpoint.node, port: endpoint.tap } : endpoint
-    const projected = isWidgetTapRef(endpoint) || isRerouteRef(endpoint)
-      ? topology?.projectedParentLinks.find((link) =>
-        link.to.graphId === graph.id && JSON.stringify(link.to.instancePath) === JSON.stringify(sourcePath) && sameEndpoint(link.to.endpoint, target))
-      : undefined
-    if (projected !== undefined) {
-      const parent = document.graphs[projected.from.graphId]
-      return parent === undefined ? undefined : endpointValue(parent, projected.from.instancePath, projected.from.endpoint, next)
-    }
-    if (isRerouteRef(endpoint)) {
-      const driver = sourceIndex.driverOf.get(endpoint.reroute)
-      return driver === undefined ? undefined : endpointValue(graph, sourcePath, driver.from, next)
-    }
-    const node = sourceDef.nodes[endpoint.node]
-    const schema = node && resolveSchema(node.type)
-    if (node === undefined || schema === undefined) return undefined
-    if (isWidgetTapRef(endpoint)) {
-      const inputKey = portRefKey({ node: endpoint.node, port: endpoint.tap })
-      const from = sourceIndex.inputDriverOf.get(inputKey)?.from ?? sourceIndex.netSourceOf.get(inputKey)
-      if (from !== undefined) return endpointValue(graph, sourcePath, from, next)
-      const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(sourceDef)(node.id), { promoteGhosts: false }))
-        .find((item) => item.address.port === endpoint.tap)
-      return input === undefined ? undefined : residentValueOf(node.values, input)
-    }
-    const knownInput = outputsOf(schema).find((output) => output.id === endpoint.port)?.knownValue?.input
-    if (knownInput !== undefined) return endpointValue(graph, sourcePath, { node: endpoint.node, tap: asPortId(knownInput) }, next)
-    return options.producerValue?.(endpoint.node, endpoint.port, sourcePath)
-      ?? (graph.id === stored.id && JSON.stringify(sourcePath) === JSON.stringify(path)
-        ? estimateNode(endpoint.node)
-        : deriveGraphMirrorEstimates(graph, resolveSchema, occurrenceOptions, scopes).get(endpoint.node))?.outputs[endpoint.port]
-  }
+  const def = options.occurrence === undefined ? stored : companionOccurrenceGraph(stored, resolveSchema, options.occurrence).def
   const resolved = new Set<string>()
   const evaluating = new Set<string>()
   let index: ReturnType<typeof buildRerouteIndex> | undefined
@@ -273,7 +199,18 @@ function deriveGraphMirrorEstimates(
       let value: Json | undefined
       const from = driver?.from ?? index.netSourceOf.get(key)
       if (path !== undefined) {
-        value = endpointValue(stored, path, { node: node.id, tap: asPortId(item.address.port) }, new Set())
+        const source = companionSourceOf(stored, { node: node.id, tap: asPortId(item.address.port) }, undefined, tapValueOf, resolveSchema, options.occurrence)
+        if (source?.kind === 'literal') value = source.value
+        else if (source?.kind === 'producer') {
+          const sourcePath = source.instancePath!
+          const graph = options.occurrence!.document.graphs[source.graphId!]
+          value = options.producerValue?.(source.node, source.output, sourcePath)
+            ?? (source.graphId === stored.id && JSON.stringify(sourcePath) === JSON.stringify(path)
+              ? estimateNode(source.node)
+              : graph === undefined ? undefined : deriveGraphMirrorEstimates(graph, resolveSchema, {
+                ...options, occurrence: { document: options.occurrence!.document, instancePath: sourcePath },
+              }, scopes).get(source.node))?.outputs[source.output]
+        }
       } else if (from) {
         const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
         if (source?.kind === 'literal') {
