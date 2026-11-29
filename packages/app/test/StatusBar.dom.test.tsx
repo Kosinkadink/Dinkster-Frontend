@@ -2,7 +2,7 @@
 import { render } from 'solid-js/web'
 import { createSignal as solidSignal } from 'solid-js'
 import { asPromptId, type Signal } from '@dinkster/core'
-import type { ConnectionStatus, MemoryStatus, ModelDownloadJob } from '@dinkster/client'
+import type { ConnectionStatus, MemoryStatus, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppState } from '../src/app-state.js'
 import { StatusBar } from '../src/StatusBar.js'
@@ -107,6 +107,10 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     vi.spyOn(owner.connection, 'fetchMemoryStatus').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
     ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
   }
+  let mounts: MountDescriptor[] = []
+  let changed = () => {}
+  vi.mocked(backend.connection.fetchMountSettings).mockImplementation(async () => ({ mounts, mountChangesAllowed: true }))
+  vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
   const open = vi.fn()
   const root = document.createElement('div')
   document.body.append(root)
@@ -115,6 +119,17 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     openPanel={() => {}} openRuns={() => {}} openAppLog={open} />, root)
   const background = () => root.querySelector<HTMLButtonElement>('[data-testid="status-background"]')
   expect(background()).toBeNull()
+  mounts = [{ id: 'browser-reading', mode: 'read', state: 'scanning', scanProgress: {
+    filesDone: 1, filesTotal: 2, bytesDone: 21, bytesTotal: 43, elapsedSeconds: 1, waitingForRun: true,
+  } }]
+  changed()
+  await vi.waitFor(() => expect(background()?.textContent).toContain('browser-reading: waiting for the run'))
+  mounts = mounts.map((mount) => ({ ...mount, scanProgress: { ...mount.scanProgress!, waitingForRun: false } }))
+  changed()
+  await vi.waitFor(() => expect(background()?.textContent).toContain('Reading browser-reading: 1 / 2 files'))
+  mounts = [{ id: 'browser-reading', mode: 'read', state: 'ready', entryCount: 2 }]
+  changed()
+  await vi.waitFor(() => expect(background()).toBeNull())
   backend.composition.set({ done: 2, total: 7 })
   other.composition.set({ done: 4, total: 5 })
   await vi.waitFor(() => expect(background()?.textContent).toContain('2 tasks'))

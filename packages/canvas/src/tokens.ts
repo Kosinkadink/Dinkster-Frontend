@@ -3,13 +3,14 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
 /** Fixed paint geometry shared with layout and hit testing. */
 export const canvasPaintTokens = {
   detailMinScale: 0.3,
+  attachedMaxWidth: CANVAS_ATTACHED_MAX_WIDTH,
   imageOpacityScale: IMAGE_OPACITY_MAX,
   editor: {
     imageCompare: { initialSplit: 50, percentScale: 100, dividerColor: '#ffffff', dividerWidth: 2 },
@@ -649,7 +650,7 @@ export const canvasPaintTokens = {
     staleValueStroke: 1.5,
     companion: { stroke: 1, underlineOffset: canvasSemanticTokens.space[4] },
     fallbackValueWidthPadding: canvasSemanticTokens.space[8],
-    fallback: { opacity: 0.75, textInset: 4, labelRatio: 0.45, valueRatio: 0.5 },
+    fallback: { opacity: 0.75, textInset: 4 },
     /**
      * A button on a node (a group's add row, a declared button): its outline,
      * the room kept beside its words, how far a disabled one fades, and a
@@ -1250,6 +1251,8 @@ const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string): string
       const parsed = typeExprFromTypeId(type.name)
       return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom)
     }
+    case 'record': return type.name
+    case 'record_field': return 'Record field'
     case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom)).join(' | ')
     case 'wildcard': return 'Any'
     case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom)}`).join(', ')}>`

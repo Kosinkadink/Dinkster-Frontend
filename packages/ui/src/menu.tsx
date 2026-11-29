@@ -80,6 +80,7 @@ interface MenuIdentity {
 function Menu(props: {
   triggerName: string
   menuName: string
+  contextMenu?: boolean
   items: readonly MenuEntry[]
   identity: MenuIdentity | undefined
   account?: boolean
@@ -116,10 +117,12 @@ function Menu(props: {
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
   let menu!: HTMLDivElement
+  let contextPoint: DOMRect | undefined
+  let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
     setOpen(false)
-    if (restoreFocus) trigger.focus()
+    if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
@@ -166,7 +169,7 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = trigger.getBoundingClientRect()
+      const anchor = contextPoint ?? trigger.getBoundingClientRect()
       const surface = menu.getBoundingClientRect()
       const margin = tokens.space[8]
       const bounds = {
@@ -220,6 +223,11 @@ function Menu(props: {
       focusInitialItem(last)
     })
   }
+  const showContext = (x: number, y: number) => {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    contextPoint = new DOMRect(x, y, 0, 0)
+    show()
+  }
   // Dismissal listeners exist only while the menu is open, so a page with
   // many menus does not run one handler per menu on every press.
   createEffect(() => {
@@ -243,13 +251,27 @@ function Menu(props: {
   return (
     <div
       class={props.windowAction ? 'dinkster-menu-anchor dinkster-window-action' : 'dinkster-menu-anchor'}
+      data-context-menu={props.contextMenu || undefined}
       data-project={props.project ? '' : undefined}
       ref={root}
+      onContextMenu={(event) => {
+        if (!props.contextMenu) return
+        event.preventDefault()
+        event.stopPropagation()
+        showContext(event.clientX, event.clientY)
+      }}
+      onKeyDown={(event) => {
+        if (!props.contextMenu || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        const anchor = (event.target as HTMLElement).getBoundingClientRect()
+        showContext(anchor.left, anchor.bottom)
+      }}
       onFocusOut={(event) => {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
-      <button
+      <Show when={!props.contextMenu} fallback={props.children}><button
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
         data-fill={props.fill}
@@ -265,7 +287,7 @@ function Menu(props: {
             : props.triggerName
         }
         aria-busy={props.busy || undefined}
-        title={props.title}
+        data-tooltip-label={props.title ?? (props.iconOnly ? props.triggerName : undefined)}
         aria-expanded={props.onTrigger ? undefined : open()}
         aria-controls={open() ? id : undefined}
         onClick={() =>
@@ -286,7 +308,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </button>
+      </button></Show>
       <Show when={open()}>
         <div
           ref={menu}
@@ -417,6 +439,7 @@ function Menu(props: {
                             : item().description || item().labelContent !== undefined ? item().label : undefined
                         })()}
                         class="dinkster-menu-item"
+                        data-tooltip-label={props.project ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
                         data-description={item().description ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
@@ -436,7 +459,7 @@ function Menu(props: {
                         >
                           <ProductIcon icon={Check} />
                         </Show>
-                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
+                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
                             <span class="dinkster-menu-item-copy" data-custom-label={item().labelContent !== undefined ? '' : undefined}>
                               <span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>
@@ -465,7 +488,7 @@ function Menu(props: {
                               class="dinkster-menu-item dinkster-menu-row-action"
                               data-active={props.filter && activeItem()?.id === `${descriptionId}-action` ? '' : undefined}
                               aria-label={`${action().label}: ${item().label}`}
-                              title={action().label}
+                              data-tooltip-label={action().label}
                               onClick={() => {
                                 close(true)
                                 action().onSelect()
@@ -490,6 +513,14 @@ function Menu(props: {
       </Show>
     </div>
   )
+}
+
+export function ProductContextMenu(props: {
+  label: string
+  items: readonly (ProductMenuItem | 'separator')[]
+  children: JSX.Element
+}) {
+  return <Menu triggerName={props.label} menuName={props.label} items={props.items} identity={undefined} contextMenu>{props.children}</Menu>
 }
 
 export function ProductMenu(props: {
@@ -528,7 +559,7 @@ export function ProductMenu(props: {
       filter={props.filter}
     >
       <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <Show when={!props.iconOnly}><span class="dinkster-menu-label" data-compact={!!props.icon}>
+      <Show when={!props.iconOnly}><span class="dinkster-menu-label" data-compact={!!props.icon} data-tooltip-visible-label>
         {props.labelContent ?? props.label}
       </span></Show>
     </Menu>
@@ -630,6 +661,7 @@ export function ProductAccountMenu(props: {
         {
           label: strings.signOut,
           icon: LogOut,
+          intent: 'remove',
           onSelect: props.onSignOut,
         },
       ]}
@@ -729,7 +761,7 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name">
+      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
         {props.name}
       </span>
     </Menu>

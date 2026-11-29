@@ -3,13 +3,22 @@ import {
   Index,
   Show,
   createContext,
+  createEffect,
+  createMemo,
+  createSignal,
   createUniqueId,
+  mergeProps,
+  onCleanup,
+  onMount,
   useContext,
+  splitProps,
+  type ComponentProps,
   type JSX,
 } from 'solid-js'
 import { ChevronLeft, Plus, TriangleAlert } from 'lucide-solid'
-import { ProductButton, ProductIcon, ProductTextButton } from './controls.js'
+import { ProductButton, ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
+import { ProductProgress } from './messages.js'
 
 /** One project in the projects page's list. */
 export interface ProductProjectEntry {
@@ -21,6 +30,8 @@ export interface ProductProjectEntry {
   reason?: string | undefined
   /** Opening shows progress under the row; failed marks it with a warning. */
   state?: 'opening' | 'failed' | 'draft' | undefined
+  /** Background job progress: omit value when its total is unknown. */
+  progress?: { label: string; value?: number | undefined } | undefined
 }
 
 const ProjectBack = createContext<() => JSX.Element>()
@@ -101,6 +112,8 @@ export function ProductProjectList(props: {
   selected: string | undefined
   onSelect: (id: string) => void
   loadingLabel: string
+  /** A separate action cell keeps controls out of selection options. */
+  action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
   /**
    * Deleted projects, under a closed disclosure after the last project. Their
    * rows cannot be selected; only Restore acts. Absent when there are none.
@@ -127,6 +140,7 @@ export function ProductProjectList(props: {
         selected={props.selected}
         onSelect={props.onSelect}
         loadingLabel={props.loadingLabel}
+        action={props.action}
         deleted={props.deleted}
       />
     </>
@@ -160,6 +174,8 @@ export function ProductProjectRows(props: {
   selected: string | undefined
   onSelect: (id: string) => void
   loadingLabel: string
+  /** Present for the grid's lifetime, even when no row currently has an action. */
+  action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
   deleted?:
     | {
         title: string
@@ -170,9 +186,39 @@ export function ProductProjectRows(props: {
     | undefined
 }) {
   let list!: HTMLUListElement
+  const entries = createMemo(
+    () => new Map(props.projects?.map((project) => [project.id, project])),
+  )
   const move = (event: KeyboardEvent) => {
+    const cell = (event.target as HTMLElement).closest('[role="gridcell"]')
+    const actionColumn = cell?.hasAttribute('data-project-action')
+    if (props.action && event.key === 'ArrowLeft' && actionColumn) {
+      event.preventDefault()
+      cell?.parentElement
+        ?.querySelector<HTMLElement>('[data-project-selection]')
+        ?.focus()
+      return
+    }
+    if (props.action && event.target !== cell && !actionColumn) return
+    if (props.action && event.key === 'ArrowRight') {
+      const action = cell?.parentElement?.querySelector<HTMLButtonElement>(
+        'button:not(:disabled)',
+      )
+      if (action) {
+        event.preventDefault()
+        action.focus()
+      }
+      return
+    }
     const projects = props.projects ?? []
-    const index = projects.findIndex((project) => project.id === props.selected)
+    const selection = cell?.parentElement?.querySelector(
+      '[data-project-selection]',
+    )
+    const index = props.action
+      ? [...list.querySelectorAll('[data-project-selection]')].indexOf(
+          selection!,
+        )
+      : projects.findIndex((project) => project.id === props.selected)
     const next =
       event.key === 'ArrowDown'
         ? Math.min(projects.length - 1, index + 1)
@@ -185,8 +231,16 @@ export function ProductProjectRows(props: {
               : undefined
     if (next === undefined || !projects[next]) return
     event.preventDefault()
-    props.onSelect(projects[next].id)
-    list.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus()
+    const nextSelection = list.querySelectorAll<HTMLElement>(
+      '[data-project-selection]',
+    )[next]
+    if (!actionColumn) props.onSelect(projects[next].id)
+    const nextAction = actionColumn
+      ? nextSelection?.parentElement?.querySelector<HTMLButtonElement>(
+          'button:not(:disabled)',
+        )
+      : undefined
+    ;(nextAction ?? nextSelection)?.focus()
   }
   return (
     <div class="dinkster-projects-row-group">
@@ -205,35 +259,134 @@ export function ProductProjectRows(props: {
           <ul
             ref={list}
             class="dinkster-projects-rows"
-            role="listbox"
+            role={props.action ? 'grid' : 'listbox'}
             aria-labelledby={props.labelledBy}
             onKeyDown={move}
           >
-            <For each={projects()}>
-              {(project) => (
-                <li
-                  class="dinkster-project-row"
-                  role="option"
-                  aria-selected={project.id === props.selected}
-                  tabindex={project.id === props.selected ? 0 : -1}
-                  data-state={project.state}
-                  onClick={() => props.onSelect(project.id)}
-                >
-                  <span class="dinkster-project-row-name">{project.name}</span>
-                  <span
-                    class="dinkster-project-row-detail"
-                    title={project.reason}
-                  >
-                    <Show when={project.state === 'failed'}>
-                      <ProductIcon icon={TriangleAlert} />
+            <For each={projects().map((project) => project.id)}>
+              {(id) => {
+                const project = mergeProps(() => entries().get(id)!)
+                let actionCell: HTMLDivElement | undefined
+                onMount(() => {
+                  const cell = actionCell
+                  if (!cell) return
+                  let focusedAction: HTMLButtonElement | undefined
+                  const trackFocus = (event: FocusEvent) => {
+                    const button = (event.target as HTMLElement).closest(
+                      'button',
+                    )
+                    focusedAction =
+                      button && cell.contains(button) ? button : undefined
+                  }
+                  const observer = new MutationObserver(() => {
+                    const button = focusedAction
+                    if (
+                      button &&
+                      cell.isConnected &&
+                      (button.disabled || !button.isConnected) &&
+                      (document.activeElement === button ||
+                        document.activeElement === document.body)
+                    ) {
+                      focusedAction = undefined
+                      cell.parentElement
+                        ?.querySelector<HTMLElement>('[data-project-selection]')
+                        ?.focus()
+                    }
+                  })
+                  document.addEventListener('focusin', trackFocus)
+                  observer.observe(cell, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['disabled'],
+                  })
+                  onCleanup(() => {
+                    observer.disconnect()
+                    document.removeEventListener('focusin', trackFocus)
+                  })
+                })
+                const copy = () => (
+                  <>
+                    <span class="dinkster-project-row-name">
+                      {project.name}
+                    </span>
+                    <span
+                      class="dinkster-project-row-detail"
+                      title={project.reason}
+                    >
+                      <Show when={project.state === 'failed'}>
+                        <ProductIcon icon={TriangleAlert} />
+                      </Show>
+                      {project.detail}
+                    </span>
+                    <Show when={project.state === 'opening'}>
+                      <Show
+                        when={project.progress}
+                        fallback={
+                          <span class="dinkster-progress" aria-hidden="true" />
+                        }
+                      >
+                        {(progress) => (
+                          <ProductProgress
+                            label={progress().label}
+                            value={progress().value}
+                          />
+                        )}
+                      </Show>
                     </Show>
-                    {project.detail}
-                  </span>
-                  <Show when={project.state === 'opening'}>
-                    <span class="dinkster-progress" aria-hidden="true" />
-                  </Show>
-                </li>
-              )}
+                  </>
+                )
+                return (
+                  <li
+                    class="dinkster-project-row"
+                    role={props.action ? 'row' : 'option'}
+                    aria-selected={project.id === props.selected}
+                    tabindex={
+                      props.action
+                        ? undefined
+                        : project.id === props.selected
+                          ? 0
+                          : -1
+                    }
+                    data-project-selection={props.action ? undefined : ''}
+                    data-state={project.state}
+                    data-actions={props.action ? '' : undefined}
+                    onClick={() => {
+                      if (!props.action) props.onSelect(project.id)
+                    }}
+                  >
+                    <Show when={props.action} fallback={copy()}>
+                      {(action) => (
+                        <>
+                          <div
+                            class="dinkster-project-row-copy"
+                            role="gridcell"
+                            data-project-selection=""
+                            tabindex={project.id === props.selected ? 0 : -1}
+                            onClick={() => props.onSelect(project.id)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                props.onSelect(project.id)
+                              }
+                            }}
+                          >
+                            {copy()}
+                          </div>
+                          <div
+                            ref={actionCell}
+                            class="dinkster-project-row-action"
+                            role="gridcell"
+                            data-project-action=""
+                          >
+                            {action()(project)}
+                          </div>
+                        </>
+                      )}
+                    </Show>
+                  </li>
+                )
+              }}
             </For>
           </ul>
         )}
@@ -301,6 +454,88 @@ export interface ProductProjectFact {
   value: JSX.Element
   detail?: string | undefined
   action?: JSX.Element
+}
+
+/** A selectable path keeps its final folder visible and reveals the full value when clipped. */
+export function ProductPath(props: { value: string }) {
+  let path!: HTMLElement
+  let text!: HTMLSpanElement
+  const [displayed, setDisplayed] = createSignal(props.value)
+  const shortened = () => displayed() !== props.value
+  const measure = () => {
+    if (!path.isConnected) return
+    const value = props.value
+    text.textContent = value
+    if (text.getBoundingClientRect().width <= path.clientWidth) {
+      setDisplayed(value)
+      return
+    }
+    const characters = Array.from(value)
+    const split = Math.max(
+      characters.lastIndexOf('/'),
+      characters.lastIndexOf('\\'),
+    )
+    const ending = characters.length - split
+    // Keep the complete final folder when it fits; unusually long names retain their end.
+    let low = 0
+    let high = characters.length
+    let fitted = '...'
+    while (low < high) {
+      const keep = Math.ceil((low + high) / 2)
+      const tail = Math.min(keep - 1, Math.max(ending, Math.ceil(keep / 2)))
+      const head = keep - tail
+      text.textContent =
+        characters.slice(0, head).join('') +
+        '...' +
+        characters.slice(characters.length - tail).join('')
+      if (text.getBoundingClientRect().width <= path.clientWidth) {
+        fitted = text.textContent
+        low = keep
+      } else high = keep - 1
+    }
+    setDisplayed(fitted)
+  }
+  createEffect(() => {
+    props.value
+    queueMicrotask(measure)
+  })
+  onMount(() => {
+    const observer = new ResizeObserver(measure)
+    observer.observe(path)
+    void document.fonts?.ready.then(measure)
+    onCleanup(() => observer.disconnect())
+  })
+  return (
+    <code
+      ref={path}
+      class="dinkster-path"
+      tabIndex={shortened() ? 0 : undefined}
+      data-tooltip-label={shortened() ? props.value : undefined}
+      data-tooltip-path=""
+      onCopy={(event) => {
+        if (!event.clipboardData) return
+        event.clipboardData.setData('text/plain', props.value)
+        event.preventDefault()
+      }}
+    >
+      <span class="dinkster-path-measure" aria-hidden="true" ref={text} />
+      <span class="dinkster-visually-hidden">{props.value}</span>
+      <span aria-hidden="true">{displayed()}</span>
+    </code>
+  )
+}
+
+/** Editable paths show their full value while focused and shorten only their unfocused presentation. */
+export function ProductPathInput(props: Omit<ComponentProps<typeof ProductTextInput>, 'value'> & { value: string }) {
+  const [local, input] = splitProps(props, ['value'])
+  return (
+    <span class="dinkster-path-input" data-filled={local.value ? '' : undefined}>
+      <ProductTextInput {...input} value={local.value} data-tooltip-label={local.value || undefined} data-tooltip-path="" />
+      <span class="dinkster-path-input-display" aria-hidden="true" inert>
+        <ProductPath value={local.value} />
+      </span>
+    </span>
+  )
 }
 
 /**

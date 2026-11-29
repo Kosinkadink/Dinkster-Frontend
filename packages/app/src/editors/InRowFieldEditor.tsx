@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
 import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
@@ -365,7 +366,30 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   let frame!: HTMLDivElement
-  createEffect(() => placeRow(frame, placement()))
+  // Match the painter in screen space, then translate in row units. Layout
+  // offsets round before ancestor scaling and can move ink by a whole pixel.
+  const alignText = (): void => {
+    if (inRow.look !== 'flat-title' || input === undefined) return
+    const label = frame.querySelector<HTMLElement>('.dinkster-canvas-field-label')!
+    label.style.transform = input.style.transform = 'none'
+    const marker = document.createElement('span')
+    marker.className = 'dinkster-canvas-field-baseline'
+    label.append(marker)
+    const scale = Math.max(1, placement().scale)
+    const row = label.parentElement!.getBoundingClientRect()
+    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
+    const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
+    const shift = (baseline - marker.getBoundingClientRect().top) / scale
+    marker.remove()
+    label.style.transform = input.style.transform = `translateY(${shift}px)`
+  }
+  createEffect(() => {
+    placeRow(frame, placement())
+    alignText()
+  })
+  onMount(() => {
+    void document.fonts?.ready.then(() => { if (live) alignText() })
+  })
 
   return (
     <div

@@ -11,6 +11,7 @@ import * as boardMedia from '../src/board-media.js'
 import { setPanelOpen } from '../src/panel-location.js'
 import { BOARD_MEDIA_TYPE, asPromptId, boundaryOf, emptyBoard, exposedKey, loadDocument } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { runSearchAction } from '../src/universal-search.js'
 import {
   layoutGroups,
   repairEditorLayout,
@@ -145,6 +146,49 @@ describe('page tab host', () => {
 })
 
 describe('app page tabs', () => {
+  it('opens Settings once and applies later search requests to the existing page without changing workflow tabs', async () => {
+    const app = createWorkflowApp()
+    const workflows = app.tabs.get()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <App app={app} />, root)
+    try {
+      app.commands.get('settings.open')!.run()
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).not.toBeNull())
+      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
+      expect(root.querySelector('[aria-modal="true"]')).toBeNull()
+      app.commands.get('settings.open')!.run()
+      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
+      runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'canvas.grid', id: 'canvas.grid.visible' } })
+      await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-canvas.grid.visible'))
+      runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'search', id: 'search.registryUrl' } })
+      await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-search.registryUrl'))
+      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
+      expect(app.tabs.get()).toBe(workflows)
+      expect(app.activeTabId.get()).toBe('page:settings')
+      const search = root.querySelector<HTMLInputElement>('.dinkster-search-input')!
+      for (const definition of app.settings.list()) {
+        if (['keybindings.overrides', 'search.recentActivations', 'shell.dock.layout'].includes(definition.id)) continue
+        search.value = definition.id
+        search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        expect(root.querySelector(`[data-setting-id="${definition.id}"]`), definition.id).not.toBeNull()
+      }
+      for (const command of app.commands.list()) {
+        search.value = command.id
+        search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        expect(root.querySelector(`[data-command-id="${command.id}"]`), command.id).not.toBeNull()
+      }
+      app.pages.close('page:settings')
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).toBeNull())
+      expect(app.activeTab()).toBeDefined()
+    } finally {
+      dispose()
+      app.dispose()
+      root.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('clears a receiving section when a dragged Board item is removed by another edit', () => {
     const app = createWorkflowApp()
     const root = document.createElement('div')
@@ -394,6 +438,8 @@ describe('app page tabs', () => {
       expect(entry.session.doc.order).toEqual([])
       await choose()
       root.querySelector<HTMLElement>('[data-entry="saved-card"]')!.click()
+      expect(entry.session.doc.order).toEqual([])
+      root.querySelector<HTMLButtonElement>('.library-detail-rail button')!.click()
       await vi.waitFor(() => expect(release).toBeDefined())
       root.querySelector<HTMLButtonElement>('[data-testid="board-card-picker"] [data-testid="modal-close"]')!.click()
       release(bytes)
@@ -404,6 +450,8 @@ describe('app page tabs', () => {
       for (let i = 0; i < 2; i++) {
         await choose()
         root.querySelector<HTMLElement>('[data-entry="saved-card"]')!.click()
+        expect(entry.session.doc.order).toHaveLength(i)
+        root.querySelector<HTMLButtonElement>('.library-detail-rail button')!.click()
         await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(i + 1))
         const id = entry.session.doc.order[i]!
         await vi.waitFor(() => expect(root.querySelector(`[data-board-item="${id}"]`)?.getAttribute('data-selected')).toBe('true'))
@@ -427,12 +475,16 @@ describe('app page tabs', () => {
       vi.spyOn(backend.connection, 'fetchBlueprintBody').mockResolvedValue(loadDocument(blueprint).document)
       await choose('Blueprint', 'saved:saved-card')
       root.querySelector<HTMLElement>('[data-entry="saved:saved-card"]')!.click()
+      expect(entry.session.doc.order).toHaveLength(1)
+      root.querySelector<HTMLButtonElement>('.library-detail-rail button')!.click()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(2))
       const saved = entry.session.doc.items[entry.session.doc.order[1]!]!
       expect(saved).toMatchObject({ kind: 'blueprint', source: { kind: 'library', recordId: 'saved-card' } })
       await choose('Blueprint', 'saved:saved-card')
       const packed = [...root.querySelectorAll<HTMLElement>('[data-entry]')].find((item) => item.textContent?.includes('Pack card'))!
       packed.click()
+      expect(entry.session.doc.order).toHaveLength(2)
+      root.querySelector<HTMLButtonElement>('.library-detail-rail button')!.click()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(3))
       expect(entry.session.doc.items[entry.session.doc.order[2]!]).toMatchObject({ kind: 'blueprint',
         source: { kind: 'pack', packId: 'pack', blueprintId: 'saved-card', digest } })

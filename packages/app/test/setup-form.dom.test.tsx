@@ -253,7 +253,7 @@ it.each(['projects', 'editor'] as const)('keeps exact, estimated and minimum dow
 
 it.each([false, true])('refuses a held library while preserving only known facts (metadata available: %s)', async (known) => {
   vi.useFakeTimers()
-  const fetch = vi.fn(async () => answer({ plan: { ...plan, ...(known ? {} : { variant: null, buildLabel: null,
+  const fetch = vi.fn(async (url: string) => url.includes('/folders/places') ? answer({ places: [] }) : answer({ plan: { ...plan, ...(known ? {} : { variant: null, buildLabel: null,
     buildReason: null, detectedCards: null, choices: null, runtimeDownloadBytes: null }),
     refusal: { code: 'library-held', message: 'The shared library is held.' } }, activeJob: null }))
   vi.stubGlobal('fetch', fetch)
@@ -269,7 +269,7 @@ it.each([false, true])('refuses a held library while preserving only known facts
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button('Set up')).toBeUndefined()
   expect(button('Check again').disabled).toBe(false)
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog')).toBeNull()
 })
 
 it.each([
@@ -304,7 +304,8 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
 it('delays the first loading sign and keeps it for the minimum before revealing facts', async () => {
   vi.useFakeTimers()
   let resolve!: (response: Response) => void
-  vi.stubGlobal('fetch', () => new Promise<Response>((done) => { resolve = done }))
+  vi.stubGlobal('fetch', (url: string) => url.includes('/folders/places') ? Promise.resolve(answer({ places: [] }))
+    : new Promise<Response>((done) => { resolve = done }))
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(199)
   expect(document.body.textContent).toBe('')
@@ -383,4 +384,36 @@ it('uses the Desktop native picker and reviews the returned folder before starti
   expect(document.body.textContent).toContain('/native/selected folder')
   expect(fetch.mock.calls.some(([url]) => url.includes('root=%2Fnative%2Fselected+folder'))).toBe(true)
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('reviews a browser folder choice or a typed root when places are available: %s', async (available) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/folders/places')) return answer({ places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] })
+    const root = new URL(url, location.href).searchParams.get('root') ?? plan.root
+    if (url.includes('/folders?')) return answer({ path: '/home/user/selected', parent: '/home/user', folders: [] })
+    return answer({ plan: { ...plan, root }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  if (available) {
+    button('Choose another folder').click()
+    await vi.advanceTimersByTimeAsync(0)
+    button('Choose this folder').click()
+  } else {
+    expect(button('Choose another folder')).toBeUndefined()
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
+    input.value = '/home/user/selected'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('dialog')).toBeNull()
+  if (available) expect(document.querySelector('.setup-facts')?.textContent).toContain('/home/user/selected')
+  else expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!.value).toBe('/home/user/selected')
+  expect(button('Set up').disabled).toBe(false)
 })

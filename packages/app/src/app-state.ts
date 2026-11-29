@@ -2747,6 +2747,12 @@ export class AppState {
   readonly transientStatus = createSignal<string | undefined>(undefined)
   private transientStatusTimer: ReturnType<typeof setTimeout> | undefined
   readonly settingsOpenRequest = createSignal<{ readonly category: string; readonly id: string } | undefined>(undefined)
+
+  openSettings(request?: { readonly category: string; readonly id: string }): void {
+    this.settingsOpenRequest.set(request)
+    this.pages.open('settings')
+  }
+
   /**
    * Shell panels are descriptors (identity, placement, component), and the
    * shell renders from them. The built-in shell registers panel descriptors
@@ -3096,6 +3102,13 @@ export class AppState {
     return controller
   }
 
+  /** Project inventory comes only from engine job records, not workflow requirements. */
+  modelDownloadJobsFor(backend: Backend, project = activeProjectId()): ReadonlySignal<readonly ModelDownloadJob[]> {
+    const get = (): readonly ModelDownloadJob[] => (this.observedModelDownloads.get(backend) ?? [])
+      .filter((job) => job.project === project)
+    return { get, subscribe: (listener) => this.observeModelDownloads(backend, project, () => listener(get())) }
+  }
+
   /** Exact per-variant state, including transfers discovered outside this window. */
   modelDownloadStateFor(backend: Backend, requirement: ModelDownloadRequirement, project = activeProjectId()): ReadonlySignal<ModelDownloadState | undefined> {
     const get = (): ModelDownloadState | undefined => {
@@ -3111,12 +3124,17 @@ export class AppState {
         (['completed', 'cancelled', 'failed'].includes(row.job.status) || row.job.received > job.received)) return row
       return { requirement, pending: row?.pending ?? false, job }
     }
-    return { get, subscribe: (listener) => {
-      const unsubscribe = this.modelDownloadsChanged.subscribe(() => listener(get()))
-      const stop = !this.disposed && this.backends.get().includes(backend)
-        ? this.modelDownloadsFor(backend, project).observe() : () => {}
-      return () => { unsubscribe(); stop() }
-    } }
+    return { get, subscribe: (listener) => this.observeModelDownloads(backend, project, () => listener(get())) }
+  }
+
+  private observeModelDownloads(backend: Backend, project: string, listener: () => void): () => void {
+    const observe = (): (() => void) => !this.disposed && this.backends.get().includes(backend)
+      ? this.modelDownloadsFor(backend, project).observe() : () => {}
+    const unsubscribe = this.modelDownloadsChanged.subscribe(listener)
+    let stop = observe()
+    const unsubscribePrincipal = backend.protocol === 'dinkster'
+      ? backend.connection.principalGeneration.subscribe(() => { stop(); stop = observe() }) : () => {}
+    return () => { unsubscribe(); unsubscribePrincipal(); stop() }
   }
 
   private publishModelDownloadTasks(backend: Backend): void {
@@ -3409,6 +3427,7 @@ export class AppState {
         ]
       },
     })
+    this.settings.register({ id: 'canvas.minimap.visible', get name() { return t('settings.canvas.minimap.visible') }, type: 'boolean', defaultValue: true })
     this.settings.register({
       id: 'canvas.minimap.size',
       get name() { return t('settings.canvas.minimap.size') },
@@ -3422,12 +3441,11 @@ export class AppState {
         ]
       },
     })
-    this.settings.register({ id: 'canvas.minimap.bookmarks', get name() { return t('settings.canvas.minimap.bookmarks') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.visible', get name() { return t('settings.canvas.minimap.visible') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.nodes', get name() { return t('settings.canvas.minimap.nodes') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.noodles', get name() { return t('settings.canvas.minimap.noodles') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.groups', get name() { return t('settings.canvas.minimap.groups') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.errors', get name() { return t('settings.canvas.minimap.errors') }, type: 'boolean', defaultValue: true })
+    this.settings.register({ id: 'canvas.minimap.bookmarks', get name() { return t('settings.canvas.minimap.bookmarks') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.namedNets.enabled', get name() { return t('settings.features.namedNets') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.seedController.enabled', get name() { return t('settings.features.seedController') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.appView.enabled', get name() { return t('settings.features.appView') }, type: 'boolean', defaultValue: false })
@@ -3606,8 +3624,7 @@ export class AppState {
       run: () => { setPanelOpen(this.panels, this.dock, 'backends', 'left', true) },
     })
     register('settings.open', 'command.settings.open', 'Ctrl+,', () => {
-      this.settingsOpenRequest.set(undefined)
-      this.modalPanel.set('settings')
+      this.openSettings()
     })
     register('search.open', 'command.search.open', 'Ctrl+K', () => this.searchOpen.set(true))
     this.settings.register({ id: 'search.recentActivations', get name() { return t('settings.search.recentActivations') }, category: 'search', type: 'string', defaultValue: '[]' })
@@ -5420,6 +5437,7 @@ export class AppState {
       )
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
+        this.releaseModelDownloads(nativeBackend)
         handleStatusChange('disconnected')
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()
