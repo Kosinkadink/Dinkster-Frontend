@@ -1,8 +1,7 @@
 /**
  * Projects: a named scope binding backend connections, open documents,
- * layout, and settings overrides. One project per window; windows sharing a
- * project share its SharedWorker tab authority, windows on different
- * projects are fully isolated.
+ * layout, and settings overrides. One project per window; windows for the
+ * same person and project share their SharedWorker tab authority.
  *
  * Two independent concerns live here:
  *
@@ -14,12 +13,11 @@
  *    persisted state (tabs, backends, settings, layout) and every
  *    cross-window rendezvous name (SharedWorker, BroadcastChannel, Web Lock)
  *    is namespaced through scopedStorageKey/scopedSharedName. The default
- *    project maps to the UNPREFIXED legacy names, so existing user state
- *    becomes the default project with no migration step.
+ *    project for the local person maps to the UNPREFIXED legacy names, so
+ *    existing local state needs no migration step.
  *
- * The scope is set once per page from the `dinksterProject` URL parameter
- * before AppState construction and never changes: switching projects
- * reloads the window.
+ * The scope is set before each AppState construction. The shell disposes
+ * the previous editor before opening another person/project scope.
  */
 
 import type { DinksterConnection } from '@dinkster/client'
@@ -115,14 +113,16 @@ export async function migrateBrowserProjects(
 // ---------------------------------------------------------------------------
 
 let activeProject = DEFAULT_PROJECT_ID
+let activePerson: string | undefined
 
 /**
- * Set once during bootstrap, before any AppState or SettingsRegistry
+ * Set during bootstrap, before any AppState or SettingsRegistry
  * construction. An unknown or malformed id falls back to the default
  * project rather than stranding the window in an unreachable scope.
  */
-export function initializeProjectScope(projectId: string | null | undefined): string {
+export function initializeProjectScope(projectId: string | null | undefined, personId?: string): string {
   activeProject = validProjectId(projectId) ? projectId : DEFAULT_PROJECT_ID
+  activePerson = personId === 'local' ? undefined : personId
   return activeProject
 }
 
@@ -137,11 +137,13 @@ export function projectIdFromSearch(search: string): string {
 }
 
 /**
- * Project-scoped localStorage key. The default project uses the unprefixed
- * legacy key, so pre-project state needs no migration; other projects get
- * `dinkster.p.<id>.` in place of the `dinkster.` prefix.
+ * Person/project-scoped localStorage key. The local person's default
+ * project retains the unprefixed legacy key.
  */
 export function scopedStorageKey(baseKey: string): string {
+  if (activePerson !== undefined) {
+    return `dinkster.person.${encodeURIComponent(activePerson)}.p.${activeProject}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
+  }
   if (activeProject === DEFAULT_PROJECT_ID) return baseKey
   return baseKey.startsWith('dinkster.')
     ? `dinkster.p.${activeProject}.${baseKey.slice('dinkster.'.length)}`
@@ -153,5 +155,6 @@ export function scopedStorageKey(baseKey: string): string {
  * Web Lock). Same default-project identity rule as scopedStorageKey.
  */
 export function scopedSharedName(baseName: string): string {
+  if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
 }
