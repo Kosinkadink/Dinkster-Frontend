@@ -188,9 +188,13 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   }
   if (t.kind === 'link' && t.hit.link.fromType?.kind === 'record') {
     const record = t.hit.link.fromType as Extract<TypeExpr, { kind: 'record' }>
+    const fields = record.fields.map((field) => presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, field.type))
+    const lineDetails = Object.fromEntries(fields.flatMap((field, index) =>
+      field.tooltipDetail === undefined ? [] : [[index, field.tooltipDetail]]))
     return {
       title: record.name,
-      lines: record.fields.map((field) => `${field.name}: ${presentedType(defaultTokens, field.type).label}`),
+      lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.label}`),
+      ...(Object.keys(lineDetails).length === 0 ? {} : { lineDetails }),
     }
   }
   if (t.kind === 'pin') {
