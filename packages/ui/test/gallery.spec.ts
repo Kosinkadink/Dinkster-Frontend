@@ -1169,14 +1169,19 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.getByRole('button', { name: 'Show success toast' }).click()
+  await page.getByRole('button', { name: 'Show success toast' }).focus()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.fastForward(6000)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeFocused()
   await page.getByRole('button', { name: 'Show success toast' }).focus()
-  await page.clock.fastForward(4000)
+  await page.clock.fastForward(2999)
   await expect(region).toHaveText('Changes saved')
-  await page.clock.fastForward(1000)
+  await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await region.hover()
@@ -1184,6 +1189,7 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toHaveText('Changes saved')
   await page.mouse.move(0, 0)
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await page.getByRole('button', { name: 'Dismiss error' }).click()
   await expect(page.getByRole('alert')).toHaveCount(1)
   await page.getByRole('button', { name: 'Show success toast' }).click()
@@ -1197,11 +1203,13 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeVisible()
   await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)

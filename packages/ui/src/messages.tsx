@@ -200,7 +200,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
       data-kind={props.notification.tone ?? 'success'}
       data-leaving={leaving() ? '' : undefined}
       data-paused={paused() ? '' : undefined}
-      role={props.notification.tone === 'error' ? 'alert' : 'status'}
+      role={props.notification.tone === 'error' ? 'alert' : undefined}
       onPointerEnter={() => {
         hovered = true
         schedule()
