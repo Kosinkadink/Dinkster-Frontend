@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, selectProductOption } from './fixtures.js'
+import { expect, nativeTest as test } from './fixtures.js'
 
 test('served dev blueprint copies its graph independently and undoes as one insertion', async ({ page }, testInfo) => {
   await page.goto('/')
@@ -210,17 +210,16 @@ test('a saved blueprint is detached, placeable, renameable and removable without
 
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  const source = library.locator('[data-testid=collection-source][data-source=blueprints]')
-  if (await source.isVisible()) await source.click()
-  else await selectProductOption(page, library.getByTestId('library-source-select'), 'blueprints')
+  const source = library.getByRole('radio', { name: 'Blueprints', exact: true })
+  await source.check()
   await library.getByTestId('collection-entry').filter({ hasText: name }).click()
   await expect(library.getByTestId('collection-details')).toHaveCount(0)
-  const remove = library.locator('[data-testid=collection-action][data-action=remove]')
+  const remove = library.getByRole('button', { name: 'Remove', exact: true })
   await expect(remove).toHaveCSS('color', 'rgb(255, 116, 104)')
   await expect.poll(() => remove.evaluate((button) => getComputedStyle(button).borderColor))
     .toMatch(/^rgba?\(255, 116, 104(?:, 0\.\d+)?\)$/)
   await page.screenshot({ path: testInfo.outputPath('saved-blueprint-library.png') })
-  await library.locator('[data-testid=collection-action][data-action=rename]').click()
+  await library.getByRole('button', { name: 'Rename', exact: true }).click()
   await page.getByTestId('library-rename-input').fill(renamed)
   await page.screenshot({ path: testInfo.outputPath('saved-blueprint-rename.png') })
   await page.getByTestId('library-rename-input').press('Enter')
@@ -238,10 +237,9 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   await expect(savedResult).toContainText(renamed)
   await page.keyboard.press('Escape')
   await page.getByTestId('library-toggle').click()
-  if (await source.isVisible()) await source.click()
-  else await selectProductOption(page, library.getByTestId('library-source-select'), 'blueprints')
+  await source.check()
   await row.click()
-  await library.locator('[data-testid=collection-action][data-action=remove]').click()
+  await library.getByRole('button', { name: 'Remove', exact: true }).click()
   const confirm = page.getByRole('button', { name: 'Remove blueprint', exact: true })
   await expect(confirm).toBeVisible()
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
