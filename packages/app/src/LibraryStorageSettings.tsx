@@ -174,7 +174,7 @@ export function LibraryStorageSettings(props: {
         <ProductSettingsSection title={message('storageSettings.title')}>
           <dl class="dinkster-settings-facts"><For each={byteFields}>{(field) => <div>
             <dt>{message(`storageSettings.${field}`)}</dt>
-            <dd><output id={`library-storage-${field}`}>{bytes(loaded()[field])}</output>
+            <dd><Show when={field !== 'reclaimableBytes' || loaded()[field] !== null}><output id={`library-storage-${field}`}>{bytes(loaded()[field])}</output></Show>
               <Show when={field === 'reclaimableBytes'}><ProductTextButton label={message('storageSettings.clear')} disabled={busy() || !canClear()} onClick={() => setConfirmClear(true)} /></Show>
             </dd>
           </div>}</For></dl>

@@ -227,7 +227,7 @@ describe('SettingsDialog search', () => {
     document.body.append(root)
     const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
     await vi.waitFor(() => expect(root.querySelector('#library-storage-adoptedBytes')?.textContent).toBe('0 bytes'))
-    expect(root.querySelector('#library-storage-reclaimableBytes')?.textContent).toBe('Unknown')
+    expect(root.querySelector('#library-storage-reclaimableBytes')).toBeNull()
     const clear = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Clear')!
     expect(clear.disabled).toBe(true)
     const overLimit = 'Files in use are kept, so the total can stay above the limit.'

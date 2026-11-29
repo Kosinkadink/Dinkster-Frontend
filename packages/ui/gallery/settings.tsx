@@ -258,7 +258,7 @@ export function SettingsGallery() {
             <dl class="dinkster-settings-facts">
               <div><dt>Total</dt><dd>6.8 GB</dd></div>
               <div><dt>Outputs</dt><dd>5.2 GB</dd></div>
-              <div><dt>Can be cleared</dt><dd>Not known</dd></div>
+              <div><dt>Can be cleared</dt><dd /></div>
             </dl>
             <p class="dinkster-settings-note">The engine cannot tell which files are still in use, so nothing can be cleared.</p>
           </ProductSettingsSection>

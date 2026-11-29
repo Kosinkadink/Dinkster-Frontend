@@ -168,7 +168,8 @@ test('language setting updates the document language and persists', async ({ pag
   const chineseSearch = chineseDialog.getByRole('combobox', { name: '\u641c\u7d22\u8bbe\u7f6e', exact: true })
   await chineseSearch.fill('\u5c0f\u5730\u56fe')
   await expect(chineseDialog.getByRole('option').and(chineseDialog.locator('[data-key]'))).toHaveCount(7)
-  await expect(chineseDialog.locator('.dinkster-search-row-detail').first()).toContainText('\u5c0f\u5730\u56fe')
+  await expect(chineseDialog.getByRole('group', { name: '\u753b\u5e03 - \u5c0f\u5730\u56fe', exact: true })).toHaveCount(1)
+  await expect(chineseDialog.locator('.dinkster-search-row-detail')).toHaveCount(0)
 
   if (proofDir) {
     const settingsScreenshot = join(proofDir, 'settings-dialog-i18n-zh.png')
