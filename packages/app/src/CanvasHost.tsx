@@ -3243,7 +3243,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
       if (groups.length === 0) {
-        if (target.kind === 'editor') {
+        if (target.kind === 'saveTarget') {
           openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
           return
         }
@@ -7762,7 +7762,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <Show when={item() !== undefined && projected() !== undefined}>
             <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale} canvas={canvasEl} covers={covers()}
               {...(item()!.field.viewId !== 'core.saveTarget' ? {} : { saveTargetMenu: (event: MouseEvent, part: 'mount' | 'name' | undefined) =>
-                openEditorMenu({ kind: 'editor', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
+                openEditorMenu({ kind: 'saveTarget', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
               pictureHeight={item()!.nodeId === boundarySceneId('inputs') ? {
                 // The panel has no stored size: its picture's new height is stored when the drag ends.
                 preview: () => {},

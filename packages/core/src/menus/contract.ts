@@ -90,7 +90,7 @@ export type MenuTarget =
       readonly construct?: true
     }
   | {
-      readonly kind: 'editor'
+      readonly kind: 'saveTarget'
       readonly nodeId: string
       readonly inputId: string
       readonly part?: 'mount' | 'name'

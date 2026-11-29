@@ -79,10 +79,10 @@ export function resetMenuContributions(
 ): readonly MenuContribution[] {
   const editorReset: MenuContribution = {
     id: 'core.editor.reset',
-    targets: ['editor'],
+    targets: ['saveTarget'],
     group: GROUP,
     resolve(ctx) {
-      if (ctx.target.kind !== 'editor') return []
+      if (ctx.target.kind !== 'saveTarget') return []
       const target = ctx.target
       const base = getResolver()
       const graph = ctx.doc.graphs[ctx.graphId]
@@ -93,7 +93,7 @@ export function resetMenuContributions(
       const connectivity = buildGraphConnectivity(graph)(node.id)
       const elaborated = elaborateInterface(schema, node, connectivity)
       const editor = elaborated.items.find((item) => item.kind === 'editor' && item.id === target.inputId)
-      if (editor?.kind === 'editor' && editor.widget.widgetType === 'SAVE_TARGET') {
+      if (editor?.kind === 'editor') {
         const ids = target.part === undefined ? Object.values(editor.parts.writes)
           : [editor.parts.writes[target.part]]
         const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault).filter((widget) =>
@@ -104,7 +104,7 @@ export function resetMenuContributions(
       }
       // Older schemas store both parts in one SAVE_TARGET input.
       const widget = resettableWidgetsOf(elaborated, node.values).find((widget) =>
-        widget.item.spec.id === target.inputId && widget.item.spec.widget?.widgetType === 'SAVE_TARGET')
+        widget.item.spec.id === target.inputId)
       if (!widget) return []
       if (connectivity.isInputConnected(target.inputId) || widget.item.readOnly || widget.item.disabled)
         return []

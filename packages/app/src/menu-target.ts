@@ -385,7 +385,7 @@ export function menuTargetOf(hit: Hit): MenuTarget {
       // editor rows open the node's menu.
       if (hit.bnode !== undefined) return { kind: 'canvas' }
       if (hit.row.viewId === 'core.saveTarget')
-        return { kind: 'editor', nodeId: hit.node.id, inputId: hit.row.inputId }
+        return { kind: 'saveTarget', nodeId: hit.node.id, inputId: hit.row.inputId }
       if (hit.row.editor === true) return { kind: 'node', nodeId: hit.node.id }
       const index = hit.node.layout.rows.indexOf(hit.row)
       const line = hit.node.layout.lines?.find((line) => index >= line.first && index <= line.last)
