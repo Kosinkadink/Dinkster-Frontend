@@ -2172,7 +2172,7 @@ function commitPersistedTabs(
 ): void {
   const storage = globalThis.localStorage
   if (!storage) return
-  const project = activeProjectId()
+  const scope = tabsKey()
   if (state !== undefined) try {
     // Document staging and retirement share the canonical commit lock.
     for (const tab of state.tabs) {
@@ -2194,7 +2194,7 @@ function commitPersistedTabs(
   }
   const commit = async (): Promise<void> => {
     try {
-      if (activeProjectId() !== project || globalThis.localStorage !== storage) return
+      if (tabsKey() !== scope || globalThis.localStorage !== storage) return
       const loaded = loadPersistedTabStates()
       const merged = mergePersistedTabs(loaded.states, loaded.documentCandidates, undefined, incorporatesClosedCandidate)
       if (!merged) return
@@ -2207,7 +2207,7 @@ function commitPersistedTabs(
       onCommitted(merged)
       await admission.then((admitted) => {
         const cleanup = (): void => {
-          if (activeProjectId() !== project || globalThis.localStorage !== storage) return
+          if (tabsKey() !== scope || globalThis.localStorage !== storage) return
           if (admitted === undefined || storage.getItem(tabsKey()) !== admitted) return
           const retired = operations.filter(({ opId, raw }) =>
             storage.getItem(`${workspaceOperationPrefix()}${opId}`) === raw).map(({ opId }) => opId)
@@ -4857,6 +4857,7 @@ export class AppState {
   }
 
   private persistTabsNow(forceStage = false, synchronous = false): void {
+    this.rememberProjectWorkflow()
     if (!forceStage && this.workspaceAuthorityEnabled && this.workspaceTabPending > 0) {
       if (!this.disposed) this.schedulePersistTabs()
       return
@@ -4891,7 +4892,7 @@ export class AppState {
   private persistencePreparationSequence = 0
   private pendingPersistencePreparations = 0
   private pendingPersistedTabsCommits = 0
-  private queuedPersistedTabsCommit: { readonly storage: Storage | undefined; readonly project: string } | undefined
+  private queuedPersistedTabsCommit: { readonly storage: Storage | undefined; readonly scope: string } | undefined
   private readonly recoveryStorageProblemsOwner = Symbol('workspace-recovery-storage')
 
   private readonly workflowPersistenceCodec = new WorkflowPersistenceCodec()
@@ -4899,12 +4900,12 @@ export class AppState {
   private reconcilePersistedTabs(state?: PersistedTabs, prepared = false): void {
     if (!prepared && state !== undefined && !this.disposed && typeof Worker !== 'undefined') {
       const storage = globalThis.localStorage
-      const project = activeProjectId()
+      const scope = tabsKey()
       const sequence = this.persistencePreparationSequence
       this.pendingPersistencePreparations += 1
       void this.workflowPersistenceCodec.prepare(state).then(() => {
         if (this.persistencePreparationSequence === sequence && !this.disposed &&
-          globalThis.localStorage === storage && activeProjectId() === project) this.reconcilePersistedTabs(state, true)
+          globalThis.localStorage === storage && tabsKey() === scope) this.reconcilePersistedTabs(state, true)
       }).catch(() => undefined).finally(() => { this.pendingPersistencePreparations -= 1 })
       return
     }
@@ -4954,9 +4955,9 @@ export class AppState {
         (workspace.workspaceRevision ?? 0) >= this.workspaceTabRevision
     }, (commit) => {
       const storage = globalThis.localStorage
-      const project = activeProjectId()
-      if (this.queuedPersistedTabsCommit?.storage === storage && this.queuedPersistedTabsCommit.project === project) return
-      const queued = { storage, project }
+      const scope = tabsKey()
+      if (this.queuedPersistedTabsCommit?.storage === storage && this.queuedPersistedTabsCommit.scope === scope) return
+      const queued = { storage, scope }
       this.queuedPersistedTabsCommit = queued
       const clear = () => { if (this.queuedPersistedTabsCommit === queued) this.queuedPersistedTabsCommit = undefined }
       const run = () => {
@@ -4971,7 +4972,7 @@ export class AppState {
         if (typeof Worker === 'undefined' || this.disposed) return apply()
         const sources = new Map<string, unknown>()
         const prepare = async (): Promise<void> => {
-          if (globalThis.localStorage !== storage || activeProjectId() !== project || this.disposed) return
+          if (globalThis.localStorage !== storage || tabsKey() !== scope || this.disposed) return
           const unread = new Set<string>()
           for (let index = 0; storage && index < storage.length; index += 1) {
             const key = storage.key(index)
@@ -8474,6 +8475,57 @@ export class AppState {
    * View/session state, never serialized.
    */
   private readonly libraryLinks = new Map<string, { recordId: string; revision: number; connectionId: ConnectionId; title: string }>()
+  private readonly lastProjectWorkflowKey = scopedStorageKey('dinkster.lastProjectWorkflow')
+  private projectWorkflowOpened = false
+
+  /** A project opens one current library workflow, not its cached tab membership. */
+  async openLastProjectWorkflow(): Promise<void> {
+    let remembered: { recordId?: unknown; baseUrl?: unknown } | null = null
+    try {
+      remembered = JSON.parse(globalThis.localStorage?.getItem(this.lastProjectWorkflowKey) ?? 'null')
+    } catch {
+      // Unavailable or unreadable browser state opens a blank workflow.
+    }
+    this.projectWorkflowOpened = false
+    for (const tab of this.tabs.get()) this.closeTab(tab.id)
+    try {
+      const backend = this.backends.get().find((candidate) => candidate.baseUrl === remembered?.baseUrl)
+      if (backend?.protocol === 'dinkster' && typeof remembered?.recordId === 'string') {
+        const record = await backend.connection.getLibraryRecord(remembered.recordId, LIBRARY_SCOPE)
+        if (record?.project === activeProjectId() && record.mediaType === WORKFLOW_MEDIA_TYPE) {
+          const text = await backend.connection.fetchAssetText(record.digest)
+          const loaded = text === undefined ? undefined : loadDocument(JSON.parse(text)).document
+          if (loaded !== undefined && !this.disposed) {
+            const tab = await this.openDocumentOnBackend(loaded, record.name, backend, () => !this.disposed)
+            if (tab !== undefined) {
+              this.libraryLinks.set(tab.id, { recordId: record.id, revision: record.revision, connectionId: backend.id, title: tab.title })
+              this.markTabClean(tab.id)
+            }
+          }
+        }
+      }
+    } catch {
+      // Missing or inaccessible workflows do not turn project opening into an error.
+    }
+    if (this.disposed) return
+    if (this.tabs.get().length === 0) this.createWorkflow()
+    this.projectWorkflowOpened = true
+    this.flushPersistTabs()
+  }
+
+  private rememberProjectWorkflow(): void {
+    if (!this.projectWorkflowOpened) return
+    const tab = this.activeTab()
+    const link = tab === undefined || tab.execution !== undefined ? undefined : this.libraryLinks.get(tab.id)
+    const backend = tab === undefined ? undefined : this.backendForTab(tab)
+    try {
+      if (link !== undefined && backend?.id === link.connectionId) {
+        globalThis.localStorage?.setItem(this.lastProjectWorkflowKey, JSON.stringify({ recordId: link.recordId, baseUrl: backend.baseUrl }))
+      } else globalThis.localStorage?.removeItem(this.lastProjectWorkflowKey)
+    } catch {
+      // Remembering a selection must not prevent closing or saving the editor.
+    }
+  }
 
   /**
    * Per-tab digest of the last uploaded source document, validated by the

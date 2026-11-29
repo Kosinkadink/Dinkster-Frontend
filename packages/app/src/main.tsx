@@ -4,6 +4,7 @@ import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus } from './shell-route.js'
 import { AppState } from './app-state.js'
+import { openProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
@@ -78,8 +79,8 @@ async function bootstrap(): Promise<void> {
     // The projects page shares the editor's frame; it follows the persisted theme and language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!} mountEditor={async (projectId, host, shell, projectName) => {
-      initializeProjectScope(projectId)
-      const { dispose } = await startEditor(host, desktopLocale, desktopWindow, shell, projectName)
+      const app = await openProjectEditor(projectId)
+      const { dispose } = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, app)
       await new Promise(requestAnimationFrame)
       await new Promise(requestAnimationFrame)
       return dispose
@@ -99,8 +100,8 @@ async function startEditor(
   desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
   shell: ShellNavigation | undefined,
   projectName?: string,
+  app: AppState = new AppState(),
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
-  const app = new AppState()
   const disposeTheme = bindTheme(app.settings)
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
   // Browser tests reach the app as soon as it exists; they wait for
