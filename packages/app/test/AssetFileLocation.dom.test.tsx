@@ -10,6 +10,31 @@ afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren()
 
 describe('exact asset location actions', () => {
 
+  it('copies the chosen location through one compact action, then copies a sole location directly', async () => {
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const [connection, setConnection] = createSignal({ fetchAssetLocations: async () => ['/input/scene.mp4', '/archive/scene.mp4'] })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AssetFileLocation compact connection={connection()} backendUrl="" digest={digest} project="default" />, root)
+    const actions = () => [...root.querySelectorAll('button')].filter((button) => button.textContent === 'Copy path')
+    try {
+      await vi.waitFor(() => expect(actions()).toHaveLength(1))
+      expect(root.textContent).not.toContain('/input/scene.mp4')
+      expect(root.textContent).not.toContain('/archive/scene.mp4')
+      actions()[0]!.click()
+      await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
+      ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === '/archive/scene.mp4')!.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/archive/scene.mp4'))
+      expect(copy).toHaveBeenCalledTimes(1)
+      expect(root.querySelector('[role="menu"]')).toBeNull()
+      setConnection({ fetchAssetLocations: async () => ['/sole/current.mp4'] })
+      await vi.waitFor(() => expect(actions()[0]?.hasAttribute('aria-haspopup')).toBe(false))
+      expect(root.textContent).not.toContain('/sole/current.mp4')
+      actions()[0]!.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/sole/current.mp4'))
+    } finally { dispose() }
+  })
+
   it('offers native folder choice with only the file bridge', async () => {
     const chooseDirectory = vi.fn(async () => '/native/models')
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory }

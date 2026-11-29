@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductTextButton } from '@dinkster/ui'
+import { ProductMenu, ProductTextButton } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -22,6 +22,7 @@ export function AssetFileLocation(props: {
   const [canReveal, setCanReveal] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
+  const locations = () => paths().length > 0 ? paths() : props.path ? [props.path] : []
   let generation = 0
   createEffect(() => {
     const connection = props.connection
@@ -69,11 +70,16 @@ export function AssetFileLocation(props: {
     <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
       <ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act()} />
     </Show></Show>
-    <For each={paths().length > 0 ? paths() : props.path ? [props.path] : []}>{(path) => <div class="asset-file-location-path">
-      <Show when={props.compact} fallback={<>
+    <Show when={props.compact} fallback={<For each={locations()}>{(path) => <div class="asset-file-location-path">
         <code>{path}</code>
         <ProductButton type="button" disabled={busy()} onClick={() => void act(path)}>{message('assetLocation.copy')}</ProductButton>
-      </>}><ProductTextButton label={message('assets.selection.copyPath')} title={path} disabled={busy()} onClick={() => void act(path)} /></Show>
-    </div>}</For>
+    </div>}</For>}>
+      <Show when={locations().length > 0}>
+        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.copyPath')} disabled={busy()} onClick={() => void act(locations()[0]!)} />}>
+          <ProductMenu label={message('assets.selection.copyPath')} textAction disabled={busy()}
+            items={locations().map((path) => ({ label: path, disabled: busy(), onSelect: () => void act(path) }))} />
+        </Show>
+      </Show>
+    </Show>
   </section>
 }

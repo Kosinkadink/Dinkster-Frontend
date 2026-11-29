@@ -99,7 +99,10 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const select = (name: string) => [...host.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((row) => row.textContent?.includes(name))!
   await vi.waitFor(() => expect(select(first.name)).toBeDefined())
   select(first.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/old/output/old.bin"]')).not.toBeNull())
+  const copyAction = () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="asset-file-location"] button')].find((button) => button.textContent === 'Copy path')
+  await vi.waitFor(() => expect(copyAction()).toBeDefined())
+  copyAction()!.click()
+  await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/old/output/old.bin'))
   select(delayed.name).click()
   await vi.waitFor(() => expect(old.connection.fetchAssetLocations).toHaveBeenCalledWith(delayed.digest))
 
@@ -109,15 +112,14 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(select(first.name)).toBeUndefined()
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull()
   select(current.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/next/output/current.bin"]')).not.toBeNull())
+  await vi.waitFor(() => expect(copyAction()).toBeDefined())
   resolveOld(['/old/output/delayed.bin'])
   await pending
   await Promise.resolve()
   const locations = host.querySelector('[data-testid="asset-file-location"]')!
-  expect(locations.querySelector('button[title="/next/output/current.bin"]')).not.toBeNull()
-  expect(locations.querySelector('button[title^="/old/"]')).toBeNull()
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
-  await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/next/output/current.bin'))
+  expect(locations.textContent).not.toContain('/old/')
+  copyAction()!.click()
+  await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/next/output/current.bin'))
   ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')!.click()
   await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://next.test:9000/', { digest: current.digest, scope: 'local', project: 'default' }))
   expect(revealFile).toHaveBeenCalledTimes(1)

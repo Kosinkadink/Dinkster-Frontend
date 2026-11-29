@@ -20,6 +20,8 @@ const requestedWidth = process.env.DINKSTER_PREVIEW_WIDTH
 assert.ok(!requestedWidth || ['1440', '390'].includes(requestedWidth))
 const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
+const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
+assert.ok(!copyOnly || (surface === 'field' && !layoutOnly && !controlsOnly))
 assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
 const viewports = [
@@ -64,6 +66,12 @@ page.on('request', (request) => {
 })
 
 try {
+  if (copyOnly)
+    await page
+      .context()
+      .grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: new URL(frontend).origin,
+      })
   await page.goto(new URL('/?dinksterTheme=dark', frontend).href)
   await page.waitForFunction(() =>
     window.__dinksterTest?.app?.backends
@@ -209,6 +217,58 @@ try {
     const state = { width, height, completed: false }
     result.states.push(state)
     await page.setViewportSize({ width, height })
+    if (copyOnly) {
+      const location = page
+        .getByTestId('asset-editor')
+        .getByTestId('asset-file-location')
+      const action = location.getByRole('button', {
+        name: 'Copy path',
+        exact: true,
+      })
+      await expect(action).toHaveCount(1)
+      await expect(action).toHaveAttribute('aria-haspopup', 'menu')
+      await action.scrollIntoViewIfNeeded()
+      await page.screenshot({
+        path: join(artifacts, `copy-closed-${width}.png`),
+      })
+      const menu = location.getByRole('menu', {
+        name: 'Copy path',
+        exact: true,
+      })
+      await action.click()
+      await expect(menu).toBeVisible()
+      state.locations = await menu.getByRole('menuitem').allTextContents()
+      assert.ok(
+        state.locations.length > 1,
+        'Use actual multiple retained locations',
+      )
+      await page.screenshot({ path: join(artifacts, `copy-open-${width}.png`) })
+      await action.click()
+      await expect(menu).toHaveCount(0)
+      await action.click()
+      await page.keyboard.press('Escape')
+      await expect(menu).toHaveCount(0)
+      await action.click()
+      const anchor = await action.boundingBox()
+      await page.mouse.click(anchor.x - 2, anchor.y + 5)
+      await expect(menu).toHaveCount(0)
+      await action.click()
+      await menu.getByRole('menuitem').nth(1).click()
+      await expect(menu).toHaveCount(0)
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(state.locations[1])
+      state.copied = await page.evaluate(() => navigator.clipboard.readText())
+      for (const path of state.locations)
+        await expect(location).not.toContainText(path)
+      state.graphs = await page.evaluate(
+        () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+      )
+      assert.deepEqual(state.graphs, document.graphs)
+      assert.deepEqual(result.uploads, [])
+      state.completed = true
+      continue
+    }
     if (controlsOnly) {
       await expect(controls).toBeVisible()
       await expect(
