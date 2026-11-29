@@ -18,11 +18,14 @@ const surface = process.env.DINKSTER_PREVIEW_SURFACE ?? transfer.surfaces[0]
 assert.ok(['field', 'canvas'].includes(surface))
 const requestedWidth = process.env.DINKSTER_PREVIEW_WIDTH
 assert.ok(!requestedWidth || ['1440', '390'].includes(requestedWidth))
+const requestedHeight = process.env.DINKSTER_PREVIEW_HEIGHT
+assert.ok(!requestedHeight || ['600', '480'].includes(requestedHeight))
 const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
 const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
 const filtersOnly = process.env.DINKSTER_PREVIEW_FILTERS === '1'
 const presentationOnly = process.env.DINKSTER_PREVIEW_PRESENTATION === '1'
+assert.ok(!requestedHeight || (presentationOnly && requestedWidth === '390'))
 assert.ok(
   !presentationOnly ||
     (surface === 'field' &&
@@ -46,14 +49,17 @@ const viewports = (
         [559, 844],
         [390, 844],
         [390, 600],
+        ...(requestedHeight === '480' ? [[390, 480]] : []),
       ]
     : [
         [1440, 950],
         [390, 844],
       ]
 ).filter(
-  ([width]) =>
-    !layoutOnly && (!requestedWidth || width === Number(requestedWidth)),
+  ([width, height]) =>
+    !layoutOnly &&
+    (!requestedWidth || width === Number(requestedWidth)) &&
+    (!requestedHeight || height === Number(requestedHeight)),
 )
 const document = transfer.attempts.at(-1).browser.document
 assert.equal(document.lineage, `video-transfer-${transfer.surfaces[0]}`)
@@ -243,6 +249,13 @@ try {
     await page.setViewportSize({ width, height })
     if (filtersOnly || presentationOnly) {
       const editor = page.getByTestId('asset-editor')
+      await editor
+        .locator(
+          '.asset-editor-scroll, .collection-panel, .asset-selection-content',
+        )
+        .evaluateAll((elements) => {
+          for (const element of elements) element.scrollTop = 0
+        })
       await expect(editor.getByTestId('collection-search')).toBeVisible()
       const inspect = () =>
         editor.evaluate((element) => {
@@ -251,6 +264,8 @@ try {
             '.asset-browser-navigation',
             '.collection-items',
             '.asset-selection-summary',
+            '.asset-selection-summary > .asset-section-heading',
+            '.asset-selection-content',
             '.product-action-footer',
           ]
           return nodes.map((selector) => {
@@ -268,6 +283,10 @@ try {
                 scrollTop: current.scrollTop,
                 scrollHeight: current.scrollHeight,
                 clientHeight: current.clientHeight,
+                scrollLeft: current.scrollLeft,
+                scrollWidth: current.scrollWidth,
+                clientWidth: current.clientWidth,
+                offsetWidth: current.offsetWidth,
                 overflow: style.overflow,
                 display: style.display,
                 flex: style.flex,
@@ -279,7 +298,7 @@ try {
         })
       state.initial = await inspect()
       await page.screenshot({
-        path: join(artifacts, `filters-initial-${width}.png`),
+        path: join(artifacts, `filters-initial-${width}-${height}.png`),
       })
       const location = editor.getByTestId('asset-file-location')
       const action = location.getByRole('button', {
@@ -289,7 +308,7 @@ try {
       await action.scrollIntoViewIfNeeded()
       state.afterScroll = await inspect()
       await page.screenshot({
-        path: join(artifacts, `filters-after-scroll-${width}.png`),
+        path: join(artifacts, `filters-after-scroll-${width}-${height}.png`),
       })
       await action.click()
       const descriptions = location.locator('.dinkster-menu-item-description')
@@ -332,7 +351,75 @@ try {
         })
       }
       await page.keyboard.press('Escape')
-      if (presentationOnly && width < 560) {
+      const wholeBody =
+        (await editor
+          .locator('.asset-editor-body')
+          .getAttribute('data-scroll-body')) === 'true'
+      state.wholeBody = wholeBody
+      if (presentationOnly && requestedHeight) {
+        assert.equal(wholeBody, height === 480)
+        const body = editor.locator('.asset-editor-scroll')
+        const card = editor.getByTestId('asset-selection-summary')
+        const content = card.locator('.asset-selection-content')
+        const header = card.locator('.asset-section-heading')
+        const footer = editor.locator('.product-action-footer')
+        const footerBounds = await footer.boundingBox()
+        if (!wholeBody) {
+          const panelBounds = await editor
+            .getByTestId('collection-panel')
+            .boundingBox()
+          const cardBounds = await card.boundingBox()
+          const tileBounds = await editor
+            .locator('[data-entry]')
+            .first()
+            .boundingBox()
+          assert.ok(cardBounds.y + cardBounds.height <= footerBounds.y)
+          assert.ok(panelBounds.height >= tileBounds.height)
+          assert.ok(
+            (await content.evaluate((element) => element.clientHeight)) >= 96,
+          )
+          await content.evaluate((element) => {
+            element.scrollTop = 0
+          })
+          const before = await header.boundingBox()
+          await content.evaluate((element) => {
+            element.scrollTop = element.scrollHeight
+          })
+          assert.deepEqual(await header.boundingBox(), before)
+          assert.ok(
+            (await content.evaluate((element) => element.scrollTop)) > 0,
+          )
+          assert.equal(await body.evaluate((element) => element.scrollTop), 0)
+        } else {
+          await body.evaluate((element) => {
+            element.scrollTop = 0
+          })
+          await expect(editor.getByTestId('collection-search')).toBeInViewport()
+          await body.evaluate((element) => {
+            element.scrollTop = element.scrollHeight
+          })
+          assert.ok((await body.evaluate((element) => element.scrollTop)) > 0)
+          assert.equal(
+            await content.evaluate(
+              (element) => getComputedStyle(element).overflowY,
+            ),
+            'visible',
+          )
+        }
+        await expect(action).toBeInViewport()
+        await expect(
+          editor.getByTestId('asset-selection-remove'),
+        ).toBeInViewport()
+        assert.deepEqual(await footer.boundingBox(), footerBounds)
+        state.final = await inspect()
+        await page.screenshot({
+          path: join(
+            artifacts,
+            `presentation-card-scrolled-${width}-${height}.png`,
+          ),
+        })
+      }
+      if (presentationOnly && width < 560 && !requestedHeight) {
         const panel = editor.getByTestId('collection-panel')
         const capture = () =>
           panel.evaluate((element) => ({

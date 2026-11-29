@@ -764,7 +764,25 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </section>
             </Show>
             <Show when={assetError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-            <div class="asset-editor-body">
+            <div class="asset-editor-body" ref={(element) => {
+              const observer = new ResizeObserver(() => {
+                const card = element.querySelector<HTMLElement>('.asset-selection-summary')!
+                const header = card.querySelector<HTMLElement>('.asset-section-heading')!
+                const content = card.querySelector<HTMLElement>('.asset-selection-content')!
+                const browse = element.querySelector<HTMLElement>('.asset-browser-section')!
+                observer.observe(header)
+                const style = getComputedStyle(card)
+                const minimumCard = header.offsetHeight + parseFloat(getComputedStyle(content).minHeight) +
+                  (['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth', 'rowGap'] as const)
+                    .reduce((total, key) => total + parseFloat(style[key]), 0)
+                const minimumBody = minimumCard + parseFloat(getComputedStyle(browse).minHeight) + parseFloat(getComputedStyle(element).rowGap)
+                const scrollStyle = getComputedStyle(assetScroll!)
+                const available = assetScroll!.clientHeight - parseFloat(scrollStyle.paddingTop) - parseFloat(scrollStyle.paddingBottom)
+                element.dataset.scrollBody = String(window.innerWidth < 560 && card.dataset.hasSelection === 'true' && available < minimumBody)
+              })
+              observer.observe(assetScroll!)
+              onCleanup(() => observer.disconnect())
+            }}>
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
               <Show when={usesLogicalModelSource()}>
                 <ProductButton data-testid="logical-model-refresh" disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }}>
@@ -862,6 +880,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   {(size) => <span>{formatByteSize(size())}</span>}
                 </Show>
               </header>
+              <div class="asset-selection-content">
               <Show when={assetPreview()}>
                 {(preview) => (
                   <Show when={preview().kind !== 'model3d'} fallback={
@@ -952,6 +971,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   onClick={() => { void stageAssetSelection(() => [], () => { setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview() }) }}
                 />
               </Show>
+              </div>
               </div>
             </section>
             </div>
