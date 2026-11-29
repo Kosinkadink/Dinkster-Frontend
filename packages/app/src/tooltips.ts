@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatWidgetValue, isIntegerWidgetValue, typeExprFromTypeId, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatWidgetValue, isIntegerWidgetValue, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
@@ -173,28 +173,27 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const rerouteTypeName: string | undefined = t.hit.reroute.typeName
     const type = rerouteTypeName === undefined ? undefined
       : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, typeExprFromTypeId(rerouteTypeName))
-    return { title: 'Reroute', lines: [type?.tooltip ?? 'Any'],
-      ...(type?.tooltipDetail === undefined ? {} : { lineDetails: { 0: type.tooltipDetail } }) }
+    return { title: 'Reroute', lines: [type?.tooltip ?? 'Any'] }
   }
   if (t.kind === 'link' && t.hit.link.mismatch === true && t.hit.link.diagnostics?.length > 0) {
     const diagnostics = t.hit.link.diagnostics as readonly Diagnostic[]
-    const lineDetails = Object.fromEntries(diagnostics.flatMap((diagnostic, index) =>
-      diagnostic.accessibleDescription === undefined ? [] : [[index, diagnostic.accessibleDescription]]))
     return {
       title: 'Type mismatch',
       lines: diagnostics.map((diagnostic) => diagnostic.message),
-      ...(Object.keys(lineDetails).length === 0 ? {} : { lineDetails }),
     }
   }
   if (t.kind === 'link' && t.hit.link.fromType?.kind === 'record') {
     const record = t.hit.link.fromType as Extract<TypeExpr, { kind: 'record' }>
     const fields = record.fields.map((field) => presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, field.type))
-    const lineDetails = Object.fromEntries(fields.flatMap((field, index) =>
-      field.tooltipDetail === undefined ? [] : [[index, field.tooltipDetail]]))
+    const owners = typeListOwners(fields.flatMap((field) => field.canonicalName === undefined ? [] : [field.canonicalName]), context.typeDisplayNames)
+    const lineEnds = Object.fromEntries(fields.flatMap((field, index) => {
+      const owner = field.canonicalName === undefined ? undefined : owners.get(field.canonicalName)
+      return owner === undefined ? [] : [[index, owner]]
+    }))
     return {
       title: record.name,
       lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.label}`),
-      ...(Object.keys(lineDetails).length === 0 ? {} : { lineDetails }),
+      ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }
   if (t.kind === 'pin') {
@@ -206,8 +205,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const acceptedTypes = matchConstraint === undefined
       ? undefined
       : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, matchConstraint)
-    const canonicalTypes = [type.tooltipDetail, acceptedTypes?.tooltipDetail]
-      .filter((id): id is string => id !== undefined)
+    let ownerType = t.hit.type as TypeExpr
+    while (ownerType.kind === 'list' || ownerType.kind === 'asset' || ownerType.kind === 'stream') ownerType = ownerType.element
+    if (ownerType.kind === 'variable' && ownerType.allowedTypes?.length === 1) ownerType = ownerType.allowedTypes[0]!
+    const owner = typeIdOwner(canonicalTypeIdOf(ownerType) ?? '', context.typeDisplayNames)
     const matchDescription = matchVariable === undefined ? [] : [
       `Match type ${matchVariable}: every ${matchVariable} port on this node must resolve to the same type.`,
     ]
@@ -224,15 +225,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(t.hit.direction === 'out' && t.hit.pin.maybeAbsent === true ? ['May produce no value.'] : []),
     ]
     const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
-    const lineDetails = {
-      ...(canonicalTypes.length === 0 ? {} : { 0: [...new Set(canonicalTypes)].join('; ') }),
-      ...Object.fromEntries(diagnostics.flatMap((diagnostic, index) => diagnostic.accessibleDescription === undefined
-        ? [] : [[lines.length + index, diagnostic.accessibleDescription]])),
-    }
     return {
       title: `${t.hit.direction === 'in' ? 'Input' : 'Output'}: ${t.hit.pin.label ?? t.hit.portId}`,
       lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
-      ...(Object.keys(lineDetails).length === 0 ? {} : { lineDetails }),
+      ...(owner === undefined ? {} : { lineDetails: { 0: `From ${owner}` } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
     }
   }
@@ -243,7 +239,8 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     return {
       title: `Output: ${row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input}`,
       lines: [type.tooltip],
-      ...(type.tooltipDetail === undefined ? {} : { lineDetails: { 0: type.tooltipDetail } }),
+      ...(type.canonicalName === undefined || typeIdOwner(type.canonicalName, context.typeDisplayNames) === undefined
+        ? {} : { lineDetails: { 0: `From ${typeIdOwner(type.canonicalName, context.typeDisplayNames)}` } }),
     }
   }
   if (t.kind === 'widget' && t.hit.row.inert) return undefined
