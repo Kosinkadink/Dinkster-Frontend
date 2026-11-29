@@ -6012,10 +6012,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     assetFieldTargetCurrent = (ed) => {
       const tab = activeTab()
       if (ed.target.kind !== 'input' || tab === undefined || tab !== ed.tab || currentGraphId(tab) !== ed.graphId ||
-          JSON.stringify(viewInstancePath(tab) ?? []) !== JSON.stringify(ed.instancePath ?? [])) return false
+          JSON.stringify(viewInstancePath(tab) ?? []) !== JSON.stringify(ed.instancePath ?? [])) {
+        if (import.meta.env.MODE === 'test') console.debug('[asset-field-import]', JSON.stringify({ event: 'target-tab', input: ed.target.kind === 'input', active: tab !== undefined, sameTab: tab === ed.tab, sameId: tab?.id === ed.tab.id, sameCoreTab: props.app.tabs.get().find((item) => item.id === activeTabId()) === ed.tab, sameGraph: tab !== undefined && currentGraphId(tab) === ed.graphId, samePath: tab !== undefined && JSON.stringify(viewInstancePath(tab) ?? []) === JSON.stringify(ed.instancePath ?? []) }))
+        return false
+      }
       const node = rowNodeOf(ed.target.nodeId)?.node
       const match = node === undefined ? undefined : widgetEditorTarget(ed, [node])
-      return match !== undefined && !rowIsDriven(match.node.id, match.row)
+      const valid = match !== undefined && !rowIsDriven(match.node.id, match.row)
+      if (import.meta.env.MODE === 'test') console.debug('[asset-field-import]', JSON.stringify({ event: 'target-row', node: node !== undefined, match: match !== undefined, valid }))
+      return valid
     }
 
     assetImportSpaceOf = (ed) => {
