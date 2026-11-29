@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, occurrenceDynamicView, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, documentResolver, loadDocument, occurrenceDynamicView, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -3544,6 +3544,27 @@ describe('boundary pseudo-node paint on the live renderer', () => {
         .toEqual([5, 10])
       expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value))
         .toEqual([5, 10])
+      const counted: NodeSchema = { ...schema, body: schema.body.map((row) => row.kind === 'group' ? { ...row, grows: { count: '2' } } : row) }
+      const local = loadDocument({ ...document, graphs: {
+        root: { ...document.graphs.root!, links: {}, nodes: {
+          first: { ...document.graphs.root!.nodes.first!, dynamic: {} },
+        } },
+        detail: { ...document.graphs.detail!, nodes: {
+          sample: { ...document.graphs.detail!.nodes.sample!, dynamic: {} },
+          alias: { ...document.graphs.detail!.nodes.alias!, dynamic: {} },
+          driver: { id: 'driver', type: 'Grouped', values: { 'items.item0.amount': 42 } },
+        }, links: { localWire: { id: 'localWire', from: { node: 'driver', tap: 'items.item0.amount' }, to: { node: 'alias', port: 'items.item0.amount' } } } },
+      } }).document!
+      const localResolve = documentResolver(local, (type) => type === schema.type ? counted : undefined)
+      renderer.setScene(buildScene({ document: local, graphId: 'detail', resolve: localResolve, tokens: defaultTokens, measure, widgetMeasure,
+        occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+        occurrenceView: occurrenceDynamicView(local, localResolve, ['first']),
+      }))
+      const companions = companionSourcesOf(local.graphs.detail!, undefined, undefined, localResolve, { document: local, instancePath: ['first'] })
+      renderer.setCompanions(Object.fromEntries([...companions].map(([node, ports]) => [node, Object.fromEntries([...ports]
+        .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([5, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value)).toEqual([42, 10])
     } finally { renderer.dispose() }
   })
 

@@ -2261,6 +2261,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           const resolve = (node: NodeData) => resolveNode(def.id, node, sourcePath)
           for (const row of byId.get(b.node)?.layout.rows ?? []) {
             if (row.kind !== 'widget') continue
+            if (baseConnectivityOf(b.node).isInputConnected(row.address.port)) continue
             const outer = outerConstructAddress(def, b, item.id, row.valueKey, resolve)
             const port = outer === undefined ? b === primary ? row.valueKey : undefined
               : innerConstructAddress(def, primary, item.id, outer, resolve)
