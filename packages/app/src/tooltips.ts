@@ -205,7 +205,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const acceptedTypes = matchConstraint === undefined
       ? undefined
       : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, matchConstraint)
-    const owner = typeIdOwner(canonicalTypeIdOf(t.hit.type) ?? '', context.typeDisplayNames)
+    let ownerType = t.hit.type as TypeExpr
+    while (ownerType.kind === 'list' || ownerType.kind === 'asset' || ownerType.kind === 'stream') ownerType = ownerType.element
+    if (ownerType.kind === 'variable' && ownerType.allowedTypes?.length === 1) ownerType = ownerType.allowedTypes[0]!
+    const owner = typeIdOwner(canonicalTypeIdOf(ownerType) ?? '', context.typeDisplayNames)
     const matchDescription = matchVariable === undefined ? [] : [
       `Match type ${matchVariable}: every ${matchVariable} port on this node must resolve to the same type.`,
     ]
