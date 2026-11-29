@@ -11,10 +11,12 @@ import {
   onCleanup,
   onMount,
   useContext,
+  splitProps,
+  type ComponentProps,
   type JSX,
 } from 'solid-js'
 import { ChevronLeft, Plus, TriangleAlert } from 'lucide-solid'
-import { ProductButton, ProductIcon, ProductTextButton } from './controls.js'
+import { ProductButton, ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'
 
@@ -519,6 +521,19 @@ export function ProductPath(props: { value: string }) {
       <span class="dinkster-visually-hidden">{props.value}</span>
       <span aria-hidden="true">{displayed()}</span>
     </code>
+  )
+}
+
+/** Editable paths show their full value while focused and shorten only their unfocused presentation. */
+export function ProductPathInput(props: Omit<ComponentProps<typeof ProductTextInput>, 'value'> & { value: string }) {
+  const [local, input] = splitProps(props, ['value'])
+  return (
+    <span class="dinkster-path-input" data-filled={local.value ? '' : undefined}>
+      <ProductTextInput {...input} value={local.value} data-tooltip-label={local.value || undefined} />
+      <span class="dinkster-path-input-display" aria-hidden="true" inert>
+        <ProductPath value={local.value} />
+      </span>
+    </span>
   )
 }
 

@@ -34,6 +34,23 @@ test('shortened paths reveal and copy their full value without wrapping', async 
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     const box = (await path.boundingBox())!
     expect(box.height).toBeLessThanOrEqual(await path.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
+    const input = page.getByRole('textbox', { name: 'Editable folder', exact: true })
+    const edited = `${full}/${'asymmetric-parent/'.repeat(12)}another-asymmetric-folder`
+    await input.fill(edited)
+    await expect(input).toHaveValue(edited)
+    await input.press('Control+a')
+    await input.press('Control+c')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(edited)
+    await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
+    const display = page.locator('.dinkster-path-input-display')
+    await expect(display).toBeVisible()
+    await expect(display.locator('[aria-hidden="true"]').last()).toHaveText(/^\/home\/.*\.\.\..*\/another-asymmetric-folder$/)
+    await input.focus()
+    await expect(display).toBeHidden()
+    await expect(input).toHaveValue(edited)
+    await input.fill('/dk')
+    await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
+    await expect(display.locator('[aria-hidden="true"]').last()).toHaveText('/dk')
   }
 })
 
