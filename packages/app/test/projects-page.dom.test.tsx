@@ -1691,7 +1691,7 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
     if (url.pathname.endsWith('/remove/plan')) {
       plans++
       expect(JSON.parse(String(init?.body))).toEqual({ root: stable.root })
-      return Response.json({ plan: { id: `remove-${plans}`, root: stable.root, sizeBytes: null,
+      return Response.json({ plan: { id: `remove-${plans}`, root: stable.root, sizeBytes: unsafe ? 3072 : null,
         deletedManagedSoftware: [{ path: `${stable.root}/current1`, sizeBytes: 3072 }],
         retainedUserFiles: [{ path: `${stable.root}/outputs`, reason: 'user-files' }],
         retainedSharedSoftware: [{ path: '/cache/shared-python', reason: 'shared', installations: [{ root: nightly.root, name: 'Nightly' }] }],
@@ -1726,16 +1726,20 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
     await openRemoval()
     expect(button('Stop and remove')!.disabled).toBe(true)
     expect(document.querySelector('dialog')!.textContent).toContain('cannot be removed safely')
+    expect(document.querySelector('dialog')!.textContent!.match(/3 KB/gu)).toHaveLength(1)
     expect(document.body.textContent).not.toContain('PRIVATE_REMOVAL_DETAIL')
     button('Cancel')!.click(); await vi.advanceTimersByTimeAsync(0)
     expect(starts).toBe(0)
     unsafe = false
     await openRemoval()
     const dialog = document.querySelector('dialog')!
-    expect(dialog.textContent).toContain('Not known')
-    expect(dialog.textContent).toContain('3 KB')
-    expect(dialog.textContent).toContain('Software shared with Nightly')
-    expect(dialog.textContent).toContain(`${stable.root}/outputs`)
+    expect(dialog.textContent).not.toContain('Not known')
+    expect(dialog.textContent).not.toContain('3 KB')
+    expect(dialog.textContent).toContain('Software only this installation uses')
+    expect(dialog.textContent).toContain('Software shared with "Nightly"')
+    expect(dialog.textContent).toContain(stable.root)
+    expect(dialog.textContent).not.toContain(`${stable.root}/outputs`)
+    expect(dialog.textContent).not.toContain(`${stable.root}/current1`)
     expect(starts).toBe(0)
     button('Stop and remove')!.click(); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('dialog')!.textContent).toContain('What removal will delete has changed')

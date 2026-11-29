@@ -1,8 +1,8 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
-  createPageLoad, ProductButton, ProductDialog, ProductErrorBanner, ProductNotice,
+  createPageLoad, ProductButton, ProductDialog, ProductErrorBanner,
   ProductPageLoad, ProductPanel, ProductPath, ProductProjectSection,
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
@@ -13,14 +13,9 @@ const fetchRequest = requestFetch((url, init) => fetch(url, init))
 interface RemovalPlan {
   readonly id: string
   readonly sizeBytes: number | null
-  readonly deletedManagedSoftware: readonly { readonly path: string; readonly sizeBytes: number | null }[]
-  readonly retainedUserFiles: readonly { readonly path: string; readonly reason: string }[]
   readonly retainedSharedSoftware: readonly {
-    readonly path: string
-    readonly reason: string
     readonly installations: readonly { readonly root: string; readonly name: string }[]
   }[]
-  readonly folder: { readonly path: string; readonly removeIfEmpty: true }
   readonly refusal: InstallationRefusal | null
 }
 
@@ -62,7 +57,9 @@ export function InstallationRemove(props: {
         ? 'installations.remove.changed' : 'installations.remove.failed'))
     }
   }
-  const size = (bytes: number | null) => bytes === null ? message('installations.sizeUnknown') : formatByteSize(bytes)
+  const sharedNames = (plan: RemovalPlan) => [...new Map(plan.retainedSharedSoftware.flatMap((item) =>
+    item.installations.map((installation) => [installation.root, installation.name] as const))).values()]
+    .map((name) => `"${name}"`).join(', ')
   void page.load(read)
   return <ProductDialog title={message('installations.remove.title', { name: props.name })}
     pending={props.jobs.changing()} onDismiss={props.onDismiss}
@@ -70,32 +67,31 @@ export function InstallationRemove(props: {
       disabled={!page.value() || Boolean(page.value()?.refusal) || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
       onClick={() => { void apply() }}>{message(props.running ? 'installations.remove.stopAndRemove' : 'installations.remove.apply')}</ProductButton>}>
     <Show when={error()}>{(problem) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{problem()}</ProductErrorBanner>}</Show>
-    <Show when={props.jobs.page.error()}><ProductNotice>{message('installations.jobs.unresolved')}</ProductNotice>
+    <Show when={props.jobs.page.error()}><p class="dinkster-description">{message('installations.jobs.unresolved')}</p>
       <ProductButton disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('setup.retry')}</ProductButton>
     </Show>
     <Show when={(invalid() || page.value()?.refusal) && !page.pending() && !page.error()}>
       <ProductButton disabled={props.jobs.changing()} onClick={() => { void page.load(read) }}>{message('installations.remove.review')}</ProductButton>
     </Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.remove.loading')}>
-      {(plan) => <>
-        <Show when={plan.refusal}><ProductNotice>{message('installations.remove.unsafe')}</ProductNotice></Show>
-        <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.remove.deleted')} aside={size(plan.sizeBytes)}>
-          <ProductNotice>{message('installations.remove.software')}</ProductNotice>
-          <For each={plan.deletedManagedSoftware}>{(item) => <ProductProjectSection title={size(item.sizeBytes)}>
-            <ProductPath value={item.path} />
-          </ProductProjectSection>}</For>
-          <ProductPath value={plan.folder.path} />
-          <ProductNotice>{message('installations.remove.emptyFolder')}</ProductNotice>
+      {(plan) => <div class="dinkster-page-load-content">
+        <Show when={plan.refusal}><p class="dinkster-description">{message('installations.remove.unsafe')}</p></Show>
+        <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.remove.deleted')}>
+          <div class="dinkster-row-copy">
+            <div class="dinkster-project-section-header">
+              <span>{message(plan.retainedSharedSoftware.length ? 'installations.remove.exclusiveSoftware' : 'installations.remove.software')}</span>
+              <Show when={plan.sizeBytes !== null}><span class="dinkster-metadata">{formatByteSize(plan.sizeBytes!)}</span></Show>
+            </div>
+            <ProductPath value={props.root} />
+          </div>
         </ProductProjectSection></ProductPanel>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.remove.kept')}>
-          <ProductNotice>{message('installations.remove.userFiles')}</ProductNotice>
-          <For each={plan.retainedUserFiles}>{(item) => <ProductPath value={item.path} />}</For>
-          <For each={plan.retainedSharedSoftware}>{(item) => <ProductProjectSection
-            title={message('installations.remove.shared', { names: item.installations.map((installation) => installation.name).join(', ') })}>
-            <ProductPath value={item.path} />
-          </ProductProjectSection>}</For>
+          <div class="dinkster-row-copy">
+            <Show when={plan.retainedSharedSoftware.length}><p class="dinkster-description">{message('installations.remove.shared', { names: sharedNames(plan) })}</p></Show>
+            <p class="dinkster-description">{message('installations.remove.userFiles')}</p>
+          </div>
         </ProductProjectSection></ProductPanel>
-      </>}
+      </div>}
     </ProductPageLoad>
   </ProductDialog>
 }
