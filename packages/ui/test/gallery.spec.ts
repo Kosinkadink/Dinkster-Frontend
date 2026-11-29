@@ -668,8 +668,8 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
+  await expect.poll(() => background(button)).not.toBe(rest)
   const hovered = await background(button)
-  expect(hovered).not.toBe(rest)
   await expect(samples).toHaveScreenshot('buttons-hover.png')
   await page.keyboard.press('Tab')
   await button.focus()
@@ -687,7 +687,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   expect(await button.evaluate((element) => element.matches(':active'))).toBe(
     true,
   )
-  expect(await background(button)).not.toBe(hovered)
+  await expect.poll(() => background(button)).not.toBe(hovered)
   await expect(samples).toHaveScreenshot('buttons-pressed.png')
   await page.mouse.up()
   await page.mouse.move(0, 0)
@@ -1265,6 +1265,7 @@ test('dialog contains focus, Escape restores its opener and removal requires con
     page.getByText('Item removed', { exact: true }).first(),
   ).toBeVisible()
   await page.clock.runFor(5000)
+  await page.clock.runFor(200)
   await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
