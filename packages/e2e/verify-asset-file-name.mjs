@@ -17,11 +17,44 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (error) => result.pageErrors.push(error.message))
 await page.addInitScript(() => {
   window.__fileNameDraws = []
-  const fill = CanvasRenderingContext2D.prototype.fillText
-  CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-    if (text.endsWith('.wav'))
-      window.__fileNameDraws.push({ canvas: this.canvas, text })
-    return fill.call(this, text, ...args)
+  window.__fileNamePaint = { direct: 0, offscreen: 0, bitmap: 0 }
+  const names = new WeakMap()
+  for (const prototype of [
+    CanvasRenderingContext2D.prototype,
+    globalThis.OffscreenCanvasRenderingContext2D?.prototype,
+  ].filter(Boolean)) {
+    const fill = prototype.fillText
+    prototype.fillText = function (text, ...args) {
+      if (text.endsWith('.wav')) {
+        const source =
+          this.canvas instanceof HTMLCanvasElement ? 'direct' : 'offscreen'
+        window.__fileNamePaint[source]++
+        names.set(this.canvas, [...(names.get(this.canvas) ?? []), text])
+        window.__fileNameDraws.push({ canvas: this.canvas, text, source })
+      }
+      return fill.call(this, text, ...args)
+    }
+    const draw = prototype.drawImage
+    prototype.drawImage = function (image, ...args) {
+      for (const text of names.get(image) ?? []) {
+        window.__fileNamePaint.bitmap++
+        window.__fileNameDraws.push({
+          canvas: this.canvas,
+          text,
+          source: 'bitmap',
+        })
+      }
+      return draw.call(this, image, ...args)
+    }
+  }
+  if (globalThis.OffscreenCanvas?.prototype.transferToImageBitmap) {
+    const transfer = OffscreenCanvas.prototype.transferToImageBitmap
+    OffscreenCanvas.prototype.transferToImageBitmap = function (...args) {
+      const image = transfer.apply(this, args)
+      names.set(image, names.get(this) ?? [])
+      names.delete(this)
+      return image
+    }
   }
 })
 try {
@@ -36,6 +69,10 @@ try {
       .filter({ has: page.locator('figcaption', { hasText: title }) })
     const canvas = card.locator('canvas')
     await expect(canvas).toHaveAttribute('data-ready', 'file-preview-dark')
+    await card.scrollIntoViewIfNeeded()
+    await card.screenshot({
+      path: join(artifacts, `${title.toLowerCase().replaceAll(' ', '-')}.png`),
+    })
     const text = await canvas.evaluate(
       (canvas) =>
         window.__fileNameDraws.filter((draw) => draw.canvas === canvas).at(-1)
@@ -43,6 +80,8 @@ try {
     )
     assert.ok(text, `No sound name drawn for ${title}`)
     if (title === 'Short sound name') assert.equal(text, 'tone.wav')
+    else if (title === 'Long sound name')
+      assert.equal(text, 'design-test-tone-2s.wav')
     else {
       const [beginning, ending] = text.split('...')
       assert.ok(beginning?.length && ending?.endsWith('.wav'), text)
@@ -51,9 +90,6 @@ try {
       assert.notEqual(text, 'design-test-tone-2s.wav')
     }
     result.states.push({ title, text, bounds: await canvas.boundingBox() })
-    await card.screenshot({
-      path: join(artifacts, `${title.toLowerCase().replaceAll(' ', '-')}.png`),
-    })
   }
   assert.deepEqual(result.pageErrors, [])
   result.completed = true
@@ -64,6 +100,9 @@ try {
     .catch(() => {})
   throw error
 } finally {
+  result.paint = await page
+    .evaluate(() => window.__fileNamePaint)
+    .catch(() => null)
   await writeFile(
     join(artifacts, 'file-name-result.json'),
     JSON.stringify(result, null, 2),
