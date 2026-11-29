@@ -144,7 +144,7 @@ const blurImage = schema('GalleryBlurImage', 'Blur image', [
   field('radius', 'radius', 'INT', 4),
 ])
 const saveImage: NodeSchema = {
-  ...schema('GallerySaveImage', 'Save image', [
+  ...schema('GallerySaveImage', 'Save Image', [
     pin('images', 'IMAGE', 'images'),
     out('images', 'IMAGE', 'images'),
     field('prefix', 'prefix', 'STRING', 'blurred'),
