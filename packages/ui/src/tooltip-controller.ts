@@ -3,6 +3,8 @@ export interface TooltipContent {
   readonly lines: readonly string[]
   /** Secondary text shown directly below the indexed content line. */
   readonly lineDetails?: Readonly<Record<number, string>>
+  /** Quiet provenance at the right end of the indexed content line. */
+  readonly lineEnds?: Readonly<Record<number, string>>
   readonly note?: string
   readonly detail?: readonly string[]
   readonly shortcut?: string

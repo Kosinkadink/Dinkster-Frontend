@@ -381,9 +381,11 @@ export function menuTargetOf(hit: Hit): MenuTarget {
       }
     case 'widget': {
       // A field on a subgraph's Inputs panel belongs to the panel, which has
-      // no menu of its own. An editor row stores nothing of its own: it opens
-      // the node's menu.
+      // no menu of its own. Save targets reset their parts together; other
+      // editor rows open the node's menu.
       if (hit.bnode !== undefined) return { kind: 'canvas' }
+      if (hit.row.viewId === 'core.saveTarget')
+        return { kind: 'saveTarget', nodeId: hit.node.id, inputId: hit.row.inputId }
       if (hit.row.editor === true) return { kind: 'node', nodeId: hit.node.id }
       const index = hit.node.layout.rows.indexOf(hit.row)
       const line = hit.node.layout.lines?.find((line) => index >= line.first && index <= line.last)

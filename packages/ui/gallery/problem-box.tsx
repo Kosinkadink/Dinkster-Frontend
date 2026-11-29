@@ -25,6 +25,7 @@ import {
   type ProblemBoxGalleryCard,
 } from '../../canvas/gallery/problem-box.js'
 import { ProblemBox, ProductPanel } from '../src/index.js'
+import { ProblemsGallery } from './problems.js'
 import { deriveProblemProjection } from '../../app/src/problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../../app/src/problem-box.js'
 import { NodeProblemBox } from '../../app/src/NodeProblemBox.js'
@@ -221,6 +222,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
   const keybindings = new KeybindingRegistry(settings)
   return (
     <div class="dinkster-canvas-examples">
+        <ProblemsGallery />
         <For each={ids}>
           {(id) => (
             <ProblemBoxCard

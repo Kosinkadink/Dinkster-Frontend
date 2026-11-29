@@ -1241,7 +1241,6 @@ export interface PresentedType {
   readonly label: string
   readonly color: string
   readonly tooltip: string
-  readonly tooltipDetail?: string
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
@@ -1311,9 +1310,6 @@ export function presentedType(
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
     tooltip: label,
-    ...(label !== typeExprCanonicalLabel(type)
-      ? { tooltipDetail: canonicalName ?? typeExprCanonicalLabel(type) }
-      : {}),
   }
 }
 

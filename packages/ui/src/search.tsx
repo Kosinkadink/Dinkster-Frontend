@@ -123,7 +123,10 @@ export function ProductSearchTypeLabel(props: {
   direction: 'takes' | 'gives'
   color?: string | undefined
   shape?: 'circle' | 'diamond' | undefined
+  owner?: string | undefined
+  pinAtEnd?: boolean
 }) {
+  const pinAtEnd = () => props.pinAtEnd ?? props.direction === 'gives'
   const dot = () => (
     <svg class="dinkster-search-chip-dot" data-shape={props.shape ?? 'circle'} viewBox="0 0 8 8" aria-hidden="true">
       <Show when={props.shape === 'diamond'} fallback={<circle cx="4" cy="4" r="4" fill={props.color ?? 'currentColor'} />}>
@@ -131,10 +134,11 @@ export function ProductSearchTypeLabel(props: {
       </Show>
     </svg>
   )
-  return <span class="dinkster-search-type-label" data-direction={props.direction}>
-    <Show when={props.direction === 'takes'}>{dot()}</Show>
+  return <span class="dinkster-search-type-label" data-pin-at-end={pinAtEnd() ? '' : undefined}>
+    <Show when={!pinAtEnd()}>{dot()}</Show>
     <span>{props.label}</span>
-    <Show when={props.direction === 'gives'}>{dot()}</Show>
+    <Show when={props.owner}>{(owner) => <span class="dinkster-search-type-owner">{owner()}</span>}</Show>
+    <Show when={pinAtEnd()}>{dot()}</Show>
   </span>
 }
 

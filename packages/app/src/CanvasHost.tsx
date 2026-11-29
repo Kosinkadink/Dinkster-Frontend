@@ -180,7 +180,6 @@ import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from './bookmark-camera.js'
 import { Icon } from './Icon.js'
 import { autoSpecialization } from './dynamic-slot.js'
-import { FixesNotice } from './FixesNotice.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
@@ -2511,6 +2510,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   createEffect(() => { exposureEnabled(); setMenu(undefined) })
   /** Set in onMount; invoking needs the controller + renderer closures. */
   let menuInvoke: (item: MenuActionItem) => void = () => {}
+  let openEditorMenu: (target: MenuTarget, event: MouseEvent) => void = () => {}
 
   // Backend schemas + this document's subgraph definitions, one flat list.
   // Extensions add entries by registering schemas, not by patching the UI.
@@ -3286,6 +3286,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
       if (groups.length === 0) {
+        if (target.kind === 'saveTarget') {
+          openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
+          return
+        }
         setMenu(undefined)
         return
       }
@@ -3302,6 +3306,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
         }
       }
+    }
+
+    openEditorMenu = (target, event) => {
+      const rect = canvasEl.getBoundingClientRect()
+      const vp = renderer.getViewport()
+      openCanvasMenu(target, (event.clientX - rect.left - vp.x) / vp.scale, (event.clientY - rect.top - vp.y) / vp.scale)
     }
 
     let hoveredToolboxButtonId: string | undefined
@@ -7800,6 +7810,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
             <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale} canvas={canvasEl} covers={covers()}
+              {...(item()!.field.viewId !== 'core.saveTarget' ? {} : { saveTargetMenu: (event: MouseEvent, part: 'mount' | 'name' | undefined) =>
+                openEditorMenu({ kind: 'saveTarget', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
               pictureHeight={item()!.nodeId === boundarySceneId('inputs') ? {
                 // The panel has no stored size: its picture's new height is stored when the drag ends.
                 preview: () => {},
@@ -7833,7 +7845,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   wired={item()?.wired === true} readOnly={item()?.field.readOnly === true} disabled={item()?.field.disabled === true}
                   fetchMounts={at().fetchMounts} commit={at().commit}
                   openStorage={() => props.app.commands.get('storage.open')?.run()}
-                  {...(effectiveWidgetDefault(item()!.field.spec) === undefined ? {} : { declared: effectiveWidgetDefault(item()!.field.spec)! })}
                   help={at().help}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }}
                   preview={(value) => {
@@ -8113,8 +8124,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           >{message('modelDownloads.title')}</ProductButton>
         </div>
       </Show>
-      <Show when={activeTab()?.id} keyed>{(_id) => <FixesNotice app={props.app} tab={activeTab()!} />}</Show>
-
       <Show when={frozenInfo()}>
         {(f) => (
           <div ref={placeFrozenLine} class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>

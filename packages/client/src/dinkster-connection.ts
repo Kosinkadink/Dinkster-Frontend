@@ -1547,6 +1547,7 @@ function decodeAccountStatus(value: unknown): AccountStatus {
 export interface LibraryRecord {
   readonly id: string
   readonly scope: string
+  readonly project?: string
   readonly name: string
   /** blake3:<64 hex> content digest; the bytes live at /api/assets/{digest}. */
   readonly digest: string

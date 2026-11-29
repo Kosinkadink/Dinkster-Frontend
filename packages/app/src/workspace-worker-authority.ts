@@ -1,11 +1,35 @@
 import { loadDocument, type WorkflowDocument } from '@dinkster/core'
 import type { WorkerPortLike } from './shared-worker-authority.js'
 
+interface LinkedWorkspaceWorkflow {
+  /** Changes on every save/link mutation, including unlink. */
+  readonly token: string
+  /** Stable only until this saved-record ownership is replaced or unlinked. */
+  readonly ownershipToken: string
+  readonly recordId: string
+  readonly revision: number
+  readonly baseUrl: string
+  readonly title: string
+  readonly sourceDigest: string
+}
+
+export type WorkspaceSavedWorkflow = LinkedWorkspaceWorkflow | {
+  readonly token: string
+  readonly recordId?: never
+  readonly ownershipToken?: never
+  readonly revision?: never
+  readonly baseUrl?: never
+  readonly title?: string
+  readonly sourceDigest?: string
+}
+
 export interface WorkspaceTabRecord {
   readonly id: string
   readonly title: string
   readonly document: WorkflowDocument
   readonly editorKind?: string
+  readonly savedWorkflow?: WorkspaceSavedWorkflow
+  readonly savedWorkflowRevision?: number
 }
 
 export interface WorkspaceTabMutation {
@@ -17,11 +41,13 @@ export interface WorkspaceTabMutation {
   readonly removals: readonly string[]
   readonly updates: readonly {
     readonly id: string
-    readonly title: string
-    readonly editorKind: string | null
+    readonly title?: string
+    readonly editorKind?: string | null
+    readonly savedWorkflow?: WorkspaceSavedWorkflow
+    readonly expectedSavedWorkflow?: string | null
   }[]
-  readonly order: readonly string[]
-  readonly active: string
+  readonly order?: readonly string[]
+  readonly active?: string
 }
 
 export interface WorkspaceTabSnapshot {
@@ -52,6 +78,19 @@ export type WorkspaceWorkerResponse =
 const clone = <T>(value: T): T => structuredClone(value)
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 512
 
+export function decodeSavedWorkflow(value: unknown): WorkspaceSavedWorkflow | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const row = value as Record<string, unknown>
+  if (validId(row['token']) && row['recordId'] === undefined) return {
+    token: row['token'],
+    ...(typeof row['title'] === 'string' && typeof row['sourceDigest'] === 'string'
+      ? { title: row['title'], sourceDigest: row['sourceDigest'] } : {}),
+  }
+  if (!['token', 'ownershipToken', 'recordId', 'baseUrl', 'title', 'sourceDigest'].every((key) => typeof row[key] === 'string') ||
+    !Number.isSafeInteger(row['revision']) || (row['revision'] as number) < 0) return undefined
+  return value as WorkspaceSavedWorkflow
+}
+
 function decodeRecord(value: unknown): WorkspaceTabRecord {
   if (value === null || typeof value !== 'object') throw new Error('invalid workspace tab')
   const row = value as Record<string, unknown>
@@ -64,6 +103,9 @@ function decodeRecord(value: unknown): WorkspaceTabRecord {
     id: row['id'],
     title: row['title'],
     document: loaded.document,
+    ...(decodeSavedWorkflow(row['savedWorkflow']) === undefined ? {} : { savedWorkflow: decodeSavedWorkflow(row['savedWorkflow'])! }),
+    ...(Number.isSafeInteger(row['savedWorkflowRevision']) && (row['savedWorkflowRevision'] as number) >= 0
+      ? { savedWorkflowRevision: row['savedWorkflowRevision'] as number } : {}),
     ...(typeof row['editorKind'] === 'string' && row['editorKind'].length > 0 ? { editorKind: row['editorKind'] } : {}),
   }
 }
@@ -153,28 +195,43 @@ export class SharedWorkerTabAuthority {
     const byId = new Map(this.tabs!.filter((tab) => !removals.has(tab.id)).map((tab) => [tab.id, tab]))
     for (const value of mutation.updates) {
       const current = byId.get(value.id)
-      if (!current || typeof value.title !== 'string') continue
+      if (!current) continue
+      const saved = decodeSavedWorkflow(value.savedWorkflow)
+      const sameRecord = saved?.recordId !== undefined && current.savedWorkflow?.recordId !== undefined && saved.recordId === current.savedWorkflow.recordId &&
+        saved.baseUrl === current.savedWorkflow.baseUrl
+      const acceptsSaved = saved !== undefined &&
+        ((current.savedWorkflow?.token ?? null) === value.expectedSavedWorkflow ||
+          (sameRecord && saved!.ownershipToken === current.savedWorkflow!.ownershipToken &&
+            saved!.revision! > current.savedWorkflow!.revision!)) &&
+        (!sameRecord || saved!.revision! >= current.savedWorkflow!.revision!)
+      const { editorKind: _editorKind, ...withoutEditorKind } = current
       byId.set(value.id, {
+        ...withoutEditorKind,
         id: current.id,
-        title: value.title,
+        title: typeof value.title === 'string' ? value.title : current.title,
         document: current.document,
-        ...(value.editorKind ? { editorKind: value.editorKind } : {}),
+        ...(acceptsSaved ? { savedWorkflow: saved, savedWorkflowRevision: this.revision + 1 } : {}),
+        ...((value.editorKind === undefined ? current.editorKind : value.editorKind)
+          ? { editorKind: (value.editorKind ?? current.editorKind)! } : {}),
       })
     }
     for (const value of mutation.additions) {
       const record = decodeRecord(value)
-      if (!byId.has(record.id)) byId.set(record.id, record)
+      if (!byId.has(record.id)) byId.set(record.id, {
+        ...record,
+        ...(record.savedWorkflow === undefined ? {} : { savedWorkflowRevision: this.revision + 1 }),
+      })
     }
     const desired: string[] = []
     const ordered = new Set<string>()
-    for (const id of mutation.order) {
+    for (const id of mutation.order ?? this.tabs!.map((tab) => tab.id)) {
       if (!validId(id) || ordered.has(id) || !byId.has(id)) continue
       ordered.add(id)
       desired.push(id)
     }
     for (const id of byId.keys()) if (!ordered.has(id)) desired.push(id)
     this.tabs = desired.map((id) => byId.get(id)!)
-    this.active = byId.has(mutation.active)
+    this.active = mutation.active !== undefined && byId.has(mutation.active)
       ? mutation.active
       : byId.has(this.active) ? this.active : (this.tabs[0]?.id ?? '')
   }

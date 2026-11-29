@@ -64,9 +64,9 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   const changes: Json[] = []
   const dispose = render(() => <SaveTargetSpace value={undefined} wired={false}
     parts={{
-      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive', declared: null,
+      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive',
         wired: mode() === 'mount-unknown', readOnly: false, disabled: false },
-      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name', declared: 'declared/name',
+      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name',
         wired: mode() === 'name-wired', readOnly: mode() === 'readOnly', disabled: mode() === 'disabled' },
     }}
     fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
@@ -75,22 +75,16 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   try {
     const name = document.querySelector('input')!
     const mount = document.querySelector('button')!
-    const reset = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to default')!
     await vi.waitFor(() => expect(mount.textContent).toContain('archive'))
     expect(name.value).toBe('arriving/name')
     expect(name.readOnly).toBe(true)
-    reset().click()
-    expect(name.value).toBe('arriving/name')
-    expect(mount.textContent).toContain('Project default')
-    mount.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }]))
     setMode('mount-unknown')
     expect(mount.textContent).toContain('Not known yet')
     expect(name.value).toBe('stored/name')
     expect(name.readOnly).toBe(false)
     name.value = 'new/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
     name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }, { prefix: 'new/name' }]))
+    await vi.waitFor(() => expect(changes).toEqual([{ prefix: 'new/name' }]))
     for (const state of ['readOnly', 'disabled'] as const) {
       setMode('mount-unknown')
       name.value = 'discard/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
@@ -99,7 +93,7 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
       expect(name.readOnly).toBe(true)
       name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await Promise.resolve()
-      expect(changes).toHaveLength(2)
+      expect(changes).toHaveLength(1)
     }
   } finally { dispose() }
 })
@@ -144,14 +138,14 @@ it('drops an open Save target draft when access changes and keeps its stored nam
   } finally { dispose() }
 })
 
-it('keeps mount recovery and declared-default reset inside the Save target editor without changing a wired target', async () => {
+it('keeps mount recovery inside the Save target editor without changing a wired target', async () => {
   const root = document.createElement('div'); document.body.append(root)
   const [wired, setWired] = createSolidSignal(false)
   const [requestState, setRequestState] = createSolidSignal(0)
   const [value, setValue] = createSolidSignal<Json>({ mount: 'usb1', prefix: 'shots/shot_042' })
   const commit = vi.fn(async () => true)
   const dispose = render(() => <SaveTargetSpace value={value()} wired={wired()}
-    declared={{ prefix: 'ComfyUI' }} help="Relative name only"
+    help="Relative name only"
     fetchMounts={async () => {
       requestState()
       return { activeOutputMount: 'output', mountChangesAllowed: false,
@@ -180,13 +174,6 @@ it('keeps mount recovery and declared-default reset inside the Save target edito
     expect(root.querySelector('input')!.value).toBe('shots/shot_042')
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
-    expect(button('Reset to default')).toBeDefined()
-    button('Reset to default')!.focus()
-    const resetKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    button('Reset to default')!.dispatchEvent(resetKey)
-    expect(resetKey.defaultPrevented).toBe(false)
-    button('Reset to default')!.click()
-    expect(root.querySelector('input')!.value).toBe('ComfyUI')
     expect(button('Reset to default')).toBeUndefined()
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
