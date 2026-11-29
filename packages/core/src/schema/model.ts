@@ -12,7 +12,7 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
-import type { GraphDef, NodeData } from '../format/document.js'
+import type { GraphDef, Json, NodeData } from '../format/document.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -948,6 +948,8 @@ export interface DescribedSpec {
   readonly probe?: { readonly input: string; readonly kind: 'model'; readonly revision: string }
   /** The description a node starts with while it stores none of its own. */
   readonly default?: unknown
+  /** Stored child values inherited from the definition, keyed by entry id. */
+  readonly entryDefaults?: Readonly<Record<string, Json>>
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
 }

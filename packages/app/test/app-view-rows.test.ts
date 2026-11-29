@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, elaborateInterface, elabInputsOf, loadDocument, type GraphDef, type InputSpec, type Json, type LookupAnswerState, type NodeSchema, type OutputSpec, type TypeExpr, type WidgetRegistry, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, compile, coreCommandRegistry, DocumentStore, documentResolver, elaborateInterface, elabInputsOf, loadDocument, type GraphDef, type InputSpec, type Json, type LookupAnswerState, type NodeSchema, type OutputSpec, type TypeExpr, type WidgetRegistry, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { appViewQueueScope, appViewQueueTargetOptions, buildParamRows, buildPreviewRows, previewRuntimeMapping, type ParamRow } from '../src/app-view-rows.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -99,6 +99,63 @@ const live = (row: ParamRow): Extract<ParamRow, { kind: 'live' }> => {
 }
 
 describe('buildParamRows', () => {
+  it('shows each described child fallback without changing its kind or another occurrence', () => {
+    const description = JSON.stringify({ entries: [
+      { id: 'caption', label: 'Caption', kind: 'text' },
+      { id: 'credit', label: 'Credit', kind: 'text' },
+    ] })
+    const resolve = (type: string): NodeSchema | undefined => {
+      const schema = resolveBoundarySample(type)
+      return schema?.type === 'Boundary sample' ? { ...schema, body: schema.body.map((row) =>
+        row.kind === 'described' ? { ...row, fixedIds: false } : row) } : schema
+    }
+    for (const depth of [1, 2] as const) {
+      const initial = boundarySample(depth)
+      const graphs = { ...initial.graphs }
+      for (const [graphId, nodeId, values] of [
+        ['detail', 'sample', { description, 'description.caption': 'inner caption', 'description.credit': 'inner credit' }],
+        ...(depth === 2 ? [['portrait', 'detail', { 'description.caption': 'middle caption' }] as const] : []),
+        ['root', 'first', { 'description.caption': 'first caption' }],
+        ['root', 'second', { 'description.caption': 'second caption' }],
+      ] as const) {
+        const graph = graphs[graphId]!, node = graph.nodes[nodeId]!
+        graphs[graphId] = { ...graph, nodes: { ...graph.nodes, [nodeId]: { ...node, values: { ...node.values, ...values } } } }
+      }
+      const document: WorkflowDocument = { ...initial, graphs, ext: { 'dinkster.exposed': [
+          { graphId: 'root', nodeId: 'first', inputId: 'description.caption' },
+          { graphId: 'root', nodeId: 'first', inputId: 'description.credit' },
+          { graphId: 'root', nodeId: 'second', inputId: 'description.caption' },
+        ] } }
+      const store = new DocumentStore(document, coreCommandRegistry(), 50, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolve) }))
+      const values = () => buildParamRows(store.doc, resolve).map((row) => live(row).value)
+      expect(values()).toEqual(['first caption', 'inner credit', 'second caption'])
+      expect(store.dispatch({ command: 'node.setValues', params: {
+        graphId: 'root', nodeId: 'first', values: {}, unset: ['description.caption'],
+      } }).ok).toBe(true)
+      expect(values()).toEqual([depth === 2 ? 'middle caption' : 'inner caption', 'inner credit', 'second caption'])
+      expect(store.undo()).toBe(true)
+      expect(values()).toEqual(['first caption', 'inner credit', 'second caption'])
+      expect(store.redo()).toBe(true)
+      if (depth === 2) {
+        expect(store.dispatch({ command: 'node.setValues', params: {
+          graphId: 'portrait', nodeId: 'detail', values: {}, unset: ['description.caption'],
+        } }).ok).toBe(true)
+      }
+      expect(values()).toEqual(['inner caption', 'inner credit', 'second caption'])
+      const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(buildParamRows(reopened, resolve).map((row) => live(row).value)).toEqual(values())
+      const compiled = compile({ document: reopened, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('described'), schemaHash: 'described' })
+      expect(compiled.ok).toBe(true)
+      if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+      const path = depth === 1 ? 'first.sample' : 'first.detail.sample'
+      expect(compiled.artifact.prompt[path]!.inputs).toMatchObject({ 'description.caption': 'inner caption', 'description.credit': 'inner credit' })
+      expect(reopened.graphs['detail']!.nodes['sample']!.values['description']).toBe(description)
+      const kind = resolve('Boundary sample')!.body.find((row) => row.kind === 'described')!
+      expect(kind.kind === 'described' && kind.kinds[0]!.kind === 'input' && kind.kinds[0]!.widget?.default).toBe('description default')
+    }
+  })
+
   it('boundary/primitive/app-view uses consumer-derived widgets on each renamed occurrence', () => {
     const INT = { kind: 'concrete', name: 'INT' } as const
     const field = (id: string, options: Record<string, number>): InputSpec => ({ kind: 'input', id, type: INT, optional: false,

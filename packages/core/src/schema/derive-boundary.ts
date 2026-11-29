@@ -601,7 +601,14 @@ function withStoredDefaults<T extends OptionRow>(row: T, prefix: string, node: N
     }
     case 'described': {
       const path = prefix + r.id
-      return (Object.hasOwn(values, path) ? { ...r, default: values[path] } as unknown as T : row)
+      const entryDefaults = Object.fromEntries(Object.entries(values)
+        .filter(([key]) => key.startsWith(`${path}.`))
+        .map(([key, value]) => [key.slice(path.length + 1), value]))
+      return {
+        ...r,
+        ...(Object.hasOwn(values, path) ? { default: values[path] } : {}),
+        ...(Object.keys(entryDefaults).length > 0 ? { entryDefaults: { ...r.entryDefaults, ...entryDefaults } } : {}),
+      } as unknown as T
     }
     default:
       return row

@@ -2696,6 +2696,7 @@ function elaboratePass(
           continue
         }
         let spec: InputSpec = { ...kind, id: entry.id }
+        const fallback = Object.hasOwn(row.entryDefaults ?? {}, entry.id) ? row.entryDefaults![entry.id] : entry.default
         if (kind.widget !== undefined) {
           const options: Record<string, unknown> = { ...kind.widget.options }
           for (const [field, value] of Object.entries(entry.fields)) options[field] = value
@@ -2704,11 +2705,11 @@ function elaboratePass(
             widget: {
               ...kind.widget,
               options,
-              ...(entry.default !== undefined ? { default: entry.default as Json } : {}),
+              ...(fallback !== undefined ? { default: fallback as Json } : {}),
             },
           }
-        } else if (entry.default !== undefined) {
-          spec = { ...spec, ext: { ...spec.ext, default: entry.default } }
+        } else if (fallback !== undefined) {
+          spec = { ...spec, ext: { ...spec.ext, default: fallback } }
         }
         emitInput(spec, entryPath, scope, entry.label)
       }
