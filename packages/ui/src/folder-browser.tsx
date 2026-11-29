@@ -1,0 +1,318 @@
+import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
+import { ArrowUp, Folder } from 'lucide-solid'
+import { formatByteSize } from '@dinkster/core'
+import {
+  ProductButton,
+  ProductIcon,
+  ProductIconButton,
+  ProductTextButton,
+  ProductTextInput,
+} from './controls.js'
+import { ProductDialog } from './messages.js'
+import { ProductPathInput } from './projects.js'
+import { ProductSelect } from './select.js'
+import { useProductStrings } from './strings.js'
+
+export interface ProductFolderPlace {
+  readonly path: string
+  readonly label: string
+  readonly freeBytes?: number
+}
+
+export interface ProductFolderListing {
+  readonly path: string
+  readonly parent: string | null
+  readonly folders: readonly { readonly name: string; readonly path: string }[]
+}
+
+export interface ProductFolderSource {
+  /** Initial opening resolves to the nearest existing, accessible folder. */
+  open(path: string, nearest: boolean): Promise<ProductFolderListing>
+  create(parent: string, name: string): Promise<ProductFolderListing>
+}
+
+export class ProductFolderError extends Error {
+  constructor(readonly reason: 'not-found' | 'cannot-open') {
+    super(reason)
+  }
+}
+
+export function ProductFolderDialog(props: {
+  readonly places: readonly ProductFolderPlace[]
+  readonly source: ProductFolderSource
+  readonly initialPath?: string
+  readonly onChoose: (path: string) => void
+  readonly onDismiss: () => void
+}) {
+  const strings = useProductStrings()
+  const [listing, setListing] = createSignal<ProductFolderListing>()
+  const [draft, setDraft] = createSignal('')
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const [newName, setNewName] = createSignal<string>()
+  let list!: HTMLDivElement
+  let nameField: HTMLInputElement | undefined
+  let generation = 0
+  onCleanup(() => {
+    generation++
+  })
+
+  const show = async (path: string, nearest = false) => {
+    const request = ++generation
+    const focusList = list?.contains(document.activeElement)
+    setBusy(true)
+    setError(undefined)
+    setNewName(undefined)
+    try {
+      const next = await props.source.open(path, nearest)
+      if (request !== generation) return
+      setListing(next)
+      setDraft(next.path)
+      if (focusList)
+        queueMicrotask(() =>
+          (list.querySelector<HTMLButtonElement>('button') ?? list).focus(),
+        )
+    } catch (failure) {
+      if (request !== generation) return
+      setDraft(path)
+      setError(
+        failure instanceof ProductFolderError && failure.reason === 'not-found'
+          ? strings.folderMissing
+          : strings.folderCannotOpen,
+      )
+    } finally {
+      if (request === generation) setBusy(false)
+    }
+  }
+  onMount(() => {
+    void show(props.initialPath || props.places[0]?.path || '', true)
+  })
+
+  const make = async () => {
+    const current = listing()
+    const name = newName()?.trim()
+    if (busy() || !current || !name) return
+    const request = ++generation
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await props.source.create(current.path, name)
+      if (request !== generation) return
+      setListing(next)
+      setDraft(next.path)
+      setNewName(undefined)
+      queueMicrotask(() => list.focus())
+    } catch {
+      if (request === generation) {
+        setError(strings.folderCreateFailed)
+        queueMicrotask(() => nameField?.focus())
+      }
+    } finally {
+      if (request === generation) setBusy(false)
+    }
+  }
+  const up = () => {
+    const parent = listing()?.parent
+    if (!busy() && parent) void show(parent)
+  }
+  const keyboard = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.target instanceof HTMLInputElement)
+      return
+    if (event.key === 'Backspace') {
+      event.preventDefault()
+      up()
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    if (!list.contains(event.target as Node)) return
+    event.preventDefault()
+    const rows = [
+      ...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    ]
+    const current = rows.indexOf(document.activeElement as HTMLButtonElement)
+    const next =
+      current < 0
+        ? event.key === 'ArrowDown'
+          ? 0
+          : rows.length - 1
+        : Math.max(
+            0,
+            Math.min(
+              rows.length - 1,
+              current + (event.key === 'ArrowDown' ? 1 : -1),
+            ),
+          )
+    rows[next]?.focus()
+  }
+  const place = () =>
+    [...props.places]
+      .sort((a, b) => b.path.length - a.path.length)
+      .find((item) => {
+        const path = listing()?.path ?? ''
+        return (
+          path === item.path ||
+          path.startsWith(item.path.replace(/[\\/]?$/, '/')) ||
+          path.startsWith(item.path.replace(/[\\/]?$/, '\\'))
+        )
+      })?.path ?? props.places[0]?.path
+
+  return (
+    <ProductDialog
+      title={strings.chooseFolder}
+      onDismiss={props.onDismiss}
+      pending={busy()}
+    >
+      <div class="dinkster-folder-browser" onKeyDown={keyboard}>
+        <div class="dinkster-folder-surface" aria-busy={busy()}>
+          <div class="dinkster-folder-bar">
+            <ProductSelect
+              aria-label={strings.folderPlaces}
+              value={place()}
+              disabled={busy()}
+              options={props.places.map((item) => ({
+                value: item.path,
+                label: item.label,
+                ...(item.freeBytes === undefined
+                  ? {}
+                  : {
+                      detail: strings.folderFree.replace(
+                        '{size}',
+                        formatByteSize(item.freeBytes),
+                      ),
+                    }),
+              }))}
+              onSelect={(path) => {
+                void show(path)
+              }}
+            />
+            <ProductIconButton
+              icon={ArrowUp}
+              label={strings.folderUp}
+              disabled={busy() || !listing()?.parent}
+              onClick={up}
+            />
+            <div class="dinkster-folder-path">
+              <ProductPathInput
+                aria-label={strings.folderPath}
+                value={draft()}
+                disabled={busy()}
+                spellcheck={false}
+                onInput={(event) => {
+                  setDraft(event.currentTarget.value)
+                  setError(undefined)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (!busy()) void show(draft())
+                }}
+              />
+            </div>
+          </div>
+          <Show when={error()}>
+            {(detail) => (
+              <p class="dinkster-field-error" role="alert">
+                {detail()}
+              </p>
+            )}
+          </Show>
+          <div
+            ref={list}
+            class="dinkster-folder-list"
+            role="group"
+            aria-label={strings.folderContents}
+            tabIndex={0}
+            onFocus={(event) => {
+              if (event.target === list)
+                list
+                  .querySelector<HTMLButtonElement>('button:not(:disabled)')
+                  ?.focus()
+            }}
+          >
+            <Show when={newName() !== undefined}>
+              <div class="dinkster-folder-new">
+                <ProductIcon icon={Folder} />
+                <ProductTextInput
+                  ref={(element) => {
+                    nameField = element
+                    queueMicrotask(() => element.focus())
+                  }}
+                  aria-label={strings.folderName}
+                  value={newName()}
+                  disabled={busy()}
+                  onInput={(event) => {
+                    setNewName(event.currentTarget.value)
+                    if (error() === strings.folderCreateFailed)
+                      setError(undefined)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      void make()
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      if (!busy()) {
+                        setNewName(undefined)
+                        list.focus()
+                      }
+                    }
+                  }}
+                />
+              </div>
+            </Show>
+            <For each={listing()?.folders}>
+              {(folder) => (
+                <ProductButton
+                  disabled={busy()}
+                  onClick={() => {
+                    void show(folder.path)
+                  }}
+                >
+                  <ProductIcon icon={Folder} />
+                  <span>{folder.name}</span>
+                </ProductButton>
+              )}
+            </For>
+            <Show
+              when={
+                listing() &&
+                !listing()!.folders.length &&
+                newName() === undefined
+              }
+            >
+              <p class="dinkster-description">{strings.folderEmpty}</p>
+            </Show>
+          </div>
+        </div>
+        <footer class="dinkster-folder-footer">
+          <ProductTextButton
+            label={strings.folderNew}
+            disabled={busy() || !listing()}
+            onClick={() => {
+              setNewName('')
+              queueMicrotask(() => nameField?.focus())
+            }}
+          />
+          <div class="dinkster-dialog-actions">
+            <ProductButton disabled={busy()} onClick={props.onDismiss}>
+              {strings.cancel}
+            </ProductButton>
+            <ProductButton
+              intent="add"
+              fill="solid"
+              disabled={busy() || !listing()}
+              onClick={() => {
+                if (!error()) props.onChoose(listing()!.path)
+              }}
+            >
+              {strings.folderChoose}
+            </ProductButton>
+          </div>
+        </footer>
+      </div>
+    </ProductDialog>
+  )
+}

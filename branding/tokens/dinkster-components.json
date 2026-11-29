@@ -58,6 +58,7 @@
     "contentMaxWidth": 720,
     "tableMaxWidth": 960,
     "dialogMaxWidth": 400,
+    "folderDialogMaxWidth": 520,
     "dialogWideMaxWidth": 960,
     "confirmationMaxWidth": 460,
     "pagePadding": 32,
