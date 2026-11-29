@@ -1915,7 +1915,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-root .dinkster-template-filter:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 .dinkster-templates-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--dinkster-space-16) var(--dinkster-space-12) 0 var(--dinkster-space-8); }
 .dinkster-templates-main > .dinkster-page-load { flex: 1; height: auto; }
-.dinkster-templates-main > .dinkster-page-load > .dinkster-page-load-content { min-height: 100%; align-content: stretch; }
+.dinkster-templates-main > .dinkster-page-load > .dinkster-page-load-content { min-height: 100%; }
+.dinkster-templates[data-empty='true'] .dinkster-page-load-content { display: flex; flex-direction: column; }
+.dinkster-templates[data-empty='true'] .dinkster-page-load-answer { flex: 1; }
 .dinkster-templates-main .dinkster-page-load-answer { display: flex; flex-direction: column; }
 .dinkster-templates-main .dinkster-page-load-answer > .dinkster-template-tiles { flex: none; overflow: visible; }
 .dinkster-templates-bar { display: flex; align-items: center; gap: 10px; margin: 0 var(--dinkster-space-8) 10px; }
@@ -1942,6 +1944,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-template-name { overflow: hidden; font-weight: var(--dinkster-weight-bold); text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-template-family { overflow: hidden; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-template-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 6px 6px 6px 0; padding: 14px var(--dinkster-space-16) 0; overflow: auto; border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
+.dinkster-template-detail > .dinkster-page-load-answer { display: flex; flex: 1; flex-direction: column; }
 .dinkster-template-views { display: flex; gap: 14px; margin-top: var(--dinkster-space-8); }
 .dinkster-template-view { padding-bottom: 3px; color: var(--dinkster-text-secondary); cursor: pointer; user-select: none; }
 .dinkster-template-view:hover, .dinkster-template-view[aria-selected='true'] { color: var(--dinkster-text-primary); }

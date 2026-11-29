@@ -8,7 +8,7 @@ import {
 } from 'solid-js'
 import { Check, ChevronLeft, Download, Search } from 'lucide-solid'
 import { ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
-import { ProductPageLoad } from './page-load-content.js'
+import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
 
 /** One template on the Templates page. */
@@ -273,6 +273,44 @@ export function ProductTemplatesPage<T>(props: {
       )}
     </Show>
   )
+  const groups = () => (
+    <For each={props.groups}>
+      {(group) => {
+        const label = createUniqueId()
+        return (
+          <>
+            <span id={label} class="dinkster-templates-group-label">
+              {group.label}
+            </span>
+            <ul
+              class="dinkster-list-rows"
+              role="listbox"
+              aria-labelledby={label}
+              onKeyDown={moveGroup}
+            >
+              <For each={group.rows}>
+                {(row) => (
+                  <li
+                    class="dinkster-list-row dinkster-template-filter"
+                    role="option"
+                    data-group={row.id}
+                    aria-selected={row.id === props.group}
+                    tabindex={row.id === props.group ? 0 : -1}
+                    onClick={() => props.onGroup(row.id)}
+                  >
+                    <span class="dinkster-list-row-name">{row.label}</span>
+                    <span class="dinkster-template-filter-count">
+                      {row.count}
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </>
+        )
+      }}
+    </For>
+  )
   return (
     <div class="dinkster-templates-viewport" ref={page} onKeyDown={escape}>
       <div
@@ -286,45 +324,12 @@ export function ProductTemplatesPage<T>(props: {
           <h1 id={heading} class="dinkster-title">
             {props.title}
           </h1>
-          <Show when={!props.load || props.load.page.value() !== undefined}>
-            <For each={props.groups}>
-              {(group) => {
-                const label = createUniqueId()
-                return (
-                  <>
-                    <span id={label} class="dinkster-templates-group-label">
-                      {group.label}
-                    </span>
-                    <ul
-                      class="dinkster-list-rows"
-                      role="listbox"
-                      aria-labelledby={label}
-                      onKeyDown={moveGroup}
-                    >
-                      <For each={group.rows}>
-                        {(row) => (
-                          <li
-                            class="dinkster-list-row dinkster-template-filter"
-                            role="option"
-                            data-group={row.id}
-                            aria-selected={row.id === props.group}
-                            tabindex={row.id === props.group ? 0 : -1}
-                            onClick={() => props.onGroup(row.id)}
-                          >
-                            <span class="dinkster-list-row-name">
-                              {row.label}
-                            </span>
-                            <span class="dinkster-template-filter-count">
-                              {row.count}
-                            </span>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </>
-                )
-              }}
-            </For>
+          <Show when={props.load} fallback={groups()}>
+            {(load) => (
+              <ProductPageAnswer page={load().page}>
+                {groups()}
+              </ProductPageAnswer>
+            )}
           </Show>
         </div>
         <div class="dinkster-templates-main">
@@ -369,7 +374,13 @@ export function ProductTemplatesPage<T>(props: {
                 onClick={showList}
               />
             </div>
-            {props.children}
+            <Show when={props.load} fallback={props.children}>
+              {(load) => (
+                <ProductPageAnswer page={load().page}>
+                  {props.children}
+                </ProductPageAnswer>
+              )}
+            </Show>
           </aside>
         </Show>
       </div>

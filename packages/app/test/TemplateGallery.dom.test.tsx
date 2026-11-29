@@ -118,7 +118,8 @@ describe('TemplatesPage', () => {
     vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
     const host = document.createElement('div')
     document.body.append(host)
-    const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
+    const [currentBackend, setCurrentBackend] = createSignal(backend)
+    const dispose = render(() => <TemplatesPage app={app} backend={currentBackend()} onOpen={async () => true}
       onBlank={() => {}} onOpenStorage={() => {}} />, host)
     try {
       await vi.waitFor(() => expect(host.textContent).toContain('Loading starter templates...'))
@@ -141,6 +142,31 @@ describe('TemplatesPage', () => {
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
       expect(host.textContent).toContain('Coordinated starter')
       expect(document.activeElement).toBe(search)
+      vi.mocked(backend.connection.fetchModelSettings).mockResolvedValueOnce(settings)
+      vi.mocked(backend.connection.listTemplates).mockResolvedValueOnce({ templates: [
+        { pack: 'native', id: 'replacement', name: 'Replacement starter', digest: 'sha256:b' },
+      ] })
+      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
+      await vi.waitFor(() => expect(host.textContent).toContain('Replacement starter'))
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('input[type="search"]')).toBe(search)
+      const other = app.addBackend('http://templates-other.test', 'Other', false, 'dinkster', false)!
+      if (other.protocol !== 'dinkster') throw new Error('Expected native backend')
+      other.templatesEnabled.set(true)
+      vi.spyOn(other.connection, 'listTemplates').mockResolvedValue({ templates: [
+        { pack: 'native', id: 'other', name: 'Other engine starter', digest: 'sha256:c' },
+      ] })
+      let otherAnswer!: (value: typeof settings) => void
+      vi.spyOn(other.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { otherAnswer = resolve }))
+      vi.spyOn(other.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+      setCurrentBackend(other)
+      await vi.waitFor(() => expect(otherAnswer).toBeDefined())
+      expect(host.textContent).not.toContain('Replacement starter')
+      expect(host.textContent).not.toContain('Other engine starter')
+      otherAnswer(settings)
+      await vi.waitFor(() => expect(host.textContent).toContain('Other engine starter'))
+      expect(host.querySelector('input[type="search"]')).toBe(search)
     } finally { dispose(); app.dispose() }
   })
 
