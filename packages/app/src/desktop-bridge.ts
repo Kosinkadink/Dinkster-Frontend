@@ -144,6 +144,18 @@ export function desktopFileBridge(): DesktopFileBridge | undefined {
   return typeof bridge?.fileCapabilities === 'function' ? bridge : undefined
 }
 
+/** Match the selected backend and progress support used by native imports. */
+export async function nativeFileImportAvailable(backendUrl: string, progress = false): Promise<boolean> {
+  const bridge = desktopFileBridge()
+  if (!bridge?.importFile || (progress && !bridge.cancelFileImport)) return false
+  try {
+    const capabilities = await bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href)
+    return capabilities.importFile === true && (!bridge.cancelFileImport || capabilities.importProgress === true)
+  } catch {
+    return false
+  }
+}
+
 export function isNativeProjectBackend(baseUrl: string, projectId: string): boolean {
   return desktopFileBridge() !== undefined &&
     new URL(window.location.href).searchParams.get('dinksterProject') === projectId &&

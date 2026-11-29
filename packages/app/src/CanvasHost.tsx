@@ -205,7 +205,7 @@ import { ModalSurface } from './ModalSurface.js'
 import { UploadDestination } from './UploadDestination.js'
 import { AssetFileLocation } from './AssetFileLocation.js'
 import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
-import { desktopFileBridge, importNativeAsset, resolveDroppedAsset } from './desktop-bridge.js'
+import { desktopFileBridge, importNativeAsset, nativeFileImportAvailable, resolveDroppedAsset } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
@@ -6754,7 +6754,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const video = mediaType.startsWith('video/')
         const kind = video ? 'media/video' : 'media/image'
         if (!withinUploadLimit(kind)) return
-        const maxBytes = uploadLimit(kind)
+        const maxBytes = await nativeFileImportAvailable(backend.baseUrl) ? undefined : uploadLimit(kind)
+        if (!ownerLive()) return
         setFileDropSurface(undefined)
         setCanvasDestination(readUploadDestination(String(backend.id), activeProjectId()))
         const choice = singleUseFileDropChoice(() => setCanvasImportChoice(undefined))

@@ -503,6 +503,37 @@ describe('ASSET widget modal integration', () => {
     } finally { dispose() }
   })
 
+  it('shows any size only when the selected backend supports the native transfer used by the field', async () => {
+    for (const capabilities of [
+      { importFile: true, importProgress: true },
+      { importFile: false, importProgress: true },
+      { importFile: true, importProgress: false },
+    ]) {
+      window.dinksterDesktop = {
+        fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: false, ...capabilities }),
+        chooseDirectory: async () => undefined,
+        importFile: async () => { throw new Error('The caption must not import a file') },
+        cancelFileImport: async () => {},
+      }
+      const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
+      const registry = buildDinksterRegistry(asConnectionId('native'), {
+        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
+          generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
+          'media/video': 18 * 1024 * 1024, 'media/model3d': 5 * 1024 * 1024, 'data/latent': 15 * 1024 * 1024,
+        } },
+      })
+      Object.assign(mounted.app, { registryForTab: () => registry })
+      const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+        viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+      try {
+        const native = capabilities.importFile && capabilities.importProgress
+        await vi.waitFor(() => expect(mounted.root.textContent).toContain(native ? 'Any size' : 'Up to 7 MB'))
+        expect(mounted.root.textContent).not.toContain(native ? 'Up to 7 MB' : 'Any size')
+        expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      } finally { dispose(); delete window.dinksterDesktop }
+    }
+  })
+
   it('shows the focused file without changing the saved quick-list selection', async () => {
     const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
       mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }

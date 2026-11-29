@@ -13,6 +13,7 @@ import type { AssetSourceAdapter } from '../asset-browser/types.js'
 import { safeLocalStorage } from '../collections.js'
 import { activeProjectId } from '../projects.js'
 import { useAppMessage } from '../locale.js'
+import { nativeFileImportAvailable } from '../desktop-bridge.js'
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorImplementationProps, WidgetEditorState } from '../WidgetEditorController.js'
 import { placeRow, type RowPlacement } from './row-placement.js'
@@ -53,6 +54,10 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
   const accept = Array.isArray(acceptValue) ? acceptValue.filter((item): item is string => typeof item === 'string') : []
   const kind = ed.spec?.kind ?? mediaKindForAccept(accept)
   const policy = assetUploadPolicy(kind, props.uploadLimits)
+  const [nativeImport, setNativeImport] = createSignal(false)
+  void nativeFileImportAvailable(backend.baseUrl, true).then((available) => {
+    if (current()) setNativeImport(available)
+  })
   const matchesStoredAsset = (entry: CollectionEntry): boolean => {
     const ref = assetItemOf(entry)
     const initial = ed.initial
@@ -141,8 +146,8 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
         <Show when={props.commitError()}>{(value) => <ProductNotice tone="error">{value()}</ProductNotice>}</Show>
         <ProductButton onClick={() => handOff()}>{message('assets.quickList.browse')}</ProductButton>
         <ProductButton ref={addButton} intent="add" onClick={() => chooser.click()}>
-          {message(policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
-          <span class="asset-scope">{policy.label === undefined ? message('assets.quickList.anySize') : message('assets.quickList.limit', { size: policy.label })}</span>
+          {message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
+          <span class="asset-scope">{nativeImport() || policy.label === undefined ? message('assets.quickList.anySize') : message('assets.quickList.limit', { size: policy.label })}</span>
         </ProductButton>
       </div>
     </CanvasRowPopup>

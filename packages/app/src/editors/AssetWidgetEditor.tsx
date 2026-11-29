@@ -3,7 +3,7 @@ import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, typ
 import { ProductModelList, ProductTextButton, ProductTextInput, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage } from '../request-failure.js'
-import { FileImportError } from '../desktop-bridge.js'
+import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import { Check, RotateCw, X } from 'lucide-solid'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
@@ -230,6 +230,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const classifiedLatent = ed.spec?.widgetType === 'ASSET' && uploadKind === 'data/latent'
   const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
   const assetUploadLimitLabel = policy.label === undefined ? undefined : `${policy.label} per file`
+  const [nativeImport, setNativeImport] = createSolidSignal(false)
+  void nativeFileImportAvailable(uploadBackend.baseUrl).then((available) => {
+    if (pickerContextCurrent()) setNativeImport(available)
+  })
   // The SCALAR MERGE arm specifically (multi-select whose declaration is
   // NOT list-outer): an empty selection cannot commit `[]` there - the
   // declared type is scalar T, and a bare empty array would compile as raw
@@ -669,7 +673,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           label={assetUploading() ? 'Uploading...' : message('assets.quickList.add')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
         {summary}
-        <Show when={assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
+        <Show when={!nativeImport() && assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
