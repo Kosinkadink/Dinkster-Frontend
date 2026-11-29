@@ -151,7 +151,7 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
   expect(await target(page)).toEqual(stored)
 })
 
-test('while mounts load, when none is ready and when they cannot be read, nothing is stored', async ({ page }) => {
+test('unreadable mounts preserve the target, while Project default keeps name edits with no ready mount', async ({ page }) => {
   let release: (() => void) | undefined
   const cases: readonly [string, Mounts, string][] = [
     ['loading', async (route) => { await new Promise<void>((resolve) => { release = resolve }); await route.fulfill({ json: READY }) }, 'Loading mounts'],
@@ -166,19 +166,20 @@ test('while mounts load, when none is ready and when they cannot be read, nothin
     await openRow(page)
     await expect(mount(page), state).toHaveAttribute('data-state', state)
     await expect(mount(page), state).toContainText(words)
-    if (state === 'none') await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No writable mount.')
+    if (state === 'none') await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No output mount.')
     if (state === 'failed') {
       await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('Mounts unavailable.')
       await expect(box(page).locator('.dinkster-canvas-editor-note')).toHaveAttribute('data-tone', 'problem')
       await expect(box(page).locator('.dinkster-canvas-target-note')).toHaveCount(0)
     }
-    // The list does not open, and a typed name cannot be stored.
+    // The list does not open. Project default still permits a name edit
+    // after settings load, even when no output mount is ready.
     await mount(page).click({ force: true })
     await expect(page.getByRole('listbox', { name: 'Mount options', exact: true }), state).toHaveCount(0)
     await prefix(page).fill('renders/other')
     await page.keyboard.press('Enter')
     await expect(box(page), state).toBeVisible()
-    expect(await target(page), state).toEqual({ prefix: 'renders/portrait' })
+    expect(await target(page), state).toEqual({ prefix: state === 'none' ? 'renders/other' : 'renders/portrait' })
     release?.()
     release = undefined
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -193,7 +194,7 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await openRow(page)
   await expect(mount(page)).toHaveAttribute('data-tone', 'warning')
   await expect(mount(page)).toContainText('usb1')
-  await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('usb1 not found.')
+  await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('"usb1" not found.')
   await prefix(page).fill('renders/renamed')
   // In the list the missing mount is dimmed and cannot be picked.
   await mount(page).click()
@@ -211,7 +212,7 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await page.keyboard.press('Escape')
   // Use project default puts the box on Project default; leaving stores no mount.
   await box(page).getByRole('button', { name: 'Details', exact: true }).press('Enter')
-  const note = page.getByRole('dialog', { name: 'usb1 is not on this machine.', exact: true })
+  const note = page.getByRole('dialog', { name: '"usb1" is not on this machine.', exact: true })
   await expect(note.getByRole('button', { name: 'Use project default' })).toBeFocused()
   await note.getByRole('button', { name: 'Use project default' }).press('Enter')
   await expect(note).toHaveCount(0)
@@ -308,7 +309,7 @@ test('in a project with no default output mount, Project default says a run cann
   await openRow(page, 'save')
   await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No output mount.')
   await box(page).getByRole('button', { name: 'Details', exact: true }).click()
-  const both = page.getByRole('dialog', { name: 'usb1 is missing and this project has no default output mount.', exact: true })
+  const both = page.getByRole('dialog', { name: '"usb1" is missing and this project has no output mount.', exact: true })
   await expect(both).toBeVisible()
   await expect(both.getByRole('button', { name: 'Use project default' })).toHaveCount(0)
   await page.keyboard.press('Escape')

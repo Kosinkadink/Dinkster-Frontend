@@ -29,7 +29,6 @@ type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
 
 export interface SaveTargetPart {
   readonly value: Json | undefined
-  readonly declared: Json | undefined
   readonly wired: boolean
   readonly readOnly: boolean
   readonly disabled: boolean
@@ -125,7 +124,7 @@ function saveTargetParts(node: {
     const stored = node.node?.values?.[id]
     return {
       value: wired ? wires.carried(node.id, id) : stored !== undefined ? stored : input?.derivedValue !== undefined ? input.derivedValue : input?.automatic?.value ?? declared,
-      declared, wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
+      wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
     }
   }
   return { mount: part(mountId), name: part(nameId) }
@@ -303,7 +302,6 @@ export function SaveTargetSpace(props: {
   readonly wired: boolean
   readonly readOnly?: boolean
   readonly disabled?: boolean
-  readonly declared?: Json
   readonly help?: string
   readonly measured?: (height: number) => void
   readonly preview?: (value: Json | undefined) => void

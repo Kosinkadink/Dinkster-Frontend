@@ -64,9 +64,9 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   const changes: Json[] = []
   const dispose = render(() => <SaveTargetSpace value={undefined} wired={false}
     parts={{
-      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive', declared: null,
+      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive',
         wired: mode() === 'mount-unknown', readOnly: false, disabled: false },
-      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name', declared: 'declared/name',
+      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name',
         wired: mode() === 'name-wired', readOnly: mode() === 'readOnly', disabled: mode() === 'disabled' },
     }}
     fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
@@ -145,7 +145,7 @@ it('keeps mount recovery inside the Save target editor without changing a wired 
   const [value, setValue] = createSolidSignal<Json>({ mount: 'usb1', prefix: 'shots/shot_042' })
   const commit = vi.fn(async () => true)
   const dispose = render(() => <SaveTargetSpace value={value()} wired={wired()}
-    declared={{ prefix: 'ComfyUI' }} help="Relative name only"
+    help="Relative name only"
     fetchMounts={async () => {
       requestState()
       return { activeOutputMount: 'output', mountChangesAllowed: false,
