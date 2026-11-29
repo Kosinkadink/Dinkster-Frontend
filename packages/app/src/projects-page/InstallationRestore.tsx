@@ -11,10 +11,21 @@ import { useAppMessage } from '../locale.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export interface InstallationRefusal {
+  readonly code: string
+  readonly neededBytes?: number
+}
+
+async function request<T>(path: string, init?: RequestInit, onRefusal?: (refusal: InstallationRefusal) => void): Promise<T> {
   try {
     const response = await fetchRequest(`/supervisor/${path}`, { ...init, cache: 'no-store' })
-    if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+    if (!response.ok) {
+      if (onRefusal && response.status === 409) {
+        const body = await response.clone().json().catch(() => undefined)
+        if (typeof body?.refusal?.code === 'string') onRefusal(body.refusal)
+      }
+      throw await requestFailure(response, true, { logDetail: true })
+    }
     return await response.json()
   } catch (failure) {
     throw new Error(failureMessage(failure), { cause: failure })
@@ -27,6 +38,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   const page = createPageLoad<SetupJob | null>()
   const [changing, setChanging] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const [refusal, setRefusal] = createSignal<InstallationRefusal>()
   const [unresolved, setUnresolved] = createSignal(false)
   let disposed = false
   let observed = false
@@ -58,21 +70,33 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
   async function start(target: { readonly operation: 'restore'; readonly planId: string } | {
     readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
+  } | {
+    readonly operation: 'move'; readonly root: string; readonly destination: string
   }): Promise<boolean> {
     if (blocked()) return false
     setChanging(true)
     setError(undefined)
+    setRefusal(undefined)
     let submitted = false
     try {
       let planId: string
       if ('planId' in target) planId = target.planId
       else {
-        const review = await request<{ plan: { id: string }; activeJob: SetupJob | null }>(
-          `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
+        const review = await request<{ plan: { id: string; refusal?: InstallationRefusal | null }; activeJob: SetupJob | null }>(
+          target.operation === 'move' ? 'installations/move/plan'
+            : `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
+          target.operation === 'move' ? {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ root: target.root, destination: target.destination }),
+          } : undefined,
         )
         if (disposed) return false
         if (setupJobActive(review.activeJob)) {
           await page.load(async () => review.activeJob)
+          return false
+        }
+        if (review.plan.refusal) {
+          setRefusal(review.plan.refusal)
           return false
         }
         planId = review.plan.id
@@ -80,7 +104,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       submitted = true
       const job = await request<SetupJob>(`installations/${target.operation}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId }),
-      })
+      }, target.operation === 'move' ? setRefusal : undefined)
       if (!disposed) await page.load(async () => job)
       return true
     } catch (failure) {
@@ -93,7 +117,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
           setUnresolved(true)
         }
         await refresh()
-        setError(target.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
+        if (!refusal()) setError(target.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
       }
       return false
     } finally {
@@ -135,7 +159,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   })
   onCleanup(() => { disposed = true })
   void refresh()
-  return { page, refresh, blocked, changing, error, dismissError: () => setError(undefined), start, cancel }
+  return { page, refresh, blocked, changing, error, refusal, dismissError: () => setError(undefined), start, cancel }
 }
 
 interface RestorePlan {

@@ -29,6 +29,7 @@ import { failureMessage } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
+import { InstallationMove } from './InstallationMove.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -79,6 +80,7 @@ interface InstallationHistory {
   readonly history: readonly {
     readonly id: number
     readonly kind?: 'activation' | 'import'
+    readonly buildKind?: 'development'
     readonly generation: number
     readonly reason: string
     readonly timestamp: string
@@ -106,6 +108,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
   const title = (entry: InstallationHistory['history'][number]) => {
+    if (entry.buildKind === 'development') return message('installations.history.development')
     const reason = entry.kind === 'import' ? 'import' : entry.reason
     const key = `installations.history.event.${reason}`
     const label = message(key, { version: entry.snapshot.engine.version })
@@ -213,6 +216,7 @@ export function InstallationsView(props: {
   const [settingUp, setSettingUp] = createSignal(false)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
   const [restoring, setRestoring] = createSignal<{ root: string; entry: number }>()
+  const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [dismissedRead, setDismissedRead] = createSignal<Error>()
   const [notification, setNotification] = createSignal<{ message: string }>()
@@ -229,6 +233,9 @@ export function InstallationsView(props: {
   }
   const jobs = createInstallationJobs((job) => {
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
+    if (job.operation === 'move' && job.state === 'completed' && job.installation && selected()?.root === job.root) {
+      setChosen(job.installation.root)
+    }
     if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
     void refresh()
   })
@@ -242,6 +249,11 @@ export function InstallationsView(props: {
     if (!job) return stateLabel(row)
     const value = job.progress
     const status = jobStatus(job)
+    if (job.operation === 'move' && setupJobActive(job) && value) {
+      const completed = value.unit === 'bytes' ? formatByteSize(value.completed) : String(value.completed)
+      const total = value.total === null ? undefined : value.unit === 'bytes' ? formatByteSize(value.total) : String(value.total)
+      return message(total === undefined ? 'installations.move.progressUnknown' : 'installations.move.progress', { status, completed, total: total ?? '' })
+    }
     return setupJobActive(job) && value?.total && value.total > 0
       ? `${status} - ${Math.round(Math.min(1, Math.max(0, value.completed / value.total)) * 100)}%` : status
   }
@@ -314,7 +326,7 @@ export function InstallationsView(props: {
           <ProductErrorBanner onDismiss={() => setDismissedRead(error())}>{error().message}</ProductErrorBanner>}</Show>
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
         <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={!restoring() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
+        <Show when={!restoring() && !moving() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
             ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
@@ -330,11 +342,15 @@ export function InstallationsView(props: {
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
                   actions={<>
-                    <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={(['update', 'check', 'cleanup'] as const).map((operation) => ({
+                    <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[...(['update', 'check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
                       disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => { void jobs.start({ operation, root }) },
-                    }))} />
+                    })), {
+                      label: message('installations.move.action'),
+                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
+                      onSelect: () => setMoving({ root, name: installation().name }),
+                    }]} />
                     <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </>} />
@@ -351,6 +367,8 @@ export function InstallationsView(props: {
       </ProductPageLoad>
       <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
+      <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
+        onDismiss={() => setMoving(undefined)} />}</Show>
     </ProductProjectsView>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </>

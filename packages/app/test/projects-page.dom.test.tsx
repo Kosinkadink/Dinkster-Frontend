@@ -113,13 +113,13 @@ it('shows recorded history newest first and keeps current generations, imports a
   let stableRead = new Promise<Response>((resolve) => { finishStable = resolve })
   let unavailable = false
   let empty = false
-  const entry = (id: number, generation: number, reason: string, version: string, kind: 'activation' | 'import' = 'activation') => ({
-    id, generation, reason, kind, timestamp: `2026-11-${10 + id}T12:34:00Z`, snapshot: { engine: { version } },
+  const entry = (id: number, generation: number, reason: string, version: string, kind: 'activation' | 'import' = 'activation', buildKind?: 'development') => ({
+    id, generation, reason, kind, buildKind, timestamp: `2026-11-${10 + id}T12:34:00Z`, snapshot: { engine: { version } },
   })
   const nightlyHistory = {
     current: 4,
     history: [entry(1, 4, 'legacy-import', '0.1.0', 'import'), entry(2, 9, 'update', '0.2.0'),
-      entry(3, 4, 'restore', '0.3.0'), entry(4, 12, 'new-operation', '0.7.0')],
+      entry(3, 4, 'restore', '0.3.0'), entry(4, 12, 'new-operation', '0.7.0'), entry(5, 13, 'update', '0.8.0', 'activation', 'development')],
   }
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = new URL(String(input), 'http://localhost')
@@ -137,13 +137,14 @@ it('shows recorded history newest first and keeps current generations, imports a
   const history = () => document.querySelector('[aria-label="History"]')!
   const items = () => [...history().querySelectorAll('li')]
   expect(items().map((row) => row.textContent)).toEqual([
+    expect.stringContaining('Built from development sources'),
     expect.stringContaining('Recorded version 0.7.0'), expect.stringContaining('Restored to 0.3.0'),
     expect.stringContaining('Updated to 0.2.0'), expect.stringContaining('Imported record of 0.1.0'),
   ])
   expect(items().filter((row) => row.textContent?.includes('Current')).map((row) => row.textContent)).toEqual([
     expect.stringContaining('Restored to 0.3.0'),
   ])
-  expect(items()[0]!.querySelector('time')?.dateTime).toBe('2026-11-14T12:34:00Z')
+  expect(items()[0]!.querySelector('time')?.dateTime).toBe('2026-11-15T12:34:00Z')
   finishStable(Response.json({ current: 1, history: [entry(1, 1, 'setup', '9.9.9')] }))
   await settle()
   expect(history().textContent).not.toContain('9.9.9')
@@ -1571,6 +1572,86 @@ it.each([
     expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: ${outcome}`])
     expect(document.querySelector('.projects-page-detail')?.textContent).toContain('2.4-refreshed')
     expect(posts).toBe(1)
+  } finally { dispose() }
+})
+
+it('checks Move destinations before starting and follows the original row through cancellation and completed relocation', async () => {
+  vi.useFakeTimers()
+  let plans = 0
+  let starts = 0
+  let deletes = 0
+  let relocated = false
+  let job: Record<string, unknown> | null = null
+  const destination = '/mnt/fast/Stable'
+  let finishStart: (response: Response) => void = () => {}
+  const reply = new Promise<Response>((resolve) => { finishStart = resolve })
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith('/move/plan')) {
+      expect(JSON.parse(String(init?.body))).toEqual({ root: stable.root, destination })
+      plans++
+      return Response.json({ plan: { id: `move-${plans}`, root: stable.root, destination,
+        refusal: plans === 1 ? { code: 'destination-exists', detail: 'PRIVATE_MOVE_PATH' } : null }, activeJob: null })
+    }
+    if (url.pathname.endsWith('/move')) {
+      starts++
+      expect(JSON.parse(String(init?.body))).toEqual({ planId: `move-${plans}` })
+      if (starts === 1) return Response.json({ error: 'insufficient-space', refusal: { code: 'insufficient-space', neededBytes: 4096 } }, { status: 409 })
+      return reply
+    }
+    if (url.pathname.endsWith('/jobs/moving-stable')) {
+      if (init?.method === 'DELETE') { deletes++; job = { ...job, state: 'cancelling' } }
+      return Response.json(job)
+    }
+    if (url.searchParams.has('destination')) return Response.json({ destination: url.searchParams.get('destination'), freeBytes: null })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({
+    all: relocated ? [nightly, { ...stable, root: destination }] : [stable, nightly], engine: 'stopped',
+  }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
+    const input = document.querySelector<HTMLInputElement>('dialog input')!
+    const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(input.value).toBe('')
+    expect(button('Move')!.disabled).toBe(false)
+    submit()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Type or choose a folder.')
+    expect(plans).toBe(0)
+    input.value = destination; input.dispatchEvent(new Event('input', { bubbles: true }))
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('This folder already exists. Choose a new one.')
+    expect(document.body.textContent).not.toContain('PRIVATE_MOVE_PATH')
+    expect(starts).toBe(0)
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Not enough room. 4 KB needed.')
+    expect(document.querySelector('dialog')).not.toBeNull()
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    submit()
+    expect(starts).toBe(2)
+    expect(button('Move')!.disabled).toBe(false)
+    job = { id: 'moving-stable', root: stable.root, operation: 'move', state: 'running',
+      error: null, progress: { stage: 'moving', completed: 2, total: 8, unit: 'bytes' }, installation: null }
+    finishStart(Response.json(job, { status: 202 })); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('dialog')).toBeNull()
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
+    expect(rows()[0]!.textContent).toContain('Moving - 2 B of 8 B')
+    rows()[1]!.click(); await vi.advanceTimersByTimeAsync(0)
+    button('Cancel')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(deletes).toBe(1)
+    expect(rows()[0]!.textContent).toContain('Cancelling move')
+    rows()[0]!.click(); await vi.advanceTimersByTimeAsync(0)
+    relocated = true
+    job = { ...job, state: 'completed', installation: { root: destination, engine: 'main' } }
+    await vi.advanceTimersByTimeAsync(750)
+    expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Stable')
+    expect(document.querySelector('.projects-page-detail')?.textContent).toContain(destination)
+    expect(rows()[1]!.closest('[role="row"]')?.getAttribute('aria-selected')).toBe('true')
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: Move completed`])
+    expect(starts).toBe(2)
   } finally { dispose() }
 })
 
