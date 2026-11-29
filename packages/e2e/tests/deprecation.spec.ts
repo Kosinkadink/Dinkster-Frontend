@@ -118,9 +118,9 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   const notice = page.getByTestId('fixes-notice')
   await expect(noticeTitle(page)).toHaveText('2 things were adjusted')
   await expect.poll(() => page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
     const line = document.querySelector('[data-testid=fixes-notice] .dinkster-fixes-line')!.getBoundingClientRect()
-    return Math.abs((line.left + line.right - canvas.left - canvas.right) / 2) < 1 && Math.abs(canvas.bottom - line.bottom - 10) < 1
+    return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-line.png') })
   await openRailPanel(page, 'Problems')
@@ -134,7 +134,7 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   await expect(rows.last()).toContainText('Its wire into unmapped was removed.')
   await expect(notice).not.toContainText('replace:')
   await expect(notice).not.toContainText('mapping')
-  await expect(notice.getByRole('button', { name: 'Open the Review upgrades setting', exact: true })).toBeVisible()
+  await expect(notice.getByRole('button', { name: 'Open Automatic fixes settings', exact: true })).toBeVisible()
   await rows.first().click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -150,14 +150,34 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-review.png') })
   await page.setViewportSize({ width: 700, height: 900 })
   await expect.poll(() => page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
     const line = document.querySelector('[data-testid=fixes-notice] .dinkster-fixes-line')!.getBoundingClientRect()
     const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
-    const corner = document.querySelector('.canvas-corner-controls')!.getBoundingClientRect()
-    return Math.abs((line.left + line.right - canvas.left - canvas.right) / 2) < 1 &&
-      line.bottom < corner.top && review.left >= canvas.left && review.right <= canvas.right
+    return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1 &&
+      review.left >= content.left && review.right <= content.right
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-narrow.png') })
+  await page.setViewportSize({ width: 900, height: 900 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.dock.setOpen('left', false)
+    app.dock.setOpen('right', true)
+  })
+  const handle = (await page.getByTestId('rail-resize').boundingBox())!
+  const rightWidth = (await page.getByTestId('dock-zone-right').boundingBox())!.width
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + handle.width / 2 - (500 - rightWidth), handle.y + handle.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => {
+    const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
+    const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
+    return content.width < 360 && review.left >= content.left && review.right <= content.right
+  })).toBe(true)
+  await rows.last().click()
+  await expect(rows.last()).toHaveAttribute('aria-current', 'true')
+  await page.screenshot({ path: testInfo.outputPath('fixes-notice-resized-panel.png') })
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.keyboard.press('Escape')
   await notice.getByRole('button', { name: 'Undo', exact: true }).click()

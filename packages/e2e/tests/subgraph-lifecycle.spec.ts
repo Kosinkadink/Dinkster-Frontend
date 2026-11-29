@@ -276,7 +276,7 @@ test('previews and removes root-unreachable subgraph definitions', async ({ page
   await expect(emptyDialog).toContainText('Every subgraph definition is reachable')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
-    app.transientStatus.set(undefined)
+    app.toastNotifications.set([])
     app.shell.statusBarVisible.set(false)
   })
   await page.setViewportSize({ width: 1366, height: 768 })

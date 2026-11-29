@@ -4406,7 +4406,7 @@ export class CanvasRenderer {
         width: l.preview.width,
         height: l.preview.height,
       }
-      const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight)
+      const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const statusLabel = preview.statusMessage ?? (preview.status === 'failed'
         ? 'failed'

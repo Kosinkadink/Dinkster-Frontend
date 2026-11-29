@@ -84,6 +84,9 @@ export interface ExecutionLogEntry {
   readonly pythonLevel?: string
   /** Per-job envelope sequence number; strictly increasing within a run. */
   readonly seq: number
+  readonly rewriteId?: string
+  /** Newest applied rewrite; seq and timestamp keep the first observation. */
+  readonly updatedSeq?: number
 }
 
 /** One retained progress line per runtime node, separate from printed logs. */
@@ -144,6 +147,8 @@ export interface ExecutionState {
   readonly valueDiagnostics?: readonly ValueDiagnostic[]
   /** Execution log records, bounded FIFO within this execution only. */
   readonly logs: readonly ExecutionLogEntry[]
+  /** Replay identities retained for twice the log window, including evicted lines. */
+  readonly logRewriteIds?: Readonly<Record<string, true>>
   /** Explicit coded node warnings survive eviction of unrelated log lines. */
   readonly warnings?: readonly ExecutionLogEntry[]
   /** Records discarded from the front of `logs` by the buffer cap. */
@@ -486,6 +491,7 @@ export class ExecutionStore {
       activities: [],
       logs: previous?.logs ?? [],
       logsDropped: previous?.logsDropped ?? 0,
+      ...(previous?.logRewriteIds === undefined ? {} : { logRewriteIds: previous.logRewriteIds }),
       ...(previous?.progressReports === undefined ? {} : { progressReports: previous.progressReports }),
       ...(previous?.warnings === undefined ? {} : { warnings: previous.warnings }),
       errors: [],
@@ -751,6 +757,25 @@ export class ExecutionStore {
         return
       }
       case 'log': {
+        const rewriteKey = event.rewriteId === undefined ? undefined
+          : JSON.stringify([event.runtimeNodeId, event.origin, event.rewriteId])
+        const previous = rewriteKey === undefined ? undefined : state.logs.find((entry) => entry.rewriteId === event.rewriteId &&
+          entry.runtimeNodeId === event.runtimeNodeId && entry.origin === event.origin)
+        if (previous !== undefined) {
+          const newer = event.seq > (previous.updatedSeq ?? previous.seq)
+          const earlier = event.seq < previous.seq
+          if (!newer && !earlier) return
+          const replacement: ExecutionLogEntry = {
+            ...previous,
+            ...(newer ? { message: event.message, updatedSeq: event.seq } : {}),
+            ...(earlier ? { seq: event.seq, timestamp: event.emittedAt ?? event.timestamp } : {}),
+          }
+          const logs = state.logs.filter((entry) => entry !== previous)
+          const index = logInsertionIndex(logs, replacement.seq)
+          this.put({ ...state, logs: [...logs.slice(0, index), replacement, ...logs.slice(index)] })
+          return
+        }
+        if (rewriteKey !== undefined && state.logRewriteIds?.[rewriteKey]) return
         // The envelope seq identifies a record exactly, so a delivery whose
         // seq is already retained is a duplicate (a second window normalizing
         // the same wire event, a broadcast echo, or a replay of an applied
@@ -772,14 +797,21 @@ export class ExecutionStore {
           ...(event.origin !== undefined ? { origin: event.origin } : {}),
           ...(event.logger !== undefined ? { logger: event.logger } : {}),
           ...(event.pythonLevel !== undefined ? { pythonLevel: event.pythonLevel } : {}),
+          ...(event.rewriteId === undefined ? {} : { rewriteId: event.rewriteId, updatedSeq: event.seq }),
         }
+        const logRewriteIds = rewriteKey === undefined ? state.logRewriteIds
+          : Object.fromEntries([...Object.entries(state.logRewriteIds ?? {}), [rewriteKey, true as const]].slice(-EXECUTION_LOG_CAP * 2))
         const previousWarning = state.warnings?.find((warning) => warning.runtimeNodeId === entry.runtimeNodeId && warning.code === entry.code)
         const warnings = event.level === 'warning' && event.code !== undefined && event.origin === undefined && event.runtimeNodeId !== undefined &&
           (previousWarning === undefined || previousWarning.seq < entry.seq)
           ? [...(state.warnings ?? []).filter((warning) => warning !== previousWarning), entry].slice(-EXECUTION_LOG_CAP)
           : state.warnings
         if (index === 0 && state.logs.length >= EXECUTION_LOG_CAP) {
-          if (warnings !== undefined && warnings !== state.warnings) this.put({ ...state, warnings })
+          if (warnings !== state.warnings || logRewriteIds !== state.logRewriteIds) this.put({
+            ...state,
+            ...(warnings === undefined ? {} : { warnings }),
+            ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
+          })
           return
         }
         const inserted = [...state.logs.slice(0, index), entry, ...state.logs.slice(index)]
@@ -788,6 +820,7 @@ export class ExecutionStore {
           ...state,
           logs: dropped > 0 ? inserted.slice(dropped) : inserted,
           logsDropped: state.logsDropped + dropped,
+          ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
           ...(warnings === undefined ? {} : { warnings }),
         })
         return
