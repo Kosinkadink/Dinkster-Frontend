@@ -224,8 +224,13 @@ function Menu(props: {
   createEffect(() => {
     if (!open()) return
     const dismiss = () => close()
+    const host = props.context ? root : trigger
+    const opened = host.getBoundingClientRect()
     const scroll = (event: Event) => {
-      if (!menu?.contains(event.target as Node)) close()
+      if (menu?.contains(event.target as Node)) return
+      const current = host.getBoundingClientRect()
+      // A queued scroll from before opening does not move the menu's anchor.
+      if (current.top !== opened.top || current.left !== opened.left) close()
     }
     const outside = (event: PointerEvent) => {
       if (!root.contains(event.target as Node)) close()
