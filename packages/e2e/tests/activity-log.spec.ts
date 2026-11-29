@@ -80,7 +80,7 @@ test.beforeEach(async ({ page }) => {
   await installFixture(page)
 })
 
-test('semantic rows and guarded Clear preserve exact activity facts', async ({ page }) => {
+test('semantic rows and immediate Clear preserve activity facts', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
   const seeded = entries(3)
@@ -88,26 +88,16 @@ test('semantic rows and guarded Clear preserve exact activity facts', async ({ p
   await page.getByTestId('bottom-panel-toggle').click()
 
   const log = page.getByRole('log', { name: 'Activity events' })
-  const rows = log.locator('.activity-log-row')
+  const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(3)
   await expect(rows.nth(2).locator('time')).toHaveAttribute('datetime', '2026-08-16T12:30:02.000Z')
-  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText('2026-08-16 12:30:02.000 UTC')
-  await expect(rows.nth(2).locator('.activity-log-severity')).toHaveText('error')
-  await expect(rows.nth(2).locator('.activity-log-source')).toHaveText(seeded[2]!.source)
-  await expect(rows.nth(2).locator('.activity-log-message')).toHaveText(seeded[2]!.message)
+  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(rows.nth(2).locator('.dinkster-log-severity')).toHaveText('Error')
+  await expect(rows.nth(2).locator('.dinkster-log-source')).toHaveText(seeded[2]!.source)
+  await expect(rows.nth(2).locator('.dinkster-log-message')).toHaveText(`Error${seeded[2]!.message}`)
   await capture(page, 'after-normal-1600x950')
 
   const clear = page.getByTestId('logs-clear')
-  await clear.click()
-  await expect(page.locator('.activity-log-clear-status')).toContainText('Choose Clear again within 4 seconds')
-  await expect(rows).toHaveCount(3)
-  await expect(clear).toBeFocused()
-  await capture(page, 'after-clear-armed-1600x950')
-
-  await expect(page.getByText('Clear is armed.')).toHaveCount(0, { timeout: 5000 })
-  await clear.click()
-  await expect(rows).toHaveCount(3)
-  await expect(page.getByText('Clear is armed.')).toBeVisible()
   await clear.click()
   await expect(log).toHaveCount(1)
   await expect(rows).toHaveCount(0)
@@ -126,7 +116,7 @@ test('semantic rows and guarded Clear preserve exact activity facts', async ({ p
   )).toBeLessThanOrEqual(1)
 })
 
-test('narrow log rows shorten timestamps without overlapping the level, source or message', async ({ page }) => {
+test('narrow log rows wrap messages below local time and source without overlap', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
   await setEntries(page, [
@@ -143,24 +133,21 @@ test('narrow log rows shorten timestamps without overlapping the level, source o
       element.style.width = `${width}px`
       element.style.flex = 'none'
     }, width)
-    await expect.poll(() => panel.locator('.activity-log-row').evaluateAll((rows) => rows.every((row) => {
+    await expect.poll(() => panel.locator('.dinkster-log-row').evaluateAll((rows) => rows.every((row) => {
       const time = row.querySelector('time')!
-      const level = row.querySelector('.activity-log-severity')!
-      const source = row.querySelector('.activity-log-source')!
-      const message = row.querySelector('.activity-log-message')!
+      const source = row.querySelector('.dinkster-log-source')!
+      const message = row.querySelector('.dinkster-log-message')!
       const range = document.createRange()
       range.selectNodeContents(time)
       const textRight = Math.max(...Array.from(range.getClientRects(), (rect) => rect.right))
-      const fields = [time, level, source, message].map((field) => field.getBoundingClientRect())
-      return textRight + 7 <= level.getBoundingClientRect().left && fields.every((a, index) =>
+      const fields = [time, source, message].map((field) => field.getBoundingClientRect())
+      return textRight <= source.getBoundingClientRect().left && fields.every((a, index) =>
         fields.slice(index + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top),
       )
     }))).toBe(true)
-    const time = panel.locator('.activity-log-row').first().locator('time')
-    await expect(time).toHaveAttribute('title', '2026-11-27 06:48:47.000 UTC')
+    const time = panel.locator('.dinkster-log-row').first().locator('time')
     await expect(time).toHaveAttribute('datetime', '2026-11-27T06:48:47.000Z')
-    if (width === 200) await expect(time).toHaveText('06:48:47', { useInnerText: true })
-    if (width >= 320) await expect(time).toHaveText('2026-11-27 06:48:47.000 UTC', { useInnerText: true })
+    await expect(time).toHaveText(/\d{2}:\d{2}:\d{2}/)
   }
 })
 
@@ -172,7 +159,7 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   await page.getByTestId('bottom-panel-toggle').click()
 
   const log = page.getByRole('log', { name: 'Activity events' })
-  const rows = log.locator('.activity-log-row')
+  const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(45)
   await expect.poll(() => log.evaluate((element) => {
     const panel = element.closest('.product-tabpanel')!.getBoundingClientRect()
@@ -218,7 +205,7 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   )).toBeLessThanOrEqual(1)
 
   await page.evaluate(() => {
-    const message = document.querySelector('.activity-log-row:last-child .activity-log-message')!
+    const message = document.querySelector('.dinkster-log-row:last-child .dinkster-log-message')!
     const selection = document.getSelection()!
     const range = document.createRange()
     range.selectNodeContents(message)
@@ -238,8 +225,8 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   })
   await page.setViewportSize({ width: 360, height: 640 })
   await expect(page.getByTestId('bottom-panel')).toBeVisible()
-  await expect(rows.last().locator('.activity-log-source')).toBeVisible()
-  await expect(rows.last().locator('.activity-log-message')).toBeVisible()
+  await expect(rows.last().locator('.dinkster-log-source')).toBeVisible()
+  await expect(rows.last().locator('.dinkster-log-message')).toBeVisible()
   await expect.poll(() => log.evaluate((element) =>
     Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop),
   )).toBeLessThanOrEqual(1)

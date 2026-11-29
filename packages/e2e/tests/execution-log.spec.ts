@@ -126,17 +126,19 @@ test('execution log panel shows live records and changes mounted chrome locale',
     await page.screenshot({ path: join(proofDir, '01-execution-log-panel.png'), animations: 'disabled', fullPage: true })
   }
 
-  // Hiding info keeps the warning and the diagnostic-backed error row.
-  await page.getByTestId('execution-log-level-info').click()
-  await expect(rows).toHaveCount(2)
+  // Warnings and errors each select their own records, including diagnostics.
+  await page.getByTestId('execution-log-level-warning').click()
+  await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toHaveAttribute('data-level', 'warning')
-  await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
+  await page.getByTestId('execution-log-level-error').click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.nth(0)).toHaveAttribute('data-level', 'error')
   if (proofDir) {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.mouse.move(1000, 80)
     await page.screenshot({ path: join(proofDir, '02-level-filter.png'), animations: 'disabled', fullPage: true })
   }
-  await page.getByTestId('execution-log-level-info').click()
+  await page.getByTestId('execution-log-level-all').click()
   await expect(rows).toHaveCount(4)
 
   // Node filter narrows to one node's records, log and error alike.
@@ -177,10 +179,10 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toContainText('CUDA out of memory while decoding latents')
   await expect(rows.nth(0)).toHaveAttribute('data-origin', 'stdout')
   await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
-  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', `[Knoten ${seed.lastNode} auf Leinwand zeigen]`)
+  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', /auf Leinwand zeigen\]/)
   await page.getByTestId('execution-log-run-select').click()
-  await expect(page.getByRole('option').filter({ hasText: seed.execution.prompt }))
-    .toHaveText(`[${seed.execution.prompt} :: [STATUS-FEHLER]]`)
+  await expect(page.getByRole('option').first()).toContainText('[STATUS-FEHLER]')
+  await expect(page.getByRole('listbox')).not.toContainText(seed.execution.prompt)
   await page.keyboard.press('Escape')
   await settlePaint(page)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)

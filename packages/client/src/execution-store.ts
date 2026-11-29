@@ -86,6 +86,17 @@ export interface ExecutionLogEntry {
   readonly seq: number
 }
 
+/** One retained progress line per runtime node, separate from printed logs. */
+export interface ExecutionProgressReport {
+  readonly step?: number
+  readonly total?: number
+  readonly text?: string
+  readonly startedAt: number
+  readonly updatedAt: number
+  readonly initialStep?: number
+  readonly endedAt?: number
+}
+
 /** Content-addressed file retained by an execution, including partial saves. */
 export interface ExecutionArtifact {
   readonly nodeId: string
@@ -105,6 +116,8 @@ export interface ExecutionState {
   readonly status: ExecutionStatus
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
+  /** Reports retain their original position and final facts after node exit. */
+  readonly progressReports?: Readonly<Record<string, ExecutionProgressReport>>
   /** runtime node id -> one root-absence explanation. */
   readonly blockedNodes: Readonly<Record<string, NodeBlockedReason>>
   /** runtime parent id -> children created by that parent. */
@@ -471,6 +484,7 @@ export class ExecutionStore {
       activities: [],
       logs: previous?.logs ?? [],
       logsDropped: previous?.logsDropped ?? 0,
+      ...(previous?.progressReports === undefined ? {} : { progressReports: previous.progressReports }),
       ...(previous?.warnings === undefined ? {} : { warnings: previous.warnings }),
       errors: [],
       ...(state.submittedBy === undefined ? {} : { submittedBy: state.submittedBy }),
@@ -596,6 +610,23 @@ export class ExecutionStore {
         const nodes = event.snapshot
           ? mergeSnapshotNodes(state.nodes, event.nodes)
           : { ...state.nodes, ...liveNodes }
+        const progressReports = { ...state.progressReports }
+        for (const [nodeId, progress] of Object.entries(event.nodes)) {
+          const previous = progressReports[nodeId]
+          if (!event.snapshot && progress.report !== undefined) {
+            const first = previous === undefined || previous.endedAt !== undefined
+            progressReports[nodeId] = {
+              ...progress.report,
+              startedAt: first ? event.timestamp : previous.startedAt,
+              updatedAt: event.timestamp,
+              ...(first
+                ? progress.report.step === undefined ? {} : { initialStep: progress.report.step }
+                : previous.initialStep === undefined ? {} : { initialStep: previous.initialStep }),
+            }
+          } else if (previous !== undefined && previous.endedAt === undefined && TERMINAL_NODE_STATES.has(nodes[nodeId]!.state)) {
+            progressReports[nodeId] = { ...previous, endedAt: event.timestamp }
+          }
+        }
         if (this.provisionallyLost.delete(state.key)) {
           // Live node progress disproves the provisional loss verdict just
           // like 'started' does (a resumed run's first event after a gap can
@@ -605,11 +636,12 @@ export class ExecutionStore {
             ...revived,
             status: 'running',
             nodes,
+            progressReports,
             errors: withoutLostDiagnostics(state.errors),
           })
           return
         }
-        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes })
+        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes, progressReports })
         return
       }
       case 'nodeBlocked':
