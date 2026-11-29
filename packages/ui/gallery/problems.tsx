@@ -5,7 +5,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
-  const examples: readonly ProductProblemBlock[] = [
+  const examples = (): readonly ProductProblemBlock[] => [
     {
       key: 'item', title: 'Get item', lines: [{
         key: 'item', kind: 'warning', rowName: 'item', message: 'Only 4 items are known.',
@@ -26,7 +26,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       ],
     },
   ]
-  const blocks = () => props.state === 'empty' ? [] : examples
+  const blocks = () => props.state === 'empty' ? [] : examples()
     .filter((block) => scope() === 'workflow' || block.key === 'sampler')
     .map((block) => ({ ...block, lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)

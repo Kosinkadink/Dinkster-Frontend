@@ -90,13 +90,18 @@ export function ProblemLines(props: {
   readonly onAction?: ((line: ProblemBoxViewLine, action: string) => void) | undefined
 }) {
   return (
-      <For each={props.lines}>
-        {(line) => {
+      <For each={props.lines.map((line) => line.key)}>
+        {(key) => {
+          const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
           let text!: HTMLParagraphElement
           let actions: HTMLDivElement | undefined
           const placeAction = () => {
-            if (!element.isConnected || !actions || line.actions.length !== 1) return
+            if (!element.isConnected) return
+            if (!actions || line().actions.length !== 1) {
+              delete element.dataset.actionsBelow
+              return
+            }
             const style = getComputedStyle(element)
             const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
             const actionWidth = actions.getBoundingClientRect().width
@@ -110,8 +115,11 @@ export function ProblemLines(props: {
             element.dataset.actionsBelow = String(actionWidth > width / 3 &&
               messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
           }
+          createEffect(() => {
+            line()
+            queueMicrotask(placeAction)
+          })
           onMount(() => {
-            placeAction()
             const observer = new ResizeObserver(placeAction)
             observer.observe(element)
             if (actions) observer.observe(actions)
@@ -122,39 +130,40 @@ export function ProblemLines(props: {
             ref={element}
             class="problem-box-line"
             data-testid="problem-box-line"
-            data-kind={line.kind}
-            data-run={line.actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
-            data-stacked-actions={line.actions.length > 1 ? 'true' : undefined}
-            data-row={line.row}
-            data-highlighted={props.highlighted === line.key ? 'true' : undefined}
-            onPointerEnter={() => props.onPointLine?.(line)}
+            data-kind={line().kind}
+            data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
+            data-stacked-actions={line().actions.length > 1 ? 'true' : undefined}
+            data-row={line().row}
+            data-highlighted={props.highlighted === key ? 'true' : undefined}
+            onPointerEnter={() => props.onPointLine?.(line())}
           >
             <Show
-              when={line.kind === 'error'}
-              fallback={<Show when={line.kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
+              when={line().kind === 'error'}
+              fallback={<Show when={line().kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
                 <TriangleAlert class="problem-box-icon" aria-hidden="true" />
               </Show>}
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>
             <p ref={text} class="problem-box-text">
-              <Show when={line.rowName}>
+              <Show when={line().rowName}>
                 {(name) => <span class="problem-box-row">{name()}: </span>}
               </Show>
-              <span class="problem-box-message">{line.message}</span>
+              <span class="problem-box-message">{line().message}</span>
             </p>
-            <Show when={line.actions.length > 0}>
+            <Show when={line().actions.length > 0}>
               <div ref={actions} class="problem-box-actions">
-                <For each={line.actions}>
-                  {(action) => (
-                    <ProductTextButton
-                      label={action.label}
-                      labels={action.labels}
-                      data-testid={`problem-box-${action.id}`}
-                      disabled={action.disabled}
-                      onClick={() => props.onAction?.(line, action.id)}
+                <For each={line().actions.map((action) => action.id)}>
+                  {(id) => {
+                    const action = () => line().actions.find((candidate) => candidate.id === id)!
+                    return <ProductTextButton
+                      label={action().label}
+                      labels={action().labels}
+                      data-testid={`problem-box-${id}`}
+                      disabled={action().disabled}
+                      onClick={() => props.onAction?.(line(), id)}
                     />
-                  )}
+                  }}
                 </For>
               </div>
             </Show>
