@@ -79,7 +79,7 @@ export interface DinksterDesktopBridge {
   info(): Promise<unknown>
   fileCapabilities(backendUrl: string): Promise<{ readonly nativeFolderChoice: boolean; readonly reveal: boolean; readonly resolvePath?: boolean; readonly importFile?: boolean; readonly importProgress?: boolean }>
   chooseDirectory(backendUrl: string): Promise<string | undefined>
-  revealFile?(backendUrl: string, asset: { readonly digest: string; readonly scope: 'local'; readonly project: string }): Promise<{ readonly mode: 'selected' | 'folder' }>
+  revealFile?(backendUrl: string, asset: { readonly digest: string; readonly scope: 'local'; readonly project: string }, location?: { readonly storage: 'vault' } | { readonly storage: 'mount'; readonly virtualPath: string }): Promise<{ readonly mode: 'selected' | 'folder' }>
   revealModelLocation?(backendUrl: string, location: string): Promise<void>
   resolveDroppedFile?(backendUrl: string, file: File): Promise<
     | { readonly status: 'resolved'; readonly asset: AssetRef }

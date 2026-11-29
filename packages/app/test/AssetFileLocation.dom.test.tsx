@@ -11,8 +11,10 @@ afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren()
 
 describe('exact asset location actions', () => {
 
-  it('copies the chosen location through one compact action, then copies a sole location directly', async () => {
+  it('copies and reveals the chosen location through compact actions, then acts on a sole location directly', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const revealFile = vi.fn().mockResolvedValue({ mode: 'selected' })
+    window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: true }), revealFile } as unknown as DinksterDesktopBridge
     const [connection, setConnection] = createSignal<{ fetchAssetLocationDetails(): Promise<readonly AssetLocation[]> }>({ fetchAssetLocationDetails: async () => [
       { storage: 'mount', mount: 'input', virtualPath: 'mounts/input/scene.mp4', path: '/input/scene.mp4' },
       { storage: 'mount', mount: 'archive', virtualPath: 'mounts/archive/long-folder-name/scene.mp4', path: '/archive/scene.mp4' },
@@ -36,11 +38,20 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/archive/scene.mp4'))
       expect(copy).toHaveBeenCalledTimes(1)
       expect(root.querySelector('[role="menu"]')).toBeNull()
+      const reveal = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')!
+      reveal().click()
+      await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
+      ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')][1]!.click()
+      await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'mount', virtualPath: 'mounts/archive/long-folder-name/scene.mp4' }))
+      expect(root.querySelector('[role="menu"]')).toBeNull()
       setConnection({ fetchAssetLocationDetails: async () => [{ storage: 'vault', path: '/sole/current.mp4' }] })
       await vi.waitFor(() => expect(actions()[0]?.hasAttribute('aria-haspopup')).toBe(false))
       expect(root.textContent).not.toContain('/sole/current.mp4')
       actions()[0]!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/sole/current.mp4'))
+      await vi.waitFor(() => expect(reveal()?.hasAttribute('aria-haspopup')).toBe(false))
+      reveal().click()
+      await vi.waitFor(() => expect(revealFile).toHaveBeenLastCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
     } finally { dispose() }
   })
 

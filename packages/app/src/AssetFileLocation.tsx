@@ -48,7 +48,7 @@ export function AssetFileLocation(props: {
       }).catch(() => undefined)
     }
   })
-  const act = async (path?: string): Promise<void> => {
+  const act = async (path?: string, location?: AssetLocation): Promise<void> => {
     if (busy() || props.isCurrent?.() === false) return
     const request = generation
     const identity = { digest: props.digest, scope: 'local' as const, project: props.project }
@@ -57,7 +57,12 @@ export function AssetFileLocation(props: {
     setError('')
     try {
       if (path !== undefined) await navigator.clipboard.writeText(path)
-      else if (canReveal()) await desktopFileBridge()!.revealFile!(url, identity)
+      else if (canReveal()) {
+        const bridge = desktopFileBridge()!
+        if (location) await bridge.revealFile!(url, identity, location.storage === 'mount'
+          ? { storage: 'mount', virtualPath: location.virtualPath } : { storage: 'vault' })
+        else await bridge.revealFile!(url, identity)
+      }
     } catch (failure) {
       if (request === generation) setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -68,7 +73,17 @@ export function AssetFileLocation(props: {
     <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
     <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
-      <ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act()} />
+      <Show when={locations().length > 0}>
+        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act(undefined, locations()[0]!)} />}>
+          <ProductMenu label={message('assets.selection.reveal')} textAction disabled={busy()}
+            fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
+            items={locations().map((location) => ({
+              label: location.storage === 'mount' ? location.mount : props.name ?? location.path.split(/[/\\]/).at(-1)!,
+              description: location.storage === 'mount' ? location.virtualPath.split('/').slice(2).join('/') : location.path,
+              descriptionMono: true, disabled: busy(), onSelect: () => void act(undefined, location),
+            }))} />
+        </Show>
+      </Show>
     </Show></Show>
     <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
         <code>{location.path}</code>

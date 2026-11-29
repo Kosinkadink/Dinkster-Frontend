@@ -23,6 +23,7 @@ assert.ok(!requestedHeight || ['600', '480'].includes(requestedHeight))
 const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
 const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
 const copyOnly = process.env.DINKSTER_PREVIEW_COPY === '1'
+const locationsOnly = process.env.DINKSTER_PREVIEW_LOCATIONS === '1'
 const filtersOnly = process.env.DINKSTER_PREVIEW_FILTERS === '1'
 const presentationOnly = process.env.DINKSTER_PREVIEW_PRESENTATION === '1'
 const tileRowOnly = process.env.DINKSTER_PREVIEW_TILE_ROW === '1'
@@ -41,6 +42,17 @@ assert.ok(
     (surface === 'field' && !copyOnly && !layoutOnly && !controlsOnly),
 )
 assert.ok(!copyOnly || (surface === 'field' && !layoutOnly && !controlsOnly))
+assert.ok(
+  !locationsOnly ||
+    (surface === 'field' &&
+      requestedWidth === '390' &&
+      !requestedHeight &&
+      !presentationOnly &&
+      !filtersOnly &&
+      !copyOnly &&
+      !layoutOnly &&
+      !controlsOnly),
+)
 assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
 const viewports = (
@@ -98,7 +110,21 @@ page.on('request', (request) => {
 })
 
 try {
-  if (copyOnly)
+  if (locationsOnly)
+    await page.addInitScript(() => {
+      window.__locationRevealCalls = []
+      window.dinksterDesktop = {
+        fileCapabilities: async () => ({
+          nativeFolderChoice: false,
+          reveal: true,
+        }),
+        revealFile: async (...args) => {
+          window.__locationRevealCalls.push(args)
+          return { mode: 'selected' }
+        },
+      }
+    })
+  if (copyOnly || locationsOnly)
     await page
       .context()
       .grantPermissions(['clipboard-read', 'clipboard-write'], {
@@ -536,6 +562,131 @@ try {
         assert.deepEqual(state.graphs, document.graphs)
         assert.deepEqual(result.uploads, [])
       }
+      state.completed = true
+      continue
+    }
+    if (locationsOnly) {
+      const query = new URLSearchParams({
+        digest: node.values.video.digest,
+        scope: 'local',
+        project: 'default',
+      })
+      const response = await page.request.get(
+        new URL(`/api/mounts/locations?${query}`, frontend).href,
+      )
+      assert.equal(response.status(), 200)
+      state.availableLocations = (await response.json()).locations
+      assert.ok(
+        state.availableLocations.some((entry) => entry.storage === 'vault'),
+      )
+      assert.ok(
+        state.availableLocations.some(
+          (entry) =>
+            entry.storage === 'mount' && entry.virtualPath.length > 160,
+        ),
+        'Include a real long Mount-relative path',
+      )
+      const editor = page.getByTestId('asset-editor')
+      const location = editor.getByTestId('asset-file-location')
+      const copy = location.getByRole('button', {
+        name: 'Copy path',
+        exact: true,
+      })
+      const reveal = location.getByRole('button', {
+        name: 'Show on this computer',
+        exact: true,
+      })
+      await expect(copy).toHaveCount(1)
+      await expect(reveal).toHaveCount(1)
+      await reveal.scrollIntoViewIfNeeded()
+      await page.screenshot({
+        path: join(artifacts, 'locations-closed-390.png'),
+      })
+      state.entries = []
+      for (const [label, action] of [
+        ['Copy path', copy],
+        ['Show on this computer', reveal],
+      ]) {
+        await action.click()
+        const menu = location.getByRole('menu', { name: label, exact: true })
+        await expect(menu).toBeVisible()
+        for (const [index, entry] of state.availableLocations.entries()) {
+          const item = menu.getByRole('menuitem').nth(index)
+          await expect(item).toHaveAccessibleName(
+            entry.storage === 'mount' ? entry.mount : node.values.video.name,
+          )
+          await expect(
+            item.locator('.dinkster-menu-item-description'),
+          ).toHaveText(
+            entry.storage === 'mount'
+              ? entry.virtualPath.split('/').slice(2).join('/')
+              : entry.path,
+          )
+          await item.scrollIntoViewIfNeeded()
+          const geometry = await item.evaluate((element) => {
+            const description = element.querySelector(
+              '.dinkster-menu-item-description',
+            )
+            const menu = element.closest('[role="menu"]')
+            const editor = element.closest('[data-testid="asset-editor"]')
+            return {
+              item: element.getBoundingClientRect().toJSON(),
+              menu: menu.getBoundingClientRect().toJSON(),
+              footer: editor
+                .querySelector('.product-action-footer')
+                .getBoundingClientRect()
+                .toJSON(),
+              contentWidth: description.clientWidth,
+              scrollWidth: description.scrollWidth,
+            }
+          })
+          assert.ok(geometry.scrollWidth <= geometry.contentWidth + 1)
+          assert.ok(geometry.menu.bottom <= geometry.footer.top)
+          state.entries.push({ label, index, geometry })
+          await page.screenshot({
+            path: join(
+              artifacts,
+              `locations-${label === 'Copy path' ? 'copy' : 'reveal'}-${index}-390.png`,
+            ),
+          })
+        }
+        await page.keyboard.press('Escape')
+        await expect(menu).toHaveCount(0)
+        for (const [index, entry] of state.availableLocations.entries()) {
+          await action.click()
+          await menu.getByRole('menuitem').nth(index).click()
+          await expect(menu).toHaveCount(0)
+          if (label === 'Copy path')
+            await expect
+              .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+              .toBe(entry.path)
+          else {
+            const calls = await page.evaluate(
+              () => window.__locationRevealCalls,
+            )
+            assert.deepEqual(calls.at(-1), [
+              new URL(frontend).href,
+              {
+                digest: node.values.video.digest,
+                scope: 'local',
+                project: 'default',
+              },
+              entry.storage === 'mount'
+                ? { storage: 'mount', virtualPath: entry.virtualPath }
+                : { storage: 'vault' },
+            ])
+          }
+        }
+      }
+      state.revealCalls = await page.evaluate(
+        () => window.__locationRevealCalls,
+      )
+      state.nativeShellExecuted = false
+      state.graphs = await page.evaluate(
+        () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+      )
+      assert.deepEqual(state.graphs, document.graphs)
+      assert.deepEqual(result.uploads, [])
       state.completed = true
       continue
     }
