@@ -61,7 +61,7 @@ function SourceFields(props: {
     live: sourceKind(location) === sourceKind(props.value.location) && props.value.live })
   return <div class="dinkster-stack">
     <ProductField label={message(kind() === 'dev' ? 'installations.development.address' : 'installations.development.source')}
-      error={props.errors[`${props.prefix}.location`] ?? props.errors[props.prefix] ?? ''}>{(attributes) =>
+      error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}>{(attributes) =>
       <ProductPathInput {...attributes} ref={input} value={props.value.location} readOnly={props.busy}
         placeholder={props.kind ? undefined : message('installations.development.placeholder')}
         onInput={(event) => changeLocation(event.currentTarget.value)} />

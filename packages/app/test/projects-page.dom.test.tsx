@@ -1671,7 +1671,8 @@ it('builds development sources from structured inputs and keeps plan and start r
     if (url.pathname.endsWith('/development/plan')) {
       plans.push(JSON.parse(String(init?.body)))
       return Response.json({ plan: { id: `dev-${plans.length}`, refusals: plans.length === 1
-        ? { 'packs.0.location': { code: 'invalid-source', detail: 'PRIVATE_SOURCE' } } : {} }, activeJob: null })
+        ? { 'packs.0.location': { code: 'invalid-source', detail: 'PRIVATE_SOURCE' } }
+        : plans.length === 2 ? { editor: { code: 'invalid-source' } } : {} }, activeJob: null })
     }
     if (url.pathname.endsWith('/development')) {
       starts.push(JSON.parse(String(init?.body)))
@@ -1716,14 +1717,19 @@ it('builds development sources from structured inputs and keeps plan and start r
     expect(document.body.textContent).not.toContain('PRIVATE_SOURCE')
     edit(packInput, '/work/pack-fixed')
     submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(form().querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(form().querySelector('[role="alert"]')?.textContent).toContain('Could not use this source.')
+    expect(form().querySelector('[role="combobox"]')?.getAttribute('aria-invalid')).toBe('true')
+    expect(inputs()[2]!.getAttribute('aria-invalid')).not.toBe('true')
+    submit(); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Use an address on this computer.')
     edit(inputs()[2]!, 'http://127.0.0.1:5173')
     submit(); await vi.advanceTimersByTimeAsync(0)
     submit()
-    expect(plans).toHaveLength(3)
-    expect(plans[2]).toEqual({ root: stable.root, engine: { kind: 'folder', location: '/work/engine', live: true },
+    expect(plans).toHaveLength(4)
+    expect(plans[3]).toEqual({ root: stable.root, engine: { kind: 'folder', location: '/work/engine', live: true },
       packs: [{ kind: 'folder', location: '/work/pack-fixed', live: true }], editor: { kind: 'dev', location: 'http://127.0.0.1:5173' } })
-    expect(starts).toEqual([{ planId: 'dev-2' }, { planId: 'dev-3' }])
+    expect(starts).toEqual([{ planId: 'dev-3' }, { planId: 'dev-4' }])
     expect(inputs()[0]!.readOnly).toBe(true)
     expect(button('Build')!.disabled).toBe(false)
     ;[...document.querySelectorAll<HTMLElement>('[data-project-selection]')][1]!.click()
