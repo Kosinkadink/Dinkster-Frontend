@@ -9,7 +9,7 @@ import { createBootIndicatorElement, startBootIndicator } from './boot-indicator
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
 import { bindTheme, bindPersistedTheme } from './theme.js'
-import { activeProjectId, initializeProjectScope, projectIdFromSearch } from './projects.js'
+import { activeProjectId, initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import './fonts.css'
 import './styles.css'
@@ -89,7 +89,9 @@ async function bootstrap(): Promise<void> {
     return
   }
   disposeBootTheme()
-  await startEditor(root, desktopLocale, desktopWindow, undefined)
+  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
+  const app = validProjectId(project) ? await openProjectEditor(project) : new AppState()
+  await startEditor(root, desktopLocale, desktopWindow, undefined, undefined, app)
   revealRoot()
 }
 
