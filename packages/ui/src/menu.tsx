@@ -81,6 +81,7 @@ interface MenuIdentity {
 function Menu(props: {
   triggerName: string
   menuName: string
+  contextMenu?: boolean
   items: readonly MenuEntry[]
   identity: MenuIdentity | undefined
   account?: boolean
@@ -117,10 +118,12 @@ function Menu(props: {
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
   let menu!: HTMLDivElement
+  let contextPoint: DOMRect | undefined
+  let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
     setOpen(false)
-    if (restoreFocus) trigger.focus()
+    if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
@@ -168,7 +171,7 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = trigger.getBoundingClientRect()
+      const anchor = contextPoint ?? trigger.getBoundingClientRect()
       const container = props.fitTo?.()?.getBoundingClientRect()
       if (container) {
         menu.style.width = `${container.width}px`
@@ -226,6 +229,11 @@ function Menu(props: {
       focusInitialItem(last)
     })
   }
+  const showContext = (x: number, y: number) => {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    contextPoint = new DOMRect(x, y, 0, 0)
+    show()
+  }
   // Dismissal listeners exist only while the menu is open, so a page with
   // many menus does not run one handler per menu on every press.
   createEffect(() => {
@@ -249,12 +257,27 @@ function Menu(props: {
   return (
     <div
       class={props.windowAction ? 'dinkster-menu-anchor dinkster-window-action' : 'dinkster-menu-anchor'}
+      data-context-menu={props.contextMenu || undefined}
       data-project={props.project ? '' : undefined}
       ref={root}
+      onContextMenu={(event) => {
+        if (!props.contextMenu) return
+        event.preventDefault()
+        event.stopPropagation()
+        showContext(event.clientX, event.clientY)
+      }}
+      onKeyDown={(event) => {
+        if (!props.contextMenu || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        const anchor = (event.target as HTMLElement).getBoundingClientRect()
+        showContext(anchor.left, anchor.bottom)
+      }}
       onFocusOut={(event) => {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
+      <Show when={!props.contextMenu} fallback={props.children}>
       <Dynamic
         component={props.textAction ? ProductTextButton : 'button'}
         label={props.textAction ? props.triggerName : undefined}
@@ -296,6 +319,7 @@ function Menu(props: {
           {(attention) => <Attention attention={attention()} />}
         </Show>
       </Dynamic>
+      </Show>
       <Show when={open()}>
         <div
           ref={menu}
@@ -503,6 +527,14 @@ function Menu(props: {
   )
 }
 
+export function ProductContextMenu(props: {
+  label: string
+  items: readonly (ProductMenuItem | 'separator')[]
+  children: JSX.Element
+}) {
+  return <Menu triggerName={props.label} menuName={props.label} items={props.items} identity={undefined} contextMenu>{props.children}</Menu>
+}
+
 export function ProductMenu(props: {
   label: string
   /** Non-interactive visible content; label and triggerName keep their names. */
@@ -649,6 +681,7 @@ export function ProductAccountMenu(props: {
         {
           label: strings.signOut,
           icon: LogOut,
+          intent: 'remove',
           onSelect: props.onSignOut,
         },
       ]}

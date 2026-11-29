@@ -42,7 +42,7 @@ import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, 
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
 import { canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
-import { readWhenUnset } from './widget-defaults.js'
+import { readWhenUnset, sentSpecOf } from './widget-defaults.js'
 import { solveGraphTypes } from './solve.js'
 import type {
   BodyRow,
@@ -930,7 +930,11 @@ export function deriveBoundarySchema(
     const meaningOf = (flat: string, row: () => unknown): OuterName | undefined => {
       const shown = flat === path ? shownAs : shownRows.get(JSON.stringify([binds.node, flat]))
       if (shown !== undefined) return { row: shown }
-      const value = Object.hasOwn(node.values, flat) ? node.values[flat] : row()
+      // Membership, visibility and authored options change what an unset input submits.
+      const input = elabInputsOf(interfaceOf(node)).find((candidate) => candidate.spec.id === flat)
+      const value = Object.hasOwn(node.values, flat) ? node.values[flat]
+        : input === undefined ? row()
+        : readWhenUnset(input.apiName !== undefined ? sentSpecOf(input.spec, input.hiddenByScope) : { ...input.spec, sent: false })
       return value === undefined ? undefined : { value, ...(isInternallyConnected(binds, flat) ? { linked: true as const } : {}) }
     }
     if (carried !== undefined) {
