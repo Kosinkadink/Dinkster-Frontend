@@ -614,13 +614,18 @@ describe('registry painter label/value split', () => {
     expect(tight.empty).toBe('')
   })
 
-  it('still shares a stored asset name with its label the ordinary way', () => {
+  it.each([
+    ['cat.png', 166],
+    ['design-test-tone-2s.wav', 240],
+    ['design-test-tone-2s.wav', 166],
+    ['to\u{1f600}-with-a-long-name.wav', 180],
+  ] as const)('keeps the beginning and extension of stored file %s readable at width %s', (name, width) => {
     const assetKind: WidgetKind = {
       ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset',
     }
     const assetView: WidgetView = {
       ...stubView, id: 'core.asset', kind: 'ASSET',
-      drawCompact: (scene) => scene.text(1, 0, 'cat.png', { role: 'widgetValue', align: 'right', width: 1 }),
+      drawCompact: (scene) => scene.text(1, 0, name, { role: 'widgetValue', align: 'right', width: 1 }),
     }
     const painted = fakeCtx(7)
     createRegistryPainter({
@@ -630,11 +635,25 @@ describe('registry painter label/value split', () => {
     })({
       ctx: painted.ctx,
       row: { ...rowWith(null), label: 'reference image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: {}, default: null } },
-      value: { name: 'cat.png' }, x: 0, y: 0, width: 166, rowHeight: 24, connected: false, tokens: defaultTokens,
+      value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
-    // A short stored value stays whole and the label is cut first.
-    expect(painted.texts).toContain('cat.png')
-    expect(painted.texts[0]).toMatch(/^ref.*\.\.\.$/)
+    const drawn = painted.texts.at(-1)!
+    if (name === 'cat.png') {
+      expect(drawn).toBe(name)
+      expect(painted.texts[0]).toMatch(/^ref.*\.\.\.$/)
+    } else {
+      expect(drawn).not.toBe(name)
+      expect(drawn).toContain('...')
+      expect(drawn.endsWith('.wav')).toBe(true)
+      const [beginning, ending] = drawn.split('...')
+      expect(beginning!.length).toBeGreaterThan(0)
+      expect(name.startsWith(beginning!)).toBe(true)
+      expect(name.endsWith(ending!)).toBe(true)
+      expect(drawn).not.toMatch(/[\uD800-\uDFFF]/u)
+      const call = painted.textCalls.at(-1)!
+      const clip = painted.clips.at(-1)!
+      expect(call.x - drawn.length * 7).toBeGreaterThanOrEqual(clip.x)
+    }
   })
 
   it('paints the host summary of a folded editor row in place of the view text, an empty one whole', () => {
