@@ -28,6 +28,7 @@ import type { Json } from '../format/document.js'
 import { buildGraphConnectivity, elaborateInterface } from '../schema/elaborate.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { resettableWidgetsOf, type ResettableWidget } from '../schema/modified.js'
+import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import type { MenuActionItem, MenuContext, MenuContribution } from './contract.js'
 
 const GROUP = '80-values'
@@ -95,7 +96,7 @@ export function resetMenuContributions(
       if (editor?.kind === 'editor' && editor.widget.widgetType === 'SAVE_TARGET') {
         const ids = target.part === undefined ? Object.values(editor.parts.writes)
           : [editor.parts.writes[target.part]]
-        const widgets = resettableWidgetsOf(elaborated, node.values).filter((widget) =>
+        const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault).filter((widget) =>
           ids.includes(widget.item.spec.id) && !connectivity.isInputConnected(widget.item.spec.id) &&
           !widget.item.readOnly && !widget.item.disabled)
         return widgets.some((widget) => widget.modified)

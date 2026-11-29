@@ -114,10 +114,10 @@ const valuesOf = (item: MenuItem) => {
 }
 
 describe('reset menu contributions', () => {
-  it('resets a save target or one part without changing wired or unrelated fields', () => {
+  it.each([undefined, null])('resets a save target or one part with Mount default %s without changing wired or unrelated fields', (mountDefault) => {
     const schema: NodeSchema = { ...tunableSchema, body: [
-      { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
-        widget: { widgetType: 'STRING', options: {}, default: null } },
+      { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
+        widget: { widgetType: 'MOUNT', options: {}, ...(mountDefault === undefined ? {} : { default: mountDefault }) } },
       { kind: 'input', id: 'name', type: { kind: 'concrete', name: 'STRING' }, optional: false,
         widget: { widgetType: 'STRING', options: {}, default: 'images/default' } },
       { kind: 'editor', id: 'target', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'name' } } },
