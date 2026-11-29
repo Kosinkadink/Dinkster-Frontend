@@ -32,6 +32,7 @@ async function home(page: Page) {
 
 test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
   let person = 'alice'
+  let homeAvailable = true
   let availability: 'saved' | 'deleted' | 'moved' = 'saved'
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {
@@ -39,7 +40,7 @@ test('Projects Open restores only this person and project selection without losi
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: [{ root: '/installs/test', frontend: { wire: 2, selected: null, available: true } }] }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, role: 'home', state: 'ready', installations: 1, open: { root: '/installs/test', engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 1, open: { root: '/installs/test', engine: 'main' } } })
   })
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -81,6 +82,20 @@ test('Projects Open restores only this person and project selection without losi
   await page.screenshot({ path: testInfo.outputPath('selected-saved.png') })
 
   await home(page)
+  homeAvailable = false
+  await page.goto('/?dinksterProject=bookshop')
+  await expect(page.getByTestId('app-shell')).toHaveCount(0)
+  await expect(page.getByTestId('projects-page')).toHaveCount(0)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
+  await expect(page.locator('.tab')).toHaveCount(1)
+  await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
+  expect(await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
+  expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('direct-installation-saved.png') })
+  homeAvailable = true
+  await page.goto('/')
+  await expect(page.getByTestId('projects-page')).toBeVisible()
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)
