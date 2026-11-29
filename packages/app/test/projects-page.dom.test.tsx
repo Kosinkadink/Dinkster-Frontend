@@ -1617,6 +1617,7 @@ it('checks Move destinations before starting and follows the original row throug
     const input = document.querySelector<HTMLInputElement>('dialog input')!
     const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     expect(input.value).toBe('')
+    expect(button('Choose folder')).toBeUndefined()
     expect(button('Move')!.disabled).toBe(false)
     submit()
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Type or choose a folder.')
@@ -1654,6 +1655,31 @@ it('checks Move destinations before starting and follows the original row throug
     expect(rows()[1]!.closest('[role="row"]')?.getAttribute('aria-selected')).toBe('true')
     expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: Move completed`])
     expect(starts).toBe(2)
+  } finally { dispose() }
+})
+
+it('offers only the available native Move picker and appends the installation name without changing cancelled choices', async () => {
+  let finishCapabilities: (value: { nativeFolderChoice: boolean }) => void = () => {}
+  const capabilities = new Promise<{ nativeFolderChoice: boolean }>((resolve) => { finishCapabilities = resolve })
+  let parent: string | undefined
+  vi.stubGlobal('dinksterDesktop', { fileCapabilities: () => capabilities, chooseDirectory: async () => parent })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  try {
+    await settle()
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
+    expect(button('Choose folder')).toBeUndefined()
+    finishCapabilities({ nativeFolderChoice: true }); await settle()
+    const input = document.querySelector<HTMLInputElement>('dialog input')!
+    button('Choose folder')!.click(); await settle()
+    expect(input.value).toBe('')
+    parent = '/mnt/new/'; button('Choose folder')!.click(); await settle()
+    expect(input.value).toBe('/mnt/new/Stable')
+    parent = undefined; button('Choose folder')!.click(); await settle()
+    expect(input.value).toBe('/mnt/new/Stable')
+    parent = 'D:\\Dinkster\\'; button('Choose folder')!.click(); await settle()
+    expect(input.value).toBe('D:\\Dinkster\\Stable')
+    expect(document.querySelectorAll('dialog')).toHaveLength(1)
   } finally { dispose() }
 })
 

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, onCleanup, onMount, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
@@ -25,11 +25,18 @@ export function InstallationMove(props: {
   const [size, setSize] = createSignal<number | null>(null)
   const [free, setFree] = createSignal<number | null>(null)
   const [choosing, setChoosing] = createSignal(false)
-  const [folder, setFolder] = createSignal<string>()
-  const pickerForm = createUniqueId()
+  const [canChoose, setCanChoose] = createSignal(false)
+  const bridge = desktopFileBridge()
+  const folderUrl = new URL('/', location.href).href
   let input!: HTMLInputElement
   let disposed = false
   onCleanup(() => { disposed = true })
+  onMount(async () => {
+    try {
+      const capabilities = await bridge?.fileCapabilities(folderUrl)
+      if (!disposed) setCanChoose(capabilities?.nativeFolderChoice === true)
+    } catch { /* A missing native picker leaves the path field available. */ }
+  })
   const busy = () => props.jobs.changing() || choosing()
   const edit = (value: string) => { setDestination(value); setInvalid(undefined) }
   const readSize = async () => {
@@ -63,16 +70,12 @@ export function InstallationMove(props: {
     edit(`${parent.replace(/[\\/]+$/u, '')}${separator}${props.name}`)
   }
   const choose = async () => {
-    if (busy()) return
+    if (busy() || !canChoose() || !bridge) return
     setChoosing(true)
     setError(undefined)
     try {
-      const bridge = desktopFileBridge()
-      const url = new URL('/', location.href).href
-      if (bridge && (await bridge.fileCapabilities(url)).nativeFolderChoice) {
-        const parent = await bridge.chooseDirectory(url)
-        if (!disposed && parent) picked(parent)
-      } else if (!disposed) setFolder('')
+      const parent = await bridge.chooseDirectory(folderUrl)
+      if (!disposed && parent) picked(parent)
     } catch { if (!disposed) setError(message('projects.new.folderFailed')) }
     finally { if (!disposed) setChoosing(false) }
   }
@@ -96,8 +99,7 @@ export function InstallationMove(props: {
       input.focus()
     } else setError(message('installations.move.failed'))
   }
-  return <>
-    <ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
+  return <ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
       action={<ProductButton type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
       <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
       <form id={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
@@ -107,20 +109,8 @@ export function InstallationMove(props: {
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
           <ProductField label={message('installations.folder')} error={invalid() ?? ''}>{(attributes) => <ProductTextInput {...attributes}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
-          <ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} />
+          <Show when={canChoose()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
         </ProductProjectSection></ProductPanel>
       </form>
     </ProductDialog>
-    <Show when={folder() !== undefined}><ProductDialog title={message('setup.chooseFolder')} onDismiss={() => setFolder(undefined)}
-      action={<ProductButton type="submit" form={pickerForm} fill="solid">{message('projects.new.useFolder')}</ProductButton>}>
-      <form id={pickerForm} noValidate onSubmit={(event) => {
-        event.preventDefault()
-        if (!folder()!.trim()) return
-        picked(folder()!.trim()); setFolder(undefined)
-      }}>
-        <ProductField label={message('setup.folder')}>{(attributes) => <ProductTextInput {...attributes} autofocus required
-          value={folder()} onInput={(event) => setFolder(event.currentTarget.value)} />}</ProductField>
-      </form>
-    </ProductDialog></Show>
-  </>
 }

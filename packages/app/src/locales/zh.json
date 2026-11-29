@@ -2193,6 +2193,7 @@
   "installations.move.apply": "移动",
   "installations.move.from": "从",
   "installations.move.to": "到",
+  "installations.move.chooseFolder": "选择文件夹",
   "installations.move.free": "{size} 可用",
   "installations.move.empty-destination": "请输入或选择文件夹。",
   "installations.move.destination-exists": "此文件夹已存在。请选择新文件夹。",

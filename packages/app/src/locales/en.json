@@ -2197,6 +2197,7 @@
   "installations.move.apply": "Move",
   "installations.move.from": "From",
   "installations.move.to": "To",
+  "installations.move.chooseFolder": "Choose folder",
   "installations.move.free": "{size} free",
   "installations.move.empty-destination": "Type or choose a folder.",
   "installations.move.destination-exists": "This folder already exists. Choose a new one.",
