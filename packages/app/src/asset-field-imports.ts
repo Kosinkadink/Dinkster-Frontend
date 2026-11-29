@@ -72,8 +72,8 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         if (states().get(key)?.phase !== 'refused') return
         operations.get(key)!.cancel()
       }
-      const tab = editor.tab
-      const store = tab.store
+      let tab = editor.tab
+      let store = tab.store
       if (!inRowValueKept(editor, store.doc)) return
       const backend = app.backendForTab(tab)
       const registry = app.registryForTab(tab)
@@ -86,12 +86,28 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
       let waitingTimer: ReturnType<typeof setTimeout> | undefined
       let connectionChanged = false
       let committing = false
+      let unwatchDocument: (() => void) | undefined
       const subscriptions: (() => void)[] = []
       const unsubscribe = (): void => { for (const remove of subscriptions.splice(0)) remove() }
-      const current = (): boolean => operations.get(key) === operation && !abort.signal.aborted && !connectionChanged &&
-        app.tabs.get().includes(tab) && tab.store === store && tab.execution === undefined &&
-        app.backendForTab(tab) === backend && app.registryForTab(tab) === registry &&
-        activeProjectId() === project && (committing || (jsonSameValue(storedValue(), before) && targetCurrent(editor)))
+      const current = (): boolean => {
+        if (operations.get(key) !== operation || abort.signal.aborted || connectionChanged) return false
+        // Only a recorded session continuation may inherit the pending import.
+        const live = app.liveTabContinuing(store)
+        if (live === undefined) return false
+        const rebound = live !== tab
+        if (rebound) {
+          unwatchDocument?.()
+          tab = live
+          store = live.store
+          editor.tab = live
+          unwatchDocument = store.document.subscribe(validate)
+        }
+        const valid = tab.store === store && tab.execution === undefined &&
+          app.backendForTab(tab) === backend && app.registryForTab(tab) === registry &&
+          activeProjectId() === project && (committing || (jsonSameValue(storedValue(), before) && targetCurrent(editor)))
+        if (valid && rebound) update(key, states().get(key))
+        return valid
+      }
       const clearWaiting = (): void => { clearTimeout(waitingTimer); waitingTimer = undefined }
       const cancel = (): void => {
         abort.abort()
@@ -109,8 +125,9 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         backend.connection.status.subscribe(() => { connectionChanged = true; cancel() }),
         backend.registry.subscribe(validate),
         app.tabs.subscribe(validate),
-        store.document.subscribe(validate),
+        () => unwatchDocument?.(),
       )
+      unwatchDocument = store.document.subscribe(validate)
       const acceptValue = editor.spec?.options['accept']
       const accept = Array.isArray(acceptValue) ? acceptValue.filter((item): item is string => typeof item === 'string') : []
       const kind = editor.sourceFilename?.kind ?? editor.spec?.kind ?? mediaKindForAccept(accept)
