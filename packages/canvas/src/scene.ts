@@ -27,6 +27,7 @@ import {
   EMPTY_CONNECTIVITY,
   type ElaborateOptions,
   hasPreviewSurface,
+  innerConstructAddress,
   inputsOf,
   isOccurrenceKeyWithin,
   isPortEndpoint,
@@ -416,6 +417,8 @@ export interface SceneLink {
    * commands, never link commands, so these are not link hit targets.
    */
   readonly boundary?: true
+  /** Concrete target input -> Inputs panel row for this construct binding. */
+  readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
   readonly effectiveIdentity?: EffectiveLinkIdentity
   /** Every delivery represented by a coincident projected boundary alias. */
@@ -2252,6 +2255,19 @@ export function buildScene(input: BuildSceneInput): Scene {
       // primary (the boundary pin fans out to every bound inner input).
       const bindings = [item.binds, ...(item.alsoBinds ?? [])]
       bindings.forEach((b, i) => {
+        const boundaryFields: Record<string, string> | undefined = b.kind === 'construct' ? {} : undefined
+        if (boundaryFields !== undefined && b.kind === 'construct' && item.binds.kind === 'construct') {
+          const primary = item.binds
+          const resolve = (node: NodeData) => resolveNode(def.id, node, sourcePath)
+          for (const row of byId.get(b.node)?.layout.rows ?? []) {
+            if (row.kind !== 'widget') continue
+            const outer = outerConstructAddress(def, b, item.id, row.valueKey, resolve)
+            const port = outer === undefined ? b === primary ? row.valueKey : undefined
+              : innerConstructAddress(def, primary, item.id, outer, resolve)
+            if (port === undefined || !(port === primary.port || port.startsWith(`${primary.port}.`))) continue
+            boundaryFields[`${b.node}\u0000${row.inputId}`] = `${item.id}${port.slice(primary.port.length)}`
+          }
+        }
         const projected = projectedAnchors('in', item, b)
         const fallback = innerAnchor(b, 'in')
         // A local driver replaces the boundary value in this occurrence.
@@ -2275,6 +2291,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             y2: to.y,
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
+            ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
             ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),

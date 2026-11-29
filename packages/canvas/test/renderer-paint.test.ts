@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, occurrenceDynamicView, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -3508,6 +3508,45 @@ function boundaryScene(): Scene {
 }
 
 describe('boundary pseudo-node paint on the live renderer', () => {
+  it('delivers numbered members through each fanout binding without borrowing a definition member', () => {
+    const schema: NodeSchema = { type: 'Grouped', displayName: 'Grouped', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 4,
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [
+          { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+            widget: { widgetType: 'FLOAT', options: {}, default: 0 } },
+        ] }] }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'numbered-fanout', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 100, links: {
+        fiveWire: { id: 'fiveWire', from: { node: 'five', tap: 'items.item0.amount' }, to: { node: 'first', port: 'exposed.item0.amount' } },
+        tenWire: { id: 'tenWire', from: { node: 'ten', tap: 'items.item0.amount' }, to: { node: 'first', port: 'exposed.item1.amount' } },
+      }, nets: {}, reroutes: {}, nodes: {
+        five: { id: 'five', type: 'Grouped', values: { 'items.item0.amount': 5 }, dynamic: { items: { members: ['item0'] } } },
+        ten: { id: 'ten', type: 'Grouped', values: { 'items.item0.amount': 10 }, dynamic: { items: { members: ['item0'] } } },
+        first: { id: 'first', type: '#detail', values: { 'exposed.item0.amount': 5, 'exposed.item1.amount': 10 },
+          dynamic: { exposed: { members: ['item0', 'item1'] } } },
+      } },
+      detail: { id: 'detail', name: 'Detail', nextOrdinal: 100, links: {}, nets: {}, reroutes: {}, nodes: {
+        sample: { id: 'sample', type: 'Grouped', values: { 'items.item0.amount': 0.9 }, dynamic: { items: { members: ['item0'] } } },
+        alias: { id: 'alias', type: 'Grouped', values: {}, dynamic: { items: { members: [] } } },
+      }, boundary: { body: [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'sample', port: 'items' },
+        alsoBinds: [{ kind: 'construct', node: 'alias', port: 'items' }] }] } },
+    }, view: { graphs: {} } })
+    if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document, resolve = documentResolver(document, (type) => type === schema.type ? schema : undefined)
+    const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, ['first']),
+    })
+    const { ctx } = recordingCtx(), renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setScene(scene)
+      expect(['item1', 'item2'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value))
+        .toEqual([5, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value))
+        .toEqual([5, 10])
+    } finally { renderer.dispose() }
+  })
+
   it('paints the calculated Inputs value on the inner field instead of its unused default', () => {
     const schema: NodeSchema = { type: 'Calculated', displayName: 'Calculated', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'total', type: { kind: 'concrete', name: 'INT' }, optional: false,
