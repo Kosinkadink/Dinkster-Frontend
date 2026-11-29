@@ -406,7 +406,7 @@ button.dinkster-row-main { cursor: pointer; }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
 .dinkster-toast-stack { position: fixed; bottom: var(--dinkster-space-12); left: var(--dinkster-space-12); z-index: 2; display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); max-width: calc(100% - var(--dinkster-space-24)); max-height: calc(100% - var(--dinkster-space-24)); pointer-events: none; }
-.dinkster-toast-stack[data-placement='canvas'] { position: absolute; }
+.dinkster-toast-stack[data-placement='canvas'] { position: absolute; z-index: 6; }
 .dinkster-shell[data-navigation='true'] :is(.dinkster-toast, .dinkster-toast-stack[data-placement='page']) { left: calc(var(--dinkster-sidebar-width) + var(--dinkster-space-12)); max-width: calc(100vw - var(--dinkster-sidebar-width) - var(--dinkster-space-24)); }
 .dinkster-toast-stack > *, .dinkster-toast-list > * { pointer-events: auto; }
 .dinkster-toast-list { display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); min-height: 0; max-width: 100%; }

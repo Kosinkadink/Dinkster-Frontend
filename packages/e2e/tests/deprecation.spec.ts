@@ -134,7 +134,7 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   await expect(rows.last()).toContainText('Its wire into unmapped was removed.')
   await expect(notice).not.toContainText('replace:')
   await expect(notice).not.toContainText('mapping')
-  await expect(notice.getByRole('button', { name: 'Open the Review upgrades setting', exact: true })).toBeVisible()
+  await expect(notice.getByRole('button', { name: 'Open Automatic fixes settings', exact: true })).toBeVisible()
   await rows.first().click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -174,6 +174,8 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
     const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
     return content.width < 360 && review.left >= content.left && review.right <= content.right
   })).toBe(true)
+  await rows.last().click()
+  await expect(rows.last()).toHaveAttribute('aria-current', 'true')
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-resized-panel.png') })
   await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
   await page.setViewportSize({ width: 1440, height: 900 })
