@@ -164,6 +164,33 @@ describe('deriveMirrorEstimates', () => {
       expect(estimate('first')).toBe(2.1)
       expect(root.nodes.first!.values[key]).toBe(0.2)
       expect(detail.nodes.math!.values['values.a']).toBe(0.3)
+
+      Object.assign(root, { nodes: { ...root.nodes, outside: source('outside', 0.9) }, links: { l1: link('l1', vsrc('outside'), port('first', key)) } })
+      Object.assign(detail, { reroutes: { junction: { id: 'junction' } },
+        links: { downstream: link('downstream', { reroute: 'junction' }, port('math', 'values.a')) },
+        boundary: { body: [{ ...detail.boundary!.body[0], binds: { kind: 'port', node: asNodeId('math'), port: asPortId('values.a'), viaReroute: 'junction' } }] } })
+      expect(estimate('first')).toBe(9.1)
+      Object.assign(root, { nodes: { ...root.nodes, outside: node('outside', 'IntNode', { steps: 0.9 }) } })
+      expect(estimate('first')).toBeUndefined()
+
+      Object.assign(detail, { reroutes: {}, links: {}, boundary: { body: [
+        { kind: 'input', id: 'gain', promoted: true, binds: { kind: 'port', node: asNodeId('math'), port: asPortId('values.a') } },
+      ] } })
+      Object.assign(root, { nodes: { ...root.nodes, outside: source('outside', 0.9) }, links: {} })
+      Object.assign(portrait, { nodes: { ...portrait.nodes, known: source('known', 0.2), literal: source('literal', 0.9) },
+        links: { child: link('child', vsrc('known'), port('detail', 'gain')) } })
+      Object.assign(document, { graphs: { ...document.graphs, portrait }, occurrenceTopologies: { first: {
+        owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: asGraphDefId('portrait'), nextOrdinal: 1,
+        links: { local: { id: asLinkId('local'), from: { kind: 'body', endpoint: vsrc('literal') }, to: { kind: 'body', endpoint: port('known', 'steps') } } },
+      } } })
+      Object.assign(root, { nodes: { ...root.nodes, first: node('first', '#portrait'), second: node('second', '#portrait') } })
+      const nestedEstimate = (owner: string) => deriveMirrorEstimates(detail, documentResolver(document, resolve), {
+        occurrence: { document, instancePath: [owner, 'detail'] },
+      }).get('math')?.outputs.float
+      expect(nestedEstimate('first')).toBe(9.1)
+      expect(nestedEstimate('second')).toBe(2.1)
+      Object.assign(document, { occurrenceTopologies: {} })
+      expect(nestedEstimate('first')).toBe(2.1)
     }
   })
 
