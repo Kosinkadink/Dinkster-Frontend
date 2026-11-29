@@ -14,7 +14,7 @@ const fetchRequest = requestFetch((url, init) => fetch(url, init))
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     const response = await fetchRequest(`/supervisor/${path}`, { ...init, cache: 'no-store' })
-    if (!response.ok) throw await requestFailure(response)
+    if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
     return await response.json()
   } catch (failure) {
     throw new Error(failureMessage(failure), { cause: failure })
@@ -49,19 +49,36 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     const { activeJob } = await request<{ activeJob: SetupJob | null }>('setup/active')
     if (unresolved()) {
       if (activeJob && activeJob.id !== previousId) { setUnresolved(false); discoveryAttempts = 0 }
-      else if (discoveryAttempts <= 0) throw new Error(message('installations.restore.unresolved'))
+      else if (discoveryAttempts <= 0) throw new Error(message('installations.jobs.unresolved'))
     }
     return setupJobActive(activeJob)
       ? request<SetupJob>(`installations/jobs/${encodeURIComponent(activeJob!.id)}`) : activeJob
   }
   const refresh = () => page.load(read)
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(planId: string): Promise<boolean> {
+  async function start(target: { readonly operation: 'restore'; readonly planId: string } | {
+    readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
+  }): Promise<boolean> {
     if (blocked()) return false
     setChanging(true)
     setError(undefined)
+    let submitted = false
     try {
-      const job = await request<SetupJob>('installations/restore', {
+      let planId: string
+      if ('planId' in target) planId = target.planId
+      else {
+        const review = await request<{ plan: { id: string }; activeJob: SetupJob | null }>(
+          `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
+        )
+        if (disposed) return false
+        if (setupJobActive(review.activeJob)) {
+          await page.load(async () => review.activeJob)
+          return false
+        }
+        planId = review.plan.id
+      }
+      submitted = true
+      const job = await request<SetupJob>(`installations/${target.operation}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId }),
       })
       if (!disposed) await page.load(async () => job)
@@ -70,13 +87,13 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       // Discover an ambiguous start; repeating POST would reuse unreviewed authority.
       if (!disposed) {
         const cause = (failure as Error).cause
-        if (!(cause instanceof RequestFailure) || cause.status === undefined || cause.status >= 500) {
+        if (submitted && (!(cause instanceof RequestFailure) || cause.status === undefined || cause.status >= 500)) {
           previousId = page.value()?.id
           discoveryAttempts = 8
           setUnresolved(true)
         }
         await refresh()
-        setError((failure as Error).message)
+        setError(target.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
       }
       return false
     } finally {
@@ -85,14 +102,17 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   }
   async function cancel() {
     const job = page.value()
-    if (changing() || job?.operation !== 'restore' || !setupJobActive(job) || job.state === 'cancelling') return
+    if (changing() || !job?.operation || job.operation === 'setup' || !setupJobActive(job) || job.state === 'cancelling') return
     setChanging(true)
     setError(undefined)
     try {
       const result = await request<SetupJob>(`installations/jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' })
       if (!disposed) await page.load(async () => result)
     } catch (failure) {
-      if (!disposed) { await refresh(); setError((failure as Error).message) }
+      if (!disposed) {
+        await refresh()
+        setError(job.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
+      }
     } finally {
       if (!disposed) setChanging(false)
     }
@@ -100,7 +120,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   createEffect(() => {
     const job = page.value()
     if (job === undefined) return
-    if (job?.operation === 'restore' && !setupJobActive(job) && !reconciled.has(job.id)) {
+    if (job?.operation && job.operation !== 'setup' && !setupJobActive(job) && !reconciled.has(job.id)) {
       reconciled.add(job.id)
       if (observed) onTerminal(job)
     }
@@ -151,7 +171,7 @@ export function InstallationRestore(props: {
   const apply = async () => {
     const alternative = selected()
     if (!alternative || invalid() || page.pending() || page.error() || props.jobs.blocked()) return
-    if (await props.jobs.start(alternative.planId)) props.onDismiss()
+    if (await props.jobs.start({ operation: 'restore', planId: alternative.planId })) props.onDismiss()
     else setInvalid(true)
   }
   void page.load(read)

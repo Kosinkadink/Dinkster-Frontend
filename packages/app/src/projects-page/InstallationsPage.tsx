@@ -1,4 +1,5 @@
 import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { Ellipsis } from 'lucide-solid'
 import {
   createPageLoad,
   ProductButton,
@@ -6,6 +7,7 @@ import {
   ProductErrorBanner,
   ProductList,
   ProductListRow,
+  ProductMenu,
   ProductPageAnswer,
   ProductPageLoad,
   ProductPath,
@@ -27,7 +29,7 @@ import { failureMessage } from '../request-failure.js'
 import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
-import { setupJobActive } from '../setup-job.js'
+import { setupJobActive, type SetupJob } from '../setup-job.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -217,18 +219,29 @@ export function InstallationsView(props: {
   const [stopping, setStopping] = createSignal(false)
   const [stopError, setStopError] = createSignal<string>()
   const [revisions, setRevisions] = createSignal<ReadonlyMap<string, number>>(new Map())
+  const jobStatus = (job: SetupJob) => {
+    if (job.state === 'completed' && (job.operation === 'check' || job.operation === 'cleanup')) {
+      const status = job.result?.status
+      const known = job.operation === 'check' ? ['clean', 'drift'] : ['complete', 'deferred', 'disabled', 'coalesced']
+      return message(`installations.${job.operation}.result.${status && known.includes(status) ? status : 'unknown'}`)
+    }
+    return message(`installations.${job.operation}.state.${job.state}`)
+  }
   const jobs = createInstallationJobs((job) => {
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
-    if (job.state === 'completed') setNotification({ message: `${job.root}: ${message('installations.restore.state.completed')}` })
+    if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
     void refresh()
   })
-  const restoreJob = () => jobs.page.value()?.operation === 'restore' ? jobs.page.value() : undefined
-  const jobFor = (root: string) => restoreJob()?.root === root ? restoreJob() : undefined
+  const maintenanceJob = () => {
+    const job = jobs.page.value()
+    return job?.operation && job.operation !== 'setup' ? job : undefined
+  }
+  const jobFor = (root: string) => maintenanceJob()?.root === root ? maintenanceJob() : undefined
   const rowDetail = (row: PageInstallation) => {
     const job = jobFor(row.root)
     if (!job) return stateLabel(row)
     const value = job.progress
-    const status = message(`installations.restore.state.${job.state}`)
+    const status = jobStatus(job)
     return setupJobActive(job) && value?.total && value.total > 0
       ? `${status} - ${Math.round(Math.min(1, Math.max(0, value.completed / value.total)) * 100)}%` : status
   }
@@ -302,8 +315,9 @@ export function InstallationsView(props: {
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
         <Show when={stopError()}>{(error) => <ProductErrorBanner onDismiss={() => setStopError(undefined)}>{error()}</ProductErrorBanner>}</Show>
         <Show when={!restoring() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={restoreJob()?.id !== dismissedJob() && restoreJob()?.error}>{(error) =>
-          <ProductErrorBanner onDismiss={() => setDismissedJob(restoreJob()?.id)}>{error().message}</ProductErrorBanner>}</Show>
+        <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
+          <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
+            ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
         <Show when={!showSetup()} fallback={
           <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
             setChosen(installation.root)
@@ -315,8 +329,15 @@ export function InstallationsView(props: {
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
-                  actions={<Show when={canStop(installation())}><ProductButton disabled={stopping() || page.pending() || Boolean(page.error()) || jobs.blocked()}
-                    onClick={() => { void stop(installation()) }}>{message('installations.stop.action')}</ProductButton></Show>} />
+                  actions={<>
+                    <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={(['update', 'check', 'cleanup'] as const).map((operation) => ({
+                      label: message(`installations.${operation}.action`),
+                      disabled: stopping() || page.pending() || Boolean(page.error()) || jobs.blocked(),
+                      onSelect: () => { void jobs.start({ operation, root }) },
+                    }))} />
+                    <Show when={canStop(installation())}><ProductButton disabled={stopping() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                      onClick={() => { void stop(installation()) }}>{message('installations.stop.action')}</ProductButton></Show>
+                  </>} />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true} />
                 <InstallationSandbox root={root} engine={installation().engine} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={stopping() || jobs.blocked()}

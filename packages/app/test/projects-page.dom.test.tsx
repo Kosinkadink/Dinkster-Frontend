@@ -1399,7 +1399,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     expect(posts).toBe(1)
     await vi.advanceTimersByTimeAsync(terminal === 'failed' ? 6000 : 1500)
     expect(button('Apply restore')!.disabled).toBe(true)
-    if (terminal === 'failed') expect(document.querySelector('dialog')!.textContent).toContain('The restore start is still unconfirmed.')
+    if (terminal === 'failed') expect(document.querySelector('dialog')!.textContent).toContain('The installation job start is still unconfirmed.')
     discoverable = true
     if (terminal === 'failed') [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((entry) => entry.textContent === 'Check again')!.click()
     await vi.advanceTimersByTimeAsync(750)
@@ -1469,5 +1469,134 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
     expect(button('Apply restore')!.disabled).toBe(true)
     expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Choose an alternative')
     expect(posts).toBe(1)
+  } finally { dispose() }
+})
+
+it.each([
+  ['update', 'Update', 'Updating', undefined, 'Update completed'],
+  ['check', 'Check', 'Checking', 'clean', 'Check completed - no changes found'],
+  ['check', 'Check', 'Checking', 'drift', 'Check completed - changes found'],
+  ['cleanup', 'Clean up old versions', 'Cleaning up old versions', 'complete', 'Old-version cleanup completed'],
+  ['cleanup', 'Clean up old versions', 'Cleaning up old versions', 'deferred', 'Cleanup deferred - some old versions remain'],
+  ['cleanup', 'Clean up old versions', 'Cleaning up old versions', 'disabled', 'Old-version cleanup is disabled'],
+  ['cleanup', 'Clean up old versions', 'Cleaning up old versions', 'coalesced', 'Old-version cleanup is already running'],
+  ['cleanup', 'Clean up old versions', 'Cleaning up old versions', undefined, 'Cleanup completed - result not known'],
+] as const)('keeps %s on its retained target through selection and cancellation (%s, %s, %s)', async (operation, label, running, result, outcome) => {
+  vi.useFakeTimers()
+  let finishReview: (response: Response) => void = () => {}
+  const review = new Promise<Response>((resolve) => { finishReview = resolve })
+  let job: Record<string, unknown> | null = null
+  let posts = 0
+  let deletes = 0
+  let reads = 0
+  let factsReads = 0
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith(`/${operation}`)) {
+      if (init?.method !== 'POST') {
+        reads++
+        expect(url.searchParams.get('root')).toBe(stable.root)
+        return review
+      }
+      posts++
+      expect(JSON.parse(String(init.body))).toEqual({ planId: `stable-${operation}` })
+      job = { id: 'stable-work', root: stable.root, operation, state: 'running', error: null,
+        progress: { stage: 'work', completed: 13, total: 40, unit: 'items' } }
+      return Response.json(job)
+    }
+    if (url.pathname.endsWith('/jobs/stable-work')) {
+      if (init?.method === 'DELETE') { deletes++; job = { ...job, state: 'cancelling' } }
+      return Response.json(job)
+    }
+    if (url.pathname.endsWith('/facts')) factsReads++
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const selections = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
+  const menu = () => document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+  const item = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === name)!
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    menu(); item(label).click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toBe(0)
+    selections()[1]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    menu()
+    expect(item('Update').disabled).toBe(true)
+    item('Update').click()
+    expect(reads).toBe(1)
+    finishReview(Response.json({ plan: { id: `stable-${operation}`, root: stable.root }, activeJob: null }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toBe(1)
+    expect(selections()[0]!.textContent).toContain(`${running} - 33%`)
+    expect(selections()[1]!.closest('[role="row"]')!.getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.325')
+    button('Cancel')!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(deletes).toBe(1)
+    expect(button('Cancel')!.disabled).toBe(true)
+    const before = factsReads
+    job = Object.assign({}, job, { state: 'completed', result: result ? { status: result } : undefined })
+    await vi.advanceTimersByTimeAsync(750)
+    expect(selections()[0]!.textContent).toContain(outcome)
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: ${outcome}`])
+    selections()[0]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(factsReads).toBeGreaterThan(before)
+    expect(posts).toBe(1)
+  } finally { dispose() }
+})
+
+it('reviews maintenance again after rejection but discovers a lost start without submitting another action', async () => {
+  vi.useFakeTimers()
+  let job: Record<string, unknown> | null = null
+  let discoverable = false
+  let reviews = 0
+  let posts = 0
+  const approved: unknown[] = []
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: discoverable ? job : null })
+    if (url.pathname.endsWith('/jobs/lost-check')) return Response.json(job)
+    if (url.pathname.endsWith('/check')) {
+      if (init?.method !== 'POST') {
+        if (++reviews === 1) return Response.json({ message: 'Review unavailable detail' }, { status: 503 })
+        return Response.json({ plan: { id: `review-${reviews}` }, activeJob: null })
+      }
+      approved.push(JSON.parse(String(init.body)))
+      if (++posts === 1) return Response.json({ message: 'Stale target detail' }, { status: 409 })
+      job = { id: 'lost-check', operation: 'check', root: stable.root, state: 'running', error: null, progress: null }
+      throw new Error('Lost start reply')
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const check = () => {
+    if (!document.querySelector('[role="menu"]')) document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === 'Check')!.click()
+  }
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.body.textContent).toContain('Could not confirm the installation action.')
+    expect(posts).toBe(0)
+    expect(document.body.textContent).not.toContain('Review unavailable detail')
+    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.body.textContent).not.toContain('Stale target detail')
+    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(approved).toEqual([{ planId: 'review-2' }, { planId: 'review-3' }])
+    await vi.advanceTimersByTimeAsync(1500)
+    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toBe(2)
+    discoverable = true
+    await vi.advanceTimersByTimeAsync(750)
+    expect(button('Cancel')!.disabled).toBe(false)
+    job = Object.assign({}, job, { state: 'cancelled' })
+    await vi.advanceTimersByTimeAsync(750)
+    expect(rows()[0]).toContain('Check cancelled')
+    expect(posts).toBe(2)
+    expect(document.querySelector('.dinkster-toast')?.textContent).toBe('')
   } finally { dispose() }
 })

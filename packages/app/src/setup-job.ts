@@ -76,6 +76,7 @@ export interface SetupJob {
   }
   readonly error: SetupProblem | null
   readonly installation: null | { readonly root: string; readonly engine: 'main' }
+  readonly result?: { readonly status: string }
 }
 
 export interface SetupQuery {
