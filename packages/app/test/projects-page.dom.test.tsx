@@ -347,7 +347,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Project library cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage.')
+  expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
+  const replayed: RequestFailure[] = []
+  subscribeRequestFailures((failure) => replayed.push(failure), true)()
+  expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
+    && failure.serverMessage === 'Project library cannot be read')).toBe(true)
   expect(summary().textContent).toContain('Project usage not known')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')

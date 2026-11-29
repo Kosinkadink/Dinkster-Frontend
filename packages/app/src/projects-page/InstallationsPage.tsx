@@ -47,10 +47,10 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const read = async () => {
     try {
       const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
+      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as { readonly projects: number | null }
-    } catch (failure) {
-      throw new Error(failureMessage(failure))
+    } catch {
+      throw new Error(message('installations.usageFailed'))
     }
   }
   const refresh = () => { void usage.load(read) }
