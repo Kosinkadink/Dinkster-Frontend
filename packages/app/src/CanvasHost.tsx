@@ -6485,14 +6485,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste'): void => {
       const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
       const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
-      const tab = activeTab()
+      const openedTab = activeTab()
       if (fileDropRequest !== undefined) {
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
+        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
         return
       }
       presentFileDropResult(undefined)
       if (!startCanvasFileDrop(externallyModalLocked(), () => {})) {
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
+        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
         presentFileDropResult({
           state: 'error',
           title: unavailableTitle,
@@ -6500,16 +6500,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         return
       }
-      if (!tab || tab.execution !== undefined) {
+      if (!openedTab || openedTab.execution !== undefined) {
         presentFileDropResult({
           state: 'error',
           title: unavailableTitle,
-          detail: tab === undefined
+          detail: openedTab === undefined
             ? `Open an editable workflow before ${gerund}.`
             : `Return to the editable workflow before ${gerund}.`,
         })
         return
       }
+      let tab = openedTab
       presentFileDropResult({
         state: 'inspecting',
         title: origin === 'drop' ? 'Inspecting dropped file' : 'Inspecting pasted image',
@@ -6523,6 +6524,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       let settled = false
       const abort = new AbortController()
       let stopOwnershipWatch = (): void => {}
+      let stopGraphOwnerWatch: (() => void) | undefined
       let modalObserver: MutationObserver | undefined
       let request: { readonly cancel: () => void } | undefined
       const finish = (): void => {
@@ -6539,10 +6541,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setCanvasImportChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
       }
       const ownerLive = (): boolean => {
-        const live = !settled && props.app.tabs.get().includes(tab) && activeTab() === tab &&
+        const continuing = props.app.liveTabContinuing(tab.store)
+        const live = !settled && continuing !== undefined &&
+          continuing.id === (props.host?.tabId() ?? props.app.activeTabId.get()) &&
           activeProjectId() === project &&
-          props.app.backendForTab(tab) === backend && !graphRetired && currentGraphId(tab) === graphId &&
-          tab.execution === undefined && !externallyModalLocked()
+          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === graphId &&
+          continuing.execution === undefined && !externallyModalLocked()
+        if (live && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
+          stopGraphOwnerWatch?.()
+          tab = continuing
+          stopGraphOwnerWatch = watchFileDropGraphOwner({
+            graphId,
+            document: tab.store.document,
+            graphStack: tab.graphStack,
+            cancel: finish,
+            onRetired: () => { graphRetired = true },
+          })
+        }
         if (!live && !settled) finish()
         return live
       }
@@ -6556,14 +6571,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Split layout changes can retarget this editor to another tab
       // without the app-global active tab moving.
       const stopSplitWatch = props.app.editorSplits.layout.subscribe(cancelIfOwnerLost)
-      const stopGraphOwnerWatch = watchFileDropGraphOwner({
-        graphId,
-        document: tab.store.document,
-        graphStack: tab.graphStack,
-        cancel: finish,
-        onRetired: () => { graphRetired = true },
-      })
-      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch() }
+      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch?.() }
+      if (!ownerLive()) return
       modalObserver = new MutationObserver(cancelIfOwnerLost)
       modalObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal', 'data-dismiss-blocked'] })
       const report = (code: string, message: string, title = 'File could not be added'): void => {
