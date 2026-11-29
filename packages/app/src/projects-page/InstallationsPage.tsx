@@ -61,12 +61,12 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   const summary = () => {
     if (usage.pending()) return message('installations.usageLoading')
     const count = usage.value()?.projects
-    return usage.error() || count == null ? message('installations.usageUnknown') : message('installations.usedBy', { count })
+    return usage.error() || count == null ? undefined : message('installations.usedBy', { count })
   }
   return <>
     <Show when={usage.error() !== dismissed() && usage.error()}>{(error) =>
       <ProductErrorBanner onDismiss={() => setDismissed(error())}>{error().message}</ProductErrorBanner>}</Show>
-    <ProductProjectHeader title={props.name} subtitle={`${props.status} - ${summary()}`}
+    <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
       actions={<Show when={usage.error()}><ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /></Show>} />
   </>
 }

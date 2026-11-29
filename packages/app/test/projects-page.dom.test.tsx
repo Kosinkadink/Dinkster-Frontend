@@ -350,7 +350,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   count = null
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(summary().textContent).toContain('Project usage not known')
+  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(summary().textContent).not.toContain('Used by 0 projects')
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
@@ -361,12 +361,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().textContent).toContain('Project usage not known')
+  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().textContent).toContain('Project usage not known')
+  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   usageUnavailable = false
   count = 1
   ;[...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()

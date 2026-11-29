@@ -2184,7 +2184,6 @@
   "installations.host": "Engine host",
   "installations.usedBy": "Used by {count, plural, one {# project} other {# projects}}",
   "installations.usageLoading": "Reading project usage",
-  "installations.usageUnknown": "Project usage not known",
   "installations.usageFailed": "Could not read project usage.",
   "installations.size": "Size",
   "installations.sizeLoading": "Measuring installation size",
