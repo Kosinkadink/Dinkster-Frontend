@@ -32,6 +32,8 @@ import { createInstallationJobs, InstallationRestore } from './InstallationResto
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
+import { desktopBridge } from '../desktop-bridge.js'
+import { WslModelCopy } from '../wsl-job.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -132,12 +134,15 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   </ProductProjectSection>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean }) {
+function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean }) {
   const message = useAppMessage()
+  const bridge = desktopBridge()
   const page = createPageLoad<InstallationFacts>()
   const space = createPageLoad<InstallationSpace>()
   const [folderError, setFolderError] = createSignal<string>()
   const [openingFolder, setOpeningFolder] = createSignal(false)
+  const copyModels = bridge?.copyWslModels && bridge.wslJob && bridge.cancelWslJob
+    ? <WslModelCopy bridge={bridge} disabled={props.disabled} /> : undefined
   const openFolder = async () => {
     setOpeningFolder(true)
     try {
@@ -186,6 +191,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
           <ProductTextButton label={message('projects.facts.showInFolder')} disabled={openingFolder()} onClick={() => { void openFolder() }} />
         </Show> },
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? 'WSL2' : message('resources.thisComputer'), detail: facts.host.distribution },
+        ...(facts.host.kind === 'wsl' && copyModels ? [{
+          label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
+          action: copyModels,
+        }] : []),
         { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
       ],
       [
@@ -363,7 +372,8 @@ export function InstallationsView(props: {
                     <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </>} />
-                <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true} />
+                <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
+                  disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()} />
                 <InstallationSandbox root={root} engine={installation().engine}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => { void changeEngine(installation(), 'restart') } : undefined} />

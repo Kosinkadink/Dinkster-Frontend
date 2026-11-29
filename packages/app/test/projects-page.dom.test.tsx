@@ -241,6 +241,12 @@ it('opens only the selected installation folder when supported and keeps failure
 })
 
 it('keeps recorded facts with their selected installation through late replies, failures and retry', async () => {
+  const copying = { id: 'copy-models', operation: 'copy-models', state: 'running', progress: { stage: 'copying-models', completed: 2048, total: 8192 } }
+  vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}),
+    copyWslModels: async () => copying,
+    wslJob: async () => copying, cancelWslJob: async () => ({ ...copying, state: 'cancelling' }),
+  })
   let finishStable: (response: Response) => void = () => {}
   let stableRead = new Promise<Response>((resolve) => { finishStable = resolve })
   let finishStableSpace: (response: Response) => void = () => {}
@@ -291,6 +297,11 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('NVIDIA graphics')
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('Dinkster-Desktop')
+  const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Copy Windows model folder')!
+  expect(copyButton).toBeDefined()
+  copyButton.click()
+  await settle()
+  expect(facts().textContent).toContain('Copying models')
   expect(facts().textContent).toContain('3 GB')
   expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
@@ -302,6 +313,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().textContent).not.toContain('97 projects')
   expect(facts().textContent).not.toContain('0.1.2')
   expect(facts().textContent).not.toContain('9 GB')
+  expect(facts().textContent).toContain('Copying models')
   stableRead = Promise.resolve(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   stableSpace = Promise.resolve(Response.json({ root: stable.root, space: { allocatedBytes: 0, store: null } }))
   stableUsage = Promise.resolve(Response.json({ root: stable.root, projects: 0 }))
@@ -309,6 +321,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('0.1.2')
   expect(facts().textContent).toContain('This computer')
+  expect(facts().textContent).not.toContain('Copy Windows model folder')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
   expect(facts().textContent).toContain('Installed software only')
