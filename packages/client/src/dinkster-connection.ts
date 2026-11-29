@@ -52,6 +52,8 @@ import {
   sha256Hex,
   graphFeaturesFromDinksterWire,
   mergeableTypesFromDinksterWire,
+  typeOwnersFromDinksterWire,
+  typeDisplayNamesForCatalog,
   serverInfoFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
@@ -4870,12 +4872,15 @@ export function buildDinksterRegistry(
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
+  const packs = packsFromDinksterWire(raw)
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.
   const epoch =
     typeof raw.epoch === 'number' && Number.isInteger(raw.epoch) && raw.epoch > 0 ? raw.epoch : undefined
   const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames,
   })
   return {
     connection,
@@ -4883,7 +4888,8 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
-    packs: packsFromDinksterWire(raw),
+    packs,
+    typeDisplayNames,
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
@@ -4912,7 +4918,7 @@ function schemaIdentityWithoutWidgetPresentation(
   const multiComboWidget = record['type'] === 'MULTI_COMBO'
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, entry]) =>
-      key === 'hasDocs' ||
+      key === 'hasDocs' || key === 'typeOwners' ||
       (record['role'] === 'input' && key === 'socketless') ||
       (record['role'] === 'input' &&
         (key === 'acceptsStorage' ||
