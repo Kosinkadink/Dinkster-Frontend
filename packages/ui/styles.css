@@ -1054,6 +1054,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-step-glyph { width: var(--dinkster-space-24); height: var(--dinkster-space-24); fill: none; stroke: currentColor; stroke-width: var(--dinkster-border-width); stroke-linecap: round; }
 .dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-mark { color: var(--dinkster-text-muted); }
 .dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-input { height: var(--dinkster-type-canvas-line); }
+.dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-label, .dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-input { margin-bottom: calc(2 * var(--dinkster-border-width)); }
 .dinkster-canvas-field[data-wrap-label='true'] > .dinkster-canvas-field-row { flex-wrap: wrap; height: auto; min-height: var(--dinkster-input-canvas-height); }
 .dinkster-canvas-field[data-wrap-label='true'][data-look='flat-title'] > .dinkster-canvas-field-row { min-height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); }
 .dinkster-canvas-field[data-wrap-label='true'] .dinkster-canvas-field-label { flex: 1 1 auto; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
