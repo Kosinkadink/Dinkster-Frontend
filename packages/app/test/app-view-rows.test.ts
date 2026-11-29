@@ -103,17 +103,21 @@ describe('buildParamRows', () => {
     const description = JSON.stringify({ entries: [
       { id: 'caption', label: 'Caption', kind: 'text' },
       { id: 'credit', label: 'Credit', kind: 'text' },
+      { id: 'location', label: 'Location', kind: 'mount', default: 'descriptor mount' },
     ] })
     const resolve = (type: string): NodeSchema | undefined => {
       const schema = resolveBoundarySample(type)
       return schema?.type === 'Boundary sample' ? { ...schema, body: schema.body.map((row) =>
-        row.kind === 'described' ? { ...row, fixedIds: false } : row) } : schema
+        row.kind === 'described' ? { ...row, fixedIds: false, kinds: [...row.kinds, {
+          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'MOUNT', options: {}, default: 'kind mount' },
+        } as InputSpec] } : row) } : schema
     }
     for (const depth of [1, 2] as const) {
       const initial = boundarySample(depth)
       const graphs = { ...initial.graphs }
       for (const [graphId, nodeId, values] of [
-        ['detail', 'sample', { description, 'description.caption': 'inner caption', 'description.credit': 'inner credit' }],
+        ['detail', 'sample', { description, 'description.caption': 'inner caption', 'description.credit': 'inner credit', 'description.location': null }],
         ...(depth === 2 ? [['portrait', 'detail', { 'description.caption': 'middle caption' }] as const] : []),
         ['root', 'first', { 'description.caption': 'first caption' }],
         ['root', 'second', { 'description.caption': 'second caption' }],
@@ -125,34 +129,44 @@ describe('buildParamRows', () => {
           { graphId: 'root', nodeId: 'first', inputId: 'description.caption' },
           { graphId: 'root', nodeId: 'first', inputId: 'description.credit' },
           { graphId: 'root', nodeId: 'second', inputId: 'description.caption' },
+          { graphId: 'root', nodeId: 'first', inputId: 'description.location' },
         ] } }
       const store = new DocumentStore(document, coreCommandRegistry(), 50, undefined,
         () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolve) }))
       const values = () => buildParamRows(store.doc, resolve).map((row) => live(row).value)
-      expect(values()).toEqual(['first caption', 'inner credit', 'second caption'])
+      expect(values()).toEqual(['first caption', 'inner credit', 'second caption', null])
       expect(store.dispatch({ command: 'node.setValues', params: {
         graphId: 'root', nodeId: 'first', values: {}, unset: ['description.caption'],
       } }).ok).toBe(true)
-      expect(values()).toEqual([depth === 2 ? 'middle caption' : 'inner caption', 'inner credit', 'second caption'])
+      expect(values()).toEqual([depth === 2 ? 'middle caption' : 'inner caption', 'inner credit', 'second caption', null])
       expect(store.undo()).toBe(true)
-      expect(values()).toEqual(['first caption', 'inner credit', 'second caption'])
+      expect(values()).toEqual(['first caption', 'inner credit', 'second caption', null])
       expect(store.redo()).toBe(true)
       if (depth === 2) {
         expect(store.dispatch({ command: 'node.setValues', params: {
           graphId: 'portrait', nodeId: 'detail', values: {}, unset: ['description.caption'],
         } }).ok).toBe(true)
       }
-      expect(values()).toEqual(['inner caption', 'inner credit', 'second caption'])
+      expect(values()).toEqual(['inner caption', 'inner credit', 'second caption', null])
       const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
       expect(buildParamRows(reopened, resolve).map((row) => live(row).value)).toEqual(values())
       const compiled = compile({ document: reopened, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('described'), schemaHash: 'described' })
       expect(compiled.ok).toBe(true)
       if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
       const path = depth === 1 ? 'first.sample' : 'first.detail.sample'
-      expect(compiled.artifact.prompt[path]!.inputs).toMatchObject({ 'description.caption': 'inner caption', 'description.credit': 'inner credit' })
+      expect(compiled.artifact.prompt[path]!.inputs).toMatchObject({ 'description.caption': 'inner caption', 'description.credit': 'inner credit', 'description.location': null })
       expect(reopened.graphs['detail']!.nodes['sample']!.values['description']).toBe(description)
       const kind = resolve('Boundary sample')!.body.find((row) => row.kind === 'described')!
       expect(kind.kind === 'described' && kind.kinds[0]!.kind === 'input' && kind.kinds[0]!.widget?.default).toBe('description default')
+      expect(store.dispatch({ command: 'node.setValues', params: {
+        graphId: 'detail', nodeId: 'sample', values: {}, unset: ['description.location'],
+      } }).ok).toBe(true)
+      const absent = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(buildParamRows(absent, resolve).map((row) => live(row).value)).toEqual(['inner caption', 'inner credit', 'second caption', 'descriptor mount'])
+      const absentCompile = compile({ document: absent, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('described'), schemaHash: 'described' })
+      expect(absentCompile.ok).toBe(true)
+      if (!absentCompile.ok) throw new Error(JSON.stringify(absentCompile.diagnostics))
+      expect(absentCompile.artifact.prompt[path]!.inputs['description.location']).toBe('descriptor mount')
     }
   })
 
