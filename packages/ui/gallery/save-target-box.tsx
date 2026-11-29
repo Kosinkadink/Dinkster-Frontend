@@ -39,6 +39,7 @@ import {
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
 import { InNodeEditorExampleCard } from './in-node-editors.js'
+import { ContextMenu } from '../../app/src/ContextMenu.js'
 
 type WidgetRow = Extract<LayoutRow, { kind: 'widget' }>
 
@@ -241,23 +242,20 @@ function SaveTargetExampleCard(props: {
           }}>{t(noDefault() ? 'saveTargetWidget.noDefaultShort' : draft().mountGone ? 'saveTargetWidget.missingShort'
             : 'saveTargetWidget.noMountsShort', { id: open()?.mount ?? '' })}</CanvasEditorNote>,
         } : {})}
-        {...(example().foldout && example().arriving === undefined &&
-          ((!example().wiredParts?.includes('mount') && open()?.mount !== null) ||
-            (!example().wiredParts?.includes('name') && open()?.prefix !== galleryDefault.prefix)) ? {
-            reset: { label: t('saveTargetWidget.reset'), onClick: () => setEdited({
-              mount: example().wiredParts?.includes('mount') ? open()?.mount ?? null : null,
-              prefix: example().wiredParts?.includes('name') ? open()?.prefix ?? '' : galleryDefault.prefix,
-            }) },
-          } : {})}
         {...(draft().prefixInvalid ? { prefixProblem: t('saveTargetWidget.invalid') } : {})}
         {...(example().resting ? {} : { focused: listOn() !== undefined ? 'mount' as const : 'prefix' as const })}
       />
     </div>
   )
 
+  const [menuOpen, setMenuOpen] = createSignal(example().id === 'foldout-changed')
   return (
     <figure class="dinkster-canvas-example">
-      <div class="dinkster-canvas-example-stage">
+      <div class="dinkster-canvas-example-stage" onContextMenu={(event) => {
+        if (example().id !== 'foldout-changed') return
+        event.preventDefault()
+        setMenuOpen(true)
+      }}>
         <canvas
           ref={canvas}
           role="img"
@@ -278,6 +276,15 @@ function SaveTargetExampleCard(props: {
               }}>{box}</CanvasEditorSpace>
             }</Show>
           }}
+        </Show>
+        <Show when={menuOpen()}>
+          <ContextMenu menu={{ x: MARGIN + 60, y: MARGIN + 32, worldX: 0, worldY: 0,
+            groups: [{ group: '80-values', items: [{ id: 'core.editor.reset', label: 'Reset to default',
+              action: { kind: 'host', action: 'reset' } }] }] }}
+            onClose={() => setMenuOpen(false)} onInvoke={() => {
+              setEdited({ mount: null, prefix: galleryDefault.prefix })
+              setMenuOpen(false)
+            }} />
         </Show>
       </div>
       <figcaption class="dinkster-metadata">{example().caption}</figcaption>
