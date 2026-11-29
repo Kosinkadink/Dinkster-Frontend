@@ -58,7 +58,7 @@ async function seedRun(page: Page, workflowName = 'Execution log proof'): Promis
     }
     const compiled = app.compileTabCached(tab)
     if (compiled === undefined || !compiled.ok) throw new Error(`compile failed: ${JSON.stringify(compiled)}`)
-    app.store.register(execution as never, compiled.artifact, Date.now())
+    app.store.register(execution as never, compiled.artifact, Date.now(), { workflowName })
     const base = Date.now()
     const apply = (event: Record<string, unknown>): void => bridge.app.store.apply(event as never)
     apply({ kind: 'started', execution, timestamp: base })
