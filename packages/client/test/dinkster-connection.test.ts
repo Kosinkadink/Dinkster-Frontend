@@ -693,6 +693,10 @@ describe('shared model management', () => {
     payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
     const loaded = await connection.fetchModelSettings()
     expect(loaded.settings.readFoldersWhileRunning).toBe(true)
+    payload = { ...state, locations: [{ ...state.locations[0], readError: 'Permission denied: /models/checkpoints' }] }
+    const unreadable = await connection.fetchModelSettings()
+    expect(unreadable.locations[0]?.readError).toBe('Permission denied: /models/checkpoints')
+    expect(unreadable.settings).toEqual(state.settings)
     await connection.updateModelSettings({ ...loaded.settings, locations: [] }, loaded.revision)
     expect(calls.at(-1)?.body).toEqual({
       settings: { ...state.settings, locations: [], readFoldersWhileRunning: true }, revision: state.revision,
@@ -713,6 +717,7 @@ describe('shared model management', () => {
     { ...state, changesAllowed: 'true' },
     { ...state, settings: { ...state.settings, readFoldersWhileRunning: 'true' } },
     { ...state, locations: [{ ...state.locations[0], enabled: 'false' }] },
+    { ...state, locations: [{ ...state.locations[0], readError: true }] },
     { ...state, locations: [{ ...state.locations[0], path: '/another/folder' }] },
     { ...state, locations: [] },
     { ...state, settings: { ...state.settings, downloadLocation: 'studio' } },

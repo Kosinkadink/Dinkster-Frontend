@@ -1035,7 +1035,7 @@ export interface ModelSettings {
 
 export interface ModelSettingsState {
   readonly settings: ModelSettings
-  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace })[]
+  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
@@ -1066,7 +1066,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const facts = value['locations'].map((raw: unknown) => {
     const parsed = location(raw)
     if (!record(raw) || !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) ||
-      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean') return invalid()
+      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean' ||
+      (raw['readError'] !== undefined && typeof raw['readError'] !== 'string')) return invalid()
     const configured = locations.find((row) => row.id === parsed.id)
     if (configured === undefined || configured.path !== parsed.path || configured.mode !== parsed.mode ||
       configured.visibility !== parsed.visibility || configured.kind !== parsed.kind) return invalid()
@@ -1080,7 +1081,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       else return invalid()
     }
     return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'],
-      ...(measured === undefined ? {} : { space: measured }) }
+      ...(measured === undefined ? {} : { space: measured }),
+      ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
   if (facts.length !== locations.length || new Set(facts.map((row) => row.id)).size !== facts.length) return invalid()
   const hiddenModels = value['hiddenModels'] ?? []
