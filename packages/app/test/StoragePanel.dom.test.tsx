@@ -3,9 +3,11 @@ import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure, type ModelSettingsState, type MountDescriptor, type MountSettings } from '@dinkster/client'
 import { canvasTypePaintForTheme } from '@dinkster/canvas'
-import { asConnectionId, createSignal as createCoreSignal, semanticTokensForTheme } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, registerCatalog, semanticTokensForTheme, setLocale } from '@dinkster/core'
 import { StorageFolders, StoragePanel } from '../src/StoragePanel.js'
 import { AppState } from '../src/app-state.js'
+import { folderFailureMessage } from '../src/request-failure.js'
+import chinese from '../src/locales/zh.json'
 
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -97,6 +99,23 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
   expect(studioWarnings[1]!.textContent).toBe('This folder cannot be reached.clipTry again')
+  registerCatalog('zh', chinese)
+  setLocale('zh')
+  try {
+    for (const count of [1, 2, 10]) {
+      expect(folderFailureMessage('EACCES', undefined, count)).toBe(count === 1
+        ? 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
+        : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+      expect(folderFailureMessage('ENOTDIR', undefined, count)).toBe(count === 1
+        ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
+        : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
+      expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
+        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939\u3002'
+        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+    }
+  } finally {
+    setLocale('en')
+  }
   for (const id of ['models', 'studio']) {
     const row = root.querySelector(`[data-model-location="${id}"]`)!
     row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
