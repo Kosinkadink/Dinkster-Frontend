@@ -20,6 +20,7 @@ function installationFactsReply(input: unknown): Response | undefined {
   const url = new URL(String(input), 'http://localhost')
   if (url.pathname === '/supervisor/setup/active') return Response.json({ activeJob: null })
   if (url.pathname.endsWith('/history')) return Response.json({ root: url.searchParams.get('root'), current: null, history: [] })
+  if (url.pathname.endsWith('/usage')) return Response.json({ root: url.searchParams.get('root'), projects: null })
   if (url.pathname.endsWith('/space')) return Response.json({ root: url.searchParams.get('root'), space: { allocatedBytes: 0, store: null } })
   return url.pathname.endsWith('/facts')
     ? Response.json({ root: url.searchParams.get('root'), host: { kind: 'local' }, current: 1, build: { version: '0.0.19', variant: 'linux-cpu', label: 'CPU only' }, engines: [] })
@@ -238,12 +239,23 @@ it('keeps recorded facts with their selected installation through late replies, 
   let stableRead = new Promise<Response>((resolve) => { finishStable = resolve })
   let finishStableSpace: (response: Response) => void = () => {}
   let stableSpace = new Promise<Response>((resolve) => { finishStableSpace = resolve })
+  let finishStableUsage: (response: Response) => void = () => {}
+  let stableUsage = new Promise<Response>((resolve) => { finishStableUsage = resolve })
+  let count: number | null = 23
+  let usageUnavailable = false
   let size: number | null = 3 * 1024 ** 3
   let sizeUnavailable = false
   let nightlyUnavailable = false
   let noBuild = false
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/supervisor/installations/usage') {
+      expect([...url.searchParams.keys()]).toEqual(['root'])
+      if (url.searchParams.get('root') === stable.root) return stableUsage
+      return usageUnavailable
+        ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: 503 })
+        : Response.json({ root: nightly.root, projects: count })
+    }
     if (url.pathname.endsWith('/space')) {
       if (url.searchParams.get('root') === stable.root) return stableSpace
       return sizeUnavailable
@@ -263,8 +275,11 @@ it('keeps recorded facts with their selected installation through late replies, 
     all: [stable, nightly], open: stable, engine: 'ready',
   }) }} />, document.body)
   await settle()
+  const summary = () => document.querySelector('.dinkster-project-header')!
+  expect(summary().textContent).toContain('Reading project usage')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
+  expect(summary().textContent).toContain('Stopped - Used by 23 projects')
   const facts = () => document.querySelector('[aria-label="About this installation"]')!
   expect(facts().textContent).toContain(nightly.root)
   expect(facts().textContent).toContain('NVIDIA graphics')
@@ -275,17 +290,22 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('0.3.7')
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
+  finishStableUsage(Response.json({ root: stable.root, projects: 97 }))
   await settle()
+  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(summary().textContent).not.toContain('97 projects')
   expect(facts().textContent).not.toContain('0.1.2')
   expect(facts().textContent).not.toContain('9 GB')
   stableRead = Promise.resolve(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   stableSpace = Promise.resolve(Response.json({ root: stable.root, space: { allocatedBytes: 0, store: null } }))
+  stableUsage = Promise.resolve(Response.json({ root: stable.root, projects: 0 }))
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(facts().textContent).toContain('0.1.2')
   expect(facts().textContent).toContain('This computer')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
+  expect(summary().textContent).toContain('Running - Used by 0 projects')
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -319,6 +339,28 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
+  count = null
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('Project usage not known')
+  expect(summary().textContent).not.toContain('Used by 0 projects')
+  usageUnavailable = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Project library cannot be read')
+  expect(summary().textContent).toContain('Project usage not known')
+  expect(facts().textContent).toContain('0.3.7')
+  expect(facts().textContent).toContain('2 GB')
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(summary().textContent).toContain('Project usage not known')
+  usageUnavailable = false
+  count = 1
+  ;[...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  await settle()
+  expect(summary().textContent).toContain('Used by 1 project')
+  expect(summary().textContent).not.toContain('1 projects')
+  expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
   dispose()
 })
 

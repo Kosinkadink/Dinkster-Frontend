@@ -40,6 +40,38 @@ interface InstallationSpace {
   readonly space: { readonly allocatedBytes: number | null; readonly store: string | null }
 }
 
+function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined }) {
+  const message = useAppMessage()
+  const usage = createPageLoad<{ readonly projects: number | null }>()
+  const [dismissed, setDismissed] = createSignal<Error>()
+  const read = async () => {
+    try {
+      const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      if (!response.ok) throw await requestFailure(response)
+      return await response.json() as { readonly projects: number | null }
+    } catch (failure) {
+      throw new Error(failureMessage(failure))
+    }
+  }
+  const refresh = () => { void usage.load(read) }
+  createEffect(() => { void props.revision; refresh() })
+  onMount(() => {
+    globalThis.addEventListener('focus', refresh)
+    onCleanup(() => globalThis.removeEventListener('focus', refresh))
+  })
+  const summary = () => {
+    if (usage.pending()) return message('installations.usageLoading')
+    const count = usage.value()?.projects
+    return usage.error() || count == null ? message('installations.usageUnknown') : message('installations.usedBy', { count })
+  }
+  return <>
+    <Show when={usage.error() !== dismissed() && usage.error()}>{(error) =>
+      <ProductErrorBanner onDismiss={() => setDismissed(error())}>{error().message}</ProductErrorBanner>}</Show>
+    <ProductProjectHeader title={props.name} subtitle={`${props.status} - ${summary()}`}
+      actions={<Show when={usage.error()}><ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /></Show>} />
+  </>
+}
+
 interface InstallationHistory {
   readonly current: number | null
   readonly history: readonly {
@@ -266,8 +298,8 @@ export function InstallationsView(props: {
         }>
           <Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
             {(installation) => <div class="projects-page-detail">
-              <ProductProjectHeader title={installation().name} subtitle={stateLabel(installation())} />
               <Show when={installation().root} keyed>{(root) => <>
+                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)} />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true} />
                 <InstallationSandbox root={root} engine={installation().engine} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={jobs.blocked()}
