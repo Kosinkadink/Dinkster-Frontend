@@ -2488,6 +2488,14 @@ button.dinkster-row-main { cursor: pointer; }
   .automatic-fix-wire { row-gap: var(--dinkster-space-8); }
   .automatic-fix-wire > label, .automatic-fix-wire > .dinkster-select-trigger { grid-column: 1 / -1; }
 }
+@media (max-width: 520px) {
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) { display: flex; flex-wrap: wrap; }
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) > .product-field-copy { display: contents; }
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) .product-field-label { flex: 1 0 auto; max-width: 100%; }
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) > .product-field-control { flex: none; margin-inline-start: auto; }
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) :is(.product-field-description, .product-field-metadata) { order: 1; flex-basis: 100%; }
+  .product-field[data-layout='row']:has(> .product-field-control > .dinkster-switch):not(:has(> .product-field-actions)) > .product-field-message { order: 2; flex-basis: 100%; }
+}
 .dinkster-search[data-preview='beside'] .dinkster-search-kinds { flex-wrap: wrap; }
 @media (max-width: 640px) {
   .dinkster-model-download-destination-label { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--dinkster-space-8); }
