@@ -461,22 +461,18 @@ try {
         await expect(notice).toContainText(/This engine takes videos up to/i)
         if (narrowRefusal) {
           await expect(notice).toBeVisible()
-          evidence.refusalGeometry = await notice.evaluate((element) => {
-            const bounds = element.getBoundingClientRect()
-            return {
-              bounds: bounds.toJSON(),
-              viewport: { width: innerWidth, height: innerHeight },
-              scrollWidth: element.scrollWidth,
-              clientWidth: element.clientWidth,
-              hit: element.contains(
-                document.elementFromPoint(
-                  bounds.left + bounds.width / 2,
-                  bounds.top + bounds.height / 2,
-                ),
-              ),
-            }
-          })
-          const { bounds, viewport, hit, scrollWidth, clientWidth } =
+          evidence.refusalGeometry = await notice
+            .locator('.canvas-file-drop-card')
+            .evaluate((element) => {
+              const bounds = element.getBoundingClientRect()
+              return {
+                bounds: bounds.toJSON(),
+                viewport: { width: innerWidth, height: innerHeight },
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+              }
+            })
+          const { bounds, viewport, scrollWidth, clientWidth } =
             evidence.refusalGeometry
           assert.ok(bounds.width > 0 && bounds.height > 0)
           assert.ok(
@@ -489,10 +485,27 @@ try {
             scrollWidth <= clientWidth,
             'Refusal must not clip horizontally',
           )
+          evidence.dismissGeometry = await notice
+            .getByRole('button', {
+              name: 'Dismiss File could not be added',
+              exact: true,
+            })
+            .evaluate((element) => {
+              const bounds = element.getBoundingClientRect()
+              return {
+                bounds: bounds.toJSON(),
+                hit: element.contains(
+                  document.elementFromPoint(
+                    bounds.left + bounds.width / 2,
+                    bounds.top + bounds.height / 2,
+                  ),
+                ),
+              }
+            })
           assert.equal(
-            hit,
+            evidence.dismissGeometry.hit,
             true,
-            'Refusal must not be covered by another panel',
+            'Dismiss action must not be covered by another panel',
           )
         }
         assert.equal(
@@ -609,6 +622,19 @@ try {
         largeFileReader: 0,
         largeText: 0,
       })
+      if (narrowRefusal) {
+        await page
+          .getByTestId('canvas-file-drop-surface')
+          .getByRole('button', {
+            name: 'Dismiss File could not be added',
+            exact: true,
+          })
+          .click()
+        await expect(page.getByTestId('canvas-file-drop-surface')).toHaveCount(
+          0,
+        )
+        evidence.dismissed = true
+      }
     } finally {
       clearInterval(sampler)
       page.off('request', track)
