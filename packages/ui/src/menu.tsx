@@ -41,8 +41,6 @@ export interface ProductMenuItem {
   /** Non-interactive visible content; label still names the item. */
   labelContent?: JSX.Element
   description?: string
-  /** Quiet text at the row's right end, distinct from its main label. */
-  detail?: string | undefined
   icon?: LucideIcon
   intent?: ProductRole
   disabled?: boolean
@@ -469,7 +467,6 @@ function Menu(props: {
                             </span>
                           )}
                         </Show>
-                        <Show when={item().detail}>{(detail) => <span class="dinkster-menu-item-detail">{detail()}</span>}</Show>
                         <Show when={item().attention}>
                           {(attention) => <Attention attention={attention()} />}
                         </Show>

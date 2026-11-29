@@ -768,7 +768,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-name { flex: 0 1 auto; margin-inline-start: var(--dinkster-space-4); min-width: var(--dinkster-toolbar-project-name-min-width); max-width: var(--dinkster-toolbar-project-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-menu[data-project] { max-width: min(var(--dinkster-project-menu-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-menu-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dinkster-menu-item-detail { margin-left: auto; color: var(--dinkster-text-secondary); white-space: nowrap; }
 .dinkster-menu-item-keys { display: inline-flex; flex: none; gap: var(--dinkster-space-4); margin-left: auto; }
 .dinkster-menu-item-label[data-custom-label], .dinkster-menu-item-copy[data-custom-label] { flex: 1; }
 .dinkster-menu-separator { margin-block: var(--dinkster-space-4); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
@@ -2206,7 +2205,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-input::-webkit-search-cancel-button { display: none; }
 .dinkster-search-chip { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); padding: 0 var(--dinkster-space-4) 0 var(--dinkster-space-8); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); white-space: nowrap; }
 .dinkster-search-type-label { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); white-space: nowrap; }
-.dinkster-search-type-label[data-direction='gives'] { width: 100%; justify-content: space-between; }
+.dinkster-search-type-label:has(.dinkster-search-type-owner) { width: 100%; }
+.dinkster-search-type-owner { margin-left: auto; color: var(--dinkster-text-secondary); }
+.dinkster-search-type-label[data-pin-at-end] { width: 100%; justify-content: space-between; }
 .dinkster-search-chip-dot { flex: none; width: var(--dinkster-search-pin-size); height: var(--dinkster-search-pin-size); color: var(--dinkster-text-muted); }
 .dinkster-search-chip-dot[data-shape='diamond'] { width: var(--dinkster-search-list-pin-size); height: var(--dinkster-search-list-pin-size); }
 .dinkster-search-chip-remove { display: inline-flex; padding: 2px; border: 0; border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-secondary); background: transparent; cursor: pointer; }

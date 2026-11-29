@@ -297,8 +297,7 @@ export function NodePalette(props: {
       items={options().map((type) => ({
           label: `${label()} ${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}`,
           accessibleDescription: type,
-          detail: owners().get(type),
-          labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} />,
+          labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
           checked: selected(type),
           onSelect: () => change(type),
         }))} />
