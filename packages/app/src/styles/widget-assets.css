@@ -515,7 +515,7 @@
   .asset-file-picker .collection-panel { min-height: 0; overflow-y: auto; }
   .asset-file-picker .collection-content { flex: none; min-height: 0; overflow: visible; }
   .asset-file-picker .collection-items { contain: none; max-height: none; overflow: visible; }
-  .asset-file-picker .asset-selection-summary { display: grid; grid-template-rows: auto minmax(calc(var(--dinkster-space-32) * 3), 1fr); flex: 0 1 auto; min-height: min-content; max-height: min(410px, calc((100dvh - var(--dinkster-space-16)) / 2)); overflow: hidden; box-sizing: border-box; }
+  .asset-file-picker .asset-selection-summary { display: grid; grid-template-rows: auto minmax(calc(var(--dinkster-space-32) * 3), 1fr); flex: 0 1 auto; min-height: 0; max-height: min(410px, calc((100dvh - var(--dinkster-space-16)) / 2)); overflow: hidden; box-sizing: border-box; }
   .asset-file-picker .asset-selection-summary[data-has-selection='false'] { display: none; }
   .asset-file-picker .asset-selection-content { display: flex; flex-direction: column; gap: var(--dinkster-space-8); min-height: calc(var(--dinkster-space-32) * 3); overflow-y: auto; }
   .asset-file-picker .asset-selection-content > * { flex: none; }
