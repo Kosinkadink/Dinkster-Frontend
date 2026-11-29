@@ -6,7 +6,7 @@
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
-import { createEffect, For, Show } from 'solid-js'
+import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
 import { CircleX, Info, TriangleAlert } from 'lucide-solid'
 import { ProductTextButton } from './controls.js'
 
@@ -91,8 +91,35 @@ export function ProblemLines(props: {
 }) {
   return (
       <For each={props.lines}>
-        {(line) => (
-          <div
+        {(line) => {
+          let element!: HTMLDivElement
+          let text!: HTMLParagraphElement
+          let actions: HTMLDivElement | undefined
+          const placeAction = () => {
+            if (!element.isConnected || !actions || line.actions.length !== 1) return
+            const style = getComputedStyle(element)
+            const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            const actionWidth = actions.getBoundingClientRect().width
+            element.dataset.measuringAction = 'true'
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            const messageWidth = range.getBoundingClientRect().width
+            delete element.dataset.measuringAction
+            const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
+            // A long fix gets its own line instead of squeezing the message beside it.
+            element.dataset.actionsBelow = String(actionWidth > width / 3 &&
+              messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
+          }
+          onMount(() => {
+            placeAction()
+            const observer = new ResizeObserver(placeAction)
+            observer.observe(element)
+            if (actions) observer.observe(actions)
+            void document.fonts?.ready.then(placeAction)
+            onCleanup(() => observer.disconnect())
+          })
+          return <div
+            ref={element}
             class="problem-box-line"
             data-testid="problem-box-line"
             data-kind={line.kind}
@@ -110,14 +137,14 @@ export function ProblemLines(props: {
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>
-            <p class="problem-box-text">
+            <p ref={text} class="problem-box-text">
               <Show when={line.rowName}>
                 {(name) => <span class="problem-box-row">{name()}: </span>}
               </Show>
               <span class="problem-box-message">{line.message}</span>
             </p>
             <Show when={line.actions.length > 0}>
-              <div class="problem-box-actions">
+              <div ref={actions} class="problem-box-actions">
                 <For each={line.actions}>
                   {(action) => (
                     <ProductTextButton
@@ -132,7 +159,7 @@ export function ProblemLines(props: {
               </div>
             </Show>
           </div>
-        )}
+        }}
       </For>
   )
 }

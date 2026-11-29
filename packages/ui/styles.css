@@ -1527,6 +1527,8 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-kind='error'] .problem-box-icon { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-icon { color: var(--dinkster-warning-foreground); }
 .problem-box-text { flex: 1 1 50%; min-width: 0; margin: 0; padding: calc((var(--dinkster-input-canvas-height) - var(--dinkster-type-canvas-line)) / 2) 0; }
+.problem-box-line[data-measuring-action='true'] .problem-box-text { white-space: nowrap; }
+.problem-box-line[data-actions-below='true'] .problem-box-text { flex-basis: calc(100% - var(--dinkster-space-12) - var(--dinkster-space-4)); }
 .problem-box-row { color: var(--dinkster-text-primary); }
 .problem-box-line[data-kind='error'] .problem-box-message { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
