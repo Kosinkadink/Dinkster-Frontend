@@ -115,6 +115,16 @@
             ]
           },
           "required": true
+        },
+        {
+          "kind": "output",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "comfy.IMAGE"
+            ]
+          }
         }
       ]
     }

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
-import { formatByteProgress, semanticTokensForTheme } from '@dinkster/core'
+import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Download from 'lucide-solid/icons/download'
@@ -175,18 +175,25 @@ export function StorageFolders(props: {
     </div></Show>
   }
   const kinds = (ids: readonly string[]) => {
-    const result = new Map<string, number | undefined>()
+    const result = new Map<string, { count: number | undefined; bytes: number | undefined; folders: Set<string> }>()
     for (const row of counts(ids)) {
-      if (row.entryCount === 0) continue
+      const size = row.state === 'ready' && row.folderSize?.status === 'available' ? row.folderSize : undefined
+      if (row.entryCount === 0 && !size?.bytes) continue
       const kind = row.kind && Object.hasOwn(modelKindColorMap, row.kind) ? row.kind : 'other'
-      const previous = result.get(kind)
-      result.set(kind, row.entryCount === undefined || (result.has(kind) && previous === undefined)
-        ? undefined : (previous ?? 0) + row.entryCount)
+      const value = result.get(kind) ?? { count: 0, bytes: 0, folders: new Set<string>() }
+      result.set(kind, value)
+      if (size && value.folders.has(size.folder)) continue
+      if (size) value.folders.add(size.folder)
+      value.count = row.entryCount === undefined || value.count === undefined ? undefined : value.count + row.entryCount
+      value.bytes = size === undefined || value.bytes === undefined ? undefined : value.bytes + size.bytes
     }
+    const sized = [...result.values()].some((value) => value.bytes !== undefined)
     const theme = props.theme ?? 'dark'
     const colors = canvasTypePaintForTheme(theme).typeColors
-    return [...result].flatMap(([kind, count]) => count === undefined ? [] : [{
-      kind, label: message(`storagePanel.kind.${kind.split('/').at(-1)}`), count,
+    return [...result].flatMap(([kind, { count, bytes }]) => count === undefined && bytes === undefined ? [] : [{
+      kind, label: message(`storagePanel.kind.${kind.split('/').at(-1)}`), count: count ?? 0,
+      ...(sized ? { weight: bytes ?? 0, value: bytes === undefined
+        ? message('storagePanel.modelCount', { count: count! }) : formatByteSize(bytes) } : {}),
       color: kind === 'other' ? semanticTokensForTheme(theme).text.muted : colors[modelKindColorMap[kind]!]!,
     }]).sort((left, right) => left.kind === 'other' ? 1 : right.kind === 'other' ? -1 : right.count - left.count || left.label.localeCompare(right.label))
   }
@@ -229,14 +236,31 @@ export function StorageFolders(props: {
       void perform(() => props.connection.updateProjectFolders(selected().filter((row) => row.id !== target.id).map((row) => row.id), output))
     }
   }
-  const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
-    <ProductNotice tone="warning">{folderFailureMessage(mount.error)} <ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
-      onClick={() => { void perform(() => props.connection.retryMount(mount.id)) }} /></ProductNotice>
-  </Show>
+  const readFailure = (folder: string | undefined, reason: string | undefined, ids: readonly string[]) => <ProductNotice tone="warning"><span class="storage-save-warning">
+    <span><Show when={folder}>{(value) => <FolderPath value={value()} />}</Show>{folderFailureMessage(reason)}</span><ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
+      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id)))) }} />
+  </span></ProductNotice>
+  const mountFailure = (mount: MountDescriptor, root?: string) => {
+    const folder = path(mount)?.replaceAll('\\', '/')
+    const base = root?.replaceAll('\\', '/').replace(/\/+$/, '')
+    const relative = base === undefined || folder === base ? undefined
+      : folder?.startsWith(`${base}/`) ? folder.slice(base.length + 1) : path(mount) ?? mount.id
+    return <Show when={mount.state === 'failed'}>{readFailure(relative, mount.error, [mount.id])}</Show>
+  }
   const modelCount = (ids: readonly string[]) => {
     const mounts = counts(ids)
     return mounts.length !== ids.length || mounts.some((mount) => mount.entryCount === undefined)
       ? undefined : mounts.reduce((sum, mount) => sum + mount.entryCount!, 0)
+  }
+  const modelTotal = (ids: readonly string[]) => {
+    const mounts = counts(ids)
+    if (!mounts.some((mount) => mount.state === 'ready' && mount.folderSize?.status === 'available')) {
+      const count = modelCount(ids)
+      return count === undefined ? undefined : message('storagePanel.modelCount', { count })
+    }
+    if (mounts.length !== ids.length || mounts.some((mount) => mount.state !== 'ready' || mount.folderSize?.status !== 'available')) return undefined
+    const sizes = new Map(mounts.flatMap((mount) => mount.folderSize?.status === 'available' ? [[mount.folderSize.folder, mount.folderSize.bytes] as const] : []))
+    return formatByteSize([...sizes.values()].reduce((sum, bytes) => sum + bytes, 0))
   }
   const removalQuestion = (id: string, model: boolean) => <ProductConfirmation
     title={message(leaving()?.saving ? 'storagePanel.stopSavingTitle' : 'projectFolders.removeTitle', { folder: id })}
@@ -268,12 +292,15 @@ export function StorageFolders(props: {
         <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show>
         <Show when={!location.active}><span>{message('modelSettings.inactive')}</span></Show>
       </span>}
-      trailing={<Show when={reading(counts(location.mounts))} fallback={<Show when={modelCount(location.mounts) !== undefined}>{message('storagePanel.modelCount', { count: modelCount(location.mounts)! })}</Show>}>
+      trailing={<Show when={reading(counts(location.mounts))} fallback={modelTotal(location.mounts)}>
         {(progress) => readingLabel(progress())}
       </Show>}
       {...disclosure}
-      status={reading(counts(location.mounts)) || counts(location.mounts).some((mount) => mount.state === 'failed')
-        ? <><Show when={reading(counts(location.mounts))}>{(progress) => scan(progress())}</Show><For each={counts(location.mounts)}>{mountFailure}</For></> : undefined}
+      status={location.readError !== undefined || reading(counts(location.mounts)) || counts(location.mounts).some((mount) => mount.state === 'failed')
+        ? <><Show when={reading(counts(location.mounts))}>{(progress) => scan(progress())}</Show>
+          <Show when={location.readError !== undefined} fallback={<For each={counts(location.mounts)}>{(mount) => mountFailure(mount, location.path)}</For>}>
+            {readFailure(undefined, location.readError, location.mounts)}
+          </Show></> : undefined}
       action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: location.id })} items={[
         { label: message('modelSettings.edit'), disabled: busy() || models()?.changesAllowed !== true, onSelect: () => { setEditModel(location.id); setEditing('model') } },
         ...(location.enabled && location.visibility !== 'always-on'
@@ -308,7 +335,7 @@ export function StorageFolders(props: {
     action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: mount.id })} items={used ? [
         { label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) },
         ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
-        { label: message(mount.mode === 'read' ? 'storagePanel.allowSaving' : 'storagePanel.stopSaving'), intent: mount.mode === 'read' ? 'add' : 'remove', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
+        { label: message('storagePanel.readOnly'), checked: mount.mode === 'read', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
           if (mount.mode === 'read') changeAccess(mount.id, 'readwrite')
           else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
           else changeAccess(mount.id, 'read')
@@ -316,7 +343,8 @@ export function StorageFolders(props: {
         { label: message('projectFolders.up'), disabled: disabled() || folders()[0]?.id === mount.id, onSelect: () => move(mount.id, -1) },
         { label: message('projectFolders.down'), disabled: disabled() || folders().at(-1)?.id === mount.id, onSelect: () => move(mount.id, 1) },
         { label: message('storagePanel.readAgain'), disabled: disabled() || mount.state === 'restart-required', onSelect: () => { void perform(() => props.connection.retryMount(mount.id)) } },
-        { label: message('projectFolders.remove'), disabled: disabled(), onSelect: () => { setReplacement(''); setLeaving({ id: mount.id, model: false }) } },
+        'separator',
+        { label: message('projectFolders.remove'), intent: 'remove', disabled: disabled(), onSelect: () => { setReplacement(''); setLeaving({ id: mount.id, model: false }) } },
       ] : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount.id) }]} />} />}>
       <li class="dinkster-row" data-mount-id={mount.id}>{removalQuestion(mount.id, false)}</li>
     </Show>

@@ -1,7 +1,8 @@
 import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
-import { TriangleAlert, X } from 'lucide-solid'
+import { SlidersHorizontal, TriangleAlert, X } from 'lucide-solid'
 import {
   ProductButton,
+  ProductIcon,
   ProductIconButton,
   ProductTextButton,
 } from './controls.js'
@@ -120,6 +121,7 @@ export function ProductFixesNotice(props: {
   changes: readonly FixesNoticeChange[]
   state: FixesNoticeState
   strings: FixesNoticeStrings
+  presentation?: 'toast'
   /** Opens with Review open, as when the status bar count brings it back. */
   reviewOpen?: boolean
   onChoose: (target: string) => void
@@ -140,6 +142,7 @@ export function ProductFixesNotice(props: {
     <section
       class="dinkster-fixes-notice"
       data-state={props.state}
+      data-presentation={props.presentation}
       aria-label={
         props.state === 'undone'
           ? props.strings.undone
@@ -236,6 +239,7 @@ export function ProductFixesNotice(props: {
       </Show>
       <div class="dinkster-fixes-line" role="status">
         <div class="dinkster-fixes-actions">
+          <Show when={props.presentation === 'toast'}><ProductIcon icon={SlidersHorizontal} /></Show>
           <span class="dinkster-fixes-title">
             {props.state === 'undone'
               ? props.strings.undone

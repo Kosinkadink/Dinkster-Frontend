@@ -14,6 +14,7 @@ export interface ProductSelectOption<T> {
 export function ProductSelect<T>(props: {
   readonly options: readonly ProductSelectOption<T>[]
   readonly selectedId: string
+  readonly selectedLabel?: JSX.Element
   readonly onSelect?: (option: ProductSelectOption<T>) => void
   readonly onSelectAsync?: (option: ProductSelectOption<T>, stillWanted: () => boolean) => Promise<boolean>
   readonly id?: string
@@ -279,7 +280,7 @@ export function ProductSelect<T>(props: {
         onClick={() => { if (!pending()) open() ? close(true) : show() }}
         onKeyDown={keydown}
       >
-        <span class="dinkster-canvas-list-label">{selectedOption()?.label ?? props.selectedId}</span>
+        <span class="dinkster-canvas-list-label">{props.selectedLabel ?? selectedOption()?.label ?? props.selectedId}</span>
         <ChevronDown class="dinkster-icon" aria-hidden="true" />
       </button>
       <Show when={open()}>

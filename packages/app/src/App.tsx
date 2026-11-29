@@ -486,6 +486,7 @@ export function App(props: {
     const widgets = app.widgetRegistryForTab(tab)
     return resolveCanvasTooltip(target, opts, {
       resolveSchema,
+      typeDisplayNames: registry?.typeDisplayNames,
       resolvePack: (id) => registry?.packs?.get(id),
       // Reading a value never edits it; a value the view cannot read falls
       // back to its plain text.
@@ -511,6 +512,7 @@ export function App(props: {
   })
   const tabs = useSignal(app.tabs)
   const shellTabs = useSignal(app.pages.changed)
+  const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
   const tabResultClears = useSignal(app.clearedTabResults)
@@ -604,26 +606,7 @@ export function App(props: {
     app.shell.commitSize(region)
   }
   onCleanup(() => endRegionResize?.())
-  const [logsClearArmed, setLogsClearArmed] = createSolidSignal(false)
-  let logsClearTimer: ReturnType<typeof setTimeout> | undefined
-  const requestLogsClear = (): void => {
-    if (logs().length === 0) return
-    if (!logsClearArmed()) {
-      setLogsClearArmed(true)
-      logsClearTimer = setTimeout(() => {
-        logsClearTimer = undefined
-        setLogsClearArmed(false)
-      }, 4000)
-      return
-    }
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-    logsClearTimer = undefined
-    setLogsClearArmed(false)
-    app.clearLogs()
-  }
-  onCleanup(() => {
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-  })
+  const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
   const builtinLibrarySources = [packsSource(app), templatesSource(app), workflowsSource(app), boardsSource(app)]
@@ -1497,8 +1480,7 @@ export function App(props: {
     app.storageOpenRequest.set(undefined)
   })
   const openBackendSettings = (backend: Backend): void => {
-    app.settingsOpenRequest.set({ category: `backend:${backend.id}`, id: '' })
-    app.modalPanel.set('settings')
+    app.openSettings({ category: `backend:${backend.id}`, id: '' })
   }
   const unregisterStorageCommand = app.frontendDoors.command('storage.open', {
     get label() { return message('storagePanel.title') },
@@ -1556,12 +1538,17 @@ export function App(props: {
     <LogPanel
       entries={logs}
       appScopeRequest={appLogRequest}
-      clearArmed={logsClearArmed}
-      onClear={requestLogsClear}
+      dropped={logsDropped}
+      onClear={() => app.clearLogs()}
       executions={() => { executions(); return app.executionList() }}
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      canFocusNode={(exec, id) => {
+        const tab = liveTabOf(exec)
+        const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
+        return tab !== undefined && identity !== undefined && resolveNodeOccurrence(tab.store.doc, identity.occurrence) !== undefined
+      }}
       filterRequest={executionLogFocus}
       onFilterApplied={(token) => app.consumeExecutionLogFocus(token)}
     />
@@ -2021,19 +2008,14 @@ export function App(props: {
         packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()}
         selection={selectionContext} />,
     }),
-    // Settings is the modal host's proving resident: the body is
-    // placement-agnostic (SettingsDialog owns content, the host owns
-    // backdrop/title/close/Escape), opened via app.modalPanel ('settings'
-    // button, Ctrl+, command).
-    registerBuiltinPanel({
+    app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
-      get description() { return message('shell.panel.settings.description') }, get ariaLabel() { return message('shell.panel.settings.title') },
-      placement: 'modal', allowedPlacements: ['modal'], order: 10,
+      icon: SlidersHorizontal,
       component: () => <SettingsDialog
         settings={app.settings}
         commands={app.commands}
         keybindings={app.keybindings}
-        request={app.settingsOpenRequest.get()}
+        request={settingsRequest()}
         onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
         storageConnection={activeBackend().connection}
         backends={backends()}

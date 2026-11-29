@@ -188,6 +188,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
       const project = projects.find((project) => path === `/api/projects/${project.id}`)
       if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
       if (project && state !== 'starting') return route.fulfill({ json: { project } })
+      if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
+        { principalId: 'local', kind: 'person', categories: {}, self: true },
+      ] })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })
@@ -213,7 +216,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.screenshot({ path: evidencePath('issue-1424', 'cold-open-named.png') })
 
     state = 'ready'
-    await expect(page.getByTestId('engine-run-control')).toBeHidden({ timeout: 7000 })
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
+    await expect(page.locator('.engine-run-starting')).toHaveCount(0)
+    await expect(page.getByTestId('queue-button')).toBeVisible()
     await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
     await page.locator('.dinkster-project-name').click()
     await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()

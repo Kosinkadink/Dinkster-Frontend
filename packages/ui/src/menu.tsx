@@ -37,6 +37,7 @@ export interface ProductAttention {
 
 export interface ProductMenuItem {
   label: string
+  accessibleDescription?: string
   /** Non-interactive visible content; label still names the item. */
   labelContent?: JSX.Element
   description?: string
@@ -79,6 +80,8 @@ interface MenuIdentity {
 function Menu(props: {
   triggerName: string
   menuName: string
+  contextMenu?: boolean
+  onActivate?: (() => void) | undefined
   items: readonly MenuEntry[]
   identity: MenuIdentity | undefined
   account?: boolean
@@ -95,7 +98,6 @@ function Menu(props: {
   filter?: { label: string; placeholder?: string } | undefined
   onTrigger?: (() => void) | undefined
   onOpen?: (() => void) | undefined
-  context?: { onActivate: () => void } | undefined
   children: JSX.Element
 }) {
   const strings = useProductStrings()
@@ -105,17 +107,24 @@ function Menu(props: {
   const entries = createMemo(() => {
     const search = props.filter ? query().trim().toLocaleLowerCase() : ''
     return search
-      ? props.items.filter((entry) => menuItem(entry)?.label.toLocaleLowerCase().includes(search))
+      ? props.items.filter((entry) => {
+        const item = menuItem(entry)
+        return item !== undefined && [item.label, item.accessibleDescription ?? '']
+          .some((text) => text.toLocaleLowerCase().includes(search))
+      })
       : props.items
   })
   const id = createUniqueId()
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
   let menu!: HTMLDivElement
+  let contextPoint: DOMRect | undefined
+  let contextHost: Element | undefined
+  let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
     setOpen(false)
-    if (restoreFocus) (props.context ? root : trigger).focus()
+    if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
@@ -154,7 +163,7 @@ function Menu(props: {
     if (item) revealItem(item)
     ;(item ?? menu).focus({ preventScroll: true })
   }
-  const show = (last = false, point?: { x: number; y: number }) => {
+  const show = (last = false) => {
     setQuery('')
     setOpen(true)
     props.onOpen?.()
@@ -162,10 +171,7 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = props.context
-        ? new DOMRect(point?.x ?? root.getBoundingClientRect().left,
-          point?.y ?? root.getBoundingClientRect().bottom, 0, 0)
-        : trigger.getBoundingClientRect()
+      const anchor = contextPoint ?? trigger.getBoundingClientRect()
       const surface = menu.getBoundingClientRect()
       const margin = tokens.space[8]
       const bounds = {
@@ -219,12 +225,18 @@ function Menu(props: {
       focusInitialItem(last)
     })
   }
+  const showContext = (x: number, y: number, host: Element) => {
+    contextHost = host
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    contextPoint = new DOMRect(x, y, 0, 0)
+    show()
+  }
   // Dismissal listeners exist only while the menu is open, so a page with
   // many menus does not run one handler per menu on every press.
   createEffect(() => {
     if (!open()) return
     const dismiss = () => close()
-    const host = props.context ? root : trigger
+    const host = props.contextMenu ? contextHost! : trigger
     const opened = host.getBoundingClientRect()
     const scroll = (event: Event) => {
       if (menu?.contains(event.target as Node)) return
@@ -246,43 +258,45 @@ function Menu(props: {
   })
   return (
     <div
-      class={props.context
-        ? 'dinkster-menu-anchor dinkster-context-menu'
+      class={props.onActivate ? 'dinkster-menu-anchor dinkster-context-menu'
         : props.windowAction ? 'dinkster-menu-anchor dinkster-window-action' : 'dinkster-menu-anchor'}
+      data-context-menu={props.contextMenu && !props.onActivate || undefined}
       data-project={props.project ? '' : undefined}
       ref={root}
-      role={props.context ? 'group' : undefined}
-      tabIndex={props.context ? 0 : undefined}
-      aria-label={props.context ? props.triggerName : undefined}
-      aria-haspopup={props.context ? 'menu' : undefined}
-      aria-expanded={props.context ? open() : undefined}
-      aria-controls={props.context && open() ? id : undefined}
+      role={props.onActivate ? 'group' : undefined}
+      tabIndex={props.onActivate ? 0 : undefined}
+      aria-label={props.onActivate ? props.triggerName : undefined}
+      aria-haspopup={props.onActivate ? 'menu' : undefined}
+      aria-expanded={props.onActivate ? open() : undefined}
+      aria-controls={props.onActivate && open() ? id : undefined}
       onContextMenu={(event) => {
-        if (!props.context) return
+        if (!props.contextMenu) return
         event.preventDefault()
         event.stopPropagation()
-        root.focus({ preventScroll: true })
-        show(false, { x: event.clientX, y: event.clientY })
+        if (props.onActivate) root.focus({ preventScroll: true })
+        showContext(event.clientX, event.clientY, props.onActivate ? root : event.target as Element)
       }}
       onClick={(event) => {
-        if (props.context && !(event.target as Element).closest('button, a, input, textarea, [role="menu"]')) props.context.onActivate()
+        if (!(event.target as Element).closest('button, a, input, textarea, [role="menu"]')) props.onActivate?.()
       }}
       onKeyDown={(event) => {
-        if (!props.context || event.target !== root) return
-        if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+        if (props.onActivate && event.target === root && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault()
-          event.stopPropagation()
-          show()
-        } else if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          props.context.onActivate()
+          props.onActivate()
+          return
         }
+        if (!props.contextMenu || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        const host = event.target as Element
+        const anchor = host.getBoundingClientRect()
+        showContext(anchor.left, anchor.bottom, host)
       }}
       onFocusOut={(event) => {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
-      <Show when={props.context} fallback={<button
+      <Show when={!props.contextMenu} fallback={props.children}><button
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
         data-fill={props.fill}
@@ -319,7 +333,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </button>}>{props.children}</Show>
+      </button></Show>
       <Show when={open()}>
         <div
           ref={menu}
@@ -441,6 +455,7 @@ function Menu(props: {
                         }
                         aria-checked={item().checked}
                         aria-describedby={item().description ? descriptionId : undefined}
+                        aria-description={item().accessibleDescription}
                         tabindex="-1"
                         aria-label={(() => {
                           const attention = item().attention
@@ -525,17 +540,14 @@ function Menu(props: {
   )
 }
 
-/** A focusable surface with the same menu, keyboard navigation and dismissal as a menu trigger. */
 export function ProductContextMenu(props: {
   label: string
-  items: readonly ProductMenuItem[]
-  onActivate: () => void
+  items: readonly (ProductMenuItem | 'separator')[]
+  onActivate?: (() => void) | undefined
   children: JSX.Element
 }) {
-  return <Menu triggerName={props.label} menuName={props.label} items={props.items}
-    identity={undefined} context={{ onActivate: props.onActivate }}>
-    {props.children}
-  </Menu>
+  return <Menu triggerName={props.label} menuName={props.label} items={props.items} identity={undefined}
+    contextMenu onActivate={props.onActivate}>{props.children}</Menu>
 }
 
 export function ProductMenu(props: {
