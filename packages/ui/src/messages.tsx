@@ -80,6 +80,7 @@ export function ProductErrorBanner(props: {
 
 export interface ProductToastNotification {
   readonly message: string
+  readonly detail?: string
   readonly tone?: 'success' | 'info' | 'error'
   readonly subject?: { readonly icon: LucideIcon; readonly name: string }
   readonly action?: { readonly label: string; readonly onSelect: () => void }
@@ -196,7 +197,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
   return (
     <div
       ref={toast}
-      class="dinkster-message dinkster-toast-message"
+      class="dinkster-toast-message"
       data-kind={props.notification.tone ?? 'success'}
       data-leaving={leaving() ? '' : undefined}
       data-paused={paused() ? '' : undefined}
@@ -224,7 +225,8 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
         onClick={dismiss}
       />
       <ProductIcon icon={props.notification.tone === 'error' ? CircleAlert : props.notification.tone === 'info' ? Info : Check} />
-      <span class="dinkster-message-copy">{props.notification.message}
+      <span class="dinkster-message-copy"><span>{props.notification.message}</span>
+        <Show when={props.notification.detail}>{(detail) => <span class="dinkster-toast-detail">{detail()}</span>}</Show>
         <Show when={props.notification.subject}>{(subject) => <span class="dinkster-toast-subject">
           <ProductIcon icon={subject().icon} />{subject().name}
         </span>}</Show>

@@ -18,7 +18,7 @@ export function ToastGallery() {
   const add = (persistent = false) => {
     const id = String(++sequence)
     setItems((previous) => [...previous, persistent
-      ? { id, message: 'Run refused - 2 problems', tone: 'error', persistent: true,
+      ? { id, message: 'Run refused', detail: '2 problems', tone: 'error', persistent: true,
           action: { label: 'Show Problems', onSelect: () => setActivity('Problems opened') } }
       : { id, message: 'Saved', subject: { icon: BlueprintIcon, name: `Color tools ${id}` },
           action: { label: 'Show in Library', onSelect: () => setActivity(`Library opened for Color tools ${id}`) } }])
