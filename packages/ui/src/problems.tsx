@@ -35,18 +35,21 @@ export function ProductProblems(props: {
       <Show when={props.fixAll}>{(action) => <ProductButton fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
     </div>
     <Show when={props.blocks.length > 0} fallback={<div class="dinkster-problems-empty"><strong>{props.emptyLabel}</strong></div>}>
-      <For each={props.blocks}>{(block) => <ProductContextMenu
-        label={block.title}
-        onActivate={() => props.onActivate(block)}
-        items={[
-          { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block) },
-          { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block) },
-        ]}>
-        <div class="dinkster-problem-block">
-          <div class="dinkster-problem-block-heading"><strong>{block.title}</strong><Show when={block.context}>{(context) => <span>{context()}</span>}</Show></div>
-          <ProblemLines lines={block.lines} onAction={(line, action) => props.onAction(block, line, action)} />
-        </div>
-      </ProductContextMenu>}</For>
+      <For each={props.blocks.map((block) => block.key)}>{(key) => {
+        const block = () => props.blocks.find((candidate) => candidate.key === key)!
+        return <ProductContextMenu
+          label={block().title}
+          onActivate={() => props.onActivate(block())}
+          items={[
+            { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
+            { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
+          ]}>
+          <div class="dinkster-problem-block">
+            <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span>{context()}</span>}</Show></div>
+            <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+          </div>
+        </ProductContextMenu>
+      }}</For>
     </Show>
   </div>
 }
