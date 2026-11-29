@@ -125,6 +125,7 @@ import { FolderBrowserGallery } from './folder-browser.js'
 import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
+import { ToastGallery } from './toasts.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -265,6 +266,8 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#toasts'
+            ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
             : (navigation.find((item) => item.href === route())?.label ??
@@ -1185,6 +1188,11 @@ function Gallery() {
                 />
               </Section>
             </Match>
+            <Match when={route() === '#toasts'}>
+              <Section title="Toast stack" components="ProductToastStack, ProductFixesNotice">
+                <ToastGallery />
+              </Section>
+            </Match>
             <Match when={route() === '#messages'}>
               <Section
                 title="Menus"
@@ -1248,6 +1256,7 @@ function Gallery() {
                 title="Messages"
                 components="ProductNotice, ProductErrorBanner, ProductToast, ProductField"
               >
+                <ProductLink href="#toasts">Toast stack examples</ProductLink>
                 <ProductNotice>
                   This is a standing page notice. It has no dismiss action.
                 </ProductNotice>
