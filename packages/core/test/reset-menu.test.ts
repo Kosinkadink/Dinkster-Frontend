@@ -114,6 +114,30 @@ const valuesOf = (item: MenuItem) => {
 }
 
 describe('reset menu contributions', () => {
+  it('resets a save target or one part without changing wired or unrelated fields', () => {
+    const schema: NodeSchema = { ...tunableSchema, body: [
+      { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+        widget: { widgetType: 'STRING', options: {}, default: null } },
+      { kind: 'input', id: 'name', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+        widget: { widgetType: 'STRING', options: {}, default: 'images/default' } },
+      { kind: 'editor', id: 'target', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'name' } } },
+      tunableSchema.body[1]!,
+    ] }
+    const contribution = resetMenuContributions(() => () => schema).find((item) => item.targets.includes('editor'))!
+    const context = ctx({ kind: 'editor', nodeId: 'n1', inputId: 'target' }, { mount: 'archive', name: 'other/name', steps: 37 })
+    expect(valuesOf(contribution.resolve(context)[0]!).params.values).toEqual({ mount: null, name: 'images/default' })
+    for (const [part, expected] of [['mount', { mount: null }], ['name', { name: 'images/default' }]] as const) {
+      expect(valuesOf(contribution.resolve({ ...context, target: { kind: 'editor', nodeId: 'n1', inputId: 'target', part } })[0]!).params.values).toEqual(expected)
+    }
+    const graph = context.doc.graphs.g0!
+    const wired = { ...context, doc: { ...context.doc, graphs: { g0: { ...graph, links: {
+      wire: { id: 'wire', from: { node: asNodeId('source'), port: 'value' }, to: { node: asNodeId('n1'), port: 'mount' } },
+    } } } } } as MenuContext
+    expect(valuesOf(contribution.resolve(wired)[0]!).params.values).toEqual({ name: 'images/default' })
+    expect(contribution.resolve({ ...wired, target: { kind: 'editor', nodeId: 'n1', inputId: 'target', part: 'mount' } })[0]!.disabled).toBe(true)
+    const defaults = ctx({ kind: 'editor', nodeId: 'n1', inputId: 'target' }, { mount: null, name: 'images/default' })
+    expect(contribution.resolve(defaults)[0]!.disabled).toBe(true)
+  })
 
   it('widget reset writes that widget LIVE default; disabled when unmodified', () => {
     const modified = widgetReset!.resolve(ctx(widgetTarget('steps'), { steps: 30 }))

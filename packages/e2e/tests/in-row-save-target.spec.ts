@@ -125,9 +125,6 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
     ['Enter', (page) => page.keyboard.press('Enter'), { mount: 'archive', prefix: 'renders/final' }],
     ['Tab', async (page) => {
       await page.keyboard.press('Tab')
-      await expect(box(page).getByRole('button', { name: 'Reset to default' })).toBeFocused()
-      expect(await target(page)).toEqual(stored)
-      await page.keyboard.press('Tab')
     }, { mount: 'archive', prefix: 'renders/tab' }],
     ['a click outside', async (page) => { await page.mouse.click(900, 700) }, { mount: 'archive', prefix: 'renders/click' }],
   ]
@@ -241,7 +238,7 @@ test('a name that cannot be used is not stored and the earlier target stays', as
   }
 })
 
-test('Project default stores no mount, an empty target shows its default name, and Reset changes only the draft', async ({ page }) => {
+test('Project default stores no mount, an empty target shows its default name, and the menu resets the target', async ({ page }) => {
   await openTargets(page)
   // Picking Project default stores only the name; the row names the mount it means here.
   await openRow(page, 'gallery')
@@ -264,16 +261,27 @@ test('Project default stores no mount, an empty target shows its default name, a
   await expect(prefix(page)).toHaveValue('ComfyUI')
   await page.keyboard.press('Enter')
   expect(await target(page, 'gallery')).toBeNull()
-  // Reset changes the draft, not the stored target, and keeps Name focused.
+  // The target menu resets both parts as one undoable edit.
   await openRow(page, 'save')
-  await box(page).getByRole('button', { name: 'Reset to default' }).press('Enter')
+  await expect(box(page).getByRole('button', { name: 'Reset to default' })).toHaveCount(0)
+  const point = await rowPoint(page, 'save', 'target')
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toContainText('Project default')
   await expect(prefix(page)).toHaveValue('ComfyUI')
-  await expect(prefix(page)).toBeFocused()
-  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
-  await page.keyboard.press('Enter')
   await expect.poll(() => target(page)).toEqual({ prefix: 'ComfyUI' })
+  expect(await undo(page)).toBe(true)
+  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+  for (const [part, expected] of [
+    [mount, { prefix: 'renders/portrait' }],
+    [prefix, { mount: 'output', prefix: 'ComfyUI' }],
+  ] as const) {
+    await part(page).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
+    await expect.poll(() => target(page)).toEqual(expected)
+    expect(await undo(page)).toBe(true)
+  }
 })
 
 test('in a project with no default output mount, Project default says a run cannot save but nothing is refused', async ({ page }) => {

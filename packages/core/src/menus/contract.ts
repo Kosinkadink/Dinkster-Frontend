@@ -89,6 +89,12 @@ export type MenuTarget =
        */
       readonly construct?: true
     }
+  | {
+      readonly kind: 'editor'
+      readonly nodeId: string
+      readonly inputId: string
+      readonly part?: 'mount' | 'name'
+    }
   | { readonly kind: 'group'; readonly groupId: string }
   | { readonly kind: 'line'; readonly nodeId: string; readonly key: string; readonly folded: boolean }
   | {

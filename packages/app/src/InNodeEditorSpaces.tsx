@@ -188,6 +188,7 @@ export function NodeEditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly canvas: HTMLCanvasElement
+  readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
   /** The canvas paints the node at a dragged picture height, and stores it when the drag ends. */
   readonly pictureHeight: {
     readonly preview: (height: number | undefined) => void
@@ -251,6 +252,13 @@ export function NodeEditorSpaceOverlay(props: {
     }))
   }
   const forwardContextMenu = (event: MouseEvent): void => {
+    if (props.saveTargetMenu !== undefined) {
+      event.preventDefault()
+      event.stopPropagation()
+      const part = event.target instanceof Element ? event.target.closest('[data-save-target-part]')?.getAttribute('data-save-target-part') : undefined
+      props.saveTargetMenu(event, part === 'mount' || part === 'name' ? part : undefined)
+      return
+    }
     const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
     if (field === document.activeElement && field !== null && !field.matches(':disabled, [readonly]') &&
         (!(field instanceof HTMLInputElement) || ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(field.type))) return
@@ -385,12 +393,6 @@ export function SaveTargetSpace(props: {
     }}>{message(failed() ? 'saveTargetWidget.failedShort' : mountStops() ? 'saveTargetWidget.noDefaultShort'
       : mountGone() ? 'saveTargetWidget.missingShort' : 'saveTargetWidget.noMountsShort', mountWords())}</CanvasEditorNote>
   </Show>
-  const defaultTarget = () => isSaveTarget(props.declared) || isProjectDefaultTarget(props.declared) ? props.declared : undefined
-  const differs = () => {
-    if (props.parts !== undefined) return !prefixBlocked() && prefix() !== props.parts.name.declared || !mountBlocked() && mount() !== props.parts.mount.declared
-    const value = defaultTarget()
-    return value !== undefined && (prefix() !== value.prefix || mount() !== (isSaveTarget(value) ? value.mount : null))
-  }
   const store = async (): Promise<boolean> => {
     if (props.wired || blocked() || pending()) return false
     if (props.parts !== undefined) {
@@ -486,19 +488,6 @@ export function SaveTargetSpace(props: {
       onPick={pick}
       mountProblem={mountNote}
       {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
-      {...(!props.wired && !blocked() && differs() ? {
-        reset: { label: message('saveTargetWidget.reset'), onClick: () => {
-          prefixInput?.focus()
-          if (props.parts !== undefined) {
-            if (!mountBlocked()) setMount(typeof props.parts.mount.declared === 'string' ? props.parts.mount.declared : null)
-            if (!prefixBlocked()) setPrefix(typeof props.parts.name.declared === 'string' ? props.parts.name.declared : '')
-          } else {
-            const value = defaultTarget()!
-            setMount(isSaveTarget(value) ? value.mount : null)
-            setPrefix(value.prefix)
-          }
-        } },
-      } : {})}
       mountRef={(element) => { mountButton = element }}
       prefixRef={(element) => {
         prefixInput = element
