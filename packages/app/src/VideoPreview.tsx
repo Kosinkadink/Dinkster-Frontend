@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
+import { ProductIconButton } from '@dinkster/ui'
+import { StepBack, StepForward } from 'lucide-solid'
 import { ProductSlider } from './ProductSlider.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { failureMessage } from './request-failure.js'
@@ -261,8 +263,8 @@ export function VideoPreview(props: {
         <div class="video-preview-buttons">
           <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} title="Play preview from its playback time, not the indexed inspection frame" onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
           {/* Pending requests use aria-disabled to retain keyboard focus. */}
-          <button type="button" aria-label="Previous frame" title="Previous frame (,)" disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)}>,</button>
-          <button type="button" aria-label="Next frame" title="Next frame (.)" disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)}>.</button>
+          <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
+          <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
           <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={key === 'muted' ? 'Mute video' : `${key === 'loop' ? 'Loop' : 'Autoplay'} video`} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{key === 'muted' ? 'Mute' : key === 'loop' ? 'Loop' : 'Auto'}</button>}</For>
         </div>
         <div class="video-preview-readout" data-testid="video-timing">

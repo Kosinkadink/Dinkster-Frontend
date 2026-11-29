@@ -19,6 +19,8 @@ assert.ok(['field', 'canvas'].includes(surface))
 const requestedWidth = process.env.DINKSTER_PREVIEW_WIDTH
 assert.ok(!requestedWidth || ['1440', '390'].includes(requestedWidth))
 const layoutOnly = process.env.DINKSTER_PREVIEW_LAYOUT === '1'
+const controlsOnly = process.env.DINKSTER_PREVIEW_CONTROLS === '1'
+assert.ok(!controlsOnly || (surface === 'field' && !layoutOnly))
 assert.ok(!layoutOnly || (surface === 'field' && requestedWidth === '390'))
 const viewports = [
   [1440, 950],
@@ -207,6 +209,46 @@ try {
     const state = { width, height, completed: false }
     result.states.push(state)
     await page.setViewportSize({ width, height })
+    if (controlsOnly) {
+      await expect(controls).toBeVisible()
+      await expect(
+        page.getByTestId('asset-editor').locator('.collection-items'),
+      ).toBeVisible()
+      for (const [label, shortcut] of [
+        ['Previous frame', ','],
+        ['Next frame', '.'],
+      ]) {
+        const button = controls.getByRole('button', {
+          name: label,
+          exact: true,
+        })
+        await expect(button).toBeVisible()
+        await expect(button.locator('svg')).toHaveCount(1)
+        await expect(button).toHaveAttribute('data-tooltip-label', label)
+        await expect(button).toHaveAttribute('data-tooltip-shortcut', shortcut)
+      }
+      state.geometry = await controls
+        .locator('.video-preview-buttons')
+        .evaluate((element) => ({
+          bounds: element.getBoundingClientRect().toJSON(),
+          buttons: [...element.querySelectorAll('button')].map((button) => ({
+            label: button.getAttribute('aria-label'),
+            bounds: button.getBoundingClientRect().toJSON(),
+            disabled: button.disabled,
+            ariaDisabled: button.getAttribute('aria-disabled'),
+          })),
+        }))
+      state.graphs = await page.evaluate(
+        () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+      )
+      assert.deepEqual(state.graphs, document.graphs)
+      assert.deepEqual(result.uploads, [])
+      await page.screenshot({
+        path: join(artifacts, `field-icons-${width}.png`),
+      })
+      state.completed = true
+      continue
+    }
     if (surface === 'canvas')
       await page.evaluate(() => window.__dinksterTest.renderer.fitToScene())
     await expect(controls).toBeVisible()
