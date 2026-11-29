@@ -28,11 +28,13 @@ import { graphAllocator } from './alloc.js'
 import type { CommandDefinition } from './contract.js'
 import {
   REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY,
+  REPLACEMENT_SIGNATURE_EXT_KEY,
   replacementSourceStateHash,
   type NodeReplacePlan,
 } from '../replace/plan.js'
 import { occurrenceEndpointReferencesDefinition } from '../compile/effective-topology.js'
 import { pruneNetDisplayState, removeAuthoredNetViews, removeNetDeliverySuppressions, removeProjectedLinkSuppressions } from './occurrence-cleanup.js'
+import { boundaryItems, withBoundaryItems } from '../format/document.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -229,6 +231,7 @@ const nodeReplace: CommandDefinition = {
       typeof p.nodeId !== 'string' ||
       typeof p.from !== 'string' ||
       typeof p.to !== 'string' ||
+      (p.targetSignature !== undefined && (typeof p.targetSignature !== 'string' || p.targetSignature.length === 0 || p.from !== p.to || p.sourceStateGuard === undefined)) ||
       !isObj(p.values) ||
       !Array.isArray(p.inputRewires) ||
       !p.inputRewires.every(isLinkRewire) ||
@@ -281,6 +284,13 @@ const nodeReplace: CommandDefinition = {
 
     if (p.sourceStateGuard !== undefined && replacementSourceStateHash(def, node) !== p.sourceStateGuard)
       return [err('replace.stale', `node.replace: source state of '${p.nodeId}' changed since planning`)]
+
+    if (p.targetSignature !== undefined && context.kind === 'initial') {
+      if (context.schemaResolverFor === undefined)
+        return [err('replace.schemaAuthorityUnavailable', 'node.replace: trusted schema authority is unavailable for a signed migration')]
+      if (context.schemaResolverFor(doc)(p.to)?.signature !== p.targetSignature)
+        return [err('replace.stale', `node.replace: target signature for '${p.nodeId}' changed since planning`)]
+    }
 
     if (targetSchemaGuards !== undefined) {
       if (context.kind === 'initial') {
@@ -471,7 +481,7 @@ const nodeReplace: CommandDefinition = {
     // a changed boundary makes the plan stale.
     const boundaryRewires = (p.boundaryRewires ?? []) as NonNullable<NodeReplacePlan['boundaryRewires']>
     for (const r of boundaryRewires) {
-      const items = r.side === 'input' ? def.boundary?.inputs : def.boundary?.outputs
+      const items = r.side === 'input' ? boundaryItems(def.boundary, 'inputs') : boundaryItems(def.boundary, 'outputs')
       const item = items?.find((i) => i.id === r.item)
       const b = r.alsoIndex === undefined ? item?.binds : item?.alsoBinds?.[r.alsoIndex]
       if (!b || b.kind !== 'port' || b.node !== p.nodeId)
@@ -492,7 +502,7 @@ const nodeReplace: CommandDefinition = {
         JSON.stringify([g.side, g.item, g.alsoIndex ?? null, g.port, g.promoted === true])
       const stale = err('replace.stale', `node.replace: the subgraph boundary bindings of '${p.nodeId}' changed since planning`)
       const current: string[] = []
-      for (const item of def.boundary?.inputs ?? []) {
+      for (const item of boundaryItems(def.boundary, 'inputs') ?? []) {
         if (item.binds.node === p.nodeId) {
           if (item.binds.kind !== 'port') return [stale]
           current.push(guardKey({ item: item.id, side: 'input', port: item.binds.port,
@@ -504,7 +514,7 @@ const nodeReplace: CommandDefinition = {
           current.push(guardKey({ item: item.id, side: 'input', port: a.port, alsoIndex: i }))
         }
       }
-      for (const item of def.boundary?.outputs ?? []) {
+      for (const item of boundaryItems(def.boundary, 'outputs') ?? []) {
         if (item.binds.node === p.nodeId) {
           if (item.binds.kind !== 'port') return [stale]
           current.push(guardKey({ item: item.id, side: 'output', port: item.binds.port }))
@@ -551,10 +561,14 @@ const nodeReplace: CommandDefinition = {
     } else if (node.controllers !== undefined) {
       tx.remove(['graphs', graphId, 'nodes', p.nodeId, 'controllers'])
     }
-    if (migrationArchive !== undefined) {
+    if (migrationArchive !== undefined || p.targetSignature !== undefined) {
       tx.set(['graphs', graphId, 'nodes', p.nodeId, 'ext'], {
         ...(node.ext ?? {}),
-        [REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY]: p.migrationArchive!,
+        ...(migrationArchive === undefined ? {} : { [REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY]: p.migrationArchive! }),
+        ...(p.targetSignature === undefined ? {} : { [REPLACEMENT_SIGNATURE_EXT_KEY]: {
+          type: p.to, signature: p.targetSignature,
+          environmentSignature: doc.environment?.nodes[p.from]?.signature ?? null,
+        } }),
       })
     }
 
@@ -661,13 +675,13 @@ const nodeReplace: CommandDefinition = {
     }
 
     // -- Boundary bindings ------------------------------------------------------
-    // Whole-array replacement per side (like net sinks): the transaction
-    // records the old array, so undo restores every binding at once.
+    // Whole-boundary replacement per side (like net sinks): the transaction
+    // records the old boundary, so undo restores every binding at once.
     for (const side of ['input', 'output'] as const) {
       const rewires = boundaryRewires.filter((r) => r.side === side)
       if (rewires.length === 0) continue
       const key = side === 'input' ? 'inputs' : 'outputs'
-      const items = (side === 'input' ? def.boundary?.inputs : def.boundary?.outputs) ?? []
+      const items = (side === 'input' ? boundaryItems(def.boundary, 'inputs') : boundaryItems(def.boundary, 'outputs')) ?? []
       const next = items.map((item) => {
         const mine = rewires.filter((r) => r.item === item.id)
         if (mine.length === 0) return item
@@ -686,7 +700,7 @@ const nodeReplace: CommandDefinition = {
         }
         return { ...item, binds, ...(alsoBinds !== undefined ? { alsoBinds } : {}) }
       })
-      tx.set(['graphs', graphId, 'boundary', key], next as unknown as Json)
+      tx.set(['graphs', graphId, 'boundary'], withBoundaryItems(tx.current.graphs[graphId]!.boundary, key, next) as unknown as Json)
     }
 
     return []

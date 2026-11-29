@@ -18,6 +18,10 @@ async function expectWholeTabs(tablist: Locator, tabs: Locator): Promise<void> {
     expect(await tab.isVisible()).toBe(true)
     expect(box.x).toBeGreaterThanOrEqual(strip.x - 1)
     expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
+    const title = await tab.locator('.tab-title-text').evaluate((element) => ({
+      shown: element.clientWidth, full: element.scrollWidth,
+    }))
+    expect(title.shown).toBeGreaterThanOrEqual(title.full)
   }
 }
 
@@ -453,9 +457,11 @@ test('a floating when-gated panel hides while disabled and returns when re-enabl
   await expect(floating).toBeVisible()
 })
 
-test('logs live in the toggleable bottom panel; the status bar stays put', async ({ page }) => {
+test('logs shrink the canvas in the toggleable bottom panel; the status bar stays put', async ({ page }) => {
   await expect(page.getByTestId('bottom-panel')).not.toBeVisible()
   await expect(page.getByTestId('status-bar')).toBeVisible()
+  const canvas = page.getByTestId('graph-canvas')
+  const before = (await canvas.boundingBox())!
 
   await page.getByTestId('bottom-panel-toggle').click()
   const zone = page.getByTestId('dock-zone-bottom')
@@ -470,6 +476,9 @@ test('logs live in the toggleable bottom panel; the status bar stays put', async
   const panel = (await page.getByTestId('bottom-panel').boundingBox())!
   const status = (await page.getByTestId('status-bar').boundingBox())!
   expect(panel.y + panel.height).toBeLessThanOrEqual(status.y + 1)
+  const after = (await canvas.boundingBox())!
+  expect(after.height).toBeLessThan(before.height - 100)
+  expect(after.y + after.height).toBeLessThanOrEqual(panel.y + 1)
 
   // Close via the header X; the status bar survives.
   await zone.getByTestId('dock-zone-close').click()
@@ -478,8 +487,17 @@ test('logs live in the toggleable bottom panel; the status bar stays put', async
   await expect(page.getByTestId('bottom-panel-toggle')).toBeFocused()
 })
 
-test('bottom panel and rail toggles are independent of the dock', async ({ page }) => {
+test('the dock shrinks the canvas and stays independent of bottom panel and rail toggles', async ({ page }) => {
+  const canvas = page.getByTestId('graph-canvas')
+  const before = (await canvas.boundingBox())!
   await page.getByTestId('library-toggle').click()
+  await expect(page.getByTestId('library-overlay')).toBeVisible()
+  const after = (await canvas.boundingBox())!
+  expect(after.x).toBeGreaterThan(before.x + 200)
+  expect(after.width).toBeLessThan(before.width - 200)
+  const dock = (await page.getByTestId('dock-panel').boundingBox())!
+  expect(dock.x + dock.width).toBeLessThanOrEqual(after.x + 1)
+
   await page.getByTestId('bottom-panel-toggle').click()
   await expect(page.getByTestId('dock-panel')).toBeVisible()
   await expect(page.getByTestId('bottom-panel')).toBeVisible()
@@ -492,35 +510,6 @@ test('bottom panel and rail toggles are independent of the dock', async ({ page 
   await expect(page.getByTestId('bottom-panel')).toBeVisible()
   await page.getByTestId('rail-toggle').click()
   await expect(page.getByTestId('dock-zone-right')).toBeVisible()
-})
-
-test('open dock shrinks the canvas instead of covering it', async ({ page }) => {
-  const canvas = page.getByTestId('graph-canvas')
-  const before = (await canvas.boundingBox())!
-
-  await page.getByTestId('library-toggle').click()
-  await expect(page.getByTestId('library-overlay')).toBeVisible()
-  const after = (await canvas.boundingBox())!
-
-  // Canvas moved right and narrowed by the dock width; it is still there.
-  expect(after.x).toBeGreaterThan(before.x + 200)
-  expect(after.width).toBeLessThan(before.width - 200)
-
-  const dock = (await page.getByTestId('dock-panel').boundingBox())!
-  expect(dock.x + dock.width).toBeLessThanOrEqual(after.x + 1)
-})
-
-test('open bottom panel shrinks the canvas instead of covering it', async ({ page }) => {
-  const canvas = page.getByTestId('graph-canvas')
-  const before = (await canvas.boundingBox())!
-
-  await page.getByTestId('bottom-panel-toggle').click()
-  await expect(page.getByTestId('bottom-panel')).toBeVisible()
-  const after = (await canvas.boundingBox())!
-
-  expect(after.height).toBeLessThan(before.height - 100)
-  const panel = (await page.getByTestId('bottom-panel').boundingBox())!
-  expect(after.y + after.height).toBeLessThanOrEqual(panel.y + 1)
 })
 
 test('narrow side surfaces preserve tabs and status without document overflow', async ({ page }) => {
@@ -714,11 +703,11 @@ test('layout menu switches persist and Reset layout restores the bars and region
   await expect(page.getByRole('menu', { name: 'Customize layout' })).toBeHidden()
 })
 
-test('right-zone tab strip shrinks tabs with ellipsis instead of a native scrollbar', async ({ page }) => {
+test('right-zone tab strip keeps complete titles in the strip or its menu without a native scrollbar', async ({ page }) => {
   await page.evaluate(() => {
     for (let index = 0; index < 3; index += 1) {
       window.__dinksterTest!.app.panels.register({
-        id: `overflow-proof-${index}`, title: `Overflow proof ${index}`,
+        id: `overflow-proof-${index}`, title: `Panel ${index}`,
         placement: 'rail', allowedPlacements: ['rail'], order: 100 + index,
         when: () => true,
         component: () => document.createElement('div'),
@@ -738,8 +727,7 @@ test('right-zone tab strip shrinks tabs with ellipsis instead of a native scroll
   const tablist = zone.getByRole('tablist', { name: 'Inspector panels' })
   expect(['auto', 'scroll']).not.toContain(await tablist.evaluate((element) => getComputedStyle(element).overflowX))
 
-  // Tabs shrink only to their ellipsis floor, never to zero-width slivers,
-  // and each label carries its full title for the product tooltip.
+  // Visible titles stay whole, with their badges and product tooltips.
   const tabs = zone.locator('[role="tab"]')
   expect(await tabs.count()).toBeGreaterThanOrEqual(3)
   for (const tab of await tabs.all()) {
@@ -754,7 +742,7 @@ test('right-zone tab strip shrinks tabs with ellipsis instead of a native scroll
   expect(hiddenTitles.length).toBeGreaterThan(0)
   await expect(zone.getByTestId('dock-zone-close')).toBeVisible()
 
-  // At the minimum width the floors cannot all fit. No partial tab remains,
+  // At the minimum width the titles cannot all fit. No partial tab remains,
   // and the all-tabs menu keeps every hidden tab reachable by pointer.
   await zone.getByTestId('dock-zone-overflow-button').click()
   const menu = zone.getByTestId('dock-zone-overflow-menu')
@@ -820,4 +808,14 @@ test('right-zone tab strip shrinks tabs with ellipsis instead of a native scroll
   await page.keyboard.press('Home')
   await expect(overflowButton).toBeVisible()
   await expect(menu).not.toBeVisible()
+  // The recreated overflow must retain live action refs, not just look closed.
+  const hiddenAgain = await tabs.evaluateAll((elements) => elements
+    .find((element) => element.getClientRects().length === 0)
+    ?.querySelector('.tab-title-text')?.textContent)
+  expect(hiddenAgain).toBeTruthy()
+  await overflowButton.click()
+  await menu.getByRole('menuitemradio').filter({ has: page.getByText(hiddenAgain!, { exact: true }) }).click()
+  await expect(activeTab.locator('.tab-title-text')).toHaveText(hiddenAgain!)
+  await expect(menu).not.toBeVisible()
+  await expectWholeTabs(tablist, tabs)
 })

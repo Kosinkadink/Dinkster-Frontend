@@ -10,7 +10,8 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DinksterNodesPayload } from '@dinkster/core'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import { asLineageId, type DinksterNodesPayload, type WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry, type HistoryRunRecord, type LibraryRecord } from '@dinkster/client'
 import {
   AppState,
@@ -20,7 +21,7 @@ import {
   type Backend,
   type Tab,
 } from '../src/app-state.js'
-import { runsSource, templatesSource, workflowsSource } from '../src/collections.js'
+import { boardsSource, runsSource, templatesSource, workflowsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
@@ -89,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   app.dispose()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -113,18 +115,25 @@ async function twoBackends(): Promise<{
 }
 
 describe('owned collection pages', () => {
-  it('a continuation cursor minted by one backend is refused against another', async () => {
+  it.each([['workflow', workflowsSource], ['board', boardsSource]] as const)('%s continuation cursors are refused against another backend', async (kind, source) => {
     const { a, b, tab } = (await twoBackends())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 27, 12, 0, 0))
     const listA = vi
       .spyOn(a.connection, 'listLibrary')
-      .mockResolvedValue({ records: [record()], cursor: 'pageA2' })
-    const src = workflowsSource(app)
+      .mockResolvedValue({ records: [
+        record({ modified: new Date(2026, 10, 27, 4, 0, 47).getTime() / 1000, labels: [WORKFLOW_LABEL, 'review'] }),
+        record({ id: 'yesterday', modified: new Date(2026, 10, 26, 23, 59, 43).getTime() / 1000 }),
+      ], cursor: 'pageA2' })
+    const src = source(app)
 
     const page = await src.page({ query: '', limit: 24 })
     expect(page.items[0]!.owner).toBe(a.id)
-    expect(page.items[0]!.subtitle).toMatch(/^Modified /)
-    expect(page.items[0]!.details).toContainEqual({ label: 'workflow id', text: 'r1' })
-    expect(page.items[0]!.details).toContainEqual({ label: 'backend', text: 'A' })
+    expect(page.items.map((entry) => entry.subtitle)).toEqual(['Modified today, 4:00 AM', 'Modified 11/26/2026'])
+    if (kind === 'workflow') expect(page.items[0]!.details?.some((detail) => detail.label === 'modified')).toBe(false)
+    expect(page.items[0]!.badges).toContain('review')
+    expect(page.items[0]!.badges).not.toContain('rev 1')
+    expect(JSON.parse(page.items[0]!.diagnostics!)).toMatchObject({ revision: 1, id: 'r1', backend: 'A' })
     expect(page.cursor).toBeDefined()
 
     // Same backend: the continuation decodes back to the raw server cursor.
@@ -153,12 +162,7 @@ describe('owned collection pages', () => {
     const templates = await templatesSource(app).page({ query: '', limit: 24 })
     expect(templates.owner).toBe(a.id)
     expect(templates.items[0]!.owner).toBe(a.id)
-    expect(templates.items[0]!.details).toEqual([
-      { label: 'template id', text: 't1' },
-      { label: 'pack', text: 'core' },
-      { label: 'backend', text: 'A' },
-      { label: 'digest', text: 'sha256:x' },
-    ])
+    expect(JSON.parse(templates.items[0]!.diagnostics!)).toMatchObject({ id: 't1', pack: 'core', backend: 'A', digest: 'sha256:x' })
     // Empty pages carry the owner too - PAGE-scoped operations (clear all)
     // need a target even when the corpus is empty or the query matched
     // nothing.
@@ -316,6 +320,32 @@ describe('mid-flight owner loss', () => {
     expect(codes).not.toContain('template.openFailed')
   })
 
+  it('replaces the Templates page in place and ignores a result after that page closes', async () => {
+    const { a, tab } = await twoBackends()
+    const template = { ...structuredClone(tab.store.doc), lineage: asLineageId('page-template') }
+    app.pages.register({ id: 'templates', title: 'Templates', icon: LayoutTemplate, component: () => undefined })
+    const page = app.pages.open('templates')!
+    const neighbour = app.createWorkflow()
+    app.activeTabId.set(page.id)
+    const before = app.pages.tabs().map((tab) => tab.id)
+    vi.spyOn(a.connection, 'fetchTemplateBody').mockResolvedValue(template)
+    expect(await app.openTemplate('core', 't1', 'Starter', a.id, page)).toBe(true)
+    const opened = app.activeTab()!
+    expect(app.backendForTab(opened)).toBe(a)
+    expect(app.pages.tabs().map((tab) => tab.id)).toEqual(before.map((id) => id === page.id ? opened.id : id))
+    expect(app.pages.tabs().some((tab) => tab.id === neighbour.id)).toBe(true)
+
+    const reopened = app.pages.open('templates')!
+    const count = app.tabs.get().length
+    let release!: (value: WorkflowDocument | undefined) => void
+    vi.mocked(a.connection.fetchTemplateBody).mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
+    const pending = app.openTemplate('core', 't2', 'Late starter', a.id, reopened)
+    app.pages.close(reopened.id)
+    release({ ...template, lineage: asLineageId('late-template') })
+    expect(await pending).toBe(false)
+    expect(app.tabs.get()).toHaveLength(count)
+  })
+
   it('opens region templates with a readable left-to-right layout', async () => {
     const { a } = (await twoBackends())
     const template = structuredClone(DOC) as any
@@ -335,8 +365,10 @@ describe('mid-flight owner loss', () => {
       nodes: { work: { id: 'work', type: 'std.math.add_ints', values: { b: 1 } } },
       links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
       boundary: {
-        inputs: [{ id: 'value', binds: { kind: 'port', node: 'work', port: 'a' } }],
-        outputs: [{ id: 'result', binds: { kind: 'port', node: 'work', port: 'sum' } }],
+        body: [
+          { kind: 'input', id: 'value', binds: { kind: 'port', node: 'work', port: 'a' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'sum' } },
+        ],
       },
     }
     template.view.graphs = {

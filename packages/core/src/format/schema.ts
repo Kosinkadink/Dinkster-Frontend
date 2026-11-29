@@ -110,6 +110,20 @@ const boundaryItem = {
     promoted: { type: 'boolean' },
     // Presentation only; invariants allow it on inputs shown as fields.
     wireHidden: { const: true },
+    // Layout only; invariants place limits and visible on inputs.
+    tooltip: { type: 'string', minLength: 1 },
+    limits: {
+      type: 'object',
+      minProperties: 1,
+      additionalProperties: false,
+      properties: { min: { type: 'number' }, max: { type: 'number' } },
+    },
+    visible: {
+      type: 'object',
+      required: ['formula'],
+      additionalProperties: false,
+      properties: { formula: { type: 'string', minLength: 1 } },
+    },
     ext: { $ref: '#/$defs/extData' },
   },
   allOf: [
@@ -241,6 +255,7 @@ export const WORKFLOW_SCHEMA = {
             properties: {
               pack: { type: 'string', minLength: 1 },
               signature: { type: 'string', minLength: 1 },
+              inputLabels: { type: 'object', additionalProperties: { type: 'string', minLength: 1 } },
             },
           },
         },
@@ -422,11 +437,74 @@ export const WORKFLOW_SCHEMA = {
         { type: 'object', required: ['kind', 'templateId'], properties: { kind: { const: 'variable' }, templateId: { type: 'string', minLength: 1 }, allowedTypes: { type: 'array', items: { $ref: '#/$defs/typeExpr' } } } },
         { type: 'object', required: ['kind', 'element'], properties: { kind: { enum: ['list', 'asset', 'stream'] }, element: { $ref: '#/$defs/typeExpr' } } },
         { type: 'object', required: ['kind', 'elements'], properties: { kind: { const: 'tuple' }, elements: { type: 'array', items: { $ref: '#/$defs/typeExpr' } } } },
+        { type: 'object', required: ['kind', 'name', 'fields'], properties: { kind: { const: 'record' }, name: { type: 'string', minLength: 1 }, fields: { type: 'array', items: { type: 'object', required: ['id', 'name', 'type', 'optional'], properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string', minLength: 1 }, type: { $ref: '#/$defs/typeExpr' }, optional: { type: 'boolean' } } } } } },
+        { type: 'object', required: ['kind', 'input', 'index'], properties: { kind: { const: 'record_field' }, input: { type: 'string', minLength: 1 }, index: { type: 'string', minLength: 1 } } },
         { type: 'object', required: ['kind', 'index'], properties: { kind: { const: 'tuple_element' }, input: { type: 'string' }, element: { $ref: '#/$defs/typeExpr' }, index: { type: ['string', 'number'] } } },
       ],
     },
     boundaryBinding,
     boundaryItem,
+    boundaryInput: {
+      allOf: [
+        { $ref: '#/$defs/boundaryItem' },
+        { required: ['kind'], properties: { kind: { const: 'input' } } },
+        {
+          not: {
+            properties: { binds: { type: 'object', properties: { kind: { const: 'widgetTap' } }, required: ['kind'] } },
+            required: ['binds'],
+          },
+        },
+      ],
+    },
+    // Fan-out is input-side only: an output has exactly one source.
+    boundaryOutput: {
+      allOf: [
+        { $ref: '#/$defs/boundaryItem' },
+        { required: ['kind'], properties: { kind: { const: 'output' }, ownRow: { const: true } } },
+        { not: { required: ['alsoBinds'] } },
+        { not: { required: ['wireHidden'] } },
+        { not: { required: ['limits'] } },
+        { not: { required: ['visible'] } },
+        { properties: { binds: { not: { required: ['viaReroute'] } } } },
+        { properties: { binds: { properties: { kind: { enum: ['port', 'construct', 'widgetTap', 'unbound'] } } } } },
+      ],
+    },
+    // Sections and lines are layout only: they open no value scope.
+    boundaryEntry: {
+      type: 'object',
+      required: ['kind'],
+      properties: { kind: { enum: ['input', 'output', 'section', 'line'] } },
+      allOf: [
+        { if: { properties: { kind: { const: 'input' } } }, then: { $ref: '#/$defs/boundaryInput' } },
+        { if: { properties: { kind: { const: 'output' } } }, then: { $ref: '#/$defs/boundaryOutput' } },
+        {
+          if: { properties: { kind: { const: 'section' } } },
+          then: {
+            additionalProperties: false,
+            required: ['kind', 'id', 'rows'],
+            properties: {
+              kind: { const: 'section' },
+              id: { type: 'string', minLength: 1 },
+              displayName: { type: 'string' },
+              collapsedByDefault: { const: true },
+              openName: { const: false },
+              rows: { type: 'array', items: { $ref: '#/$defs/boundaryEntry' } },
+            },
+          },
+        },
+        {
+          if: { properties: { kind: { const: 'line' } } },
+          then: {
+            additionalProperties: false,
+            required: ['kind', 'rows'],
+            properties: {
+              kind: { const: 'line' },
+              rows: { type: 'array', minItems: 2, maxItems: 4, items: { $ref: '#/$defs/boundaryInput' } },
+            },
+          },
+        },
+      ],
+    },
     dynamicPortState,
     nodeData: {
       type: 'object',
@@ -547,41 +625,9 @@ export const WORKFLOW_SCHEMA = {
         reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteData' } },
         boundary: {
           type: 'object',
-          required: ['inputs', 'outputs'],
+          required: ['body'],
           properties: {
-            inputs: {
-              type: 'array',
-              items: {
-                allOf: [
-                  { $ref: '#/$defs/boundaryItem' },
-                  {
-                    not: {
-                      properties: {
-                        binds: {
-                          type: 'object',
-                          properties: { kind: { const: 'widgetTap' } },
-                          required: ['kind'],
-                        },
-                      },
-                      required: ['binds'],
-                    },
-                  },
-                ],
-              },
-            },
-            // Fan-out is input-side only: an output has exactly one source.
-            outputs: {
-              type: 'array',
-              items: {
-                allOf: [
-                  { $ref: '#/$defs/boundaryItem' },
-                  { not: { required: ['alsoBinds'] } },
-                  { not: { required: ['wireHidden'] } },
-                  { properties: { binds: { not: { required: ['viaReroute'] } } } },
-                  { properties: { binds: { properties: { kind: { enum: ['port', 'construct', 'widgetTap', 'unbound'] } } } } },
-                ],
-              },
-            },
+            body: { type: 'array', items: { $ref: '#/$defs/boundaryEntry' } },
           },
         },
         nextOrdinal: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
@@ -692,6 +738,13 @@ export const WORKFLOW_SCHEMA = {
       properties: {
         nodes: { type: 'object', additionalProperties: { $ref: '#/$defs/nodeViewState' } },
         groups: { type: 'object', additionalProperties: { $ref: '#/$defs/groupViewState' } },
+        groupMembership: {
+          type: 'object',
+          required: ['nodes', 'reroutes', 'groups', 'boundary'],
+          properties: Object.fromEntries(['nodes', 'reroutes', 'groups', 'boundary'].map((kind) => [kind, {
+            type: 'object', additionalProperties: { type: 'string', minLength: 1 },
+          }])),
+        },
         groupSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' } },
         collapsedNets: { type: 'array', items: { type: 'string' } },

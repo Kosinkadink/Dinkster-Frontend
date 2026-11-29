@@ -8,7 +8,10 @@ import {
   type JSX,
 } from 'solid-js'
 import { DraftingCompass, ChevronRight, Search, X, type LucideIcon } from 'lucide-solid'
+import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
+import { ProductShortcut } from './shortcut.js'
+import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -36,12 +39,18 @@ export interface ProductSearchRow {
   readonly detailIcon?: LucideIcon
   /** Keys shown as chips at the right, such as a command's shortcut. */
   readonly keys?: readonly string[]
+  /** An editor for a result that can be changed without leaving the search. */
+  readonly control?: JSX.Element
+  readonly modified?: boolean
+  readonly fullWidth?: boolean
   /** A switch at the right that changes the thing in place without choosing the row. */
   readonly toggle?: {
     readonly checked: boolean
     readonly label: string
     readonly onChange: (next: boolean) => void
   }
+  /** Right-click actions, such as copying the canonical identifier. */
+  readonly menu?: { readonly label: string; readonly items: readonly (ProductMenuItem | 'separator')[] }
   /** The count of a folder row. */
   readonly count?: number
 }
@@ -56,17 +65,77 @@ export interface ProductSearchGroup {
   readonly note?: string
 }
 
-/** One key hint along the bottom. */
+/** Alternative shortcuts for one action along the bottom. */
 export interface ProductSearchHint {
   readonly keys: readonly string[]
   readonly label: string
 }
 
-/** The chip at the start of the field, such as the type a dropped wire carries. */
+/** A requirement before the query, such as the type a dropped wire carries. */
 export interface ProductSearchChip {
   readonly label: string
+  readonly name: string
+  readonly direction: 'takes' | 'gives'
+  /** The wire's paint, supplied by the caller from its type palette. */
+  readonly color?: string
+  readonly shape?: 'circle' | 'diamond'
   readonly removeLabel: string
   readonly onRemove: () => void
+}
+
+/** Plain words for a search type; canonical ids remain the filter values. */
+export function productSearchTypeName(type: string): string {
+  const list = parseListTypeId(type)
+  if (list !== undefined) return `${productSearchTypeName(list)} list`
+  const asset = parseAssetTypeId(type)
+  if (asset !== undefined) return `${productSearchTypeName(asset)} file`
+  const stream = parseStreamTypeId(type)
+  if (stream !== undefined) return `${productSearchTypeName(stream)} stream`
+  return type
+}
+
+/** A type's list and file forms stay directly beneath it, including nested forms. */
+export function productSearchTypeOptions(types: Iterable<string>): string[] {
+  const children = new Map<string, Set<string>>()
+  const add = (type: string) => {
+    const parent = parseListTypeId(type) ?? parseAssetTypeId(type) ?? parseStreamTypeId(type)
+    if (parent !== undefined) add(parent)
+    const group = children.get(parent ?? '') ?? new Set<string>()
+    group.add(type)
+    children.set(parent ?? '', group)
+  }
+  for (const type of types) add(type)
+  const rank = (type: string) => parseListTypeId(type) !== undefined ? 0 : parseAssetTypeId(type) !== undefined ? 1 : 2
+  const ordered: string[] = []
+  const append = (parent: string) => {
+    for (const type of [...(children.get(parent) ?? [])].sort((a, b) => rank(a) - rank(b) || productSearchTypeName(a).localeCompare(productSearchTypeName(b)))) {
+      ordered.push(type)
+      append(type)
+    }
+  }
+  append('')
+  return ordered
+}
+
+/** Inputs put the wire pin before the type word; outputs put it after. */
+export function ProductSearchTypeLabel(props: {
+  label: string
+  direction: 'takes' | 'gives'
+  color?: string | undefined
+  shape?: 'circle' | 'diamond' | undefined
+}) {
+  const dot = () => (
+    <svg class="dinkster-search-chip-dot" data-shape={props.shape ?? 'circle'} viewBox="0 0 8 8" aria-hidden="true">
+      <Show when={props.shape === 'diamond'} fallback={<circle cx="4" cy="4" r="4" fill={props.color ?? 'currentColor'} />}>
+        <path d="M4 0 8 4 4 8 0 4Z" fill={props.color ?? 'currentColor'} />
+      </Show>
+    </svg>
+  )
+  return <span class="dinkster-search-type-label" data-direction={props.direction}>
+    <Show when={props.direction === 'takes'}>{dot()}</Show>
+    <span>{props.label}</span>
+    <Show when={props.direction === 'gives'}>{dot()}</Show>
+  </span>
 }
 
 /** The keys of every row the keyboard can reach, in the order they are drawn. */
@@ -118,7 +187,7 @@ export function productSearchMarks(
   return ranges.sort((a, b) => a[0] - b[0])
 }
 
-function MarkedText(props: { text: string; query: string }) {
+export function ProductSearchText(props: { text: string; query: string }) {
   const parts = () => {
     const out: { text: string; marked: boolean }[] = []
     let at = 0
@@ -168,13 +237,15 @@ export function ProductSearch(props: {
   query: string
   onQuery: (text: string) => void
   placeholder?: string
-  chip?: ProductSearchChip
+  chips?: readonly ProductSearchChip[]
   kinds?: readonly ProductSearchKind[]
   kind?: string
   onKind?: (id: string) => void
   /** Controls at the right of the kinds, such as type filters. */
   filters?: JSX.Element
   groups: readonly ProductSearchGroup[]
+  /** False keeps the field while collapsing its results; omitted callers stay expanded. */
+  resultsVisible?: boolean
   /** The current row's key; the first row when absent or not listed. */
   current?: string
   onCurrent: (key: string) => void
@@ -182,6 +253,8 @@ export function ProductSearch(props: {
   onClose?: () => void
   /** Words to mark in titles; the query when absent. */
   markQuery?: string
+  /** Recovery for the whole catalog, above any usable rows. Suppresses no-match copy. */
+  notice?: JSX.Element
   /** Shown in the list's place while it has no rows. */
   empty?: { title: string; detail?: string }
   hints?: readonly ProductSearchHint[]
@@ -203,7 +276,7 @@ export function ProductSearch(props: {
   let root!: HTMLDivElement
   let list!: HTMLDivElement
   let floating: HTMLElement | undefined
-  const keys = () => productSearchKeys(props.groups)
+  const keys = () => props.resultsVisible === false ? [] : productSearchKeys(props.groups)
   const rows = () => props.groups.flatMap((group) => group.rows)
   const current = () => {
     const all = keys()
@@ -213,11 +286,12 @@ export function ProductSearch(props: {
   }
   const currentRow = () => rows().find((row) => row.key === current())
   const status = () => {
+    if (props.resultsVisible === false) return ''
     if (props.status !== undefined) return props.status
     const row = currentRow()
     const count = rows().filter((item) => (item.kind ?? 'result') === 'result').length
     return row === undefined
-      ? props.empty?.title ?? ''
+      ? props.notice === undefined ? props.empty?.title ?? '' : ''
       : `${count} results. ${row.title}.`
   }
   const stepKind = (step: 1 | -1): boolean => {
@@ -242,29 +316,33 @@ export function ProductSearch(props: {
       const key = current()
       if (key !== undefined) props.onActivate(key)
     } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      if (stepKind(event.shiftKey ? -1 : 1)) event.preventDefault()
+      if (props.notice === undefined && stepKind(event.shiftKey ? -1 : 1)) event.preventDefault()
     } else if (event.key === 'Escape' && props.onClose !== undefined) {
       event.preventDefault()
       event.stopPropagation()
       props.onClose()
     } else if (
       event.key === 'Backspace' &&
-      props.chip !== undefined &&
-      input.selectionStart === 0 &&
-      input.selectionEnd === 0
+      props.query === '' &&
+      (props.chips?.length ?? 0) > 0
     ) {
       event.preventDefault()
-      props.chip.onRemove()
+      props.chips!.at(-1)!.onRemove()
     }
   }
   createEffect(() => {
     const key = current()
     if (key === undefined) return
-    queueMicrotask(() =>
-      list
-        ?.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
-        ?.scrollIntoView?.({ block: 'nearest' }),
-    )
+    queueMicrotask(() => {
+      const row = list?.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
+      if (row === undefined || row === null) return
+      const bounds = row.getBoundingClientRect()
+      const top = list.getBoundingClientRect().top + list.clientTop
+      const bottom = top + list.clientHeight
+      // Reveal results without scrolling the host and dismissing its menus.
+      if (bounds.top < top) list.scrollTop += bounds.top - top
+      else if (bounds.bottom > bottom) list.scrollTop += bounds.bottom - bottom
+    })
   })
   /**
    * The floating preview's top stays level with the top of the results, so
@@ -298,7 +376,7 @@ export function ProductSearch(props: {
     const row = rowProps.row
     const kind = row.kind ?? 'result'
     const selected = () => current() === row.key
-    return (
+    const content = (
       <div
         id={optionId(row.key)}
         class="dinkster-list-row dinkster-search-row"
@@ -306,6 +384,8 @@ export function ProductSearch(props: {
         aria-selected={selected()}
         data-kind={kind}
         data-key={row.key}
+        data-modified={row.modified}
+        data-full-width={row.fullWidth}
         onPointerDown={(event) => event.preventDefault()}
         onPointerMove={() => {
           if (!selected()) props.onCurrent(row.key)
@@ -321,27 +401,27 @@ export function ProductSearch(props: {
         </Show>
         <span class="dinkster-search-row-title">
           <Show when={kind === 'result'} fallback={row.title}>
-            <MarkedText text={row.title} query={props.markQuery ?? props.query} />
+            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
           </Show>
           <Show when={row.note}>
-            {(note) => <span class="dinkster-search-row-note"> {note()}</span>}
+            {(note) => <span class="dinkster-search-row-note"> <ProductSearchText text={note()} query={props.markQuery ?? props.query} /></span>}
           </Show>
         </span>
-        <span class="dinkster-search-row-end">
+        <div class="dinkster-search-row-end">
           <Show when={row.detail}>
             {(detail) => (
               <span class="dinkster-search-row-detail">
                 <Show when={row.detailIcon}>
                   {(icon) => <ProductIcon icon={icon()} />}
                 </Show>
-                {detail()}
+                <span><ProductSearchText text={detail()} query={props.markQuery ?? props.query} /></span>
               </span>
             )}
           </Show>
           <Show when={row.keys}>
             {(chips) => (
               <span class="dinkster-search-row-keys">
-                <For each={chips()}>{(key) => <kbd class="dinkster-key">{key}</kbd>}</For>
+                <ProductShortcut keys={chips()} />
               </span>
             )}
           </Show>
@@ -354,6 +434,9 @@ export function ProductSearch(props: {
               />
             )}
           </Show>
+          <Show when={row.control}><div class="dinkster-search-row-control"
+            onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
+            onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
           <Show when={kind === 'folder'}>
             <Show when={row.count !== undefined}>
               <span class="dinkster-search-row-detail">{row.count}</span>
@@ -362,9 +445,10 @@ export function ProductSearch(props: {
               <ProductIcon icon={ChevronRight} />
             </span>
           </Show>
-        </span>
+        </div>
       </div>
     )
+    return <Show when={row.menu} fallback={content}>{(menu) => <ProductContextMenu label={menu().label} items={menu().items}>{content}</ProductContextMenu>}</Show>
   }
   return (
     <div
@@ -376,17 +460,17 @@ export function ProductSearch(props: {
       <div class="dinkster-search-panel">
         <div class="dinkster-search-field">
           <ProductIcon icon={Search} />
-          <Show when={props.chip}>
+          <For each={props.chips}>
             {(chip) => (
-              <span class="dinkster-search-chip">
-                <span>{chip().label}</span>
+              <span class="dinkster-search-chip" role="group" aria-label={chip.name} title={chip.name}>
+                <ProductSearchTypeLabel label={chip.label} direction={chip.direction} color={chip.color} shape={chip.shape} />
                 <button
                   type="button"
                   class="dinkster-search-chip-remove"
-                  aria-label={chip().removeLabel}
+                  aria-label={chip.removeLabel}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => {
-                    chip().onRemove()
+                    chip.onRemove()
                     input.focus()
                   }}
                 >
@@ -394,7 +478,7 @@ export function ProductSearch(props: {
                 </button>
               </span>
             )}
-          </Show>
+          </For>
           <input
             ref={(element) => {
               input = element
@@ -405,8 +489,8 @@ export function ProductSearch(props: {
             role="combobox"
             aria-label={props.label}
             aria-autocomplete="list"
-            aria-expanded="true"
-            aria-controls={listId}
+            aria-expanded={props.resultsVisible !== false}
+            aria-controls={props.resultsVisible === false ? undefined : listId}
             aria-activedescendant={
               current() === undefined ? undefined : optionId(current()!)
             }
@@ -418,6 +502,7 @@ export function ProductSearch(props: {
             onKeyDown={onKeyDown}
           />
         </div>
+        <Show when={props.resultsVisible !== false}>
         <Show when={(props.kinds?.length ?? 0) > 0 || props.filters !== undefined}>
           <div class="dinkster-search-kinds">
             <div role="tablist" aria-label={props.label} class="dinkster-search-tabs">
@@ -449,6 +534,8 @@ export function ProductSearch(props: {
           </div>
         </Show>
         <div class="dinkster-search-body">
+          <div class="dinkster-search-results">
+          <Show when={props.notice}>{(notice) => <div class="dinkster-search-notice">{notice()}</div>}</Show>
           <div
             ref={list}
             id={listId}
@@ -456,7 +543,7 @@ export function ProductSearch(props: {
             role="listbox"
             aria-label={props.label}
           >
-            <For each={props.groups}>
+            <For each={props.groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
                 const heading = `${id}-group-${encodeURIComponent(group.key).replace(/%/gu, '_')}`
                 return (
@@ -464,9 +551,9 @@ export function ProductSearch(props: {
                     class="dinkster-search-group"
                     data-group={group.key}
                     role="group"
-                    aria-labelledby={group.label === undefined ? undefined : heading}
+                    aria-labelledby={group.label === undefined || group.rows.length === 0 ? undefined : heading}
                   >
-                    <Show when={group.label}>
+                    <Show when={group.rows.length > 0 ? group.label : undefined}>
                       {(label) => (
                         <div class="dinkster-search-group-heading" id={heading}>
                           <span>{label()}</span>
@@ -484,16 +571,17 @@ export function ProductSearch(props: {
                 )
               }}
             </For>
-            <Show when={keys().length === 0 && props.empty}>
-              {(empty) => (
-                <div class="dinkster-search-empty">
-                  <p class="dinkster-search-empty-title">{empty().title}</p>
-                  <Show when={empty().detail}>
-                    {(detail) => <p class="dinkster-search-note">{detail()}</p>}
-                  </Show>
-                </div>
-              )}
-            </Show>
+          </div>
+          <Show when={keys().length === 0 && props.notice === undefined && props.empty}>
+            {(empty) => (
+              <div class="dinkster-search-empty">
+                <p class="dinkster-search-empty-title">{empty().title}</p>
+                <Show when={empty().detail}>
+                  {(detail) => <p class="dinkster-search-note">{detail()}</p>}
+                </Show>
+              </div>
+            )}
+          </Show>
           </div>
           <Show when={props.preview !== undefined && props.previewPlace !== 'floating'}>
             <aside class="dinkster-search-preview" data-testid="search-preview">
@@ -506,15 +594,18 @@ export function ProductSearch(props: {
             <For each={props.hints}>
               {(hint) => (
                 <span class="dinkster-search-hint">
-                  <For each={hint.keys}>{(key) => <kbd class="dinkster-key">{key}</kbd>}</For>
+                  <For each={hint.keys}>
+                    {(keys) => <ProductShortcut keys={keys} />}
+                  </For>
                   <span>{hint.label}</span>
                 </span>
               )}
             </For>
           </div>
         </Show>
+        </Show>
       </div>
-      <Show when={props.preview !== undefined && props.previewPlace === 'floating'}>
+      <Show when={props.resultsVisible !== false && props.preview !== undefined && props.previewPlace === 'floating'}>
         <aside
           ref={(element) => {
             floating = element

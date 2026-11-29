@@ -64,12 +64,14 @@ import {
   type ReplacementRule,
 } from './model.js'
 import type { ReplacementScanItem } from './scan.js'
+import { boundaryItems } from '../format/document.js'
 
 // ---------------------------------------------------------------------------
 // Plan shape (command params for node.replace - plain Json by construction)
 // ---------------------------------------------------------------------------
 
 export const REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY = 'dinkster.replacementMigration'
+export const REPLACEMENT_SIGNATURE_EXT_KEY = 'dinkster.replacementSignature'
 
 /** Copied families depend on both stored state and the complete incoming topology. */
 export const replacementSourceStateHash = (graph: GraphDef, node: NodeData): string =>
@@ -90,6 +92,8 @@ export interface NodeReplacePlan {
   /** Expected CURRENT type - the staleness guard at apply time. */
   readonly from: string
   readonly to: string
+  /** Interface reached by an exact-signature same-type migration. */
+  readonly targetSignature?: string
   readonly note?: string
   /** Which rule case matched (for review UI/diagnostics). */
   readonly caseIndex: number
@@ -495,6 +499,7 @@ const groupMembersOf = (elaborated: ElaboratedInterface, path: string): readonly
   const keys: string[] = []
   for (const item of elaborated.items) {
     if (item.kind !== 'input' && item.kind !== 'output') continue
+    if (item.kept !== undefined) continue
     const origin = item.ancestry?.find((ancestor) => ancestor.construct === path)
     if (origin === undefined || origin.ghost === true) continue
     if (!keys.includes(origin.member)) keys.push(origin.member as string)
@@ -625,7 +630,14 @@ function planReplacementForCase(
       ],
     }
 
-  if (rule.fromSignature !== undefined && document.environment?.nodes[node.type]?.signature !== rule.fromSignature) {
+  // Review can upgrade one node while its peers still have the saved interface.
+  const migrated = node.ext?.[REPLACEMENT_SIGNATURE_EXT_KEY]
+  const environmentSignature = document.environment?.nodes[node.type]?.signature
+  const signature = typeof migrated === 'object' && migrated !== null && 'type' in migrated && migrated.type === node.type
+    && 'signature' in migrated && 'environmentSignature' in migrated
+    && migrated['environmentSignature'] === (environmentSignature ?? null)
+    ? migrated['signature'] : environmentSignature
+  if (rule.fromSignature !== undefined && signature !== rule.fromSignature) {
     return { diagnostics: [] }
   }
   if (rule.fromVersion !== undefined && (node.ext?.['importer.comfyNodeType'] !== node.type ||
@@ -660,7 +672,7 @@ function planReplacementForCase(
     : Object.keys(document.view.graphs[graphId]?.nodes[nodeId]?.views ?? {})
       .filter((input) => migrationHistoricalInputs.has(input))
   const historicalViews = document.view.graphs[graphId]?.nodes[nodeId]?.views ?? {}
-  const boundaryHasHistoricalInput = (def.boundary?.inputs ?? []).some((item) =>
+  const boundaryHasHistoricalInput = (boundaryItems(def.boundary, 'inputs') ?? []).some((item) =>
     [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
       binding.kind !== 'widgetTap' && binding.node === nodeId && migrationHistoricalInputs.has(binding.port),
     ),
@@ -673,7 +685,7 @@ function planReplacementForCase(
       const inputPorts = [
         ...Object.values(def.links).flatMap((link) => isPortEndpoint(link.to) ? [link.to] : []),
         ...Object.values(def.nets).flatMap((net) => net.sinks),
-        ...(def.boundary?.inputs ?? []).flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
+        ...(boundaryItems(def.boundary, 'inputs') ?? []).flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
           .flatMap((binding) => binding.kind === 'port' ? [binding] : []),
       ].filter((endpoint) => endpoint.node === nodeId).map((endpoint) => endpoint.port as string)
       historicalFamilyMembers.set(mapping, memberKeysEvidenced(
@@ -1798,7 +1810,7 @@ function planReplacementForCase(
     if (to.port !== b.port)
       boundaryRewires.push({ item: itemId, side, fromPort: b.port, port: to.port, ...(alsoIndex !== undefined ? { alsoIndex } : {}) })
   }
-  for (const item of def.boundary?.inputs ?? []) {
+  for (const item of boundaryItems(def.boundary, 'inputs') ?? []) {
     migrateBinding('input', item.id, item.binds)
     if (item.binds.node === nodeId && item.promoted === true) {
       const to = item.binds.kind === 'port'
@@ -1811,10 +1823,10 @@ function planReplacementForCase(
     }
     item.alsoBinds?.forEach((a, i) => migrateBinding('input', item.id, a, i))
   }
-  for (const item of def.boundary?.outputs ?? []) migrateBinding('output', item.id, item.binds)
+  for (const item of boundaryItems(def.boundary, 'outputs') ?? []) migrateBinding('output', item.id, item.binds)
 
   const boundaryGuard: NonNullable<NodeReplacePlan['boundaryGuard']>[number][] = []
-  for (const item of def.boundary?.inputs ?? []) {
+  for (const item of boundaryItems(def.boundary, 'inputs') ?? []) {
     if (item.binds.node === nodeId && item.binds.kind === 'port') {
       boundaryGuard.push({ item: item.id, side: 'input', port: item.binds.port,
         ...(item.promoted === true ? { promoted: true } : {}) })
@@ -1825,7 +1837,7 @@ function planReplacementForCase(
       }
     })
   }
-  for (const item of def.boundary?.outputs ?? []) {
+  for (const item of boundaryItems(def.boundary, 'outputs') ?? []) {
     if (item.binds.node === nodeId && item.binds.kind === 'port') {
       boundaryGuard.push({ item: item.id, side: 'output', port: item.binds.port })
     }
@@ -2137,12 +2149,15 @@ function planReplacementForCase(
       nodeId,
       from: rule.from,
       to: matched.to,
+      ...(rule.fromSignature !== undefined && rule.fromVersion === undefined &&
+        rule.cases.every((candidate) => candidate.to === rule.from) && target.signature !== undefined &&
+        target.signature !== rule.fromSignature ? { targetSignature: target.signature } : {}),
       ...(rule.note !== undefined ? { note: rule.note } : {}),
       caseIndex,
       values,
       ...(Object.keys(dynamic).length > 0 ? { dynamic } : {}),
-      // Copied groups read the source's stored state and wiring, such as a count.
-      ...([...Object.values(matched.inputFamilies ?? {}), ...Object.values(matched.outputFamilies ?? {})]
+      // Signed migrations and copied groups must not overwrite a later edit.
+      ...(rule.fromSignature !== undefined || [...Object.values(matched.inputFamilies ?? {}), ...Object.values(matched.outputFamilies ?? {})]
         .some((mapping) => mapping.kind === 'copy')
         ? { sourceStateGuard: replacementSourceStateHash(def, node) }
         : {}),

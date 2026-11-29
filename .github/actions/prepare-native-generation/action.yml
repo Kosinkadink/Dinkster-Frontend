@@ -26,7 +26,7 @@ runs:
         clean: true
         persist-credentials: false
         repository: Kosinkadink/dinkster-nodes
-        ref: f5a55240cfec0ae1dbff5d5f7713cb53ac55df4e
+        ref: 82c7b978e6c1847f9c45c66cb3e22dddc9e90f79
         path: .ci/dinkster-nodes
     - name: Prepare captured pack sources and interpreter
       if: inputs.artifact == ''

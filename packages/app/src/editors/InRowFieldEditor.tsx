@@ -1,11 +1,13 @@
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
 import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
 import { createTextCompletions } from './text-completions.js'
+import type { RowRepresentation } from './RowFocusOverlay.js'
 import { useAppMessage } from '../locale.js'
 
 /**
@@ -67,7 +69,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const problemId = createUniqueId()
   // A kept stored number's note is not a problem, so it does not mark the field invalid.
   const problem = (): string | undefined => props.commitError() ?? invalid() ?? typed()?.problem
-  const shownProblem = (): string | undefined => problem() ?? note()
 
   // A slider keeps its fill while typing. The fill follows what Enter would
   // store while that lies inside the range, and stays where it was while the
@@ -94,7 +95,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const [mode, setMode] = createSignal<CanvasSeedMode | undefined>(inRow.controllerMode)
   const chooseMode = (next: CanvasSeedMode): void => {
     const previous = mode()
-    if (next === previous) return
+    if (next === previous || ed.target.kind !== 'input') return
     setMode(next)
     void props.commitCommand({ command: 'node.setController', params: {
       graphId: ed.target.familyOwner?.graphId ?? ed.graphId,
@@ -109,7 +110,25 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     input?.select()
   }
 
+  // Switching the look first settles the field by its own rules: a draft
+  // that can be stored is stored as the value edit it is, and a draft that
+  // cannot keeps the field open with its problem and nothing switches. The
+  // switch itself writes view state only, never the value.
+  const chooseRepresentation = (representation: RowRepresentation, id: string): void => {
+    if (id === representation.selected) return
+    void commit().then((closed) => {
+      if (!closed) return
+      void host.app.dispatchTo(ed.tab, { command: 'view.setWidgetRepresentation', params: {
+        graphId: representation.graphId,
+        nodeId: representation.nodeId,
+        inputId: representation.inputId,
+        representation: id,
+      } })
+    })
+  }
+
   const commitText = (value: string): Promise<boolean> => {
+    if (ed.target.kind !== 'input') return props.commitValue(value)
     const graphId = ed.target.familyOwner?.graphId ?? ed.graphId
     const nodeId = ed.target.familyOwner?.nodeId ?? ed.target.nodeId
     const inputId = ed.target.familyOwner?.valueKey ?? ed.target.valueKey
@@ -199,7 +218,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       // Stored with Enter, the keyboard stays on the row.
       const target = ed.target
       void commit().then((closed) => {
-        if (closed) host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
+        if (closed && target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
       })
     }
     else if (event.key === 'Escape') { event.preventDefault(); props.close() }
@@ -207,7 +226,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       event.preventDefault()
       const direction = event.shiftKey ? -1 : 1
       const target = ed.target
-      void commit().then((closed) => { if (closed) host.moveRow?.({ nodeId: target.nodeId, valueKey: target.valueKey }, direction) })
+      void commit().then((closed) => {
+        if (closed && target.kind === 'input') host.moveRow?.({ nodeId: target.nodeId, valueKey: target.valueKey }, direction)
+      })
     }
   }
 
@@ -222,7 +243,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   }
 
   const placement = createMemo(() => rowPlacement(
-    { rect: ed.rect, look: inRow.look, nodeTop: inRow.nodeTop, nodeBottom: inRow.nodeBottom },
+    { ...inRow, rect: ed.rect },
     host.viewport(),
     bounds(),
     sideSize(),
@@ -292,12 +313,20 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       : []
     const resolved = typed()
     const blocked = props.commitError() ?? invalid()
-    const line = shownProblem() ?? automaticWarning()
+    const line = problem() ?? automaticWarning()
+    const keptNote = line === undefined ? note() : undefined
     const result = blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
+    const representation = inRow.representation
     const noteLine = lookupNote()
-    if (facts.length === 0 && line === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && noteLine === undefined) return undefined
+    if (facts.length === 0 && line === undefined && keptNote === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
     return (
       <CanvasSidePart
+        {...(representation === undefined ? {} : { representation: {
+          choices: representation.choices,
+          selected: representation.selected,
+          ...(representation.note === undefined ? {} : { note: representation.note }),
+          onChoose: (id: string) => chooseRepresentation(representation, id),
+        } })}
         {...(inRow.controllerMode === undefined && noteLine === undefined ? {} : {
           children: (
             <>
@@ -316,6 +345,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
+        {...(keptNote === undefined ? {} : { note: keptNote })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       />
     )
@@ -336,7 +366,30 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   let frame!: HTMLDivElement
-  createEffect(() => placeRow(frame, placement()))
+  // Match the painter in screen space, then translate in row units. Layout
+  // offsets round before ancestor scaling and can move ink by a whole pixel.
+  const alignText = (): void => {
+    if (inRow.look !== 'flat-title' || input === undefined) return
+    const label = frame.querySelector<HTMLElement>('.dinkster-canvas-field-label')!
+    label.style.transform = input.style.transform = 'none'
+    const marker = document.createElement('span')
+    marker.className = 'dinkster-canvas-field-baseline'
+    label.append(marker)
+    const scale = Math.max(1, placement().scale)
+    const row = label.parentElement!.getBoundingClientRect()
+    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
+    const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
+    const shift = (baseline - marker.getBoundingClientRect().top) / scale
+    marker.remove()
+    label.style.transform = input.style.transform = `translateY(${shift}px)`
+  }
+  createEffect(() => {
+    placeRow(frame, placement())
+    alignText()
+  })
+  onMount(() => {
+    void document.fonts?.ready.then(() => { if (live) alignText() })
+  })
 
   return (
     <div

@@ -1,5 +1,5 @@
-import { For, createEffect, createSignal, onCleanup } from 'solid-js'
-import type { WidgetRegistry } from '@dinkster/core'
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
+import { asNodeId, createSignal as coreSignal, diag, t, type Diagnostic, type WidgetRegistry } from '@dinkster/core'
 import {
   CanvasRenderer,
   canvasColorsForTheme,
@@ -8,6 +8,9 @@ import {
   createRegistryPainter,
   defaultTokens,
   problemBoxPlacement,
+  problemBadge,
+  PROBLEM_ERROR_BADGE,
+  PROBLEM_WARNING_BADGE,
   type DesignTokens,
   type TextMeasurer,
   type WidgetMeasure,
@@ -21,7 +24,15 @@ import {
   problemBoxGallery,
   type ProblemBoxGalleryCard,
 } from '../../canvas/gallery/problem-box.js'
-import { ProblemBox } from '../src/index.js'
+import { ProblemBox, ProductPanel } from '../src/index.js'
+import { deriveProblemProjection } from '../../app/src/problem-display.js'
+import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../../app/src/problem-box.js'
+import { NodeProblemBox } from '../../app/src/NodeProblemBox.js'
+import { ProblemsPanel } from '../../app/src/ProblemsPanel.js'
+import type { AppState } from '../../app/src/app-state.js'
+import { SettingsDialog } from '../../app/src/SettingsDialog.js'
+import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../../app/src/settings.js'
+import { registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
 
 /** Room under the nodes for their tabs, and under the lowest box, in px. */
 const TAB_ROOM = 24
@@ -32,6 +43,7 @@ interface PlacedBox {
   readonly y: number
   readonly maxWidth: number
   readonly minWidth: number
+  readonly runtimeLines?: ReturnType<typeof runtimeProblemBoxLines>
 }
 
 function ProblemBoxCard(props: {
@@ -44,6 +56,11 @@ function ProblemBoxCard(props: {
   let frame!: HTMLDivElement
   const [boxes, setBoxes] = createSignal<readonly PlacedBox[]>([])
   const [caption, setCaption] = createSignal('')
+  const [diagnostics, setDiagnostics] = createSignal<readonly Diagnostic[]>()
+  // No open document: the actual panel can disclose problems, but cannot navigate out of the gallery.
+  const panelApp = {
+    tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined,
+  } as unknown as AppState
   const [highlighted, setHighlighted] = createSignal<Record<string, string | undefined>>({})
   let renderer: CanvasRenderer | undefined
   createEffect(() => {
@@ -62,6 +79,20 @@ function ProblemBoxCard(props: {
         colors: canvasColorsForTheme(theme),
       }
       const card = props.card(tokens)
+      setDiagnostics(card.diagnostics)
+      const projection = card.diagnostics === undefined ? undefined : deriveProblemProjection({
+        diagnostics: card.diagnostics,
+        graphId: card.scene.graphId,
+        instancePath: [],
+        portSideOf: (nodeId, port) => card.scene.nodes.find((node) => node.id === nodeId)?.layout.pins
+          .find((pin) => pin.portId === port)?.direction === 'out' ? 'output' : 'input',
+      })
+      const cardBoxes = projection === undefined ? card.boxes : card.scene.nodes.flatMap((node) => {
+        const problems = projection.nodes[node.id]
+        if (problems === undefined) return []
+        return [{ nodeId: node.id, nodeTitle: node.layout.title, lines: problemBoxLines(problems, problemBoxRows(node), (row) => row)
+          .map((line) => ({ ...line, actions: [] })) }]
+      })
       const nodesBottom = Math.max(...card.scene.nodes.map((node) => node.y + node.layout.height))
       const scale = card.scale ?? 1
       const height = nodesBottom * scale + TAB_ROOM
@@ -75,19 +106,28 @@ function ProblemBoxCard(props: {
       renderer.setGridVisible(false)
       renderer.setScene(card.scene)
       renderer.setNodeStates(card.states ?? {})
-      renderer.setBadges(card.badges)
-      renderer.setRowMarks(card.rowMarks)
+      renderer.setBadges(projection === undefined ? card.badges : Object.fromEntries(Object.entries(projection.nodes).map(([node, lines]) => [
+        node, (['error', 'warning'] as const).flatMap((kind) => {
+          const count = lines.filter((line) => line.kind === kind).length
+          return count === 0 ? [] : [problemBadge(kind === 'error' ? PROBLEM_ERROR_BADGE : PROBLEM_WARNING_BADGE, count)]
+        }),
+      ])))
+      renderer.setRowMarks(projection?.rows ?? card.rowMarks)
       renderer.setProblemRowHighlight(card.highlight)
       renderer.setViewport({ x: 0, y: 0, scale })
       renderer.renderNow()
       const viewport = renderer.getViewport()
       setCaption(card.caption)
       setHighlighted(Object.fromEntries(card.boxes.map((box) => [box.nodeId, box.highlighted])))
-      setBoxes(card.boxes.flatMap((box) => {
+      setBoxes(cardBoxes.flatMap((box) => {
         const node = card.scene.nodes.find((candidate) => candidate.id === box.nodeId)
         if (node === undefined) return []
         const at = problemBoxPlacement(node, renderer!.getNodeBadgeLayout(node), viewport, card.width)
-        return at === undefined ? [] : [{ box, x: at.x, y: at.y, maxWidth: at.maxWidth, minWidth: at.minWidth }]
+        return at === undefined ? [] : [{ box, x: at.x, y: at.y, maxWidth: at.maxWidth, minWidth: at.minWidth,
+          ...(card.run === undefined ? {} : { runtimeLines: runtimeProblemBoxLines(card.run.diagnostics,
+            card.run.diagnostics.map((diagnostic, seq) => ({ level: card.run!.level === 'warning' ? 'warning' : 'info', message: diagnostic.message, seq, timestamp: 0 })),
+            card.run.level, problemBoxRows(node)) }),
+        }]
       }))
       // The boxes wrap to their nodes' widths, so the frame grows to hold them once drawn.
       requestAnimationFrame(() => {
@@ -122,12 +162,12 @@ function ProblemBoxCard(props: {
         />
         <For each={boxes()}>
           {(placed) => (
-            <ProblemBox
+            <Show when={placed.runtimeLines} fallback={<ProblemBox
               nodeId={placed.box.nodeId}
               label={`Problems of ${placed.box.nodeTitle}`}
               lines={placed.box.lines.map((line) => ({
                 ...line,
-                actions: line.actions.map((label) => ({ id: label, label })),
+                actions: line.actions.map((action) => ({ id: action.label, ...action })),
               }))}
               {...(highlighted()[placed.box.nodeId] === undefined ? {} : { highlighted: highlighted()[placed.box.nodeId]! })}
               x={placed.x}
@@ -135,10 +175,22 @@ function ProblemBoxCard(props: {
               maxWidth={placed.maxWidth}
               minWidth={placed.minWidth}
               onPointLine={(line) => point(placed.box.nodeId, line?.key, line?.row)}
-            />
+            />}>
+              {(lines) => <NodeProblemBox
+                nodeId={placed.box.nodeId} nodeTitle={placed.box.nodeTitle}
+                lines={lines()} x={placed.x} y={placed.y} maxWidth={placed.maxWidth} minWidth={placed.minWidth}
+                onPointLine={(line) => point(placed.box.nodeId, line?.key, line?.row)}
+                onAction={() => {}}
+              />}
+            </Show>
           )}
         </For>
       </div>
+      <Show when={diagnostics()}>
+        <ProductPanel>
+          <ProblemsPanel app={panelApp} diagnostics={() => diagnostics() ?? []} compatSkips={() => []} />
+        </ProductPanel>
+      </Show>
       <figcaption class="dinkster-metadata">{caption()}</figcaption>
     </figure>
   )
@@ -163,6 +215,10 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
     return problemBoxGallery(tokens, measure, widgetMeasure)
   }
   const ids = cardsFor(defaultTokens).map((card) => card.id)
+  const settings = new SettingsRegistry({ getItem: () => null, setItem: () => {} })
+  registerAutomaticFixSettings(settings)
+  const commands = new CommandRegistry()
+  const keybindings = new KeybindingRegistry(settings)
   return (
     <div class="dinkster-canvas-examples">
         <For each={ids}>
@@ -175,6 +231,66 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
             />
           )}
         </For>
+        <For each={[true, false]}>{(offered) => {
+          const app = { tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined } as unknown as AppState
+          const item = diag('warning', 'environment', 'list.index.outside', 'Get item: item: Only 4 items are known.', {
+            anchor: { occurrence: { instancePath: [], node: asNodeId('item') } },
+          })
+          const other = diag(offered ? 'warning' : 'error', 'environment', offered ? 'automatic.numberOutsideLimits' : 'rule.failed',
+            offered ? 'Sampler: steps: Stored value 12000 is outside the allowed values.' : 'Resize: Width must be positive.', {
+              anchor: { occurrence: { instancePath: [], node: asNodeId('other') } },
+            })
+          return (
+            <figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={offered ? 'fix-all-offered' : 'fix-all-unavailable'}>
+              <ProductPanel>
+                <ProblemsPanel app={app} diagnostics={() => [item, other]} compatSkips={() => []} fixes={{
+                  forProblem: (problem) => ({ label: problem === item ? 'Use the last item' : offered ? 'Use 10000' : 'Edit field',
+                    labels: problem === item ? ['Use the last item', 'Storing...', 'Check again']
+                      : offered ? ['Use 10000', 'Storing...', 'Check again'] : [], run: () => {} }),
+                  all: () => offered ? { label: 'Fix all', labels: ['Fix all', 'Storing...'], run: () => {} } : undefined,
+                }} />
+              </ProductPanel>
+              <figcaption class="dinkster-metadata">{offered
+                ? 'Fix all is offered across the workflow because every open Ask me problem has an immediate fix. The fixed-order batch stores all or nothing in one undo step.'
+                : 'Fix all is absent when a problem has no immediate fix. Downloads, installs, secrets, pickers and questions never run through Fix all.'}</figcaption>
+            </figure>
+          )
+        }}</For>
+        <For each={['offered', 'storing', 'stale', 'no-output'] as const}>{(state) => {
+          const app = { tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined } as unknown as AppState
+          const noOutput = state === 'no-output'
+          const item = diag('warning', 'environment', 'saveTarget.mountsMissing', state === 'stale'
+            ? t('problemFix.workflowChanged') : noOutput
+              ? `${t('saveTargetWidget.bothTitle', { id: 'renders' })} ${t('saveTargetWidget.noDefaultBody')}`
+              : t('problemFix.saveTargetsMissing', { mounts: '"renders", "clips"' }), {
+              refs: ['portrait', 'movie'].map((nodeId) => ({ graphId: 'root', nodeId, valueKey: 'target', portId: 'target', direction: 'input' as const })),
+            })
+          const label = t(state === 'storing' ? 'problemFix.storing' : state === 'stale' ? 'problemFix.checkAgain'
+            : noOutput ? 'problems.action.modelStorage' : 'problemFix.useProjectDefaultForAll')
+          return <figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={`save-target-fix-${state}`}>
+            <ProductPanel>
+              <ProblemsPanel app={app} diagnostics={() => [item]} compatSkips={() => []} fixes={{
+                forProblem: () => ({ label, labels: [t('problemFix.useProjectDefaultForAll'), t('problemFix.storing'),
+                  t('problemFix.checkAgain'), t('problems.action.modelStorage')], disabled: state === 'storing', run: () => {} }),
+                all: () => state === 'offered' || state === 'storing' ? {
+                  label: t(state === 'storing' ? 'problemFix.storing' : 'problemFix.fixAll'),
+                  labels: [t('problemFix.fixAll'), t('problemFix.storing')], disabled: state === 'storing', run: () => {},
+                } : undefined,
+              }} />
+            </ProductPanel>
+            <figcaption class="dinkster-metadata">{state === 'offered'
+              ? 'One fix covers all stored save targets whose mounts are missing. Names stay unchanged; Undo restores the targets together.'
+              : state === 'storing' ? 'Storing disables the group action and Fix all while the same batch is in flight.'
+              : state === 'stale' ? 'A changed workflow or mount snapshot needs Check again before anything is stored.'
+              : 'Without a ready project output, the same missing-target entry opens Storage. Fix all is absent; a ready output restores the fix without reopening.'}</figcaption>
+          </figure>
+        }}</For>
+        <figure class="dinkster-canvas-example dinkster-automatic-fixes-example" data-testid="automatic-fixes-settings">
+          <h3 class="dinkster-heading">Automatic fixes</h3>
+          <SettingsDialog settings={settings} commands={commands} keybindings={keybindings}
+            request={{ category: 'automaticFixes', id: 'automaticFixes.numberOutsideLimits' }} />
+          <figcaption class="dinkster-metadata">Personal settings, outside the workflow. Every kind starts on Apply; only the two wire-removal kinds offer a second choice.</figcaption>
+        </figure>
     </div>
   )
 }

@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 
 import { asConnectionId, asLineageId, asPromptId, type CompileArtifact, type ExecutionRef } from '@dinkster/core'
-import type { ExecutionState } from '@dinkster/client'
+import type { ExecutionState, SupervisorStatus } from '@dinkster/client'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkflowQueueControl, type WorkflowQueueOwner } from '../src/WorkflowQueueControl.js'
 import { executionActivity } from '../src/execution-activity.js'
+import { EngineRunControl } from '../src/EngineRunControl.js'
 
 const connection = asConnectionId('local')
 
@@ -55,6 +56,42 @@ const listedJobs = (root: HTMLElement): string =>
   [...root.querySelectorAll('.execution-open')].map((button) => button.getAttribute('aria-label')).join(' ')
 
 describe('WorkflowQueueControl', () => {
+  it('replaces Run through engine transitions and hides failed lists without removing running progress', () => {
+    const alpha = owner('alpha', 'Alpha workflow')
+    const [status, setStatus] = createSignal<SupervisorStatus>({ protocol: 1, state: 'ready' })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const entry = execution(alpha, 'alpha-run', 'running', 1)
+    const running = { ...entry, artifact: { ...entry.artifact!, prompt: { a: { class_type: 'Test', inputs: {} } } } }
+    const unmount = render(() => <WorkflowQueueControl owner={alpha}
+      executions={[running]}
+      canQueue={status().state === 'ready'} onQueue={() => undefined} onCancel={() => undefined}
+      onOpenExecution={() => undefined} hideRunList={status().state === 'failed'}
+      runControl={(runButton) => <EngineRunControl status={status()} baseUrl="" onRestart={async () => undefined}>
+        {runButton()}
+      </EngineRunControl>} />, root)
+    expect(root.querySelector('[data-testid="queue-button"]')).not.toBeNull()
+    for (const state of ['stopped', 'starting'] as const) {
+      setStatus({ protocol: 1, state })
+      expect(root.querySelector('[data-testid="queue-button"]')).toBeNull()
+      expect(root.textContent).toContain(state === 'stopped' ? 'Start engine' : 'Starting engine')
+      expect(root.querySelector('[data-testid="workflow-queue-toggle"]')).not.toBeNull()
+    }
+    root.querySelector<HTMLButtonElement>('[data-testid="workflow-queue-toggle"]')!.click()
+    expect(root.querySelector('[role="region"]')).not.toBeNull()
+    setStatus({ protocol: 1, state: 'failed' })
+    expect(root.textContent).toContain('Engine failed')
+    expect(root.querySelector('[data-testid="workflow-queue-toggle"]')).toBeNull()
+    expect(root.querySelector('[data-testid="workflow-cancel"]')).toBeNull()
+    expect(root.querySelector('[role="region"]')).toBeNull()
+    expect(root.querySelector('[data-testid="workflow-progress"]')).not.toBeNull()
+    setStatus({ protocol: 1, state: 'ready' })
+    expect(root.querySelector('[data-testid="queue-button"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="workflow-queue-toggle"]')).not.toBeNull()
+    expect(root.querySelector('[role="region"]')).toBeNull()
+    unmount()
+  })
+
   it('counts concurrent running and waiting jobs separately across workflow scopes', () => {
     const alpha = owner('alpha', 'Alpha workflow')
     const beta = owner('beta', 'Beta workflow')
@@ -196,12 +233,12 @@ describe('WorkflowQueueControl', () => {
     ), root)
 
     const line = root.querySelector('.workflow-queue-buttons [data-testid="workflow-progress"]')!
-    expect(line.tagName).toBe('PROGRESS')
+    expect(line.getAttribute('role')).toBe('progressbar')
     expect(line.getAttribute('aria-valuetext')).toBe('63%, 2 of 4 nodes')
-    expect(line.getAttribute('value')).toBe('0.625')
+    expect(line.getAttribute('aria-valuenow')).toBe('0.625')
     const node = () => root.querySelector('.workflow-queue-buttons [data-testid="workflow-progress-node"]')!
-    expect(node().tagName).toBe('PROGRESS')
-    expect(node().getAttribute('value')).toBe('0.5')
+    expect(node().getAttribute('role')).toBe('progressbar')
+    expect(node().getAttribute('aria-valuenow')).toBe('0.5')
     expect(node().hasAttribute('aria-hidden')).toBe(false)
     expect(root.textContent).not.toContain('of 4 nodes')
 
@@ -209,13 +246,13 @@ describe('WorkflowQueueControl', () => {
       ...entries()[0]!,
       nodes: { ...entries()[0]!.nodes, c: { state: 'running', value: 0.75, max: 20 } },
     }])
-    expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('value')).toBe('0.6875')
-    expect(node().getAttribute('value')).toBe('0.75')
+    expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('aria-valuenow')).toBe('0.6875')
+    expect(node().getAttribute('aria-valuenow')).toBe('0.75')
 
     // A running node that reports no progress of its own leaves its line empty.
     setEntries([{ ...entries()[0]!, nodes: { ...entries()[0]!.nodes, c: { state: 'done' }, d: { state: 'running' } } }])
-    expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('value')).toBe('0.75')
-    expect(node().getAttribute('value')).toBe('0')
+    expect(root.querySelector('[data-testid="workflow-progress"]')?.getAttribute('aria-valuenow')).toBe('0.75')
+    expect(node().getAttribute('aria-valuenow')).toBe('0')
     expect(node().getAttribute('aria-hidden')).toBe('true')
     unmount()
   })
