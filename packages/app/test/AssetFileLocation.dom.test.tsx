@@ -6,9 +6,37 @@ import { MountFolderForm } from '../src/MountFolderForm.js'
 import { desktopBridge, resolveDroppedAsset, type DinksterDesktopBridge } from '../src/desktop-bridge.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
-afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks() })
+afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('exact asset location actions', () => {
+
+  it.each([true, false])('adds a storage mount using browser choice or a typed path with places available: %s', async (available) => {
+    vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/folders/places')
+      ? { places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] }
+      : { path: '/data/models', parent: '/data', folders: [] })))
+    const addMount = vi.fn(async () => ({} as never))
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <MountFolderForm variant="storage" connection={{ addMount }} backendUrl="" />, root)
+    const button = (name: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === name)
+    try {
+      if (available) {
+        await vi.waitFor(() => expect(button('Choose')).toBeDefined())
+        button('Choose')!.click()
+        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
+        button('Choose this folder')!.click()
+        await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+      } else {
+        await vi.waitFor(() => expect(button('Choose')).toBeUndefined())
+        const input = root.querySelector<HTMLInputElement>('input')!
+        input.value = '/data/models'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('/data/models'))
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(addMount).toHaveBeenCalledWith('models', '/data/models', 'readwrite', expect.objectContaining({ shared: false })))
+    } finally { dispose() }
+  })
 
   it('offers native folder choice with only the file bridge', async () => {
     const chooseDirectory = vi.fn(async () => '/native/models')

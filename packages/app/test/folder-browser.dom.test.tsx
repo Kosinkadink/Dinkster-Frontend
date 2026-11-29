@@ -112,7 +112,7 @@ it('navigates folders and typed paths, retains the shown folder on failure, and 
     'This folder does not exist.',
   )
   expect(field('Folder path').value).toBe('/missing')
-  expect(button('Choose this folder').disabled).toBe(true)
+  expect(button('Choose this folder').disabled).toBe(false)
   button('Choose this folder').click()
   expect(chosen).toBeUndefined()
   expect(button('renders')).toBeDefined()

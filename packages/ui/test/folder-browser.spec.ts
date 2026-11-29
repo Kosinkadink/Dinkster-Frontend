@@ -51,7 +51,14 @@ test('folder browser keeps keyboard navigation and place menus separate from cho
   ).toBeVisible()
   await expect(
     dialog.getByRole('button', { name: 'Choose this folder', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
+  await dialog
+    .getByRole('button', { name: 'Choose this folder', exact: true })
+    .click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'This folder does not exist.',
+  )
+  await expect(page.getByLabel('Chosen folder')).toHaveText('')
   await path.fill('/mnt/fast')
   await expect(dialog.getByRole('alert')).toHaveCount(0)
   await expect(

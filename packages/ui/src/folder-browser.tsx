@@ -302,7 +302,7 @@ export function ProductFolderDialog(props: {
             <ProductButton
               intent="add"
               fill="solid"
-              disabled={busy() || !listing() || !!error()}
+              disabled={busy() || !listing()}
               onClick={() => {
                 if (!error()) props.onChoose(listing()!.path)
               }}
