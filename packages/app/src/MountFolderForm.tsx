@@ -144,7 +144,7 @@ export function MountFolderForm(props: {
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions">
             <SharedInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-            <Show when={folderChooser.available()}><ProductTextButton label={message('storagePanel.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
+            <Show when={folderChooser.available()}><ProductTextButton label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
           </div>}
         </SharedField>
         <SharedField label={message('storagePanel.mountName')}>

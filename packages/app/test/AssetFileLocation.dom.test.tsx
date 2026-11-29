@@ -21,13 +21,13 @@ describe('exact asset location actions', () => {
     const button = (name: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === name)
     try {
       if (available) {
-        await vi.waitFor(() => expect(button('Choose')).toBeDefined())
-        button('Choose')!.click()
+        await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+        button('Choose folder')!.click()
         await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
         button('Choose this folder')!.click()
         await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
       } else {
-        await vi.waitFor(() => expect(button('Choose')).toBeUndefined())
+        await vi.waitFor(() => expect(button('Choose folder')).toBeUndefined())
         const input = root.querySelector<HTMLInputElement>('input')!
         input.value = '/data/models'
         input.dispatchEvent(new Event('input', { bubbles: true }))
