@@ -83,9 +83,11 @@ it('names folder failures, groups only an observed root failure and retries the 
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached.')
   const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[role="note"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
-  expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')?.title).toBe('/models')
-  expect(warnings('[data-model-location="studio"]').map((row) => row.querySelector('code')?.title)).toEqual(['/studio/loras', '/studio/vae'])
-  expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')?.title).toBe('/offline/archive')
+  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
+  expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
+  expect(warnings('[data-model-location="studio"]').map((row) => row.querySelector('code')?.textContent)).toEqual(['loras', 'vae'])
+  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
+  expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.map((mount) => mount.error))
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
@@ -102,7 +104,7 @@ it('names folder failures, groups only an observed root failure and retries the 
   retry(root.querySelector('[data-model-location="studio"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="studio"]')).toHaveLength(1))
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora'])
-  expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.title).toBe('/studio/vae')
+  expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('vae')
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
 })
 
