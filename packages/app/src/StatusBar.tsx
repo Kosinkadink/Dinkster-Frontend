@@ -35,17 +35,27 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
   createEffect(() => {
     if (connection() !== 'connected') { setScans([]); return }
     let live = true
+    let scanRequest = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    const refreshScans = async () => {
+      const request = ++scanRequest
+      try {
+        const { mounts } = await props.backend.connection.fetchMountSettings()
+        if (live && request === scanRequest) setScans(mounts.filter((mount) => mount.state === 'pending' || mount.state === 'scanning').map((mount) => ({
+          key: mount.id, backend: props.backend.label,
+          text: mount.scanProgress?.waitingForRun ? message('shell.status.readingWaiting', { name: mount.id })
+            : mount.scanProgress === undefined ? message('shell.status.reading', { name: mount.id })
+              : message('shell.status.readingProgress', { name: mount.id, done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal }),
+        })))
+      } catch {
+        if (live && request === scanRequest) setScans([])
+      }
+    }
+    onCleanup(props.backend.connection.onMountsChanged(() => { void refreshScans() }))
     const poll = async () => {
       await Promise.all([
         props.app.modelDownloadsFor(props.backend).refresh(),
-        props.backend.connection.fetchMountSettings().then(({ mounts }) => {
-          if (live) setScans(mounts.filter((mount) => mount.state === 'pending' || mount.state === 'scanning').map((mount) => ({
-            key: mount.id, backend: props.backend.label,
-            text: mount.scanProgress === undefined ? message('shell.status.scanning', { name: mount.id })
-              : message('shell.status.scanProgress', { name: mount.id, done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal }),
-          })))
-        }).catch(() => { if (live) setScans([]) }),
+        refreshScans(),
       ])
       if (live) timer = setTimeout(() => { void poll() }, 5000)
     }

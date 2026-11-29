@@ -2747,6 +2747,12 @@ export class AppState {
   readonly transientStatus = createSignal<string | undefined>(undefined)
   private transientStatusTimer: ReturnType<typeof setTimeout> | undefined
   readonly settingsOpenRequest = createSignal<{ readonly category: string; readonly id: string } | undefined>(undefined)
+
+  openSettings(request?: { readonly category: string; readonly id: string }): void {
+    this.settingsOpenRequest.set(request)
+    this.pages.open('settings')
+  }
+
   /**
    * Shell panels are descriptors (identity, placement, component), and the
    * shell renders from them. The built-in shell registers panel descriptors
@@ -3095,6 +3101,13 @@ export class AppState {
     return controller
   }
 
+  /** Project inventory comes only from engine job records, not workflow requirements. */
+  modelDownloadJobsFor(backend: Backend, project = activeProjectId()): ReadonlySignal<readonly ModelDownloadJob[]> {
+    const get = (): readonly ModelDownloadJob[] => (this.observedModelDownloads.get(backend) ?? [])
+      .filter((job) => job.project === project)
+    return { get, subscribe: (listener) => this.observeModelDownloads(backend, project, () => listener(get())) }
+  }
+
   /** Exact per-variant state, including transfers discovered outside this window. */
   modelDownloadStateFor(backend: Backend, requirement: ModelDownloadRequirement, project = activeProjectId()): ReadonlySignal<ModelDownloadState | undefined> {
     const get = (): ModelDownloadState | undefined => {
@@ -3110,12 +3123,17 @@ export class AppState {
         (['completed', 'cancelled', 'failed'].includes(row.job.status) || row.job.received > job.received)) return row
       return { requirement, pending: row?.pending ?? false, job }
     }
-    return { get, subscribe: (listener) => {
-      const unsubscribe = this.modelDownloadsChanged.subscribe(() => listener(get()))
-      const stop = !this.disposed && this.backends.get().includes(backend)
-        ? this.modelDownloadsFor(backend, project).observe() : () => {}
-      return () => { unsubscribe(); stop() }
-    } }
+    return { get, subscribe: (listener) => this.observeModelDownloads(backend, project, () => listener(get())) }
+  }
+
+  private observeModelDownloads(backend: Backend, project: string, listener: () => void): () => void {
+    const observe = (): (() => void) => !this.disposed && this.backends.get().includes(backend)
+      ? this.modelDownloadsFor(backend, project).observe() : () => {}
+    const unsubscribe = this.modelDownloadsChanged.subscribe(listener)
+    let stop = observe()
+    const unsubscribePrincipal = backend.protocol === 'dinkster'
+      ? backend.connection.principalGeneration.subscribe(() => { stop(); stop = observe() }) : () => {}
+    return () => { unsubscribe(); unsubscribePrincipal(); stop() }
   }
 
   private publishModelDownloadTasks(backend: Backend): void {
@@ -3408,6 +3426,7 @@ export class AppState {
         ]
       },
     })
+    this.settings.register({ id: 'canvas.minimap.visible', get name() { return t('settings.canvas.minimap.visible') }, type: 'boolean', defaultValue: true })
     this.settings.register({
       id: 'canvas.minimap.size',
       get name() { return t('settings.canvas.minimap.size') },
@@ -3421,12 +3440,11 @@ export class AppState {
         ]
       },
     })
-    this.settings.register({ id: 'canvas.minimap.bookmarks', get name() { return t('settings.canvas.minimap.bookmarks') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.visible', get name() { return t('settings.canvas.minimap.visible') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.nodes', get name() { return t('settings.canvas.minimap.nodes') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.noodles', get name() { return t('settings.canvas.minimap.noodles') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.groups', get name() { return t('settings.canvas.minimap.groups') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'canvas.minimap.errors', get name() { return t('settings.canvas.minimap.errors') }, type: 'boolean', defaultValue: true })
+    this.settings.register({ id: 'canvas.minimap.bookmarks', get name() { return t('settings.canvas.minimap.bookmarks') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.namedNets.enabled', get name() { return t('settings.features.namedNets') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.seedController.enabled', get name() { return t('settings.features.seedController') }, type: 'boolean', defaultValue: true })
     this.settings.register({ id: 'features.appView.enabled', get name() { return t('settings.features.appView') }, type: 'boolean', defaultValue: false })
@@ -3605,8 +3623,7 @@ export class AppState {
       run: () => { setPanelOpen(this.panels, this.dock, 'backends', 'left', true) },
     })
     register('settings.open', 'command.settings.open', 'Ctrl+,', () => {
-      this.settingsOpenRequest.set(undefined)
-      this.modalPanel.set('settings')
+      this.openSettings()
     })
     register('search.open', 'command.search.open', 'Ctrl+K', () => this.searchOpen.set(true))
     this.settings.register({ id: 'search.recentActivations', get name() { return t('settings.search.recentActivations') }, category: 'search', type: 'string', defaultValue: '[]' })
@@ -5419,6 +5436,7 @@ export class AppState {
       )
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
+        this.releaseModelDownloads(nativeBackend)
         handleStatusChange('disconnected')
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()
@@ -7317,7 +7335,7 @@ export class AppState {
         // The server session was created but nobody adopted it: it must not
         // linger in the discovery list. Best-effort - a failed DELETE leaves
         // an empty session the backend's retention rules own.
-        void this.collabTransport.end(backend.baseUrl, descriptor.sessionId).catch(() => undefined)
+        await this.collabTransport.end(backend.baseUrl, descriptor.sessionId).catch(() => undefined)
         throw e
       }
     } catch (e) {
@@ -7419,8 +7437,9 @@ export class AppState {
     opts?: {
       /**
        * Share-path guard: adoption commits only if the tab being shared still
-       * exists with this exact store at this exact revision. Edits made or a
-       * close/replace performed while create+connect were in flight would
+       * exists with this store or its authority continuation, unchanged at
+       * this exact revision. Edits or a close/replace performed while
+       * create+connect were in flight would
        * otherwise be silently overwritten by the snapshot captured at share
        * time. Joins pass no expectation: a joiner takes the session's document
        * as truth by definition.
@@ -7494,7 +7513,9 @@ export class AppState {
       throw new Error('The shared session could not be opened; the existing tabs were kept')
     }
     let prior = this.tabs.get().find((t) => t.id === owner && t.execution === undefined)
-    if (expect !== undefined && (prior === undefined || prior.store !== expect.store || expect.store.revision !== expect.revision)) {
+    if (expect !== undefined && (prior === undefined || this.liveTabContinuing(expect.store) !== prior ||
+      expect.store.revision !== expect.revision || prior.store.revision !== expect.revision ||
+      JSON.stringify(prior.store.doc) !== JSON.stringify(expect.store.doc))) {
       session.close()
       throw new Error(
         prior === undefined
@@ -7506,10 +7527,10 @@ export class AppState {
       session.close()
       throw new CollabRejoinTabGoneError()
     }
-    const preservesHistory = expect !== undefined && JSON.stringify(session.doc) === JSON.stringify(expect.store.doc)
+    const preservesHistory = expect !== undefined && prior !== undefined && JSON.stringify(session.doc) === JSON.stringify(prior.store.doc)
     if (preservesHistory) {
-      session.adoptHistory(expect.store.historySnapshot())
-      const kept = this.keptNumberFixes.get(expect.store)
+      session.adoptHistory(prior.store.historySnapshot())
+      const kept = this.keptNumberFixes.get(prior.store)
       if (kept !== undefined) this.keptNumberFixes.set(session, new Map(kept))
     }
     const backend = this.backends.get().find((entry) => entry.baseUrl === baseUrl && entry.protocol === 'dinkster')
