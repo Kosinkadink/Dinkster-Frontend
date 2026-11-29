@@ -3,7 +3,7 @@ import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductPanel,
-  ProductPath, ProductProjectSection, ProductTextButton, ProductTextInput,
+  ProductPath, ProductPathInput, ProductProjectSection, ProductTextButton,
 } from '@dinkster/ui'
 import { desktopFileBridge } from '../desktop-bridge.js'
 import { useAppMessage } from '../locale.js'
@@ -107,7 +107,7 @@ export function InstallationMove(props: {
           aside={size() === null ? undefined : formatByteSize(size()!)}><ProductPath value={props.root} /></ProductProjectSection></ProductPanel>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.to')}
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
-          <ProductField label={message('installations.folder')} error={invalid() ?? ''}>{(attributes) => <ProductTextInput {...attributes}
+          <ProductField label={message('installations.folder')} error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
           <Show when={canChoose()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
         </ProductProjectSection></ProductPanel>
