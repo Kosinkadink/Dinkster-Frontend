@@ -7,7 +7,7 @@ export function ProductMiddleText(props: { readonly text: string }) {
   const measure = () => {
     const text = props.text
     const width = element.clientWidth
-    if (width === 0) return
+    if (width === 0) { setVisible(text); return }
     const context = document.createElement('canvas').getContext('2d')
     if (!context) return
     context.font = getComputedStyle(element).font

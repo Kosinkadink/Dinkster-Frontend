@@ -8,7 +8,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductLogRow, ProductProgress } from '@dinkster/ui'
+import { ProductLogRow, ProductMiddleText, ProductProgress } from '@dinkster/ui'
 import { LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -232,7 +232,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
   })
 
   const runOptions = (): readonly ProductSelectOption<string>[] => [
-    { id: '', label: props.active() === undefined ? message('executionLog.empty.noExecution') : runLabel(props.active()!), value: '' },
+    { id: '', label: props.active() === undefined ? message('executionLog.option.noRun') : runLabel(props.active()!), value: '' },
     ...props.executions().map((entry) => ({ id: entry.key, label: runLabel(entry), value: entry.key })),
   ]
 
@@ -254,7 +254,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     const entry = execution()
     if (row.runtimeNodeId === undefined || entry === undefined) return <span class="execution-log-node-empty">{message('executionLog.field.run')}</span>
     const id = row.runtimeNodeId
-    if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return nodeTitle(entry, id)
+    if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return <ProductMiddleText text={nodeTitle(entry, id)} />
     return (
       <ProductButton
         type="button"
@@ -265,7 +265,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
         title={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
         onClick={() => props.onFocusNode?.(entry, id)}
       >
-        {nodeTitle(entry, id)}
+        <ProductMiddleText text={nodeTitle(entry, id)} />
       </ProductButton>
     )
   }
@@ -275,8 +275,16 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       <div class="execution-log-controls">
         {props.scopeControl?.()}
         <label class="execution-log-run">
-          <ProductSelect testId="execution-log-run-select" ariaLabel={message('executionLog.field.run')} selectedId={selectedKey()} options={runOptions()} onSelect={(option) => setSelectedKey(option.value)} />
+          <ProductSelect testId="execution-log-run-select" ariaLabel={message('executionLog.field.run')} selectedId={selectedKey()} options={runOptions()} onSelect={(option) => setSelectedKey(option.value)}
+            selectedLabel={<Show when={execution()} fallback={message('executionLog.option.noRun')}>{(entry) =>
+              <span class="execution-log-run-label"><ProductMiddleText text={entry().workflowName ?? message('executionLog.field.run')} /><span>{message('executionLog.run.suffix', {
+                time: (locale(), formatDate(entry().startedAt ?? entry().queuedAt, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })),
+                status: message(`executionLog.status.${entry().status}`),
+              })}</span></span>
+            }</Show>}
+          />
         </label>
+        <Show when={execution() !== undefined}>
         <label class="execution-log-node-filter">
           <ProductSelect
             testId="execution-log-node-select"
@@ -309,6 +317,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
             )}
           </For>
         </div>
+        </Show>
       </div>
       <div
         class="execution-log-list dinkster-log-feed"
@@ -349,14 +358,15 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   </>}</Show>}
                 >
                   <Show when={row().progress} fallback={row().message}>{(progress) => {
-                    const count = () => progress().total !== undefined && progress().total! > 0
-                      ? message('executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
-                      : progress().text ?? message('executionLog.progress.step', { step: progress().step ?? 0 })
-                    const text = () => progress().state === 'running' ? count()
-                      : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count() })
+                    const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
+                      ? message(lowercase ? 'executionLog.progress.phaseCount' : 'executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
+                      : message(lowercase ? 'executionLog.progress.phaseStep' : 'executionLog.progress.step', { step: progress().step ?? 0 })
+                    const text = () => progress().state === 'running'
+                      ? progress().text && !(progress().total! > 0) ? progress().text : count(Boolean(progress().text))
+                      : progress().state === 'stopped' ? message('executionLog.progress.stopped', { count: count(true) })
                         : message('executionLog.progress.completed', { count: progress().step ?? 0, seconds: formatNumber(progress().seconds, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 0 }) })
                     return <>
-                      <Show when={progress().text && (progress().state === 'completed' || (progress().total ?? 0) > 0)}>{progress().text}, </Show>{text()}
+                      <Show when={progress().text && progress().state === 'running' && (progress().total ?? 0) > 0}>{progress().text}, </Show>{text()}
                       <Show when={progress().state === 'running'}>
                         <span class="execution-log-pace">
                           <Show when={progress().rate}>{(rate) => <>{message(rate() >= 1 ? 'executionLog.progress.fast' : 'executionLog.progress.slow', { rate: formatNumber(rate() >= 1 ? rate() : 1 / rate(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}, </>}</Show>

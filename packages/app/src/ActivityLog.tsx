@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { ProductLogRow } from '@dinkster/ui'
+import { ProductLogRow, ProductMiddleText } from '@dinkster/ui'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -122,7 +122,7 @@ export function ActivityLog(props: ActivityLogProps) {
               </Show>
               <ProductLogRow
                 time={<LogTimestamp class="activity-log-time" timestamp={entry.timestamp} />}
-                source={entry.source}
+                source={<ProductMiddleText text={entry.source} />}
                 {...(entry.severity === 'info' ? {} : { severity: { level: entry.severity === 'warn' ? 'warning' as const : 'error' as const, label: message(`executionLog.level.${entry.severity === 'warn' ? 'warning' : 'error'}`) } })}
               >{entry.message}</ProductLogRow>
             </>

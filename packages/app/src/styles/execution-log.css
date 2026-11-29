@@ -16,8 +16,14 @@
 
 .execution-log-controls { flex: none; display: flex; flex-wrap: wrap; gap: var(--dinkster-space-4); align-items: center; padding: var(--dinkster-space-4) var(--dinkster-space-12); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .execution-log-controls label { display: inline-flex; min-width: 0; align-items: center; }
-.execution-log-controls .product-select { max-width: 260px; }
+.execution-log-controls .execution-log-run { flex: 0 1 auto; max-width: 100%; }
+.execution-log-run .product-select { width: max-content; max-width: 100%; }
+.execution-log-run-label { display: flex; min-width: 0; }
+.execution-log-run-label > .dinkster-middle-text { flex: 0 1 auto; }
+.execution-log-run-label > span:last-child { flex: none; }
 .execution-log-controls .product-select { border-color: transparent; background: transparent; }
+.execution-log-controls .product-select:focus { border-color: transparent; }
+.execution-log-controls .product-select:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .execution-log-levels { display: inline-flex; gap: var(--dinkster-space-4); padding: calc(var(--dinkster-space-4) / 2); margin-left: auto; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .execution-log-level-toggle { display: inline-flex; gap: var(--dinkster-space-4); }
 .execution-log-level-toggle[aria-pressed='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
@@ -29,7 +35,8 @@
 .execution-log-list:focus-visible,
 .activity-log-list:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -2px; }
 .execution-log-truncated { margin: 0; padding: var(--dinkster-space-4) var(--dinkster-space-12); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
-.execution-log-node { min-width: 0; min-height: 0; padding: 0; border: none; color: var(--dinkster-text-primary); background: transparent; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--dinkster-border-subtle); text-underline-offset: calc(var(--dinkster-space-4) / 2); cursor: pointer; overflow-wrap: anywhere; }
+.execution-log-node.product-button[data-size='compact'] { display: inline-block; width: 100%; min-width: 0; min-height: 0; padding: 0; border: none; color: var(--dinkster-text-primary); background: transparent; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--dinkster-border-subtle); text-underline-offset: calc(var(--dinkster-space-4) / 2); cursor: pointer; }
+.execution-log-node .dinkster-action-label { display: block; min-width: 0; }
 .execution-log-node-empty { color: var(--dinkster-text-muted); }
 .execution-log-node:hover { text-decoration-color: currentColor; }
 .execution-log-pace { margin-inline-start: var(--dinkster-space-12); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
@@ -37,6 +44,6 @@
 .log-day { display: flex; gap: var(--dinkster-space-8); align-items: center; padding: var(--dinkster-space-8) var(--dinkster-space-12) var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .log-day::before,
 .log-day::after { content: ''; flex: 1; height: var(--dinkster-border-width); background: var(--dinkster-border-subtle); }
-.execution-log-empty,
-.activity-log-empty { display: grid; min-height: 100%; place-content: center; gap: var(--dinkster-space-4); padding: var(--dinkster-space-24); color: var(--dinkster-text-secondary); text-align: center; }
+.execution-log-list .execution-log-empty,
+.activity-log-list .activity-log-empty { display: grid; min-height: 100%; place-content: center; justify-items: center; gap: var(--dinkster-space-4); padding: var(--dinkster-space-24); border: none; background: transparent; color: var(--dinkster-text-primary); text-align: center; }
 .execution-log-resume { position: absolute; right: var(--dinkster-space-24); bottom: var(--dinkster-space-24); box-shadow: var(--dinkster-elevation-high); }

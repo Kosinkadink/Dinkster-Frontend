@@ -28,6 +28,11 @@ describe('Log scope', () => {
     await flush()
     expect(root.textContent).toContain('Connected to backend')
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('app')
+    await chooseProductOption(root, 'log-scope', 'run')
+    expect(productSelect(root, 'execution-log-run-select').textContent).toBe('No run')
+    expect(root.querySelector('[data-testid="execution-log-empty"]')?.textContent).toContain('No run chosen')
+    expect(root.querySelector('[data-testid="execution-log-node-select"]')).toBeNull()
+    expect(root.querySelector('[data-testid="execution-log-panel"] [role="group"]')).toBeNull()
     setActive(populated())
     setRequest({ runtimeNodeIds: ['sampler'], token: 1 })
     await flush()
@@ -177,7 +182,7 @@ describe('ExecutionLogPanel', () => {
     const root = mount({ active })
     await flush()
     expect(rowsOf(root)).toHaveLength(2)
-    expect(rowsOf(root)[0]!.textContent).toContain('Sampling, Step 4 of 13')
+    expect(rowsOf(root)[0]!.textContent).toContain('Sampling, step 4 of 13')
     expect(rowsOf(root)[0]!.textContent).toContain('3.0 steps per s')
     expect(rowsOf(root)[1]!.textContent).toContain('A later message')
     const progressRow = rowsOf(root)[0]
@@ -201,18 +206,20 @@ describe('ExecutionLogPanel', () => {
     expect(rowsOf(root)).toHaveLength(0)
     root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-all"]')!.click()
     setActive({ ...active(), nodes: { sampler: { state: 'done' } }, progressReports: {
-      sampler: { step: 13, total: 13, startedAt: 1000, updatedAt: 11000, endedAt: 12000 },
+      sampler: { step: 13, total: 13, text: 'Final', startedAt: 1000, updatedAt: 11000, endedAt: 12000 },
     } })
     await flush()
     expect(rowsOf(root)[0]!.textContent).toContain('13 steps, 11s')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('Final')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
     setActive({ ...active(), status: 'cancelled', endedAt: 7000, nodes: { sampler: { state: 'skipped' } }, progressReports: {
-      sampler: { step: 5, total: 13, startedAt: 1000, updatedAt: 6000 },
+      sampler: { step: 5, total: 13, text: 'Waiting', startedAt: 1000, updatedAt: 6000 },
       decoder: { text: 'Decoding', startedAt: 3000, updatedAt: 5000 },
     } })
     await flush()
-    expect(rowsOf(root)[0]!.textContent).toContain('Stopped at Step 5 of 13')
-    expect(rowsOf(root)[2]!.textContent).toContain('Stopped at Decoding')
+    expect(rowsOf(root)[0]!.textContent).toContain('Stopped at step 5 of 13')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('Waiting')
+    expect(rowsOf(root)[2]!.textContent).toContain('Stopped at step 0')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
   })
 
@@ -231,6 +238,7 @@ describe('ExecutionLogPanel', () => {
       'executionLog.option.allNodes': '[Alle Knoten]',
       'executionLog.option.current': '[Aktuell]',
       'executionLog.run.label': '[{prompt} :: {status}]',
+      'executionLog.run.suffix': ' :: {status}',
       'executionLog.status.error': '[STATUS-FEHLER]',
       'executionLog.title.showNode': '[Knoten {id} auf Leinwand zeigen]',
       'raw diagnostic Nachricht': '[UBERSETZTE DIAGNOSE]',
@@ -291,7 +299,7 @@ describe('ExecutionLogPanel', () => {
     expect(root.querySelector('[data-testid="execution-log-list"]')?.getAttribute('aria-label')).toBe('[Protokolleintrage]')
     expect(root.querySelector('[data-testid="execution-log-resume"]')?.textContent).toContain('[Zum neuesten Eintrag]')
     expect(root.querySelector('[data-testid="execution-log-truncated"]')?.textContent).toBe('[2 ALTE EINTRAGE]')
-    expect(runSelect.textContent).toContain('[Portrait fix :: [STATUS-FEHLER]]')
+    expect(runSelect.textContent).toContain('Portrait fix :: [STATUS-FEHLER]')
     expect(runSelect.textContent).not.toContain('raw-prompt-INK')
     expect(rows[0]!.textContent).toContain('[FEHLER]')
     expect(rows[0]!.textContent).toContain('Title of sampler')
