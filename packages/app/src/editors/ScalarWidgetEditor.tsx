@@ -187,9 +187,10 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       setSnap(devicePixelSnap(root))
       const origin = root.getBoundingClientRect().top - anchor().y
       const row = (px: number, center: number) => origin + canvasBaselineRow(px, defaultTokens.fontFamily, scale(), anchor().y + center * scale())
+      const labelBaseline = root.getBoundingClientRect().top + (box.labelHeight + defaultTokens.fontSize * canvasPaintTokens.type.capHeight) * scale() / 2
       const current = lift()
       setLift({
-        label: current.label + domFirstBaseline(label) - row(defaultTokens.fontSize, box.labelHeight / 2),
+        label: current.label + domFirstBaseline(label) - labelBaseline,
         text: current.text + domFirstBaseline(field) - row(box.fontSize, box.labelHeight + box.padding + box.lineHeight / 2),
       })
     }
