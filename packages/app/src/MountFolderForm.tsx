@@ -36,7 +36,9 @@ export function MountFolderForm(props: {
   const [mode, setMode] = createSignal<'read' | 'readwrite'>('read')
   const [kind, setKind] = createSignal('')
   const [shared, setShared] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
+  const [submitting, setSubmitting] = createSignal(false)
+  const [choosing, setChoosing] = createSignal(false)
+  const busy = (): boolean => submitting() || choosing()
   const [status, setStatus] = createSignal<StatusMessage>()
   const folderChooser = createFolderChooser(() => backendUrl() ?? '')
   let generation = 0
@@ -47,7 +49,8 @@ export function MountFolderForm(props: {
     setKind('')
     setShared(false)
     setStatus(undefined)
-    setBusy(false)
+    setSubmitting(false)
+    setChoosing(false)
     generation++
     onCleanup(() => { generation++ })
   }))
@@ -59,9 +62,9 @@ export function MountFolderForm(props: {
   }
 
   const choose = async (): Promise<void> => {
-    if (!folderChooser.available()) return
+    if (busy() || !folderChooser.available()) return
     const request = generation
-    setBusy(true)
+    setChoosing(true)
     setStatus(undefined)
     try {
       const path = await folderChooser.choose(mountPath())
@@ -69,7 +72,7 @@ export function MountFolderForm(props: {
     } catch (error) {
       if (request === generation) setStatus({ raw: failureMessage(error, message('request.folderSelectFailed')) })
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) setChoosing(false)
     }
   }
 
@@ -77,7 +80,7 @@ export function MountFolderForm(props: {
     const path = mountPath().trim()
     if (busy() || !mountId().trim() || !path) return
     const request = generation
-    setBusy(true)
+    setSubmitting(true)
     setStatus(undefined)
     try {
       await props.connection.addMount(mountId().trim(), path, mode(), { project: activeProjectId(), shared: shared(), kind: kind().trim() })
@@ -90,7 +93,7 @@ export function MountFolderForm(props: {
       if (request === generation) setStatus({ raw: props.variant === 'storage'
         ? folderFailureMessage(error, props.onFailure) : failureMessage(error, message('request.folderGrantFailed')) })
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) setSubmitting(false)
     }
   }
 
@@ -154,7 +157,7 @@ export function MountFolderForm(props: {
           onChange={(checked) => setMode(checked ? 'readwrite' : 'read')} /><span>{message('storagePanel.allowSaving')}</span></div>
         <div class="dinkster-dialog-actions">
           <Show when={props.onCancel}><SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
-          <SharedButton type="submit" intent="add" fill="solid" pending={busy()} disabled={!mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
+          <SharedButton type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
         </div>
       </form>
     </Show>

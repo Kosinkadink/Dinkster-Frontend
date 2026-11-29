@@ -14,7 +14,8 @@ describe('exact asset location actions', () => {
     vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/folders/places')
       ? { places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] }
       : { path: '/data/models', parent: '/data', folders: [] })))
-    const addMount = vi.fn(async () => ({} as never))
+    let finishMount!: () => void
+    const addMount = vi.fn(() => new Promise<never>((resolve) => { finishMount = () => resolve({} as never) }))
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <MountFolderForm variant="storage" connection={{ addMount }} backendUrl="" />, root)
@@ -24,8 +25,18 @@ describe('exact asset location actions', () => {
         await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
         button('Choose folder')!.click()
         await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
+        ;[...document.querySelectorAll('dialog button')].find((node) => node.textContent === 'Cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+        expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('')
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
+        expect(addMount).not.toHaveBeenCalled()
+        await vi.waitFor(() => expect(button('Choose folder')!.disabled).toBe(false))
+        button('Choose folder')!.click()
+        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
         button('Choose this folder')!.click()
         await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
       } else {
         await vi.waitFor(() => expect(button('Choose folder')).toBeUndefined())
         const input = root.querySelector<HTMLInputElement>('input')!
@@ -35,6 +46,12 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('/data/models'))
       root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(addMount).toHaveBeenCalledWith('models', '/data/models', 'readwrite', expect.objectContaining({ shared: false })))
+      expect(button('Add mount')!.getAttribute('aria-busy')).toBe('true')
+      expect(button('Add mount')!.getAttribute('aria-disabled')).toBe('true')
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      expect(addMount).toHaveBeenCalledTimes(1)
+      finishMount()
+      await vi.waitFor(() => expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true'))
     } finally { dispose() }
   })
 
