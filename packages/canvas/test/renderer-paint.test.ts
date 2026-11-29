@@ -3565,6 +3565,19 @@ describe('boundary pseudo-node paint on the live renderer', () => {
         .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
       expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([5, 10])
       expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value)).toEqual([42, 10])
+      const reversed = loadDocument({ ...local, graphs: { ...local.graphs, detail: { ...local.graphs.detail!, links: {
+        localWire: { id: 'localWire', from: { node: 'driver', tap: 'items.item0.amount' }, to: { node: 'sample', port: 'items.item0.amount' } },
+      } } } }).document!
+      const reversedResolve = documentResolver(reversed, (type) => type === schema.type ? counted : undefined)
+      renderer.setScene(buildScene({ document: reversed, graphId: 'detail', resolve: reversedResolve, tokens: defaultTokens, measure, widgetMeasure,
+        occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+        occurrenceView: occurrenceDynamicView(reversed, reversedResolve, ['first']),
+      }))
+      const reversedCompanions = companionSourcesOf(reversed.graphs.detail!, undefined, undefined, reversedResolve, { document: reversed, instancePath: ['first'] })
+      renderer.setCompanions(Object.fromEntries([...reversedCompanions].map(([node, ports]) => [node, Object.fromEntries([...ports]
+        .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([42, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value)).toEqual([5, 10])
     } finally { renderer.dispose() }
   })
 

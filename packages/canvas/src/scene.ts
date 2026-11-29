@@ -2021,6 +2021,8 @@ export function buildScene(input: BuildSceneInput): Scene {
         const port = binding.kind === 'construct'
           ? row.valueKey.startsWith(`${item.id}.`) ? row.familyOwner?.construct : undefined
           : binding.kind === 'port' && row.valueKey === item.id ? binding.port : undefined
+        if (binding.kind === 'construct' && row.familyOwner?.graphId !== def.id && port !== undefined &&
+          baseConnectivityOf(binding.node).isInputConnected(port)) return []
         const source = port === undefined ? undefined : receivingSources?.get(binding.node)?.get(port)
         return source === undefined ? [] : [source]
       })[0]
