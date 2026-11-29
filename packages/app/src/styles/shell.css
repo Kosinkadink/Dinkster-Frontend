@@ -620,9 +620,10 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
 @media (max-width: 520px) {
   .modal-surface { min-width: 0; max-width: calc(100vw - var(--dinkster-space-32)); }
   .product-field[data-layout='row'] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'copy copy' 'control actions' 'message message'; }
-  .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; }
+  .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; max-width: none; }
   .product-field[data-layout='row'] .product-field-actions { align-self: stretch; }
   .product-field[data-layout='row'] .product-field-actions button { height: 100%; }
+  .product-field[data-layout='row']:has(> .product-field-actions) { grid-template-areas: 'copy copy' 'control actions' 'message .'; }
   .product-action-footer { align-items: stretch; flex-direction: column; }
   .product-action-buttons { width: 100%; }
   .dock-panel,
