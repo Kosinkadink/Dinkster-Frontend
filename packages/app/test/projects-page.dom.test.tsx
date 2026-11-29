@@ -1489,7 +1489,6 @@ it.each([
   let posts = 0
   let deletes = 0
   let reads = 0
-  let factsReads = 0
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
@@ -1509,7 +1508,9 @@ it.each([
       if (init?.method === 'DELETE') { deletes++; job = { ...job, state: 'cancelling' } }
       return Response.json(job)
     }
-    if (url.pathname.endsWith('/facts')) factsReads++
+    if (url.pathname.endsWith('/facts') && url.searchParams.get('root') === stable.root && job?.state === 'completed') {
+      return Response.json({ host: { kind: 'local' }, build: { version: '2.4-refreshed', variant: 'linux-cpu', label: 'CPU only' } })
+    }
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const selections = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
@@ -1537,14 +1538,14 @@ it.each([
     await vi.advanceTimersByTimeAsync(0)
     expect(deletes).toBe(1)
     expect(button('Cancel')!.disabled).toBe(true)
-    const before = factsReads
+    selections()[0]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.projects-page-detail')?.textContent).not.toContain('2.4-refreshed')
     job = Object.assign({}, job, { state: 'completed', result: result ? { status: result } : undefined })
     await vi.advanceTimersByTimeAsync(750)
     expect(selections()[0]!.textContent).toContain(outcome)
     expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: ${outcome}`])
-    selections()[0]!.click()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(factsReads).toBeGreaterThan(before)
+    expect(document.querySelector('.projects-page-detail')?.textContent).toContain('2.4-refreshed')
     expect(posts).toBe(1)
   } finally { dispose() }
 })
