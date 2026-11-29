@@ -170,8 +170,8 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
     const panel = element.closest('.product-tabpanel')!.getBoundingClientRect()
     const list = element.getBoundingClientRect()
     const last = element.lastElementChild!.getBoundingClientRect()
-    const rowPadding = parseFloat(getComputedStyle(element.lastElementChild!).paddingInlineEnd)
-    return list.bottom <= panel.bottom + 1 && last.bottom <= list.bottom - rowPadding + 1
+    const bottomPadding = parseFloat(getComputedStyle(element).paddingBottom)
+    return list.bottom <= panel.bottom + 1 && last.bottom <= list.bottom - bottomPadding + 1
       && element.scrollHeight > element.clientHeight
   })).toBe(true)
   await expect.poll(() => log.evaluate((element) =>
