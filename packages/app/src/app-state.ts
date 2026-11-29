@@ -307,10 +307,12 @@ import {
   SharedWorkerTabConnection,
   type WorkspaceWorkerPortFactory,
 } from './workspace-worker-connection.js'
-import type {
-  WorkspaceTabMutation,
-  WorkspaceTabRecord,
-  WorkspaceTabSnapshot,
+import {
+  decodeSavedWorkflow,
+  type WorkspaceSavedWorkflow,
+  type WorkspaceTabMutation,
+  type WorkspaceTabRecord,
+  type WorkspaceTabSnapshot,
 } from './workspace-worker-authority.js'
 import { boundaryItems, boundaryOf } from '@dinkster/core'
 
@@ -1922,6 +1924,8 @@ interface PersistedTabs {
     readonly documentRevision?: number
     readonly documentDirty?: true
     readonly unsaved?: boolean
+    readonly savedWorkflow?: WorkspaceSavedWorkflow
+    readonly savedWorkflowRevision?: number
     readonly library?: { readonly recordId: string; readonly revision: number; readonly baseUrl: string }
     /** Center-region editor kind; absent = graph (pre-2.4 snapshots). */
     readonly editorKind?: string
@@ -1955,7 +1959,7 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
         : {}),
       tabs: parsed.tabs
         .filter(
-          (t): t is { title: string; doc: unknown; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
+          (t): t is { title: string; doc: unknown; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
             typeof t === 'object' && t !== null && typeof (t as { title?: unknown }).title === 'string',
         )
         .map((t) => {
@@ -1963,6 +1967,8 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
           return {
             title: t.title,
             doc: t.doc,
+            ...(decodeSavedWorkflow(t.savedWorkflow) === undefined ? {} : { savedWorkflow: decodeSavedWorkflow(t.savedWorkflow)! }),
+            ...(Number.isSafeInteger(t.savedWorkflowRevision) && t.savedWorkflowRevision! >= 0 ? { savedWorkflowRevision: t.savedWorkflowRevision } : {}),
             ...(typeof t.documentRevision === 'number' && Number.isSafeInteger(t.documentRevision) && t.documentRevision >= 0
               ? { documentRevision: t.documentRevision }
               : {}),
@@ -2031,10 +2037,13 @@ function mergePersistedTabs(
   }
   if (!workspace) return undefined
   const documents = new Map<string, PersistedTabs['tabs'][number]>()
+  const savedWorkflows = new Map<string, PersistedTabs['tabs'][number]>()
   const viewStates = new Map<string, TabViewState>()
   for (const state of membership === undefined ? states : [...states, membership]) for (const tab of state.tabs) {
     const id = persistedTabId(tab)
     if (!id) continue
+    if (tab.savedWorkflow !== undefined && (!savedWorkflows.has(id) ||
+      (tab.savedWorkflowRevision ?? 0) >= (savedWorkflows.get(id)!.savedWorkflowRevision ?? 0))) savedWorkflows.set(id, tab)
     const mergedViewState = mergeTabViewStates(viewStates.get(id), tab.viewState)
     if (mergedViewState !== undefined) viewStates.set(id, mergedViewState)
     const current = documents.get(id)
@@ -2080,6 +2089,7 @@ function mergePersistedTabs(
     tabs: workspace.tabs.map((tab) => {
       const id = persistedTabId(tab)
       const document = id ? documents.get(id) : undefined
+      const saved = id ? savedWorkflows.get(id) : undefined
       const { unsaved: _unsaved, library: _library, ...membershipTab } = tab
       const mergedTab = document ? committedPersistedTab({
         ...membershipTab,
@@ -2092,6 +2102,12 @@ function mergePersistedTabs(
       const viewState = id ? tabViewStateForDocument(viewStates.get(id), mergedTab.doc) : undefined
       return {
         ...withoutViewState,
+        ...(saved === undefined ? {} : {
+          savedWorkflow: saved.savedWorkflow!,
+          savedWorkflowRevision: saved.savedWorkflowRevision ?? 0,
+          unsaved: saved.savedWorkflow?.sourceDigest !== undefined ? saved.savedWorkflow.title !== mergedTab.title ||
+            saved.savedWorkflow.sourceDigest !== persistedWorkflowDigest(mergedTab.doc) : document?.unsaved ?? true,
+        }),
         ...(viewState === undefined ? {} : { viewState }),
       }
     }),
@@ -3818,11 +3834,14 @@ export class AppState {
       const loaded = loadDocument(entry.doc)
       if (!loaded.document) continue
       const tab = this.makeTab(loaded.document, entry.title, undefined, entry.editorKind ?? GRAPH_EDITOR_KIND)
+      if (entry.savedWorkflow !== undefined) this.savedWorkflows.set(tab.id, entry.savedWorkflow)
+      this.savedWorkflowRevisions.set(tab.id, entry.savedWorkflowRevision ?? 0)
       const libraryBackend = this.backends.get().find((backend) => backend.baseUrl === entry.library?.baseUrl)
       if (entry.library !== undefined && libraryBackend !== undefined) {
         this.libraryLinks.set(tab.id, { recordId: entry.library.recordId, revision: entry.library.revision,
           connectionId: libraryBackend.id, title: entry.title })
       }
+      if (entry.savedWorkflow) this.applySavedWorkflow(tab, entry.savedWorkflow)
       const viewState = tabViewStateForDocument(readTabViewState(tab.id, entry.viewState), loaded.document)
       if (viewState === undefined) tabViewStates.delete(tab.id)
       else tabViewStates.set(tab.id, viewState)
@@ -3856,6 +3875,11 @@ export class AppState {
     this.tabs.set(tabs)
     this.dirtyTabs.set(new Set(tabs.filter((tab) => !tab.execution && (persisted !== undefined || local.protocol !== 'dinkster') &&
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
+    for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
+      this.savedWorkflows.set(tab.id, {
+        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+      })
+    }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
     this.activeTabId.set(active)
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
@@ -4067,6 +4091,8 @@ export class AppState {
       id: tab.id,
       title: tab.title,
       document: tab.store.doc,
+      ...(this.savedWorkflows.has(tab.id) ? { savedWorkflow: this.savedWorkflows.get(tab.id)! } : {}),
+      savedWorkflowRevision: this.savedWorkflowRevisions.get(tab.id) ?? 0,
       ...(tab.editorKind !== GRAPH_EDITOR_KIND && !isSessionOnlyEditorKind(tab.editorKind) ? { editorKind: tab.editorKind } : {}),
     }))
   }
@@ -4084,12 +4110,14 @@ export class AppState {
     const updates = after.filter((tab) => {
       const old = oldById.get(tab.id)
       return old !== undefined && (
-        old.title !== tab.title || old.editorKind !== tab.editorKind
+        old.title !== tab.title || old.editorKind !== tab.editorKind || old.savedWorkflow?.token !== tab.savedWorkflow?.token
       )
-    }).map(({ id, title, editorKind }) => ({
+    }).map(({ id, title, editorKind, savedWorkflow }) => ({
       id,
-      title,
-      editorKind: editorKind ?? null,
+      ...(oldById.get(id)?.title !== title ? { title } : {}),
+      ...(oldById.get(id)?.editorKind !== editorKind ? { editorKind: editorKind ?? null } : {}),
+      ...(savedWorkflow !== undefined && oldById.get(id)?.savedWorkflow?.token !== savedWorkflow.token
+        ? { savedWorkflow, expectedSavedWorkflow: oldById.get(id)?.savedWorkflow?.token ?? null } : {}),
     }))
     const order = after.map((tab) => tab.id)
     const oldOrder = before.map((tab) => tab.id)
@@ -4104,8 +4132,8 @@ export class AppState {
       additions,
       removals,
       updates,
-      order,
-      active: afterActive,
+      ...(order.length !== oldOrder.length || order.some((id, index) => oldOrder[index] !== id) ? { order } : {}),
+      ...(beforeActive !== afterActive ? { active: afterActive } : {}),
     }
   }
 
@@ -4148,9 +4176,8 @@ export class AppState {
       if (this.workspaceTabConnection !== connection) throw new Error('Shared tab connection changed during asset admission')
       return connection.mutate(mutation)
     })
-    // A refused operation stays blocked, but does not poison later admissions.
-    this.workspaceOperationSubmission = submitted.catch(() => undefined)
-    void submitted.then(
+    // Include the accepted metadata snapshot in the publication barrier.
+    this.workspaceOperationSubmission = submitted.then(
       (snapshot) => {
         if (this.workspaceTabConnection === connection) {
           this.workspaceAcknowledgedOperations.set(mutation.opId, snapshot.revision)
@@ -4172,7 +4199,7 @@ export class AppState {
         this.workspaceTabBuffered = undefined
         void this.applyWorkspaceTabSnapshot(snapshot)
       }
-    })
+    }).catch(() => undefined)
   }
 
   private receiveWorkspaceTabSnapshot(snapshot: WorkspaceTabSnapshot): void {
@@ -4233,6 +4260,11 @@ export class AppState {
           if (tab.title !== record.title || tab.editorKind !== editorKind) {
             tab = { ...tab, title: record.title, editorKind }
           }
+        }
+        if (record.savedWorkflow !== undefined) {
+          this.savedWorkflows.set(tab.id, record.savedWorkflow)
+          this.savedWorkflowRevisions.set(tab.id, record.savedWorkflowRevision ?? snapshot.revision)
+          this.applySavedWorkflow(tab, record.savedWorkflow)
         }
         nextLive.push(tab)
       }
@@ -4453,6 +4485,8 @@ export class AppState {
       reconcileGraphNavigation(replacement)
       this.workspaceSessions.set(tab.id, { tab: replacement, session })
       this.tabs.set(this.tabs.get().map((candidate) => candidate === current ? replacement : candidate))
+      const saved = this.savedWorkflows.get(tab.id)
+      if (saved) this.applySavedWorkflow(replacement, saved)
     } catch (error) {
       session?.close()
       this.reportProblems(tab.id, [diag(
@@ -4891,10 +4925,13 @@ export class AppState {
           const viewState = tabViewStateForDocument(localViewState, t.store.doc)
           const link = this.libraryLinks.get(t.id)
           const backend = this.backendForTab(t)
+          const savedWorkflow = this.savedWorkflows.get(t.id)
           return {
             title: t.title,
             doc: t.store.doc as unknown,
             unsaved: this.isTabDirty(t.id),
+            ...(savedWorkflow === undefined ? {} : { savedWorkflow }),
+            savedWorkflowRevision: this.savedWorkflowRevisions.get(t.id) ?? 0,
             ...(link !== undefined && backend?.id === link.connectionId
               ? { library: { recordId: link.recordId, revision: link.revision, baseUrl: backend.baseUrl } } : {}),
             documentRevision: this.documentPersistenceRevisions.get(t.id) ?? 0,
@@ -4929,6 +4966,12 @@ export class AppState {
           globalThis.localStorage === storage && tabsKey() === scope) this.reconcilePersistedTabs(state, true)
       }).catch(() => undefined).finally(() => { this.pendingPersistencePreparations -= 1 })
       return
+    }
+    // Browser autosaves compare the codec's cached digest, never hash each drag on the page.
+    for (const entry of state?.tabs ?? []) {
+      const tab = this.tabs.get().find((candidate) => candidate.id === persistedTabId(entry))
+      const saved = tab && this.savedWorkflows.get(tab.id)
+      if (tab && saved?.sourceDigest !== undefined && tab.store.doc === entry.doc) this.applySavedWorkflow(tab, saved)
     }
     commitPersistedTabs(state, this.workspaceActorId,
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
@@ -7249,6 +7292,8 @@ export class AppState {
     // comparisonCompiles / sourceDocCache / hashCache are WeakMaps keyed by
     // the Tab object itself: dropping the tab drops its cache entries.
     this.libraryLinks.delete(id)
+    this.savedWorkflows.delete(id)
+    this.savedWorkflowRevisions.delete(id)
     this.markTabClean(id)
     if (this.clearedTabResults.get().has(id)) this.clearedTabResults.update((results) => {
       const next = new Map(results)
@@ -7918,6 +7963,7 @@ export class AppState {
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
+      this.setSavedWorkflow(tab.id, { token: globalThis.crypto.randomUUID() })
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -8498,6 +8544,46 @@ export class AppState {
    * window-local connection id.
    */
   private readonly libraryLinks = new Map<string, { recordId: string; revision: number; connectionId: ConnectionId; title: string }>()
+  private readonly savedWorkflows = new Map<string, WorkspaceSavedWorkflow>()
+  private readonly savedWorkflowRevisions = new Map<string, number>()
+
+  private setSavedWorkflow(tabId: string, saved: WorkspaceSavedWorkflow): void {
+    this.savedWorkflows.set(tabId, saved)
+    if (!this.workspaceAuthorityDesired) {
+      const revision = Math.max(this.workspaceCausalRevision, this.savedWorkflowRevisions.get(tabId) ?? 0) + 1
+      this.workspaceCausalRevision = revision
+      this.workspacePersistedRevision = revision
+      this.savedWorkflowRevisions.set(tabId, revision)
+    }
+  }
+
+  private applySavedWorkflow(tab: Tab, saved: WorkspaceSavedWorkflow): void {
+    if (saved.recordId === undefined) this.libraryLinks.delete(tab.id)
+    else {
+      const backend = this.backends.get().find((candidate) => candidate.baseUrl === saved.baseUrl)
+      if (backend) this.libraryLinks.set(tab.id, {
+        recordId: saved.recordId, revision: saved.revision, connectionId: backend.id, title: saved.title,
+      })
+    }
+    if (saved.sourceDigest !== undefined && tab.title === saved.title &&
+      persistedWorkflowDigest(tab.store.doc) === saved.sourceDigest) this.markTabClean(tab.id)
+    else this.markTabDirty(tab.id)
+  }
+
+  private async acknowledgeSavedWorkflow(tab: Tab, record: LibraryRecord, baseUrl: string, sourceDigest: string, sourceTitle: string): Promise<void> {
+    const previous = this.savedWorkflows.get(tab.id)
+    const saved: WorkspaceSavedWorkflow = {
+      token: globalThis.crypto.randomUUID(), recordId: record.id, revision: record.revision, baseUrl,
+      ownershipToken: previous?.recordId === record.id && previous.baseUrl === baseUrl
+        ? previous.ownershipToken! : globalThis.crypto.randomUUID(),
+      title: sourceTitle, sourceDigest,
+    }
+    this.setSavedWorkflow(tab.id, saved)
+    this.applySavedWorkflow(tab, saved)
+    this.syncWorkspaceTabs()
+    await this.workspaceOperationSubmission
+    this.schedulePersistTabs()
+  }
 
   /** Reopen the active workflow without discarding unsaved work in other tabs. */
   async openLastProjectWorkflow(): Promise<void> {
@@ -8506,6 +8592,9 @@ export class AppState {
     for (const cached of this.tabs.get()) {
       if (this.disposed) return
       const dirty = this.isTabDirty(cached.id)
+      const revision = cached.store.revision
+      const ownsCached = () => !this.disposed && this.tabs.get().includes(cached) &&
+        cached.store.revision === revision && this.isTabDirty(cached.id) === dirty
       if (cached !== selected && !dirty) {
         this.closeTab(cached.id)
         continue
@@ -8516,19 +8605,26 @@ export class AppState {
       try {
         if (link !== undefined && backend?.id === link.connectionId && backend.protocol === 'dinkster') {
           const record = await backend.connection.getLibraryRecord(link.recordId, LIBRARY_SCOPE)
+          if (!ownsCached()) continue
           available = record?.project === activeProjectId() && record.mediaType === WORKFLOW_MEDIA_TYPE
           if (available && record !== undefined && !dirty) {
             const text = await backend.connection.fetchAssetText(record.digest)
+            if (!ownsCached()) continue
             const loaded = text === undefined ? undefined : loadDocument(JSON.parse(text)).document
             available = loaded !== undefined
             if (loaded !== undefined && !this.disposed) {
-              const tab = await this.openDocumentOnBackend(loaded, record.name, backend, () => !this.disposed)
+              const prepared = this.prepareDocumentOpen(loaded, record.name, backend)
+              if (!prepared.ok) throw new Error('invalid workflow document')
+              const sourceDigest = persistedWorkflowDigest(prepared.document)
+              const tab = await this.publishOpenedDocument(prepared, backend, ownsCached, backend)
               available = tab !== undefined
               if (tab !== undefined) {
-                this.libraryLinks.set(tab.id, { recordId: record.id, revision: record.revision, connectionId: backend.id, title: tab.title })
-                this.markTabClean(tab.id)
-                if (tab.id !== cached.id) this.closeTab(cached.id)
-                selectedId = tab.id
+                await this.acknowledgeSavedWorkflow(tab, record, backend.baseUrl, sourceDigest, record.name)
+                if (this.disposed || !this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === tab.store)) continue
+                if (tab.id === cached.id || ownsCached()) {
+                  if (tab.id !== cached.id) this.closeTab(cached.id)
+                  selectedId = tab.id
+                }
               }
             }
           }
@@ -8537,9 +8633,11 @@ export class AppState {
         available = false
       }
       if (this.disposed) return
-      if (!available) {
+      if (!available && ownsCached()) {
         // A removed or moved record must not be overwritten by a recovered draft.
         this.libraryLinks.delete(cached.id)
+        this.setSavedWorkflow(cached.id, { token: globalThis.crypto.randomUUID() })
+        this.syncWorkspaceTabs()
         if (!dirty) {
           this.closeTab(cached.id)
           if (cached === selected) selectedId = undefined
@@ -8547,8 +8645,14 @@ export class AppState {
       }
     }
     if (this.disposed) return
-    if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) this.markTabClean(this.createWorkflow().id)
-    else this.activeTabId.set(selectedId)
+    if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
+      const tab = this.createWorkflow()
+      this.setSavedWorkflow(tab.id, {
+        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+      })
+      this.markTabClean(tab.id)
+      this.syncWorkspaceTabs()
+    } else this.activeTabId.set(selectedId)
     this.flushPersistTabs(true)
   }
 
@@ -8673,14 +8777,14 @@ export class AppState {
     }
     const backend = this.backendForTab(tab)
     if (backend.protocol !== 'dinkster') return false // narrowed by saveUnavailableReason
-    // Ownership captured at entry, BEFORE any await: the exact session
-    // revision the uploaded bytes were stamped from, the backend the save
-    // targets, and the library link as of submission - a link installed
-    // during the upload (openFromLibrary replacing this tab id) belongs to
+    // Ownership captured before any await: the exact source document,
+    // the target backend, and the library link as of submission. A link
+    // installed during upload (openFromLibrary replacing this tab id) belongs to
     // the replacement and must be neither patched nor deleted by this save.
     // Everything written back after the awaits is validated against these.
-    const revision = tab.store.revision
     const link = this.libraryLinks.get(tab.id)
+    const savedOwnership = this.savedWorkflows.get(tab.id)
+    const sourceDigest = persistedWorkflowDigest(tab.store.doc)
     try {
       const payload = JSON.stringify(await this.documentWithAssetLocations(tab))
       const digest = await backend.connection.uploadAsset(payload)
@@ -8724,13 +8828,15 @@ export class AppState {
       // A rename or editor switch keeps the session; a document replacement
       // must inherit neither the saved record nor its clean state.
       const current = this.tabs.get().find((candidate) => candidate.id === tab.id && candidate.store === tab.store)
-      if (!current) return true
-      this.libraryLinks.set(tab.id, { recordId: record.id, revision: record.revision, connectionId: backend.id, title: tab.title })
-      // Clean only when nothing was committed since the uploaded snapshot:
-      // an edit made during the awaits keeps the tab dirty.
-      const unchanged = tab.store.revision === revision && current.title === tab.title
+      const currentSaved = this.savedWorkflows.get(tab.id)
+      const sameOwnership = currentSaved?.recordId !== undefined && savedOwnership?.recordId !== undefined &&
+        currentSaved.ownershipToken === savedOwnership.ownershipToken && currentSaved.recordId === record.id &&
+        currentSaved.baseUrl === backend.baseUrl && record.revision > currentSaved.revision
+      if (!current || (!sameOwnership && currentSaved?.token !== savedOwnership?.token)) return true
+      await this.acknowledgeSavedWorkflow(current, record, backend.baseUrl, sourceDigest, tab.title)
+      if (this.disposed || !this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === current.store)) return true
+      const unchanged = !this.isTabDirty(tab.id)
       if (unchanged) {
-        this.markTabClean(tab.id)
         this.clearAdjustmentNotice(tab.id)
       }
       const background = this.activeTab()?.id === tab.id ? '' : ` ${tab.title}`
@@ -8771,11 +8877,14 @@ export class AppState {
       if (!record) return false
       const text = await backend.connection.fetchAssetText(record.digest)
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
-      const tab = await this.openDocumentOnBackend(JSON.parse(text) as unknown, record.name, backend, stillWanted)
+      const prepared = this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
+      if (!prepared.ok) throw new Error('invalid workflow document')
+      const sourceDigest = persistedWorkflowDigest(prepared.document)
+      const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
       if (!this.ownerStillLive(backend) || !tab || !this.tabs.get().includes(tab)) return false
-      this.libraryLinks.set(tab.id, { recordId: record.id, revision: record.revision, connectionId: backend.id, title: tab.title })
-      this.markTabClean(tab.id)
-      return true
+      await this.acknowledgeSavedWorkflow(tab, record, backend.baseUrl, sourceDigest, record.name)
+      return !this.disposed && this.ownerStillLive(backend) &&
+        this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === tab.store)
     } catch (e) {
       // A rejection from a retired backend (removal disconnects/aborts) is
       // an ownership loss, not a transport diagnosis worth surfacing.
