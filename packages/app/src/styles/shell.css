@@ -627,9 +627,10 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
   .settings-categories button > span:first-child { overflow-wrap: normal; }
   .settings-content { flex: 1; min-height: 0; padding: var(--dinkster-space-8); }
   .product-field[data-layout='row'] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'copy copy' 'control actions' 'message message'; }
-  .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; }
+  .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; max-width: none; }
   .product-field[data-layout='row'] .product-field-actions { align-self: stretch; }
   .product-field[data-layout='row'] .product-field-actions button { height: 100%; }
+  .product-field[data-layout='row']:has(> .product-field-actions) { grid-template-areas: 'copy copy' 'control actions' 'message .'; }
   .product-action-footer { align-items: stretch; flex-direction: column; }
   .product-action-buttons { width: 100%; }
   .dock-panel,
