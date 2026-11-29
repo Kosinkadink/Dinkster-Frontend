@@ -75,7 +75,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath } from '@dinkster/ui'
 import {
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
@@ -1123,7 +1123,7 @@ export function NodeOutputPager(props: {
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
   readonly refusal?: string | undefined
   readonly download?: NonNullable<NodePreview['download']> | undefined
-  readonly virtualPath?: string | undefined
+  readonly savedPaths?: readonly string[] | undefined
   readonly onReveal?: (() => void) | undefined
   readonly width?: number
   readonly height?: number
@@ -1137,6 +1137,8 @@ export function NodeOutputPager(props: {
 }) {
   const message = useAppMessage()
   const mediaKind = () => props.mediaKind ?? 'image'
+  const savedPaths = () => props.savedPaths ?? []
+  const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
@@ -1182,6 +1184,7 @@ export function NodeOutputPager(props: {
       data-testid="node-output-pager"
       data-output-key={props.outputKey}
       data-media-kind={mediaKind()}
+      data-saved={savedPaths().length > 0 ? '' : undefined}
       style={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
       onKeyDown={(event) => {
@@ -1222,9 +1225,16 @@ export function NodeOutputPager(props: {
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
           </Show>
-          <Show when={props.virtualPath}>{(path) => <span class="node-output-path" title={path()}>{message('outputFile.writtenTo', { path: path() })}</span>}</Show>
           <Show when={props.onReveal}><ProductButton size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
+        <Show when={savedPaths().length > 0}>
+          <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
+            <Show when={savedPaths().length === 1} fallback={message('outputFile.savedCount', { count: savedPaths().length })}>
+              <span>{message('outputFile.saved')}</span>
+              <ProductPath value={filename(savedPaths()[0]!)} tooltip={savedPaths()[0]!} />
+            </Show>
+          </div>
+        </Show>
       </Show>
     </div>
   )
@@ -7867,9 +7877,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().width === undefined ? {} : { width: current().width })}
                     {...(current().height === undefined ? {} : { height: current().height })}
                     {...(current().download === undefined ? {} : { download: current().download })}
-                    {...(current().output.images[current().output.index]?.virtualPath === undefined ? {} : {
-                      virtualPath: current().output.images[current().output.index]!.virtualPath,
-                    })}
+                    savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
                     scale={editorViewport().scale}
                     canvas={canvasEl}

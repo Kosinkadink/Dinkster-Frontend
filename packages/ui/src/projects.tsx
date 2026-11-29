@@ -457,7 +457,7 @@ export interface ProductProjectFact {
 }
 
 /** A selectable path keeps its final folder visible and reveals the full value when clipped. */
-export function ProductPath(props: { value: string }) {
+export function ProductPath(props: { value: string; tooltip?: string }) {
   let path!: HTMLElement
   let text!: HTMLSpanElement
   const [displayed, setDisplayed] = createSignal(props.value)
@@ -475,7 +475,7 @@ export function ProductPath(props: { value: string }) {
       characters.lastIndexOf('/'),
       characters.lastIndexOf('\\'),
     )
-    const ending = characters.length - split
+    const ending = split < 0 ? 0 : characters.length - split
     // Keep the complete final folder when it fits; unusually long names retain their end.
     let low = 0
     let high = characters.length
@@ -509,8 +509,8 @@ export function ProductPath(props: { value: string }) {
     <code
       ref={path}
       class="dinkster-path"
-      tabIndex={shortened() ? 0 : undefined}
-      data-tooltip-label={shortened() ? props.value : undefined}
+      tabIndex={shortened() || props.tooltip !== undefined ? 0 : undefined}
+      data-tooltip-label={props.tooltip ?? (shortened() ? props.value : undefined)}
       data-tooltip-path=""
       onCopy={(event) => {
         if (!event.clipboardData) return
