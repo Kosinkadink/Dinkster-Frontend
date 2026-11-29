@@ -158,7 +158,7 @@ export function ProductToastStack(props: {
     </Show>
     <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
       <For each={items().map((item) => item.id)}>{(id) => {
-        const item = () => items().find((notification) => notification.id === id)!
+        const item = createMemo(() => items().find((notification) => notification.id === id)!)
         return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
           <ToastMessage notification={item()} onDismiss={() => props.onDismiss(id)} suspended={clearing()} />
         </div>
