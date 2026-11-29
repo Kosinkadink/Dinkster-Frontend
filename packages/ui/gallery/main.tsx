@@ -330,6 +330,10 @@ function Gallery() {
                     { label: 'View package', onSelect: () => complete('Package viewed') },
                     { label: 'Unavailable action', disabled: true, onSelect: () => {} },
                   ]} />
+                  <ProductMenu label="Copy path" textAction items={[
+                    { label: '/home/alex/Videos/scene.mp4', onSelect: () => complete('Video location chosen') },
+                    { label: '/home/alex/Archive/scene.mp4', onSelect: () => complete('Archive location chosen') },
+                  ]} />
                 </div>
               </Section>
             </Match>

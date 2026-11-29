@@ -21,7 +21,8 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-solid'
-import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
+import { Dynamic } from 'solid-js/web'
+import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
@@ -87,6 +88,8 @@ function Menu(props: {
   project?: boolean
   iconOnly?: boolean | undefined
   windowAction?: boolean | undefined
+  textAction?: boolean | undefined
+  disabled?: boolean | undefined
   fill?: 'quiet' | undefined
   align?: 'start' | 'end' | undefined
   busy?: boolean
@@ -118,6 +121,7 @@ function Menu(props: {
   }
   createEffect(() => {
     props.busy
+    props.disabled
     close()
   })
   const enabledItems = () => [
@@ -244,9 +248,12 @@ function Menu(props: {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
-      <button
+      <Dynamic
+        component={props.textAction ? ProductTextButton : 'button'}
+        label={props.textAction ? props.triggerName : undefined}
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
+        disabled={props.disabled}
         data-fill={props.fill}
         data-account={props.account ? '' : undefined}
         data-rail={props.rail ? '' : undefined}
@@ -281,7 +288,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </button>
+      </Dynamic>
       <Show when={open()}>
         <div
           ref={menu}
@@ -499,6 +506,9 @@ export function ProductMenu(props: {
   iconOnly?: boolean
   /** Uses the same chrome wrapper as ProductWindowAction. */
   windowAction?: boolean
+  /** Use the shared text action as the trigger, with label-only content. */
+  textAction?: boolean
+  disabled?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
   /** The preferred trigger edge, before viewport clamping. */
@@ -516,6 +526,8 @@ export function ProductMenu(props: {
       identity={props.identity}
       iconOnly={props.iconOnly}
       windowAction={props.windowAction}
+      textAction={props.textAction}
+      disabled={props.disabled}
       fill={props.fill}
       align={props.align}
       attention={props.attention}
