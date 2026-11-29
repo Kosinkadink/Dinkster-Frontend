@@ -203,7 +203,6 @@ export function ProductWindowAction(
         intent={local.intent ?? 'neutral'}
         pending={local.pending ?? false}
         aria-label={local.label}
-        title={local.shortcut ? undefined : local.label}
         data-tooltip-label={local.label}
         data-tooltip-shortcut={local.shortcut}
         aria-description={local.shortcut ? productShortcutKeys(local.shortcut).join('+') : undefined}
@@ -270,7 +269,7 @@ export function ProductIconButton(
       pending={local.pending}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
-      title={button['data-tooltip-label'] ? undefined : local.label}
+      data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
       <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
@@ -513,6 +512,8 @@ export function ProductCheckbox(
 export function ProductSwitch(props: {
   checked: boolean
   label: string
+  id?: string
+  'aria-describedby'?: string | undefined
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
@@ -521,6 +522,8 @@ export function ProductSwitch(props: {
       type="button"
       role="switch"
       class="dinkster-switch"
+      id={props.id}
+      aria-describedby={props['aria-describedby']}
       aria-checked={props.checked}
       aria-label={props.label}
       disabled={props.disabled}

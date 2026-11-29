@@ -79,6 +79,7 @@
    show as a line under the label. */
 .widget-editor.widget-editor-in-node textarea,
 .widget-editor.widget-editor-in-node textarea:focus-visible {
+  outline: none;
   box-shadow: none;
 }
 

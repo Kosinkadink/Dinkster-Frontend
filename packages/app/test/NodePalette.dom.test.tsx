@@ -156,7 +156,7 @@ describe('NodePalette shared search', () => {
       expect(view.input.value).toBe('in:STRING node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:mixed'])
       const trigger = button(view.root, 'Gives')
-      expect(trigger.title).toBe('Gives')
+      expect(trigger.hasAttribute('title')).toBe(false)
       expect(trigger.textContent).toContain('Gives')
     } finally { view.dispose() }
   })
