@@ -3216,6 +3216,7 @@ export class AppState {
   /** Problems-to-canvas handoff; CanvasHost revalidates the anchor before acting. */
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])
+  readonly logsDropped: Signal<number> = createSignal(0)
   private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests', failure.message), true)
   /**
    * All connected backends; index 0 is the default (never removable). Most
@@ -5063,6 +5064,7 @@ export class AppState {
   }
 
   private log(severity: AppLogEntry['severity'], source: string, message: string): void {
+    if (this.logs.get().length === 500) this.logsDropped.update((count) => count + 1)
     this.logs.update((entries) => [
       ...entries,
       { timestamp: Date.now(), severity, source, message },
@@ -5075,6 +5077,7 @@ export class AppState {
 
   clearLogs(): void {
     this.logs.set([])
+    this.logsDropped.set(0)
   }
 
   /**

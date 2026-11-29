@@ -606,26 +606,7 @@ export function App(props: {
     app.shell.commitSize(region)
   }
   onCleanup(() => endRegionResize?.())
-  const [logsClearArmed, setLogsClearArmed] = createSolidSignal(false)
-  let logsClearTimer: ReturnType<typeof setTimeout> | undefined
-  const requestLogsClear = (): void => {
-    if (logs().length === 0) return
-    if (!logsClearArmed()) {
-      setLogsClearArmed(true)
-      logsClearTimer = setTimeout(() => {
-        logsClearTimer = undefined
-        setLogsClearArmed(false)
-      }, 4000)
-      return
-    }
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-    logsClearTimer = undefined
-    setLogsClearArmed(false)
-    app.clearLogs()
-  }
-  onCleanup(() => {
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-  })
+  const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
   const builtinLibrarySources = [packsSource(app), templatesSource(app), workflowsSource(app), boardsSource(app)]
@@ -1557,12 +1538,17 @@ export function App(props: {
     <LogPanel
       entries={logs}
       appScopeRequest={appLogRequest}
-      clearArmed={logsClearArmed}
-      onClear={requestLogsClear}
+      dropped={logsDropped}
+      onClear={() => app.clearLogs()}
       executions={() => { executions(); return app.executionList() }}
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      canFocusNode={(exec, id) => {
+        const tab = liveTabOf(exec)
+        const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
+        return tab !== undefined && identity !== undefined && resolveNodeOccurrence(tab.store.doc, identity.occurrence) !== undefined
+      }}
       filterRequest={executionLogFocus}
       onFilterApplied={(token) => app.consumeExecutionLogFocus(token)}
     />

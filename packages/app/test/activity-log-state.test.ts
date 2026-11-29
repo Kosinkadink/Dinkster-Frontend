@@ -17,6 +17,7 @@ describe('activity log state', () => {
     }
 
     expect(app.logs.get()).toHaveLength(500)
+    expect(app.logsDropped.get()).toBe(1)
     expect(app.logs.get()[0]).toMatchObject({
       severity: 'warn',
       source: 'schema',
@@ -32,6 +33,7 @@ describe('activity log state', () => {
 
     app.clearLogs()
     expect(app.logs.get()).toEqual([])
+    expect(app.logsDropped.get()).toBe(0)
     expect(app.problems.get()).toHaveLength(501)
   })
 })

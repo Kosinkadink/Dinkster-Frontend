@@ -31,22 +31,51 @@ afterEach(() => {
 
 describe('ActivityLog', () => {
 
+  it('groups local days, counts filtered severity and clears on one press', async () => {
+    const today = new Date()
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 12)
+    const [entries, setEntries] = createSignal<readonly AppLogEntry[]>([
+      { ...entry(0), timestamp: yesterday.getTime() },
+      { ...entry(1, 'warn'), timestamp: today.getTime() },
+      { ...entry(2, 'error'), timestamp: today.getTime() },
+    ])
+    const [dropped, setDropped] = createSignal(212)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ActivityLog entries={entries} dropped={dropped} onClear={() => {
+      setEntries([])
+      setDropped(0)
+    }} />, root)
+    expect([...root.querySelectorAll('.log-day')].map((day) => day.textContent)).toEqual(['Yesterday', 'Today'])
+    expect(root.querySelector('.execution-log-truncated')?.textContent).toBe('212 earlier lines were dropped to save memory.')
+    const warnings = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Warnings1')!
+    warnings.click()
+    await flush()
+    expect(root.querySelectorAll('.dinkster-log-row')).toHaveLength(1)
+    expect(root.querySelector('.dinkster-log-row')?.textContent).toContain('Activity message 2')
+    expect(root.querySelectorAll('.execution-log-truncated')).toHaveLength(1)
+    root.querySelector<HTMLButtonElement>('[data-testid="logs-clear"]')!.click()
+    await flush()
+    expect(root.querySelectorAll('.dinkster-log-row')).toHaveLength(0)
+    expect(root.querySelector('.execution-log-truncated')).toBeNull()
+    expect(root.querySelector('[data-testid="activity-log-empty"]')).not.toBeNull()
+    dispose()
+  })
+
   it('separates exact timestamps, severity, source, and message without color-only meaning', () => {
     const entries = [entry(0), entry(1, 'warn'), entry(2, 'error')]
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ActivityLog entries={() => entries} clearArmed={() => true} />, root)
+    const dispose = render(() => <ActivityLog entries={() => entries} />, root)
 
     const log = root.querySelector<HTMLElement>('[role="log"]')!
-    const rows = [...root.querySelectorAll<HTMLElement>('.activity-log-row')]
+    const rows = [...root.querySelectorAll<HTMLElement>('.dinkster-log-row')]
     expect(log.getAttribute('aria-label')).toBe('Activity events')
-    expect(rows.map((row) => row.dataset['severity'])).toEqual(['info', 'warn', 'error'])
-    expect(rows[2]!.querySelector('.activity-log-time')?.textContent).toBe('2026-08-16 12:30:02.000 UTC')
+    expect(rows.map((row) => row.querySelector('.dinkster-log-severity')?.textContent)).toEqual([undefined, 'Warning', 'Error'])
+    expect(rows[2]!.querySelector('.activity-log-time')?.textContent).toBe(new Date(entries[2]!.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))
     expect(rows[2]!.querySelector('time')?.getAttribute('datetime')).toBe('2026-08-16T12:30:02.000Z')
-    expect(rows[2]!.querySelector('.activity-log-severity')?.textContent).toBe('error')
-    expect(rows[2]!.querySelector('.activity-log-source')?.textContent).toContain('Disconnected backend')
-    expect(rows[2]!.querySelector('.activity-log-message')?.textContent).toContain('remains selectable')
-    expect(root.querySelector('[role="status"]')?.textContent).toContain('Choose Clear again within 4 seconds')
+    expect(rows[2]!.querySelector('.dinkster-log-source')?.textContent).toContain('Disconnected backend')
+    expect(rows[2]!.querySelector('.dinkster-log-message')?.textContent).toContain('remains selectable')
     log.focus()
     expect(document.activeElement).toBe(log)
     dispose()
@@ -56,19 +85,17 @@ describe('ActivityLog', () => {
     registerCatalog('de-DE', {
       'activityLog.aria.contents': '[Aktivitatsinhalt]',
       'activityLog.aria.events': '[Aktivitatsereignisse]',
-      'activityLog.clearArmed': '[Loschen aktiv: {count, plural, one {# Eintrag} other {# Eintrage}}]',
       'activityLog.empty.description': '[Verbindungs- und Ausfuhrungsereignisse erscheinen hier.]',
       'activityLog.empty.title': '[Noch keine Aktivitat]',
       'error': '[Nicht ubersetzen]',
       'Local backend': '[Nicht ubersetzen]',
     })
     const [entries, setEntries] = createSignal<readonly AppLogEntry[]>([entry(2, 'error')])
-    const [clearArmed, setClearArmed] = createSignal(true)
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ActivityLog entries={entries} clearArmed={clearArmed} />, root)
+    const dispose = render(() => <ActivityLog entries={entries} />, root)
     const log = root.querySelector<HTMLDivElement>('[role="log"]')!
-    const row = root.querySelector<HTMLElement>('.activity-log-row')!
+    const row = root.querySelector<HTMLElement>('.dinkster-log-row')!
     Object.defineProperty(log, 'clientHeight', { configurable: true, value: 100 })
     Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 200 })
     await flush()
@@ -82,17 +109,14 @@ describe('ActivityLog', () => {
     expect(root.querySelector('[data-testid="logs-panel"]')?.getAttribute('aria-label')).toBe('[Aktivitatsinhalt]')
     expect(log.getAttribute('aria-label')).toBe('[Aktivitatsereignisse]')
     expect(root.querySelector('[role="log"]')).toBe(log)
-    expect(root.querySelector('.activity-log-row')).toBe(row)
+    expect(root.querySelector('.dinkster-log-row')).toBe(row)
     expect(document.activeElement).toBe(log)
     expect(log.scrollTop).toBe(25)
-    expect(root.querySelector('[role="status"]')?.textContent).toBe('[Loschen aktiv: 1 Eintrag]')
-    expect(row.querySelector('.activity-log-time')?.textContent).toBe('2026-08-16 12:30:02.000 UTC')
     expect(row.querySelector('time')?.getAttribute('datetime')).toBe('2026-08-16T12:30:02.000Z')
-    expect(row.querySelector('.activity-log-severity')?.textContent).toBe('error')
-    expect(row.querySelector('.activity-log-source')?.textContent).toBe('Disconnected backend / a-very-long-identifier')
-    expect(row.querySelector('.activity-log-message')?.textContent).toContain('remains selectable')
+    expect(row.querySelector('.dinkster-log-severity')?.textContent).toBe('Error')
+    expect(row.querySelector('.dinkster-log-source')?.textContent).toBe('Disconnected backend / a-very-long-identifier')
+    expect(row.querySelector('.dinkster-log-message')?.textContent).toContain('remains selectable')
 
-    setClearArmed(false)
     setEntries([])
     await flush()
     expect(root.querySelector('[data-testid="activity-log-empty"]')?.textContent).toBe('[Noch keine Aktivitat][Verbindungs- und Ausfuhrungsereignisse erscheinen hier.]')
@@ -104,7 +128,7 @@ describe('ActivityLog', () => {
     const [entries, setEntries] = createSignal<readonly AppLogEntry[]>(Array.from({ length: 6 }, (_, index) => entry(index)))
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ActivityLog entries={entries} clearArmed={() => false} />, root)
+    const dispose = render(() => <ActivityLog entries={entries} />, root)
     const log = root.querySelector<HTMLDivElement>('[role="log"]')!
     Object.defineProperty(log, 'clientHeight', { configurable: true, value: 100 })
     Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => entries().length * 20 })
