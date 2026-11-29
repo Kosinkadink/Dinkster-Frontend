@@ -618,8 +618,10 @@ describe('registry painter label/value split', () => {
     ['cat.png', 166],
     ['design-test-tone-2s.wav', 240],
     ['design-test-tone-2s.wav', 166],
+    ['clip_00001.mp4', 166],
+    ['clip_00002.mp4', 166],
     ['to\u{1f600}-with-a-long-name.wav', 180],
-  ] as const)('keeps the beginning and extension of stored file %s readable at width %s', (name, width) => {
+  ] as const)('keeps both ends and the extension of stored file %s readable at width %s', (name, width) => {
     const assetKind: WidgetKind = {
       ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset',
     }
@@ -644,11 +646,12 @@ describe('registry painter label/value split', () => {
     } else {
       expect(drawn).not.toBe(name)
       expect(drawn).toContain('...')
-      expect(drawn.endsWith('.wav')).toBe(true)
+      expect(drawn.endsWith(name.slice(-5))).toBe(true)
       const [beginning, ending] = drawn.split('...')
       expect(beginning!.length).toBeGreaterThan(0)
       expect(name.startsWith(beginning!)).toBe(true)
       expect(name.endsWith(ending!)).toBe(true)
+      expect(Math.abs(beginning!.length - (ending!.length - 4))).toBeLessThanOrEqual(1)
       expect(drawn).not.toMatch(/[\uD800-\uDFFF]/u)
       const call = painted.textCalls.at(-1)!
       const clip = painted.clips.at(-1)!

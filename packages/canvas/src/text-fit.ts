@@ -120,7 +120,7 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
   return `${text.slice(0, lo)}${ELLIPSIS}`
 }
 
-/** Keep a file's beginning and extension readable, cutting only whole code points. */
+/** Share the stem's room between its beginning and end, keeping the extension whole. */
 export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   const width = Math.floor(maxWidth)
   if (!Number.isFinite(width) || width <= 0) return ''
@@ -132,12 +132,12 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
   if (measureWidth(ctx, text) > width) {
     const characters = Array.from(text)
     const dot = characters.lastIndexOf('.')
-    const extension = dot > 0 ? characters.length - dot : 1
+    const extension = dot > 0 ? characters.length - dot : 0
     const candidate = (kept: number): string => {
-      const tail = Math.max(extension, Math.floor(kept / 2))
+      const tail = extension + Math.floor((kept - extension) / 2)
       return characters.slice(0, kept - tail).join('') + ELLIPSIS + characters.slice(-tail).join('')
     }
-    let low = extension + 1
+    let low = extension + 2
     let high = characters.length - 1
     fitted = ''
     if (low <= high && measureWidth(ctx, candidate(low)) <= width) {

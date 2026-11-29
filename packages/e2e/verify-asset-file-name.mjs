@@ -84,7 +84,8 @@ try {
       assert.equal(text, 'design-test-tone-2s.wav')
     else {
       const [beginning, ending] = text.split('...')
-      assert.ok(beginning?.length && ending?.endsWith('.wav'), text)
+      assert.ok(beginning?.length && ending?.endsWith('2s.wav'), text)
+      assert.ok(Math.abs(beginning.length - (ending.length - 4)) <= 1, text)
       assert.ok('design-test-tone-2s.wav'.startsWith(beginning), text)
       assert.ok('design-test-tone-2s.wav'.endsWith(ending), text)
       assert.notEqual(text, 'design-test-tone-2s.wav')
