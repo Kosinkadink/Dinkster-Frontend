@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
@@ -146,7 +146,7 @@ export function MountFolderForm(props: {
       <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions">
-            <SharedInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
+            <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
             <Show when={folderChooser.available()}><ProductTextButton label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
           </div>}
         </SharedField>
