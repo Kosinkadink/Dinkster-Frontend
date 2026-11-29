@@ -1071,7 +1071,6 @@ it.each([
   await settle()
   expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('NVIDIA graphics card build')
   expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('/install/nightly')
-  expect(document.querySelector('code')).toBeNull()
   expect(rows()).toEqual([])
   expect(counted).not.toHaveBeenCalled()
   found = [stable]

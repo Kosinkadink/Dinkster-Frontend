@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductProgress, ProductProjectHeader, ProductTextButton, ProductTextInput } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPathInput, ProductProgress, ProductProjectHeader, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type UnusableGraphicsCard } from './setup-job.js'
@@ -138,9 +138,9 @@ export function SetupForm(props: {
           </Show>
           <div class="setup-facts">
           <ProductPanel fill="quiet">
-          <dl class="setup-facts-rows">
-            <dt>{message('setup.folder')}</dt>
-            <dd><Show when={folderChooser.available() || !canChange()} fallback={<ProductTextInput aria-label={message('setup.folder')} value={typedRoot() ?? plan().root} disabled={busy()}
+          <ProductField label={message('setup.folder')} layout="responsive">{(attributes) =>
+            <div class="dinkster-stack"><ProductPathInput {...attributes} aria-label={message('setup.folder')} value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} disabled={busy()}
+              readOnly={folderChooser.available() || !canChange()}
               onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
@@ -148,8 +148,8 @@ export function SetupForm(props: {
                 if (!root || root === plan().root) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
-              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />}><span>{setupJobActive(setup.job()) ? setup.job()!.root : plan().root}</span></Show><Show when={canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></dd>
-          </dl>
+              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /><Show when={canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></div>
+          }</ProductField>
           </ProductPanel>
           <ProductPanel fill="quiet">
           <dl class="setup-facts-rows">

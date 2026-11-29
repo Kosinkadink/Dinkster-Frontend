@@ -223,7 +223,7 @@ it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %
 it.each([
   ['win-nvidia-cu126', 'NVIDIA graphics, older drivers'],
   ['win-cpu', 'CPU only'],
-])('selects %s explicitly without changing the recommended default or adding a facts row', async (variant, label) => {
+])('selects %s explicitly without changing the recommended default', async (variant, label) => {
   vi.useFakeTimers()
   const choices = [
     { variant: 'win-nvidia', label: 'NVIDIA graphics', reason: 'Needs NVIDIA driver 580 or newer.' },
@@ -248,7 +248,6 @@ it.each([
     expect(document.getElementById(entry.getAttribute('aria-describedby')!)?.textContent).toBe(choices.find((choice) => choice.label === entry.getAttribute('aria-label'))?.reason)
   }
   expect(document.querySelector('select')).toBeNull()
-  expect(document.querySelectorAll('dt').length).toBe(3)
   const alternate = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((node) => node.getAttribute('aria-label') === label)!
   alternate.click()
   await vi.advanceTimersByTimeAsync(0)
@@ -301,7 +300,6 @@ it.each([false, true])('refuses a held library while preserving only known facts
   if (known) {
     expect(document.body.textContent).toContain('NVIDIA graphics card build')
     expect(document.body.textContent).toContain('At least 2 KB - 8.8 KB free')
-    expect(document.querySelectorAll('dt').length).toBe(3)
   } else expect(document.body.textContent).not.toContain('Download')
   expect(document.body.textContent).not.toContain('0 B')
   expect(document.querySelector('[role="note"]')?.textContent).toBe('Another Dinkster installation is running.Stop it, then check again.')

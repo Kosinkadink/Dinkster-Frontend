@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
-import { X } from 'lucide-solid'
+import { Plus, X } from 'lucide-solid'
 import {
   ProductButton, ProductErrorBanner, ProductField, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
@@ -25,6 +25,7 @@ function SourceFields(props: {
   readonly busy: boolean
   readonly autofocus?: boolean
   readonly liveLabel?: string
+  readonly onRemove?: () => void
   readonly errors: Readonly<Record<string, string>>
   readonly onChange: (value: SourceChoice) => void
   readonly onChoose: ((current: string) => Promise<string | undefined>) | undefined
@@ -59,13 +60,20 @@ function SourceFields(props: {
   })
   const changeLocation = (location: string) => props.onChange({ ...props.value, location, version: '',
     live: sourceKind(location) === sourceKind(props.value.location) && props.value.live })
+  const label = () => props.prefix.startsWith('packs.') ? '' : message(props.prefix === 'editor'
+    ? kind() === 'dev' ? 'installations.development.address' : `installations.development.editor.${kind()}`
+    : 'installations.development.source')
   return <div class="dinkster-stack">
-    <ProductField label={message(kind() === 'dev' ? 'installations.development.address' : 'installations.development.source')}
+    <ProductField label={label()} {...(props.prefix.startsWith('packs.') ? {} : { layout: 'responsive' as const })}
       error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}>{(attributes) =>
-      <ProductPathInput {...attributes} ref={input} value={props.value.location} readOnly={props.busy}
+      <div class="dinkster-stack"><div class="dinkster-row-main">
+      <div class="dinkster-row-copy"><ProductPathInput {...attributes} aria-label={label() || message('installations.development.source')} ref={input} value={props.value.location} readOnly={props.busy}
         placeholder={props.kind ? undefined : message('installations.development.placeholder')}
-        onInput={(event) => changeLocation(event.currentTarget.value)} />
-    }</ProductField>
+        onInput={(event) => changeLocation(event.currentTarget.value)} /></div>
+      <Show when={props.onRemove}><ProductIconButton label={message('installations.development.removePack')} icon={X} disabled={props.busy}
+        onClick={() => props.onRemove?.()} /></Show>
+      </div>
+      <Show when={kind() === 'folder'}><div class="dinkster-actions">
     <Show when={props.onChoose && kind() === 'folder'}><ProductTextButton label={message('installations.move.chooseFolder')}
       disabled={props.busy} onClick={async () => {
         try {
@@ -75,20 +83,23 @@ function SourceFields(props: {
           if (input.isConnected) input.focus()
         }
       }} /></Show>
+      <Show when={props.liveLabel && props.value.location.trim()}>
+        <div class="dinkster-actions">
+          <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
+            onChange={(live) => props.onChange({ ...props.value, live })} />
+          <span>{props.liveLabel}</span>
+        </div>
+      </Show>
+      </div></Show>
+      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
+      </div>
+    }</ProductField>
     <Show when={kind() === 'git'}>
-      <ProductField label={message('installations.version')} error={props.errors[`${props.prefix}.version`] ?? lookupError() ?? ''}>{(attributes) =>
+      <ProductField label={message('installations.version')} layout="responsive" error={props.errors[`${props.prefix}.version`] ?? lookupError() ?? ''}>{(attributes) =>
         <ProductSelect {...attributes} editable value={props.value.version} disabled={props.busy}
           options={refs().map((value) => ({ value, label: value }))}
           onChange={(version) => props.onChange({ ...props.value, version })} />
       }</ProductField>
-    </Show>
-    <Show when={kind() === 'folder' && props.liveLabel && props.value.location.trim()}>
-      <div class="dinkster-actions">
-        <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
-          onChange={(live) => props.onChange({ ...props.value, live })} />
-        <span>{props.liveLabel}</span>
-      </div>
-      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
     </Show>
   </div>
 }
@@ -168,24 +179,23 @@ export function InstallationDevelopment(props: {
         <SourceFields prefix="engine" value={engine()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.runFolder')}
           onChange={(value) => { edited(); setEngine(value) }} onChoose={folderChooser.available() ? choose : undefined} />
       </ProductProjectSection></ProductPanel>
-      <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.packs')}>
-        <Index each={packs()}>{(row, index) => <div class="dinkster-row-main">
-          <div class="dinkster-row-copy"><SourceFields prefix={`packs.${index}`} value={row()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.watch')}
-            onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={folderChooser.available() ? choose : undefined} /></div>
-          <ProductIconButton label={message('installations.development.removePack')} icon={X} intent="remove" disabled={busy()}
-            onClick={() => { edited(); setPacks((values) => values.filter((_, position) => position !== index)) }} />
-        </div>}</Index>
-        <ProductTextButton label={message('installations.development.addPack')} intent="add" disabled={busy()}
-          onClick={() => { edited(); setPacks((values) => [...values, emptySource()]) }} />
+      <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.packs')}
+        aside={<ProductTextButton label={message('installations.development.addPack')} icon={Plus} disabled={busy()}
+          onClick={() => { edited(); setPacks((values) => [...values, emptySource()]) }} />}>
+        <div class="dinkster-stack" data-divided><Index each={packs()}>{(row, index) =>
+          <SourceFields prefix={`packs.${index}`} value={row()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.watch')}
+            onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={folderChooser.available() ? choose : undefined}
+            onRemove={() => { edited(); setPacks((values) => values.filter((_, position) => position !== index)) }} />
+        }</Index></div>
       </ProductProjectSection></ProductPanel>
       <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.editor')}>
-        <ProductField label={message('installations.development.source')} error={errors().editor ?? ''}>{(attributes) => <ProductSelect {...attributes}
+        <ProductField label={message('installations.development.source')} layout="responsive" error={errors().editor ?? ''}>{(attributes) => <ProductSelect {...attributes}
           value={editorKind()} disabled={busy()} options={(['released', 'folder', 'git', 'dev'] as const).map((value) => ({ value, label: message(`installations.development.editor.${value}`) }))}
           onChange={(value) => { edited(); setEditor(emptySource()); setEditorKind(value as 'released' | 'folder' | 'git' | 'dev') }} />}</ProductField>
         <Show when={editorKind() !== 'released'}><SourceFields prefix="editor" kind={editorKind() as 'folder' | 'git' | 'dev'} value={editor()} busy={busy()} errors={errors()}
           onChange={(value) => { edited(); setEditor(value) }} onChoose={folderChooser.available() ? choose : undefined} /></Show>
       </ProductProjectSection></ProductPanel>
-      <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
+      <div class="dinkster-actions setup-actions"><ProductButton disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
         <ProductButton type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
     </form>
     <folderChooser.Dialog />

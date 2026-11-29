@@ -104,7 +104,7 @@ export function InstallationMove(props: {
           aside={size() === null ? undefined : formatByteSize(size()!)}><ProductPath value={props.root} /></ProductProjectSection></ProductPanel>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.to')}
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
-          <ProductField label={message('installations.folder')} error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes}
+          <ProductField label="" error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes} aria-label={message('installations.move.to')}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
           <Show when={folderChooser.available()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
         </ProductProjectSection></ProductPanel>
