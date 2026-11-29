@@ -193,13 +193,16 @@
 .node-output-pager a:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .node-output-path {
   position: absolute;
-  left: var(--node-output-caption-inset);
-  right: var(--dinkster-space-8);
-  bottom: var(--dinkster-space-8);
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: var(--dinkster-space-4);
-  min-height: var(--dinkster-control-compact-height);
+  height: var(--node-output-caption-height);
+  box-sizing: border-box;
+  padding-left: var(--node-output-caption-inset);
+  padding-right: var(--dinkster-space-8);
   background: var(--dinkster-surface-panel);
   white-space: nowrap;
   font: var(--dinkster-type-metadata-size)/var(--dinkster-type-metadata-line) var(--dinkster-font-family);
@@ -207,7 +210,7 @@
   pointer-events: auto;
 }
 .node-output-path .dinkster-path { flex: 1; }
-.node-output-pager[data-saved] .node-output-pager-controls { margin-bottom: var(--dinkster-control-compact-height); }
+.node-output-pager[data-saved] .node-output-pager-controls { margin-bottom: var(--node-output-caption-height); }
 .node-output-pager button.node-output-reveal {
   width: auto;
   padding: 0 8px;

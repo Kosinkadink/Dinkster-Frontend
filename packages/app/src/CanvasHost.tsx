@@ -1143,6 +1143,7 @@ export function NodeOutputPager(props: {
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
+    '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
@@ -1656,13 +1657,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     activeTabId()
     setActiveCanvasMedia(new Set<string>())
   })
-  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect }>(item: T): T => {
+  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T => {
     const node = resizingNode()
     const preview = node?.layout.preview
     return node?.id !== item.id || preview === undefined ? item : {
       ...item,
       node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
-      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media,
+      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
     }
   }
   const mediaPreviewById = createMemo(() => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])))
@@ -5497,7 +5498,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
         (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
-      renderer.setNodePreviews(model.previews)
+      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => [id,
+        model.executedImages[id]?.images.some((image) => image.virtualPath !== undefined)
+          ? { ...preview, savedCaptionHeight: defaultTokens.previewCaptionHeight }
+          : preview,
+      ]))
+      renderer.setNodePreviews(previews)
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
       setProblemBoxTick((tick) => tick + 1)
@@ -5542,13 +5548,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
-        const media = model.previews[node.id]
+        const media = previews[node.id]
         const source = model.previewSources[node.id]
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.
         const mediaRect = preview === undefined || preview.compact === true
           ? undefined
-          : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
+          : splitPreviewRect(preview, defaultTokens.previewCaptionHeight, previews[node.id]?.savedCaptionHeight).media
         return media?.src !== undefined &&
           (media.kind === 'video' || media.kind === 'audio' || media.kind === 'model3d') &&
           mediaRect !== undefined

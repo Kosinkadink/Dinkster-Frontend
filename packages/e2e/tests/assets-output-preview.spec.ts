@@ -109,6 +109,11 @@ test('saved output captions name files and reveal full paths without repeating t
       })
     }, paths)
     await expect(caption).toBeVisible()
+    const strip = (await caption.boundingBox())!
+    const preview = (await page.getByTestId('node-output-pager').boundingBox())!
+    expect(strip.x).toBeCloseTo(preview.x)
+    expect(strip.width).toBeCloseTo(preview.width)
+    expect(strip.y + strip.height).toBeCloseTo(preview.y + preview.height)
     if (paths.length === 1) {
       await expect(caption).toContainText('Saved')
       const name = caption.locator('code')
