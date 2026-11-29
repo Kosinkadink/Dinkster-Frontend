@@ -1,5 +1,5 @@
-import { createSignal } from "solid-js";
-import { ProductNumberInput } from "../../app/src/ProductNumberInput.js";
+import { createSignal } from 'solid-js'
+import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
 import {
   ProductButton,
   ProductDialog,
@@ -9,20 +9,20 @@ import {
   ProductSelect,
   ProductSection,
   ProductTextInput,
-} from "../src/index.js";
+} from '../src/index.js'
 
 const options = [
-  { value: "auto", label: "Automatic" },
-  { value: "unavailable", label: "Unavailable runtime", disabled: true },
-  { value: "cpu", label: "CPU" },
-  { value: "gpu", label: "GPU" },
-];
+  { value: 'auto', label: 'Automatic' },
+  { value: 'unavailable', label: 'Unavailable runtime', disabled: true },
+  { value: 'cpu', label: 'CPU' },
+  { value: 'gpu', label: 'GPU' },
+]
 
 export function SelectGallery() {
-  const [value, setValue] = createSignal("auto");
-  const [dialog, setDialog] = createSignal(false);
-  const [submitted, setSubmitted] = createSignal("");
-  const [version, setVersion] = createSignal("main");
+  const [value, setValue] = createSignal('auto')
+  const [dialog, setDialog] = createSignal(false)
+  const [submitted, setSubmitted] = createSignal('')
+  const [version, setVersion] = createSignal('main')
   return (
     <>
       <ProductSection title="Dropdowns">
@@ -56,7 +56,7 @@ export function SelectGallery() {
               {...attributes}
               value=""
               options={[
-                { value: "", label: "Choose a runtime", disabled: true },
+                { value: '', label: 'Choose a runtime', disabled: true },
                 ...options,
               ]}
             />
@@ -68,7 +68,7 @@ export function SelectGallery() {
               {...attributes}
               options={Array.from({ length: 24 }, (_, index) => ({
                 value: String(index),
-                label: `Environment ${String(index + 1).padStart(2, "0")} - shared production runtime`,
+                label: `Environment ${String(index + 1).padStart(2, '0')} - shared production runtime`,
               }))}
             />
           )}
@@ -88,9 +88,9 @@ export function SelectGallery() {
               value={version()}
               onChange={setVersion}
               options={[
-                { value: "main", label: "main" },
-                { value: "release-next", label: "release-next" },
-                { value: "v2.3.1", label: "v2.3.1" },
+                { value: 'main', label: 'main' },
+                { value: 'release-next', label: 'release-next' },
+                { value: 'v2.3.1', label: 'v2.3.1' },
               ]}
             />
           )}
@@ -107,7 +107,7 @@ export function SelectGallery() {
           <ProductForm
             initialValues={{ runtime: value() }}
             onSave={async (values) => {
-              setSubmitted(values.runtime);
+              setSubmitted(values.runtime)
             }}
           >
             {(form) => (
@@ -117,7 +117,7 @@ export function SelectGallery() {
                     {...attributes}
                     name="runtime"
                     value={form.values().runtime}
-                    onChange={(runtime) => form.setValue("runtime", runtime)}
+                    onChange={(runtime) => form.setValue('runtime', runtime)}
                     options={options}
                   />
                 )}
@@ -125,21 +125,21 @@ export function SelectGallery() {
             )}
           </ProductForm>
           <p role="status">
-            {submitted() ? `Saved ${submitted()}` : "No submission"}
+            {submitted() ? `Saved ${submitted()}` : 'No submission'}
           </p>
         </ProductDialog>
       )}
     </>
-  );
+  )
 }
 
 export function FieldAlignmentGallery() {
-  const [choice, setChoice] = createSignal("models");
-  const [number, setNumber] = createSignal<number | string>(128);
+  const [choice, setChoice] = createSignal('models')
+  const [number, setNumber] = createSignal<number | string>(128)
   const choices = [
-    { value: "models", label: "Models" },
-    { value: "renders", label: "Renders" },
-  ];
+    { value: 'models', label: 'Models' },
+    { value: 'renders', label: 'Renders' },
+  ]
   return (
     <ProductSection
       title="Field alignment"
@@ -180,5 +180,5 @@ export function FieldAlignmentGallery() {
         <ProductLink href="#site-field-alignment">Site density</ProductLink>
       </div>
     </ProductSection>
-  );
+  )
 }
