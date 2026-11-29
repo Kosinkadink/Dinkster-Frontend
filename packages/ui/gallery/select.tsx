@@ -1,5 +1,5 @@
-import { createSignal } from 'solid-js'
-import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
+import { createSignal } from "solid-js";
+import { ProductNumberInput } from "../../app/src/ProductNumberInput.js";
 import {
   ProductButton,
   ProductDialog,
@@ -9,19 +9,20 @@ import {
   ProductSelect,
   ProductSection,
   ProductTextInput,
-} from '../src/index.js'
+} from "../src/index.js";
 
 const options = [
-  { value: 'auto', label: 'Automatic' },
-  { value: 'unavailable', label: 'Unavailable runtime', disabled: true },
-  { value: 'cpu', label: 'CPU' },
-  { value: 'gpu', label: 'GPU' },
-]
+  { value: "auto", label: "Automatic" },
+  { value: "unavailable", label: "Unavailable runtime", disabled: true },
+  { value: "cpu", label: "CPU" },
+  { value: "gpu", label: "GPU" },
+];
 
 export function SelectGallery() {
-  const [value, setValue] = createSignal('auto')
-  const [dialog, setDialog] = createSignal(false)
-  const [submitted, setSubmitted] = createSignal('')
+  const [value, setValue] = createSignal("auto");
+  const [dialog, setDialog] = createSignal(false);
+  const [submitted, setSubmitted] = createSignal("");
+  const [version, setVersion] = createSignal("main");
   return (
     <>
       <ProductSection title="Dropdowns">
@@ -55,7 +56,7 @@ export function SelectGallery() {
               {...attributes}
               value=""
               options={[
-                { value: '', label: 'Choose a runtime', disabled: true },
+                { value: "", label: "Choose a runtime", disabled: true },
                 ...options,
               ]}
             />
@@ -67,7 +68,7 @@ export function SelectGallery() {
               {...attributes}
               options={Array.from({ length: 24 }, (_, index) => ({
                 value: String(index),
-                label: `Environment ${String(index + 1).padStart(2, '0')} - shared production runtime`,
+                label: `Environment ${String(index + 1).padStart(2, "0")} - shared production runtime`,
               }))}
             />
           )}
@@ -75,7 +76,28 @@ export function SelectGallery() {
         <ProductButton onClick={() => setDialog(true)}>
           Open dropdown dialog
         </ProductButton>
-        <ProductLink href="#field-alignment">Compare field alignment</ProductLink>
+        <ProductField
+          label="Version"
+          description="Choose a branch or tag, or type a commit."
+        >
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              editable
+              name="version"
+              value={version()}
+              onChange={setVersion}
+              options={[
+                { value: "main", label: "main" },
+                { value: "release-next", label: "release-next" },
+                { value: "v2.3.1", label: "v2.3.1" },
+              ]}
+            />
+          )}
+        </ProductField>
+        <ProductLink href="#field-alignment">
+          Compare field alignment
+        </ProductLink>
       </ProductSection>
       {dialog() && (
         <ProductDialog
@@ -85,7 +107,7 @@ export function SelectGallery() {
           <ProductForm
             initialValues={{ runtime: value() }}
             onSave={async (values) => {
-              setSubmitted(values.runtime)
+              setSubmitted(values.runtime);
             }}
           >
             {(form) => (
@@ -95,7 +117,7 @@ export function SelectGallery() {
                     {...attributes}
                     name="runtime"
                     value={form.values().runtime}
-                    onChange={(runtime) => form.setValue('runtime', runtime)}
+                    onChange={(runtime) => form.setValue("runtime", runtime)}
                     options={options}
                   />
                 )}
@@ -103,39 +125,60 @@ export function SelectGallery() {
             )}
           </ProductForm>
           <p role="status">
-            {submitted() ? `Saved ${submitted()}` : 'No submission'}
+            {submitted() ? `Saved ${submitted()}` : "No submission"}
           </p>
         </ProductDialog>
       )}
     </>
-  )
+  );
 }
 
 export function FieldAlignmentGallery() {
-  const [choice, setChoice] = createSignal('models')
-  const [number, setNumber] = createSignal<number | string>(128)
+  const [choice, setChoice] = createSignal("models");
+  const [number, setNumber] = createSignal<number | string>(128);
   const choices = [
-    { value: 'models', label: 'Models' },
-    { value: 'renders', label: 'Renders' },
-  ]
+    { value: "models", label: "Models" },
+    { value: "renders", label: "Renders" },
+  ];
   return (
-    <ProductSection title="Field alignment" description="Form values share one left inset; arrows and number buttons keep their own space at the right.">
+    <ProductSection
+      title="Field alignment"
+      description="Form values share one left inset; arrows and number buttons keep their own space at the right."
+    >
       <ProductField label="Dropdown">
-        {(attributes) => <ProductSelect {...attributes} value={choice()} options={choices} onChange={setChoice} />}
+        {(attributes) => (
+          <ProductSelect
+            {...attributes}
+            value={choice()}
+            options={choices}
+            onChange={setChoice}
+          />
+        )}
       </ProductField>
       <ProductField label="Text field">
         {(attributes) => <ProductTextInput {...attributes} value="Models" />}
       </ProductField>
       <ProductField label="Password field">
-        {(attributes) => <ProductTextInput {...attributes} type="password" value="Models" />}
+        {(attributes) => (
+          <ProductTextInput {...attributes} type="password" value="Models" />
+        )}
       </ProductField>
       <ProductField label="Number field">
-        {(attributes) => <ProductNumberInput id={attributes.id} value={number()} min={0} max={1024} integer onInput={setNumber} />}
+        {(attributes) => (
+          <ProductNumberInput
+            id={attributes.id}
+            value={number()}
+            min={0}
+            max={1024}
+            integer
+            onInput={setNumber}
+          />
+        )}
       </ProductField>
       <div class="dinkster-actions">
         <ProductLink href="#field-alignment">App density</ProductLink>
         <ProductLink href="#site-field-alignment">Site density</ProductLink>
       </div>
     </ProductSection>
-  )
+  );
 }

@@ -834,6 +834,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-select-trigger > .dinkster-canvas-list-label { min-width: 0; }
 .dinkster-select-trigger > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
 .dinkster-select-trigger:disabled { color: var(--dinkster-text-disabled); cursor: default; }
+.dinkster-select-editable { position: relative; display: grid; min-width: 0; }
+.dinkster-select-editable > .dinkster-input { padding-right: var(--dinkster-space-32); }
+.dinkster-select-editable > .dinkster-icon { position: absolute; right: var(--dinkster-space-8); top: 50%; transform: translateY(-50%); color: var(--dinkster-text-secondary); pointer-events: none; }
 .floating-surface.dinkster-select-list { position: fixed; z-index: 1002; overflow-y: auto; padding: var(--dinkster-space-4) 0; background: var(--dinkster-surface-panel); border-radius: var(--dinkster-radius-small); }
 .dinkster-select-list > .dinkster-canvas-list-option { padding-inline: var(--dinkster-space-8); }
 [data-density='site'] .dinkster-select-trigger { padding-right: var(--dinkster-space-12); }
