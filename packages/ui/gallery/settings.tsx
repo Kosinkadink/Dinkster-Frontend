@@ -3,14 +3,14 @@ import { LockKeyhole } from 'lucide-solid'
 import { captureKeydown, KeybindingRegistry, SettingsRegistry } from '../../app/src/settings.js'
 import { settingsCommandGroups } from '../../app/src/settings-search.js'
 import { AutomaticFixField, automaticFixGroups } from '../../app/src/SettingsDialog.js'
-import { automaticFixKinds, automaticFixLabel, automaticFixPreference, registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
+import { automaticFixKinds, automaticFixLabel, registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
 import { useAppMessage } from '../../app/src/locale.js'
 import { useSignal } from '../../app/src/solid-adapter.js'
 import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
 import {
   ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow, ProductTextButton,
   ProductSettingsPage, ProductSettingsSection, ProductShortcutCapture, ProductShortcutText, ProductSwitch,
-  ProductTextArea, ProductTextInput, ProductToast, ProductErrorBanner, type ProductSearchGroup,
+  ProductTextArea, ProductTextInput, ProductToast, ProductErrorBanner, ProductSearchText, type ProductSearchGroup,
 } from '../src/index.js'
 
 interface Setting {
@@ -130,8 +130,8 @@ export function SettingsGallery() {
     ] },
   })
   const error = (setting: Setting) => typeof setting.value === 'number' && setting.unit !== 'GB' && (!Number.isFinite(Number(value(setting))) || Number(value(setting)) < 0 || Number(value(setting)) > 5000) ? 'Enter a number between 0 and 5000.' : undefined
-  const control = (setting: Setting, searching = false) => {
-    const attributes = () => ({ id: setting.id, 'aria-label': setting.label, 'aria-describedby': error(setting) ? `${setting.id}-error` : !searching && setting.description ? `${setting.id}-description` : undefined, 'aria-invalid': error(setting) ? 'true' as const : undefined })
+  const control = (setting: Setting) => {
+    const attributes = () => ({ id: setting.id, 'aria-label': setting.label, 'aria-describedby': error(setting) ? `${setting.id}-error` : setting.description ? `${setting.id}-description` : undefined, 'aria-invalid': error(setting) ? 'true' as const : undefined })
     return <Show when={!setting.locked} fallback={<output id={setting.id} class="dinkster-setting-locked">{typeof value(setting) === 'boolean' ? value(setting) ? 'On' : 'Off' : String(value(setting))}</output>}>
       <Show when={setting.list} fallback={<>
       <Show when={typeof setting.value === 'boolean'}><ProductSwitch id={setting.id} label={setting.label} checked={value(setting) as boolean} onChange={(next) => update(setting.id, next)} /></Show>
@@ -146,7 +146,6 @@ export function SettingsGallery() {
           <ProductTextButton label="Cancel" onClick={() => setEditingList(undefined)} />
         </Show>
       </Show>
-      <Show when={searching && error(setting)}>{(message) => <p id={`${setting.id}-error`} class="dinkster-field-error" role="alert">{message()}</p>}</Show>
     </Show>
   }
   const shortcutError = (id: string) => combo(id) && keybindings.conflicts().get(combo(id)) ? message('settingsDialog.keybinding.conflict', { commands: commands.filter((other) => other.id !== id && combo(other.id) === combo(id)).map((other) => other.label).join(', ') }) : undefined
@@ -162,6 +161,14 @@ export function SettingsGallery() {
       { label: 'Copy command ID', description: command.id, onSelect: () => { void copyId(command.id) } },
     ] },
   })
+  const shortcutRow = (command: typeof commands[number]) => <ProductSettingRow
+    id={command.id} label={command.label} markQuery={query()} modified={combo(command.id) !== keybindings.defaultCombo(command.id)}
+    warning={shortcutError(command.id)}
+    resetLabel="Reset" menuLabel={`Actions for ${command.label}`} copyIdLabel="Copy command ID"
+    menuItems={shortcutMenu(command).items}
+    onReset={() => keybindings.reset(command.id)} onCopyId={() => { void copyId(command.id) }}>
+    {shortcutControl(command)}
+  </ProductSettingRow>
   const limited = createMemo(() => (values()['storage.limited'] ?? true) === true)
   const visible = (setting: Setting) => setting.id !== 'storage.limit' || limited()
   const sections = () => [...new Set(settings.filter((setting) => setting.group === group()).map((setting) => setting.section))]
@@ -171,18 +178,22 @@ export function SettingsGallery() {
     const matches = settings.filter((setting) => visible(setting) && words.every((word) => `${setting.label} ${setting.id} ${setting.group} ${setting.section} ${setting.description ?? ''}`.toLocaleLowerCase().includes(word)))
     const fixMatches = automaticFixKinds.filter((kind) => words.every((word) => `${message(`automaticFixes.kind.${kind.id}`)} ${kind.setting} Automatic fixes ${automaticFixLabel(kind.id, false, message)}`.toLocaleLowerCase().includes(word)))
     const shortcuts = commands.filter((command) => words.every((word) => `${command.label} ${command.id} Shortcuts`.toLocaleLowerCase().includes(word)))
-    return [{ key: 'settings', label: `${matches.length} ${matches.length === 1 ? 'setting' : 'settings'}`, rows: matches.map((setting) => {
+    const results = [...matches.map((setting) => {
       const path = `${groups.find((entry) => entry.id === setting.group)?.label} - ${setting.section}`
-      const nameMatches = words.some((word) => setting.label.toLocaleLowerCase().includes(word))
-      const descriptionMatches = setting.description && words.some((word) => setting.description!.toLocaleLowerCase().includes(word))
-      const pathMatches = words.some((word) => path.toLocaleLowerCase().includes(word))
-      return { key: setting.id, title: setting.label, detail: nameMatches || descriptionMatches || pathMatches ? path : `${setting.id} - ${path}`,
-        ...(!nameMatches && descriptionMatches ? { note: setting.description! } : {}),
-        get modified() { return setting.group !== 'engine' && value(setting) !== setting.value },
-        fullWidth: typeof setting.value === 'string' && !setting.options,
-        control: <><Show when={setting.group !== 'engine' && value(setting) !== setting.value}><ProductTextButton label="Reset" disabled={disabled(setting)} onClick={() => update(setting.id, setting.value)} /></Show>{control(setting, true)}</>, menu: settingMenu(setting),
+      return { key: setting.id, title: setting.label, section: path,
+        control: row(setting),
       }
-    }) }, { key: 'fixes', label: 'Automatic fixes', rows: fixMatches.map((kind) => ({ key: kind.setting, title: message(`automaticFixes.kind.${kind.id}`), detail: `Automatic fixes - ${message(`automaticFixes.group.${automaticFixGroups.find((group) => (group.kinds as readonly string[]).includes(kind.id))!.id}`)}`, get modified() { changed(); return automaticFixPreference(preferences, kind) !== 'apply' }, control: <AutomaticFixField kind={kind} settings={preferences} changed={changed} markQuery={query()} onCopyId={(id) => { void copyId(id) }} /> })) }, { key: 'shortcuts', label: 'Shortcuts', rows: shortcuts.map((command) => ({ key: command.id, title: command.label, get modified() { return combo(command.id) !== keybindings.defaultCombo(command.id) }, detail: `Shortcuts - ${message(`settingsPage.commands.${command.id.split('.')[0]}`)}`, control: <><Show when={combo(command.id) !== keybindings.defaultCombo(command.id)}><ProductTextButton label="Reset" onClick={() => keybindings.reset(command.id)} /></Show>{shortcutControl(command)}<Show when={shortcutError(command.id)}>{(message) => <p id={`${command.id}-warning`} class="dinkster-setting-warning" role="status">{message()}</p>}</Show></>, menu: shortcutMenu(command) })) }].filter((group) => group.rows.length > 0)
+    }), ...fixMatches.map((kind) => ({ key: kind.setting, title: message(`automaticFixes.kind.${kind.id}`), section: `Automatic fixes - ${message(`automaticFixes.group.${automaticFixGroups.find((group) => (group.kinds as readonly string[]).includes(kind.id))!.id}`)}`, control: <AutomaticFixField kind={kind} settings={preferences} changed={changed} markQuery={query()} onCopyId={(id) => { void copyId(id) }} /> })), ...shortcuts.map((command) => ({ key: command.id, title: command.label, section: `Shortcuts - ${message(`settingsPage.commands.${command.id.split('.')[0]}`)}`, control: shortcutRow(command) }))]
+    const sections = new Map<string, { key: string; label: string; rows: ProductSearchGroup['rows'][number][] }>()
+    for (const result of results) {
+      let section = sections.get(result.section)
+      if (!section) {
+        section = { key: result.section, label: result.section, rows: [] }
+        sections.set(result.section, section)
+      }
+      section.rows.push(result)
+    }
+    return [...sections.values()]
   })
   const chooseGroup = (id: string) => { setGroup(id); setQuery(''); setCapture(undefined) }
   const activate = (id: string) => {
@@ -206,7 +217,7 @@ export function SettingsGallery() {
     }
   }
   const row = (setting: Setting) => {
-    return <ProductSettingRow id={setting.id} label={setting.label} description={setting.description ? <ProductShortcutText text={setting.description} /> : undefined} error={error(setting)} disabled={disabled(setting)}
+    return <ProductSettingRow id={setting.id} label={setting.label} markQuery={query()} description={setting.description ? <For each={setting.description.split(/(`[^`]+`)/gu)}>{(part) => part.startsWith('`') ? <ProductShortcutText text={part} /> : <ProductSearchText text={part} query={query()} />}</For> : undefined} error={error(setting)} disabled={disabled(setting)}
       fullWidth={!setting.locked && (setting.list ? editingList() === setting.id : typeof setting.value === 'string' && !setting.options)} modified={setting.group !== 'engine' && value(setting) !== setting.value} resetLabel="Reset" menuLabel={`Actions for ${setting.label}`}
       copyIdLabel="Copy setting ID"
       menuItems={settingMenu(setting).items}
@@ -257,14 +268,7 @@ export function SettingsGallery() {
           <Show when={group() === 'general' && section === 'Workspace'}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="gallery-reset-layout">Panel layout</label></div><div class="dinkster-setting-control"><ProductButton id="gallery-reset-layout" onClick={() => { for (const setting of settings) if (setting.id.startsWith('shell.layout.')) update(setting.id, setting.value) }}>Reset layout</ProductButton></div></div></Show>
           <Show when={section === 'Limit' && limited() && (cleared() ? 9.3 : 12.4) * 1024 ** 3 > Number(values()['storage.limit'] ?? 10737418240)}><p class="dinkster-settings-note">Files in use are kept, so the total can stay above the limit.</p></Show>
         </ProductSettingsSection>}</For>}>
-          <For each={settingsCommandGroups(commands)}>{(area) => <ProductSettingsSection title={message(`settingsPage.commands.${area.id}`)}><For each={area.commands}>{(command) => <ProductSettingRow
-            id={command.id} label={command.label} modified={combo(command.id) !== keybindings.defaultCombo(command.id)}
-            warning={shortcutError(command.id)}
-            resetLabel="Reset" menuLabel={`Actions for ${command.label}`} copyIdLabel="Copy command ID"
-            menuItems={shortcutMenu(command).items}
-            onReset={() => keybindings.reset(command.id)} onCopyId={() => { void copyId(command.id) }}>
-            {shortcutControl(command)}
-          </ProductSettingRow>}</For></ProductSettingsSection>}</For>
+          <For each={settingsCommandGroups(commands)}>{(area) => <ProductSettingsSection title={message(`settingsPage.commands.${area.id}`)}><For each={area.commands}>{shortcutRow}</For></ProductSettingsSection>}</For>
         </Show>
       </ProductSettingsPage>
     </div>

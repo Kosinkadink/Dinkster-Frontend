@@ -435,7 +435,7 @@ export function ProductSearch(props: {
             )}
           </Show>
           <Show when={row.control}><div class="dinkster-search-row-control"
-            onPointerDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
             onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
           <Show when={kind === 'folder'}>
             <Show when={row.count !== undefined}>

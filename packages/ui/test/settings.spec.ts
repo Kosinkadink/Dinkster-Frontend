@@ -78,7 +78,7 @@ test('settings changes survive navigation, search changes the same value, and ro
   await settings.getByRole('link', { name: 'Packs', exact: true }).click()
   await expect(settings.getByRole('textbox', { name: 'Default prompt' })).toHaveValue('Updated in search')
   await search.fill('glide')
-  await expect(settings.locator('.dinkster-search-row-note mark')).toHaveText('Glide')
+  await expect(settings.locator('.dinkster-setting-copy p mark')).toHaveText('Glide')
   await search.fill('no matching preference')
   await expect(settings.locator('.dinkster-search-empty-title')).toHaveText('No matching settings')
   await expect(settings.locator('.dinkster-search-empty-title')).toBeVisible()

@@ -18,7 +18,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
-import { ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -154,7 +154,7 @@ function SettingField(props: {
   readonly settings: SettingsRegistry
   readonly changed: () => void
   readonly locale: () => void
-  readonly inline?: boolean
+  readonly markQuery?: string | undefined
   readonly onCopyId: (id: string) => void
 }) {
   const messageText = useAppMessage()
@@ -170,7 +170,7 @@ function SettingField(props: {
   const name = () => { props.locale(); return definition.name }
   const description = () => { props.locale(); return definition.description }
   const options = () => { props.locale(); return definition.options ?? [] }
-  const describedBy = () => [props.inline || description() === undefined ? undefined : ids.description, validation() === undefined ? undefined : `${controlId}-error`].filter(Boolean).join(' ') || undefined
+  const describedBy = () => [description() === undefined ? undefined : ids.description, validation() === undefined ? undefined : `${controlId}-error`].filter(Boolean).join(' ') || undefined
   const value = () => { props.changed(); return props.settings.get(definition.id) }
   const modified = () => !Object.is(value(), definition.defaultValue)
   const disabled = () => { props.changed(); return definition.id === 'canvas.detailMinPercent' && props.settings.get('canvas.detailMode') === 'automatic' }
@@ -201,11 +201,10 @@ function SettingField(props: {
   }
   const control = () => <>
       <Show when={definition.type === 'boolean'}><ProductSwitch id={controlId} label={name()} aria-describedby={describedBy()} checked={value() as boolean} onChange={setValue} /></Show>
-      <Show when={definition.type === 'number'}><ProductNumberInput id={controlId} ariaLabel={name()} {...(props.inline ? {} : { ariaLabelledBy: ids.label })} ariaDescribedBy={describedBy()} ariaInvalid={validation() !== undefined} value={String(value())} min={definition.min} max={definition.max} step={definition.step} disabled={disabled()} unit={definition.id === 'tooltips.delayMs' ? 'ms' : ['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height'].includes(definition.id) ? 'px' : undefined} onCommit={commitNumber} onRevert={() => setValidation(undefined)} /></Show>
+      <Show when={definition.type === 'number'}><ProductNumberInput id={controlId} ariaLabel={name()} ariaLabelledBy={ids.label} ariaDescribedBy={describedBy()} ariaInvalid={validation() !== undefined} value={String(value())} min={definition.min} max={definition.max} step={definition.step} disabled={disabled()} unit={definition.id === 'tooltips.delayMs' ? 'ms' : ['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height'].includes(definition.id) ? 'px' : undefined} onCommit={commitNumber} onRevert={() => setValidation(undefined)} /></Show>
       <Show when={definition.type === 'string'}><ProductTextInput
         id={controlId}
-        aria-label={props.inline ? name() : undefined}
-        aria-labelledby={props.inline ? undefined : ids.label}
+        aria-labelledby={ids.label}
         aria-describedby={describedBy()}
         aria-invalid={validation() !== undefined ? 'true' : undefined}
         value={stringDraft() ?? String(value())}
@@ -220,20 +219,14 @@ function SettingField(props: {
           setStringDraft(undefined)
         }}
       /></Show>
-      <Show when={definition.type === 'combo'}><ProductSelect id={controlId} aria-label={props.inline ? name() : undefined} aria-labelledby={props.inline ? undefined : ids.label} aria-describedby={describedBy()} options={options()} value={String(value())} onChange={setValue} /></Show>
+      <Show when={definition.type === 'combo'}><ProductSelect id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy()} options={options()} value={String(value())} onChange={setValue} /></Show>
     </>
-  return <Show when={!props.inline} fallback={<div data-setting-id={definition.id}>
-    <Show when={modified()}><ProductTextButton label={messageText('settingsDialog.action.reset')} disabled={disabled()} onClick={resetValue} /></Show>
-    {control()}
-    <Show when={validationMessage()}>{(text) => <p id={`${controlId}-error`} class="dinkster-field-error" role="alert">{text()}</p>}</Show>
-  </div>}>
-    <ProductSettingRow id={definition.id} controlId={controlId} label={name()}
-      description={description() === undefined ? undefined : <ProductShortcutText text={description()!} />}
+  return <ProductSettingRow id={definition.id} controlId={controlId} label={name()} markQuery={props.markQuery}
+      description={description() === undefined ? undefined : <For each={description()!.split(/(`[^`]+`)/gu)}>{(part) => part.startsWith('`') ? <ProductShortcutText text={part} /> : <ProductSearchText text={part} query={props.markQuery ?? ''} />}</For>}
       error={validationMessage()} fullWidth={definition.type === 'string'} modified={modified()} disabled={disabled()}
       resetLabel={messageText('settingsDialog.action.reset')} menuLabel={messageText('settingsPage.actions', { name: name() })}
       copyIdLabel={messageText('settingsPage.copySettingId')}
       onReset={resetValue} onCopyId={() => props.onCopyId(definition.id)}>{control()}</ProductSettingRow>
-  </Show>
 }
 
 export function SettingsDialog(props: {
@@ -338,23 +331,11 @@ export function SettingsDialog(props: {
     undefined,
     { equals: sameIndex },
   )
-  const matches = createMemo(() => querySettingsIndex(index(), query()).flatMap((entry) => entry.matches).flatMap((match) => {
+  const matches = createMemo(() => querySettingsIndex(index(), query()).flatMap((entry) => entry.matches).filter((match) => {
     const place = match.source === 'setting' ? location(match.definition) : { group: 'shortcuts', section: match.id.split('.')[0]! }
-    let detail = `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`
-    const titleMatches = productSearchMarks(match.name, query()).length > 0
+    const section = `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`
     const description = match.source === 'setting' ? match.definition.description ?? '' : ''
-    const first = productSearchMarks(description, query())[0]
-    let note: string | undefined
-    if (!titleMatches && first) {
-      const start = Math.max(0, first[0] - 24)
-      const end = Math.min(description.length, first[1] + 100)
-      note = `${start > 0 ? '...' : ''}${description.slice(start, end)}${end < description.length ? '...' : ''}`
-    }
-    if (!titleMatches && note === undefined && productSearchMarks(detail, query()).length === 0) {
-      if (productSearchMarks(match.id, query()).length === 0) return []
-      detail += ` - ${match.id}`
-    }
-    return [{ ...match, detail, note }]
+    return [match.name, description, section, match.id].some((text) => productSearchMarks(text, query()).length > 0)
   }))
   const visible = () => group() === 'automaticFixes'
     ? automaticFixGroups.flatMap((group) => group.kinds.flatMap((id) => definitions().filter((d) => automaticFixKinds.find((kind) => kind.id === id)?.setting === d.id)))
@@ -370,12 +351,12 @@ export function SettingsDialog(props: {
     setQuery('')
     searchInput.focus()
   }
-  const settingRow = (d: SettingDefinition, inline = false) => {
+  const settingRow = (d: SettingDefinition, markQuery?: string) => {
     const kind = automaticFixKinds.find((kind) => kind.setting === d.id)
-    return kind ? <AutomaticFixField kind={kind} settings={props.settings} changed={changed} markQuery={inline ? query() : undefined} onCopyId={(id) => { void copyId(id) }} />
-      : <SettingField definition={d} settings={props.settings} changed={changed} locale={locale} inline={inline} onCopyId={(id) => { void copyId(id) }} />
+    return kind ? <AutomaticFixField kind={kind} settings={props.settings} changed={changed} markQuery={markQuery} onCopyId={(id) => { void copyId(id) }} />
+      : <SettingField definition={d} settings={props.settings} changed={changed} locale={locale} markQuery={markQuery} onCopyId={(id) => { void copyId(id) }} />
   }
-  const keybindingRow = (command: AppCommand, inline = false) => {
+  const keybindingRow = (command: AppCommand, markQuery?: string) => {
     const controlId = `keybinding-${command.id}`
     const commandLabel = () => { locale(); return command.label }
     const combo = () => { changed(); return props.keybindings.combo(command.id) }
@@ -399,24 +380,30 @@ export function SettingsDialog(props: {
       ...(combo() ? [{ label: message('settingsPage.removeShortcut'), onSelect: () => props.keybindings.set(command.id, null) }] : []),
       { label: message('settingsPage.copyCommandId'), description: command.id, onSelect: () => { void copyId(command.id) } },
     ]
-    return <div data-command-id={command.id}><Show when={!inline} fallback={<><Show when={modified()}><ProductTextButton label={message('settingsDialog.action.reset')} onClick={() => props.keybindings.reset(command.id)} /></Show>{control()}<Show when={conflictMessage()}>{(text) => <p id={`${controlId}-warning`} class="dinkster-setting-warning" role="status">{text()}</p>}</Show></>}>
-      <ProductSettingRow id={command.id} controlId={controlId} label={commandLabel()} modified={modified()} warning={conflictMessage()}
+    return <div data-command-id={command.id}>
+      <ProductSettingRow id={command.id} controlId={controlId} label={commandLabel()} markQuery={markQuery} modified={modified()} warning={conflictMessage()}
         resetLabel={message('settingsDialog.action.reset')} menuLabel={message('settingsPage.actions', { name: commandLabel() })} copyIdLabel={message('settingsPage.copyCommandId')}
         menuItems={menuItems()}
         onReset={() => props.keybindings.reset(command.id)} onCopyId={() => { void copyId(command.id) }}>{control()}</ProductSettingRow>
-    </Show></div>
+    </div>
   }
-  const searchGroups = createMemo<readonly ProductSearchGroup[]>(() => searching() && matches().length > 0 ? [{ key: 'settings', label: message('settingsDialog.search.summary', { count: matches().length, query: query().trim() }), rows: matches().map((match) => {
-    return { key: `${match.source}:${match.id}`, title: match.name, detail: match.detail, ...(match.note === undefined ? {} : { note: match.note }),
-      get modified() { changed(); return match.source === 'setting' ? !Object.is(props.settings.get(match.id), match.definition.defaultValue) : props.keybindings.combo(match.id) !== props.keybindings.defaultCombo(match.id) },
-      fullWidth: match.source === 'setting' && match.definition.type === 'string',
-      control: match.source === 'setting' ? settingRow(match.definition, true) : keybindingRow(match.command, true),
-      menu: { label: message('settingsPage.actions', { name: match.name }), get items() { changed(); return [
-        ...(match.source === 'keybinding' && props.keybindings.combo(match.id) ? [{ label: message('settingsPage.removeShortcut'), onSelect: () => props.keybindings.set(match.id, null) }] : []),
-        { label: message(match.source === 'setting' ? 'settingsPage.copySettingId' : 'settingsPage.copyCommandId'), description: match.id, onSelect: () => { void copyId(match.id) } },
-      ] } },
+  const searchGroups = createMemo<readonly ProductSearchGroup[]>(() => {
+    if (!searching()) return []
+    const groups = new Map<string, { key: string; label: string; rows: ProductSearchGroup['rows'][number][] }>()
+    for (const match of matches()) {
+      const place = match.source === 'setting' ? location(match.definition) : { group: 'shortcuts', section: match.id.split('.')[0]! }
+      const key = `${place.group}:${place.section}`
+      let section = groups.get(key)
+      if (!section) {
+        section = { key, label: `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`, rows: [] }
+        groups.set(key, section)
+      }
+      section.rows.push({ key: `${match.source}:${match.id}`, title: match.name,
+        control: match.source === 'setting' ? settingRow(match.definition, query()) : keybindingRow(match.command, query()),
+      })
     }
-  }) }] : [])
+    return [...groups.values()]
+  })
   const activate = (key: string) => {
     const match = matches().find((entry) => `${entry.source}:${entry.id}` === key)
     if (!match) return
