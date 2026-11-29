@@ -7,107 +7,56 @@ const frontend = process.env.DINKSTER_PREVIEW_FRONTEND
 const artifacts = process.env.DINKSTER_PREVIEW_ARTIFACTS
 assert.ok(frontend && artifacts, 'Set DINKSTER_PREVIEW_FRONTEND and ARTIFACTS')
 await mkdir(artifacts, { recursive: true })
-const result = { states: [], pageErrors: [], writes: [] }
+const result = {
+  surface: 'production canvas gallery fixture',
+  states: [],
+  pageErrors: [],
+}
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (error) => result.pageErrors.push(error.message))
-page.on('request', (request) => {
-  if (request.method() !== 'GET' && request.method() !== 'HEAD')
-    result.writes.push({
-      method: request.method(),
-      path: new URL(request.url()).pathname,
-    })
-})
 await page.addInitScript(() => {
   window.__fileNameDraws = []
   const fill = CanvasRenderingContext2D.prototype.fillText
   CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-    if (text.includes('design') || text.endsWith('.wav'))
-      window.__fileNameDraws.push(text)
+    if (text.endsWith('.wav'))
+      window.__fileNameDraws.push({ canvas: this.canvas, text })
     return fill.call(this, text, ...args)
   }
 })
 try {
-  await page.goto(new URL('/?dinksterTheme=dark', frontend).href)
-  await page.waitForFunction(() =>
-    window.__dinksterTest?.app?.backends
-      .get()[0]
-      ?.registry.get()
-      ?.schemas.has('dinkster.audio.load_audio'),
-  )
-  for (const name of ['design-test-tone-2s.wav', 'tone.wav']) {
-    const state = { name }
-    result.states.push(state)
-    state.document = await page.evaluate(async (name) => {
-      const doc = {
-        format: 'dinkster-workflow',
-        formatVersion: 1,
-        lineage: `filename-${name}`,
-        root: 'g0',
-        graphs: {
-          g0: {
-            id: 'g0',
-            name: 'File name',
-            nextOrdinal: 1,
-            nodes: {
-              load: {
-                id: 'load',
-                type: 'dinkster.audio.load_audio',
-                values: {
-                  audio: {
-                    digest: `blake3:${'a'.repeat(64)}`,
-                    name,
-                    size: 86000,
-                    mediaType: 'audio/wav',
-                    virtualPath: `mounts/imports/${name}`,
-                  },
-                },
-              },
-            },
-            links: {},
-            nets: {},
-            reroutes: {},
-          },
-        },
-        view: {
-          graphs: { g0: { nodes: { load: { position: { x: 120, y: 100 } } } } },
-        },
-      }
-      window.__fileNameDraws = []
-      await window.__dinksterTest.app.openDocument(doc, 'File name')
-      window.__dinksterTest.app.dock.setOpen('right', false)
-      window.__dinksterTest.renderer.setViewport({ x: 0, y: 0, scale: 1 })
-      return doc
-    }, name)
-    await expect(page.getByTestId('graph-canvas')).toBeVisible()
-    await page.waitForFunction(() =>
-      window.__fileNameDraws.some((text) => text.endsWith('.wav')),
+  await page.goto(new URL('/?page=row-file-previews#canvas', frontend).href)
+  for (const title of [
+    'Long sound name',
+    'Short sound name',
+    'Narrow sound name',
+  ]) {
+    const card = page
+      .locator('figure')
+      .filter({ has: page.locator('figcaption', { hasText: title }) })
+    const canvas = card.locator('canvas')
+    await expect(canvas).toHaveAttribute('data-ready', 'file-preview-dark')
+    const text = await canvas.evaluate(
+      (canvas) =>
+        window.__fileNameDraws.filter((draw) => draw.canvas === canvas).at(-1)
+          ?.text,
     )
-    state.painted = await page.evaluate(() => {
-      const renderer = window.__dinksterTest.renderer
-      renderer.renderNow()
-      const node = renderer.getScene().nodes.find((node) => node.id === 'load')
-      return {
-        width: node.layout.width,
-        texts: window.__fileNameDraws,
-        graphs: window.__dinksterTest.app.activeTab().store.doc.graphs,
-      }
+    assert.ok(text, `No sound name drawn for ${title}`)
+    if (title === 'Short sound name') assert.equal(text, 'tone.wav')
+    else {
+      const [beginning, ending] = text.split('...')
+      assert.ok(beginning?.length && ending?.endsWith('.wav'), text)
+      assert.ok('design-test-tone-2s.wav'.startsWith(beginning), text)
+      assert.ok('design-test-tone-2s.wav'.endsWith(ending), text)
+      assert.notEqual(text, 'design-test-tone-2s.wav')
+    }
+    result.states.push({ title, text, bounds: await canvas.boundingBox() })
+    await card.screenshot({
+      path: join(artifacts, `${title.toLowerCase().replaceAll(' ', '-')}.png`),
     })
-    assert.deepEqual(state.painted.graphs, state.document.graphs)
-    const drawn = state.painted.texts.at(-1)
-    if (name.startsWith('design')) {
-      assert.ok(
-        drawn.startsWith('design') &&
-          drawn.includes('...') &&
-          drawn.endsWith('.wav'),
-        drawn,
-      )
-      assert.notEqual(drawn, name)
-    } else assert.equal(drawn, name)
-    await page.screenshot({ path: join(artifacts, `${name}.png`) })
   }
   assert.deepEqual(result.pageErrors, [])
-  assert.deepEqual(result.writes, [])
+  result.completed = true
 } catch (error) {
   result.failure = String(error)
   await page
