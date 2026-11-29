@@ -11,6 +11,7 @@ import {
   processSource,
   ProjectsPage,
   ProjectsView,
+  type EngineState,
   type PageInstallation,
   type ProjectsPageShell,
   type ProjectsSource,
@@ -1287,6 +1288,57 @@ it('revokes a pending template choice when the feature turns off without creatin
   expect(document.querySelector('input[type="radio"][value="template"]')).toBeNull()
   expect(document.body.textContent).not.toContain('Starter')
   expect(created).toBe(false)
+})
+
+it('stops only the selected open engine once, rereads ambiguous replies and retains failure details in Log', async () => {
+  let engine: EngineState = 'starting'
+  let posts = 0
+  let finish: (response: Response) => void = () => {}
+  let reply = new Promise<Response>((resolve) => { finish = resolve })
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (String(input) === '/supervisor/engine/stop') {
+      expect(init?.method).toBe('POST')
+      posts++
+      return reply
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const changes: EngineState[] = []
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], open: stable, engine }) }}
+    onEngine={(status) => { if (status.state) changes.push(status.state) }} />, document.body)
+  try {
+    await settle()
+    expect(button('Stop')!.disabled).toBe(false)
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
+    expect(button('Stop')).toBeUndefined()
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
+    button('Stop')!.click()
+    button('Stop')!.click()
+    expect(posts).toBe(1)
+    expect(button('Stop')!.disabled).toBe(true)
+    engine = 'ready'
+    finish(Response.json({ message: 'DISTINCTIVE_STOP_RAW_DETAIL' }, { status: 503 }))
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm that the engine stopped.')
+    expect(document.body.textContent).not.toContain('DISTINCTIVE_STOP_RAW_DETAIL')
+    expect(changes.at(-1)).toBe('ready')
+    expect(button('Stop')!.disabled).toBe(false)
+    const failures: RequestFailure[] = []
+    subscribeRequestFailures((failure) => failures.push(failure), true)()
+    expect(failures.some((failure) => failure.path === '/supervisor/engine/stop'
+      && failure.serverMessage === 'DISTINCTIVE_STOP_RAW_DETAIL')).toBe(true)
+    reply = new Promise<Response>((resolve) => { finish = resolve })
+    button('Stop')!.click()
+    engine = 'stopped'
+    finish(Response.json({ state: 'stopped' }))
+    await settle()
+    expect(posts).toBe(2)
+    expect(button('Stop')).toBeUndefined()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.querySelector('.dinkster-project-header p')?.textContent).toBe('Stopped')
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual(['Engine stopped'])
+    expect(changes.at(-1)).toBe('stopped')
+  } finally { dispose() }
 })
 
 it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and reconciles a delayed lost-reply job through %s', async (terminal) => {

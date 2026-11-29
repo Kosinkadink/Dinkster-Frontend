@@ -1,6 +1,7 @@
-import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import {
   createPageLoad,
+  ProductButton,
   ProductEmptyState,
   ProductErrorBanner,
   ProductList,
@@ -39,7 +40,7 @@ interface InstallationSpace {
   readonly space: { readonly allocatedBytes: number | null; readonly store: string | null }
 }
 
-function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined }) {
+function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
   const message = useAppMessage()
   const usage = createPageLoad<{ readonly projects: number | null }>()
   const [dismissed, setDismissed] = createSignal<Error>()
@@ -67,7 +68,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     <Show when={usage.error() !== dismissed() && usage.error()}>{(error) =>
       <ProductErrorBanner onDismiss={() => setDismissed(error())}>{error().message}</ProductErrorBanner>}</Show>
     <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
-      actions={<Show when={usage.error()}><ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /></Show>} />
+      actions={<><Show when={usage.error()}><ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /></Show>{props.actions}</>} />
   </>
 }
 
@@ -213,6 +214,8 @@ export function InstallationsView(props: {
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [dismissedRead, setDismissedRead] = createSignal<Error>()
   const [notification, setNotification] = createSignal<{ message: string }>()
+  const [stopping, setStopping] = createSignal(false)
+  const [stopError, setStopError] = createSignal<string>()
   const [revisions, setRevisions] = createSignal<ReadonlyMap<string, number>>(new Map())
   const jobs = createInstallationJobs((job) => {
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
@@ -237,6 +240,22 @@ export function InstallationsView(props: {
     return found.open?.root === installation.root && found.open.engine === installation.engine ? found.engine : 'stopped'
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
+  const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
+  async function stop(installation: PageInstallation) {
+    if (!canStop(installation) || stopping() || page.pending() || page.error() || jobs.blocked()) return
+    setStopping(true)
+    setStopError(undefined)
+    try {
+      const response = await fetchRequest('/supervisor/engine/stop', { method: 'POST', cache: 'no-store' })
+      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+      setNotification({ message: message('installations.stop.completed') })
+    } catch {
+      setStopError(message('installations.stop.failed'))
+    } finally {
+      await refresh()
+      setStopping(false)
+    }
+  }
   void refresh()
   createEffect(() => {
     const found = page.value()
@@ -281,6 +300,7 @@ export function InstallationsView(props: {
         <Show when={jobs.page.error() !== dismissedRead() && jobs.page.error()}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedRead(error())}>{error().message}</ProductErrorBanner>}</Show>
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
+        <Show when={stopError()}>{(error) => <ProductErrorBanner onDismiss={() => setStopError(undefined)}>{error()}</ProductErrorBanner>}</Show>
         <Show when={!restoring() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={restoreJob()?.id !== dismissedJob() && restoreJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(restoreJob()?.id)}>{error().message}</ProductErrorBanner>}</Show>
@@ -294,10 +314,12 @@ export function InstallationsView(props: {
           <Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
-                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)} />
+                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
+                  actions={<Show when={canStop(installation())}><ProductButton disabled={stopping() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                    onClick={() => { void stop(installation()) }}>{message('installations.stop.action')}</ProductButton></Show>} />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true} />
                 <InstallationSandbox root={root} engine={installation().engine} />
-                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={jobs.blocked()}
+                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={stopping() || jobs.blocked()}
                   onRestore={(entry) => setRestoring({ root, entry })} />
               </>}</Show>
             </div>}
