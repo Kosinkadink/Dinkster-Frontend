@@ -32,7 +32,8 @@ export const saveTargetSchema: NodeSchema = {
   source: 'v3',
   isOutputNode: true,
   body: [
-    { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
     saveTargetInput(false, 'Where the saved images are written.'),
   ],
 }
@@ -43,7 +44,8 @@ export const optionalSaveTargetSchema: NodeSchema = {
   type: 'Gallery',
   displayName: 'Gallery',
   body: [
-    { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
     saveTargetInput(true),
   ],
 }
@@ -51,7 +53,8 @@ export const optionalSaveTargetSchema: NodeSchema = {
 export const mappedSaveTargetSchema: NodeSchema = {
   ...saveTargetSchema,
   body: [
-    { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
     { kind: 'input', id: 'mount', displayName: 'Mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
       widget: { widgetType: 'MOUNT', options: {} } },
     { kind: 'input', id: 'filename_prefix', displayName: 'Name', type: { kind: 'concrete', name: 'STRING' }, optional: false,

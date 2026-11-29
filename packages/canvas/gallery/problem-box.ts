@@ -143,10 +143,14 @@ const blurImage = schema('GalleryBlurImage', 'Blur image', [
   out('image_out', 'IMAGE', 'IMAGE'),
   field('radius', 'radius', 'INT', 4),
 ])
-const saveImage = schema('GallerySaveImage', 'Save image', [
-  pin('image', 'IMAGE', 'image'),
-  field('prefix', 'prefix', 'STRING', 'blurred'),
-])
+const saveImage: NodeSchema = {
+  ...schema('GallerySaveImage', 'Save image', [
+    pin('images', 'IMAGE', 'images'),
+    out('images', 'IMAGE', 'images'),
+    field('prefix', 'prefix', 'STRING', 'blurred'),
+  ]),
+  isOutputNode: true,
+}
 const captionImage = schema('GalleryCaptionImage', 'Caption image', [
   out('text', 'STRING', 'TEXT'),
   pin('image', 'IMAGE', 'image'),
@@ -465,7 +469,7 @@ export function problemBoxGallery(
         { id: 'load', schema: loadImage, x: column(0), mode: 'muted' },
         { id: 'blur', schema: blurImage, x: column(1) },
         { id: 'save', schema: saveImage, x: column(2) },
-      ], [[['load', 'image'], ['blur', 'image']], [['blur', 'image_out'], ['save', 'image']]]),
+      ], [[['load', 'image'], ['blur', 'image']], [['blur', 'image_out'], ['save', 'images']]]),
       badges: { blur: [warnings(1)] },
       rowMarks: { blur: { image: 'warning' } },
       boxes: [{ nodeId: 'blur', nodeTitle: 'Blur image', lines: [line('warning', 'image', "Receives nothing because 'Load image' is muted, so this node is skipped in the run.")] }],
