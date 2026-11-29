@@ -645,6 +645,9 @@ export class DinksterNormalizer implements EventNormalizer {
     const logger = activityString(data['logger'])
     const pythonLevel = activityString(data['pythonLevel'])
     const code = activityString(data['code'])
+    const rawRewriteId = str(data['rewriteId'])
+    const rewriteId = nodeId !== undefined && (origin === 'stdout' || origin === 'stderr') &&
+      rawRewriteId !== undefined && rawRewriteId.length <= ACTIVITY_STRING_CAP ? rawRewriteId : undefined
     return [{
       kind: 'log',
       execution,
@@ -652,6 +655,7 @@ export class DinksterNormalizer implements EventNormalizer {
       level,
       message: message.slice(0, LOG_MESSAGE_CAP),
       ...(code === undefined ? {} : { code }),
+      ...(rewriteId === undefined ? {} : { rewriteId }),
       seq,
       ...(nodeId !== undefined ? { runtimeNodeId: nodeId } : {}),
       ...(ts !== undefined ? { emittedAt: ts * 1000 } : {}),

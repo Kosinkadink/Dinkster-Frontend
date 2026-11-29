@@ -90,6 +90,53 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('node-output-pager')).toHaveCount(1)
 })
 
+test('saved output captions name files and reveal full paths without repeating the folder', async ({ page }) => {
+  const short = 'mounts/output/review/pass-through_00001_.png'
+  const long = `mounts/output/review/important-start-${'asymmetric-image-name-'.repeat(12)}-important-finish.png`
+  const caption = page.locator('.node-output-path')
+  for (const paths of [[short], [long], [short, long]]) {
+    await page.evaluate((paths) => {
+      const app = window.__dinksterTest!.app
+      const execution = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'output-preview-run-1')!
+      ;(app.store as unknown as { apply(event: unknown): void }).apply({
+        kind: 'nodeOutput', execution: execution.ref, runtimeNodeId: 'save', timestamp: Date.now(),
+        output: { images: { typeId: 'list<ASSET>', elements: paths.map((path, index) => {
+          const digest = `blake3:${'ab'[index]!.repeat(64)}`
+          return { typeId: 'ASSET', fingerprint: digest, meta: {
+            digest, name: path.split('/').at(-1), mediaType: 'image/png', virtualPath: path,
+          } }
+        }) } },
+      })
+    }, paths)
+    await expect(caption).toBeVisible()
+    const strip = (await caption.boundingBox())!
+    const preview = (await page.getByTestId('node-output-pager').boundingBox())!
+    expect(strip.x).toBeCloseTo(preview.x)
+    expect(strip.width).toBeCloseTo(preview.width)
+    expect(strip.y + strip.height).toBeCloseTo(preview.y + preview.height)
+    if (paths.length === 1) {
+      await expect(caption).toContainText('Saved')
+      const name = caption.locator('code')
+      const visibleName = name.locator('[aria-hidden="true"]').last()
+      await expect(visibleName).not.toContainText('mounts/')
+      if (paths[0] === short) await expect(visibleName).toHaveText('pass-through_00001_.png')
+      else await expect(visibleName).toHaveText(/^important-start-.*\.\.\..*-important-finish\.png$/)
+      await name.focus()
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      await expect(name).toBeFocused()
+      await expect(page.getByRole('tooltip')).toHaveText(paths[0]!)
+      await expect(page.getByRole('tooltip').getByText(paths[0]!, { exact: true })).toHaveCSS('font-family', /Noto Sans Mono/)
+    } else {
+      await expect(caption).toHaveText('Saved 2 files')
+      await caption.hover()
+      await expect(page.getByRole('tooltip')).toHaveText(`pass-through_00001_.png\n${long.split('/').at(-1)}`)
+    }
+    await page.keyboard.press('Escape')
+    await page.mouse.move(0, 0)
+  }
+})
+
 test('a chosen finished run shows four thumbnails in one row and pages the remaining images in the viewer', async ({ page }) => {
   const requested: number[] = []
   const png = await page.evaluate(() => {

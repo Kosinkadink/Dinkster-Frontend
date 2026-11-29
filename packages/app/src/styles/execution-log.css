@@ -39,6 +39,7 @@
 .execution-log-node .dinkster-action-label { display: block; min-width: 0; }
 .execution-log-node-empty { color: var(--dinkster-text-muted); }
 .execution-log-node:hover { text-decoration-color: currentColor; }
+.execution-log-console { font-family: var(--dinkster-font-mono); white-space: pre-wrap; }
 .execution-log-pace { margin-inline-start: var(--dinkster-space-12); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
 .dinkster-log-message .dinkster-product-progress { height: calc(var(--dinkster-space-4) / 2); max-width: 320px; margin-block: var(--dinkster-space-4); background: var(--dinkster-interaction-hover); }
 .log-day { display: flex; gap: var(--dinkster-space-8); align-items: center; padding: var(--dinkster-space-8) var(--dinkster-space-12) var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
