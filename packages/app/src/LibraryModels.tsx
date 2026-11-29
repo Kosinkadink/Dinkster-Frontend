@@ -306,10 +306,12 @@ export function LibraryModels(props: {
         </div>
         <For each={mounts().filter((mount) => mount.state === 'scanning' && locations().some((location) => (folder() === '' || location.id === folder()) && location.mounts.includes(mount.id)))}>
           {(mount) => <div role="status">
-            {message('library.models.reading', { folder: mount.id })}
+            {message(mount.scanProgress?.waitingForRun ? 'library.models.waitingForRun' : 'library.models.reading', { folder: mount.id })}
             <Show when={mount.scanProgress}>{(progress) => <>
-              <span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span>
-              <ProductProgress label={mount.id} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
+              <Show when={!progress().waitingForRun || progress().bytesTotal > 0}>
+                <span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span>
+                <ProductProgress label={mount.id} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
+              </Show>
             </>}</Show>
           </div>}
         </For>

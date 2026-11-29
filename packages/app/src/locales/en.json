@@ -1190,6 +1190,7 @@
   "library.models.allKinds": "All kinds",
   "library.models.allFolders": "All model folders",
   "library.models.reading": "Reading {folder}",
+  "library.models.waitingForRun": "Waiting for the run: {folder}",
   "library.models.readCount": "{done} of {total} files read",
   "library.models.downloadProgress": "{percent}%, {received} of {total}",
   "library.models.noMatch": "No matching models",

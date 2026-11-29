@@ -27,6 +27,52 @@ afterEach(() => {
 })
 
 describe('LibraryPanel', () => {
+  it('keeps known reading progress while waiting for a run and removes it when reading finishes', async () => {
+    const locations = ['known', 'unknown', 'active'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: [id], enabled: true, active: true }))
+    let waiting = true
+    let ready = false
+    let changed = () => {}
+    const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
+      const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/mounts') return Response.json({ mounts: locations.map(({ id }) => ({
+        id, mode: 'read', state: ready ? 'ready' : 'scanning', kind: 'model/checkpoint',
+        ...(!ready ? { scanProgress: { filesDone: id === 'unknown' ? 0 : 2, filesTotal: id === 'unknown' ? 0 : 7,
+          bytesDone: id === 'unknown' ? 0 : 3072, bytesTotal: id === 'unknown' ? 0 : 8192, elapsedSeconds: 1,
+          waitingForRun: waiting && id !== 'active' } } : {}),
+      })) })
+      if (path.endsWith('/entries')) return Response.json({ entries: [] })
+      throw new Error(`Unexpected route ${path}`)
+    } })
+    vi.spyOn(connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryModels connection={connection} onOpenStorage={() => {}} onAddModelFolder={() => {}} />, root)
+    const status = (text: string) => [...root.querySelectorAll<HTMLElement>('[role="status"]')].find((row) => row.textContent?.includes(text))!
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('Waiting for the run: known'))
+      const known = status('Waiting for the run: known')
+      expect(known.textContent).toContain('2 of 7 files read')
+      expect(known.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')
+      const unknown = status('Waiting for the run: unknown')
+      expect(unknown.querySelector('[role="progressbar"]')).toBeNull()
+      expect(unknown.textContent).not.toContain('files read')
+      expect(status('Reading active').querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')
+      waiting = false
+      changed()
+      await vi.waitFor(() => expect(root.textContent).not.toContain('Waiting for the run'))
+      expect(status('Reading known').textContent).toContain('2 of 7 files read')
+      expect(status('Reading known').querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')
+      expect(status('Reading unknown').querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+      ready = true
+      changed()
+      await vi.waitFor(() => expect(root.textContent).not.toContain('Reading known'))
+      expect(root.textContent).not.toContain('Reading active')
+      expect(root.textContent).not.toContain('Reading unknown')
+      expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    } finally { dispose(); root.remove() }
+  })
+
   it('unites folder models with exact job versions and removes stopped lines when their records disappear', async () => {
     vi.useFakeTimers()
     const digest = `blake3:${'a'.repeat(64)}`
