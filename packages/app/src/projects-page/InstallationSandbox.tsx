@@ -28,7 +28,10 @@ interface Readiness {
 }
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
-export function InstallationSandbox(props: { readonly root: string; readonly engine: string }) {
+export function InstallationSandbox(props: {
+  readonly root: string; readonly engine: string
+  readonly onRestart?: (() => void) | undefined; readonly restartDisabled?: boolean
+}) {
   const message = useAppMessage()
   const readiness = createPageLoad<Readiness>()
   const packs = createPageLoad<readonly Pack[]>()
@@ -107,7 +110,11 @@ export function InstallationSandbox(props: { readonly root: string; readonly eng
               <ProductButton disabled={changing() || readiness.pending()} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton>
             </Show>
             <Show when={status.sandboxPacks}>
-              <ProductNotice>{message('installations.sandbox.nextStart')}</ProductNotice>
+              <div class="dinkster-actions">
+                <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
+                <Show when={props.onRestart}><ProductButton disabled={changing() || readiness.pending() || props.restartDisabled}
+                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton></Show>
+              </div>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
                 {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <ProductTable label={message('installations.sandbox.packs')} rows={rows} columns={[

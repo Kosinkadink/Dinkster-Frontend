@@ -1290,54 +1290,78 @@ it('revokes a pending template choice when the feature turns off without creatin
   expect(created).toBe(false)
 })
 
-it('stops only the selected open engine once, rereads ambiguous replies and retains failure details in Log', async () => {
+it.each(['stop', 'restart'] as const)('%s targets only the selected open engine once, rereads ambiguous replies and retains failure details in Log', async (operation) => {
+  const label = operation === 'stop' ? 'Stop' : 'Restart engine'
+  const failure = operation === 'stop' ? 'Could not confirm that the engine stopped.' : 'Could not confirm that the engine restarted.'
   let engine: EngineState = 'starting'
+  let sandboxPacks = operation === 'stop'
   let posts = 0
   let finish: (response: Response) => void = () => {}
   let reply = new Promise<Response>((resolve) => { finish = resolve })
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
-    if (String(input) === '/supervisor/engine/stop') {
+    if (String(input) === `/supervisor/engine/${operation}`) {
       expect(init?.method).toBe('POST')
+      expect(init?.body).toBeUndefined()
       posts++
       return reply
     }
-    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+    if (init?.method === 'PUT') sandboxPacks = JSON.parse(String(init.body)).sandboxPacks
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks, available: true, detail: '' })
   })
   const changes: EngineState[] = []
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], open: stable, engine }) }}
     onEngine={(status) => { if (status.state) changes.push(status.state) }} />, document.body)
   try {
     await settle()
-    expect(button('Stop')!.disabled).toBe(false)
+    if (operation === 'restart') {
+      expect(button(label)).toBeUndefined()
+      document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
+      await settle()
+      expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+      document.querySelector<HTMLButtonElement>('.dinkster-toast button')!.click()
+    }
+    expect(button(label)!.disabled).toBe(false)
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
-    expect(button('Stop')).toBeUndefined()
+    expect(button(label)).toBeUndefined()
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
-    button('Stop')!.click()
-    button('Stop')!.click()
+    await settle()
+    button(label)!.click()
+    button(label)!.click()
     expect(posts).toBe(1)
     expect(button('Stop')!.disabled).toBe(true)
+    expect(button('Restart engine')!.disabled).toBe(true)
     engine = 'ready'
     finish(Response.json({ message: 'DISTINCTIVE_STOP_RAW_DETAIL' }, { status: 503 }))
     await settle()
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm that the engine stopped.')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
     expect(document.body.textContent).not.toContain('DISTINCTIVE_STOP_RAW_DETAIL')
     expect(changes.at(-1)).toBe('ready')
     expect(button('Stop')!.disabled).toBe(false)
     const failures: RequestFailure[] = []
     subscribeRequestFailures((failure) => failures.push(failure), true)()
-    expect(failures.some((failure) => failure.path === '/supervisor/engine/stop'
+    expect(failures.some((failure) => failure.path === `/supervisor/engine/${operation}`
       && failure.serverMessage === 'DISTINCTIVE_STOP_RAW_DETAIL')).toBe(true)
     reply = new Promise<Response>((resolve) => { finish = resolve })
-    button('Stop')!.click()
-    engine = 'stopped'
-    finish(Response.json({ state: 'stopped' }))
+    button(label)!.click()
+    engine = operation === 'stop' ? 'stopped' : 'starting'
+    finish(Response.json({ state: engine }))
     await settle()
     expect(posts).toBe(2)
-    expect(button('Stop')).toBeUndefined()
+    if (operation === 'stop') {
+      expect(button('Stop')).toBeUndefined()
+      expect(button('Restart engine')).toBeUndefined()
+    }
     expect(document.querySelector('[role="alert"]')).toBeNull()
-    expect(document.querySelector('.dinkster-project-header p')?.textContent).toBe('Stopped')
-    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual(['Engine stopped'])
-    expect(changes.at(-1)).toBe('stopped')
+    expect(document.querySelector('.dinkster-project-header p')?.textContent).toBe(operation === 'stop' ? 'Stopped' : 'Starting')
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([
+      operation === 'stop' ? 'Engine stopped' : 'Engine restarting',
+    ])
+    expect(changes.at(-1)).toBe(engine)
+    if (operation === 'restart') {
+      document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
+      await settle()
+      expect(button(label)).toBeUndefined()
+    }
   } finally { dispose() }
 })
 

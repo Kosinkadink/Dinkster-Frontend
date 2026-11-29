@@ -216,8 +216,8 @@ export function InstallationsView(props: {
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [dismissedRead, setDismissedRead] = createSignal<Error>()
   const [notification, setNotification] = createSignal<{ message: string }>()
-  const [stopping, setStopping] = createSignal(false)
-  const [stopError, setStopError] = createSignal<string>()
+  const [engineChanging, setEngineChanging] = createSignal(false)
+  const [engineError, setEngineError] = createSignal<string>()
   const [revisions, setRevisions] = createSignal<ReadonlyMap<string, number>>(new Map())
   const jobStatus = (job: SetupJob) => {
     if (job.state === 'completed' && (job.operation === 'check' || job.operation === 'cleanup')) {
@@ -254,19 +254,19 @@ export function InstallationsView(props: {
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
-  async function stop(installation: PageInstallation) {
-    if (!canStop(installation) || stopping() || page.pending() || page.error() || jobs.blocked()) return
-    setStopping(true)
-    setStopError(undefined)
+  async function changeEngine(installation: PageInstallation, operation: 'stop' | 'restart') {
+    if (!canStop(installation) || engineChanging() || page.pending() || page.error() || jobs.blocked()) return
+    setEngineChanging(true)
+    setEngineError(undefined)
     try {
-      const response = await fetchRequest('/supervisor/engine/stop', { method: 'POST', cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/engine/${operation}`, { method: 'POST', cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
-      setNotification({ message: message('installations.stop.completed') })
+      setNotification({ message: message(`installations.${operation}.completed`) })
     } catch {
-      setStopError(message('installations.stop.failed'))
+      setEngineError(message(`installations.${operation}.failed`))
     } finally {
       await refresh()
-      setStopping(false)
+      setEngineChanging(false)
     }
   }
   void refresh()
@@ -313,7 +313,7 @@ export function InstallationsView(props: {
         <Show when={jobs.page.error() !== dismissedRead() && jobs.page.error()}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedRead(error())}>{error().message}</ProductErrorBanner>}</Show>
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
-        <Show when={stopError()}>{(error) => <ProductErrorBanner onDismiss={() => setStopError(undefined)}>{error()}</ProductErrorBanner>}</Show>
+        <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
         <Show when={!restoring() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
@@ -332,15 +332,17 @@ export function InstallationsView(props: {
                   actions={<>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={(['update', 'check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
-                      disabled: stopping() || page.pending() || Boolean(page.error()) || jobs.blocked(),
+                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => { void jobs.start({ operation, root }) },
                     }))} />
-                    <Show when={canStop(installation())}><ProductButton disabled={stopping() || page.pending() || Boolean(page.error()) || jobs.blocked()}
-                      onClick={() => { void stop(installation()) }}>{message('installations.stop.action')}</ProductButton></Show>
+                    <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                      onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </>} />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true} />
-                <InstallationSandbox root={root} engine={installation().engine} />
-                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={stopping() || jobs.blocked()}
+                <InstallationSandbox root={root} engine={installation().engine}
+                  restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                  onRestart={canStop(installation()) ? () => { void changeEngine(installation(), 'restart') } : undefined} />
+                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry) => setRestoring({ root, entry })} />
               </>}</Show>
             </div>}
