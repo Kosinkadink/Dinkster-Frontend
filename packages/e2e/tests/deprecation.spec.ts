@@ -162,8 +162,13 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
     const app = window.__dinksterTest!.app
     app.dock.setOpen('left', false)
     app.dock.setOpen('right', true)
-    app.shell.previewSize('right', 500)
   })
+  const handle = (await page.getByTestId('rail-resize').boundingBox())!
+  const rightWidth = (await page.getByTestId('dock-zone-right').boundingBox())!.width
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + handle.width / 2 - (500 - rightWidth), handle.y + handle.height / 2, { steps: 5 })
+  await page.mouse.up()
   await expect.poll(() => page.evaluate(() => {
     const content = document.querySelector('[data-testid=editor-split-region]')!.getBoundingClientRect()
     const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
