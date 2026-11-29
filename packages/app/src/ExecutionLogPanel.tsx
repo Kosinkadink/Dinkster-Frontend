@@ -27,6 +27,7 @@ export interface ExecutionLogRow {
   readonly order?: number
   readonly runtimeNodeId?: string
   readonly origin?: ExecutionLogEntry['origin']
+  readonly rewriteId?: string
   /** 'log' = wire log record; 'diagnostic' = run error report entry. */
   readonly source: 'log' | 'diagnostic' | 'progress'
   readonly runtime?: RuntimeErrorDetail
@@ -53,6 +54,7 @@ export function executionLogRows(execution: ExecutionState): readonly ExecutionL
     order: entry.seq,
     ...(entry.runtimeNodeId !== undefined ? { runtimeNodeId: entry.runtimeNodeId } : {}),
     ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+    ...(entry.rewriteId !== undefined ? { rewriteId: entry.rewriteId } : {}),
     source: 'log' as const,
   }))
   const diagnostics: ExecutionLogRow[] = execution.errors.map((diagnostic) => {
@@ -357,7 +359,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                     <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>
                   </>}</Show>}
                 >
-                  <Show when={row().progress} fallback={row().message}>{(progress) => {
+                  <Show when={row().progress} fallback={<span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>}>{(progress) => {
                     const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
                       ? message(lowercase ? 'executionLog.progress.phaseCount' : 'executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
                       : message(lowercase ? 'executionLog.progress.phaseStep' : 'executionLog.progress.step', { step: progress().step ?? 0 })

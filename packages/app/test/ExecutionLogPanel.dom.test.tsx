@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { asConnectionId, asLineageId, asPromptId, diag, type CompileArtifact } from '@dinkster/core'
+import { asConnectionId, asLineageId, asPromptId, diag, DinksterNormalizer, type CompileArtifact } from '@dinkster/core'
 import { registerCatalog, setLocale } from '@dinkster/core'
-import type { ExecutionState } from '@dinkster/client'
+import { ExecutionStore, type ExecutionState } from '@dinkster/client'
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -156,6 +156,44 @@ afterEach(() => {
 })
 
 describe('executionLogRows', () => {
+
+  it('keeps thirty wire console rewrites in one literal ordinary row without consuming more records', async () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('console')
+    const ref = { connection, prompt: asPromptId('console-run') }
+    const normalizer = new DinksterNormalizer(connection)
+    const [active, setActive] = createSignal<ExecutionState>()
+    const send = (seq: number, message: string, data: Record<string, unknown> = {}) => {
+      for (const event of normalizer.normalize({ type: 'node_event', jobId: 'console-run', runId: 'run',
+        nodeId: 'sampler', event: 'log', seq, data: { level: 'info', origin: 'stderr', ts: seq, message, ...data } })) store.apply(event)
+    }
+    send(2, '0% |   |', { rewriteId: 'console-line' })
+    setActive(store.get(ref))
+    const root = mount({ active })
+    await flush()
+    const row = rowsOf(root)[0]!
+    const time = row.querySelector('.execution-log-time')!.textContent
+    send(3, 'a later ordinary line')
+    for (let index = 1; index < 30; index++) send(index + 3, `${index}% |#  | <raw>`, { rewriteId: 'console-line' })
+    send(9, 'stale replay', { rewriteId: 'console-line' })
+    setActive(store.get(ref))
+    await flush()
+    expect(rowsOf(root)).toHaveLength(2)
+    expect(rowsOf(root)[0]).toBe(row)
+    expect(row.querySelector('.execution-log-console')?.textContent).toBe('29% |#  | <raw>')
+    expect(row.querySelector('.execution-log-time')!.textContent).toBe(time)
+    expect(row.dataset['level']).toBe('info')
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    expect(store.get(ref)!.logsDropped).toBe(0)
+    send(33, 'other stream', { rewriteId: 'console-line', origin: 'stdout' })
+    expect(store.get(ref)!.logs).toHaveLength(3)
+    for (let seq = 34; seq < 2034; seq++) send(seq, `ordinary ${seq}`)
+    const dropped = store.get(ref)!.logsDropped
+    send(2034, 'evicted rewrite must stay discarded', { rewriteId: 'console-line' })
+    expect(store.get(ref)!.logs).toHaveLength(2000)
+    expect(store.get(ref)!.logsDropped).toBe(dropped)
+    expect(store.get(ref)!.logs.some((log) => log.message === 'evicted rewrite must stay discarded')).toBe(false)
+  })
 
   it('orders progress between same-millisecond logs and diagnostics at run end', () => {
     const rows = executionLogRows(entry({
