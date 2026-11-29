@@ -73,16 +73,16 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const first = ref('a', 'old.bin')
   const delayed = ref('b', 'delayed.bin')
   const current = ref('c', 'current.bin')
-  let resolveOld!: (paths: string[]) => void
-  const pending = new Promise<string[]>((resolve) => { resolveOld = resolve })
+  let resolveOld!: (paths: { storage: 'vault'; path: string }[]) => void
+  const pending = new Promise<{ storage: 'vault'; path: string }[]>((resolve) => { resolveOld = resolve })
   for (const [backend, assets] of [[old, [first, delayed]], [next, [current]]] as const) {
     const mounts = [{ id: 'output', mode: 'readwrite' as const, state: 'ready' as const }]
     vi.spyOn(backend.connection, 'listMounts').mockResolvedValue(mounts)
     vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts, outputMount: 'output', mountChangesAllowed: false })
     vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [...assets] })
   }
-  vi.spyOn(old.connection, 'fetchAssetLocations').mockImplementation((digest) => digest === delayed.digest ? pending : Promise.resolve(['/old/output/old.bin']))
-  vi.spyOn(next.connection, 'fetchAssetLocations').mockResolvedValue(['/next/output/current.bin'])
+  vi.spyOn(old.connection, 'fetchAssetLocationDetails').mockImplementation((digest) => digest === delayed.digest ? pending : Promise.resolve([{ storage: 'vault', path: '/old/output/old.bin' }]))
+  vi.spyOn(next.connection, 'fetchAssetLocationDetails').mockResolvedValue([{ storage: 'vault', path: '/next/output/current.bin' }])
   const revealFile = vi.fn().mockResolvedValue(undefined)
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
   const host = document.createElement('div')
@@ -104,7 +104,7 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   copyAction()!.click()
   await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/old/output/old.bin'))
   select(delayed.name).click()
-  await vi.waitFor(() => expect(old.connection.fetchAssetLocations).toHaveBeenCalledWith(delayed.digest))
+  await vi.waitFor(() => expect(old.connection.fetchAssetLocationDetails).toHaveBeenCalledWith(delayed.digest))
 
   app.setTabTarget(app.activeTab()!.id, next.id)
 
@@ -113,7 +113,7 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull()
   select(current.name).click()
   await vi.waitFor(() => expect(copyAction()).toBeDefined())
-  resolveOld(['/old/output/delayed.bin'])
+  resolveOld([{ storage: 'vault', path: '/old/output/delayed.bin' }])
   await pending
   await Promise.resolve()
   const locations = host.querySelector('[data-testid="asset-file-location"]')!

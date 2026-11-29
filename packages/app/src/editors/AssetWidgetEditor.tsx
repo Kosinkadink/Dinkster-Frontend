@@ -937,7 +937,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </Show>
               <Show when={uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
                 {(backend) => <Show when={assetSelection()[0]} keyed>{(ref) => <AssetFileLocation compact connection={backend.connection}
-                  backendUrl={backend.baseUrl} digest={ref.digest} project={project}
+                  backendUrl={backend.baseUrl} digest={ref.digest} name={ref.name} project={project}
                   isCurrent={() => live && props.backend() === backend && activeProjectId() === project} />}</Show>}
               </Show>
               <Show when={assetSelection().length > 0}>

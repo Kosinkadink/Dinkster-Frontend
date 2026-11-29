@@ -1044,12 +1044,14 @@ describe('mount listing decode', () => {
   it('queries exact asset locations with local scope and the connection project, rejecting failed or malformed responses', async () => {
     const digest = `blake3:${'a'.repeat(64)}`
     const urls: string[] = []
-    let response = jsonResponse(200, { locations: [{ storage: 'mount', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }] })
+    const locations = [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/final-2.png', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }]
+    let response = jsonResponse(200, { locations })
     const conn = new DinksterConnection({ id: C0, project: 'p-film', baseUrl: 'http://native', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url) => {
       urls.push(String(url))
-      return response
+      return response.clone()
     } })
     expect(await conn.fetchAssetLocations(digest)).toEqual(['/imports/final-2.png', '/vault/aa/file'])
+    expect(await conn.fetchAssetLocationDetails(digest)).toEqual(locations)
     const query = new URL(urls[0]!).searchParams
     expect(Object.fromEntries(query)).toEqual({ digest, scope: 'local', project: 'p-film' })
     response = jsonResponse(403, {})

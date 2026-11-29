@@ -28,6 +28,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   onMountsChanged: () => () => undefined,
   fetchAssetBytes: async () => new Uint8Array([1, 7, 3]).buffer,
   fetchAssetLocations: async () => [],
+  fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({
     mounts: await (members as { listMounts: DinksterConnection['listMounts'] }).listMounts(),
     outputMount: 'output', mountChangesAllowed: false,
@@ -400,7 +401,7 @@ describe('Shared asset selection', () => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocations: async () => [] }
+    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocationDetails: async () => [] }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
@@ -451,7 +452,7 @@ describe('Shared asset selection', () => {
     const revealFile = vi.fn().mockResolvedValue(undefined)
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: false, reveal }), revealFile } as unknown as DinksterDesktopBridge
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-    const connection = stubConnection({ fetchAssetLocations: async () => ['/server/output/kept.bin'] })
+    const connection = stubConnection({ fetchAssetLocationDetails: async () => [{ storage: 'vault', path: '/server/output/kept.bin' }] })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetEntrySelection entry={assetEntryOf(item)} adapters={[]} backendId="remote" connection={connection} backendUrl="http://remote.test:3639" backendLabel="Render workstation" />, root)
     try {

@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
-import type { DinksterConnection } from '@dinkster/client'
+import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { ProductMenu, ProductTextButton } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
@@ -8,21 +8,21 @@ import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 
 export function AssetFileLocation(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
   readonly backendUrl: string
   readonly backendLabel?: string | undefined
   readonly digest: string
+  readonly name?: string | undefined
   readonly project: string
   readonly compact?: boolean
-  readonly path?: string | undefined
   readonly isCurrent?: () => boolean
 }) {
   const message = useAppMessage()
-  const [paths, setPaths] = createSignal<readonly string[]>([])
+  const [locations, setLocations] = createSignal<readonly AssetLocation[]>([])
   const [canReveal, setCanReveal] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
-  const locations = () => paths().length > 0 ? paths() : props.path ? [props.path] : []
+  let section!: HTMLElement
   let generation = 0
   createEffect(() => {
     const connection = props.connection
@@ -31,13 +31,13 @@ export function AssetFileLocation(props: {
     const project = props.project
     const request = ++generation
     onCleanup(() => { generation++ })
-    setPaths([])
+    setLocations([])
     setCanReveal(false)
     setBusy(false)
     setError('')
     if (!/^blake3:[a-f0-9]{64}$/.test(digest) || !project) return
-    void connection.fetchAssetLocations(digest).then((locations) => {
-      if (request === generation) setPaths(locations)
+    void connection.fetchAssetLocationDetails(digest).then((locations) => {
+      if (request === generation) setLocations(locations)
     }).catch((failure: unknown) => {
       if (request === generation) setError(failureMessage(failure))
     })
@@ -64,20 +64,25 @@ export function AssetFileLocation(props: {
       if (request === generation) setBusy(false)
     }
   }
-  return <section class="runtime-settings-body asset-file-location" data-testid="asset-file-location">
+  return <section ref={section} class="runtime-settings-body asset-file-location" data-testid="asset-file-location">
     <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
     <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
       <ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act()} />
     </Show></Show>
-    <Show when={props.compact} fallback={<For each={locations()}>{(path) => <div class="asset-file-location-path">
-        <code>{path}</code>
-        <ProductButton type="button" disabled={busy()} onClick={() => void act(path)}>{message('assetLocation.copy')}</ProductButton>
+    <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
+        <code>{location.path}</code>
+        <ProductButton type="button" disabled={busy()} onClick={() => void act(location.path)}>{message('assetLocation.copy')}</ProductButton>
     </div>}</For>}>
       <Show when={locations().length > 0}>
-        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.copyPath')} disabled={busy()} onClick={() => void act(locations()[0]!)} />}>
+        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.copyPath')} disabled={busy()} onClick={() => void act(locations()[0]!.path)} />}>
           <ProductMenu label={message('assets.selection.copyPath')} textAction disabled={busy()}
-            items={locations().map((path) => ({ label: path, disabled: busy(), onSelect: () => void act(path) }))} />
+            fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
+            items={locations().map((location) => ({
+              label: location.storage === 'mount' ? location.mount : props.name ?? location.path.split(/[/\\]/).at(-1)!,
+              description: location.storage === 'mount' ? location.virtualPath.split('/').slice(2).join('/') : location.path,
+              descriptionMono: true, disabled: busy(), onSelect: () => void act(location.path),
+            }))} />
         </Show>
       </Show>
     </Show>

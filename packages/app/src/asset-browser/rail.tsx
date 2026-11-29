@@ -194,7 +194,7 @@ export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
   readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
@@ -226,7 +226,7 @@ export function AssetEntrySelection(props: {
             <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
               actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
-              digest={ref().digest} project={project} path={selected.virtualPath}
+              digest={ref().digest} name={selected.name} project={project}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>} />
           </>
         }}

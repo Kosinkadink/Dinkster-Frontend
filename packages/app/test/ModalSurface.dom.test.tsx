@@ -14,6 +14,7 @@ import { importLitegraph } from '@dinkster/core'
 
 const assetLocationMethods = {
   fetchAssetLocations: async () => [],
+  fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
   fetchMountLocations: async () => ({ mounts: [], activeMounts: [], importMount: null }),
   onMountsChanged: () => () => {},

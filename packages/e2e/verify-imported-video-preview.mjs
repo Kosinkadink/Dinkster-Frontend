@@ -218,6 +218,16 @@ try {
     result.states.push(state)
     await page.setViewportSize({ width, height })
     if (copyOnly) {
+      const query = new URLSearchParams({
+        digest: node.values.video.digest,
+        scope: 'local',
+        project: 'default',
+      })
+      const response = await page.request.get(
+        new URL(`/api/mounts/locations?${query}`, frontend).href,
+      )
+      assert.equal(response.status(), 200)
+      state.availableLocations = (await response.json()).locations
       const location = page
         .getByTestId('asset-editor')
         .getByTestId('asset-file-location')
@@ -242,6 +252,36 @@ try {
         state.locations.length > 1,
         'Use actual multiple retained locations',
       )
+      for (const [index, entry] of state.availableLocations.entries()) {
+        const item = menu.getByRole('menuitem').nth(index)
+        await expect(item).toHaveAccessibleName(
+          entry.storage === 'mount' ? entry.mount : node.values.video.name,
+        )
+        await expect(
+          item.locator('.dinkster-menu-item-description'),
+        ).toHaveText(
+          entry.storage === 'mount'
+            ? entry.virtualPath.split('/').slice(2).join('/')
+            : entry.path,
+        )
+      }
+      state.geometry = await page
+        .getByTestId('asset-editor')
+        .evaluate((element) => {
+          const rect = (selector) =>
+            element.querySelector(selector).getBoundingClientRect().toJSON()
+          return {
+            card: rect('.asset-selection-summary'),
+            picture: rect('.video-preview-picture'),
+            footer: rect('.product-action-footer'),
+            menu: rect('[role="menu"]'),
+            dialog: element.closest('dialog').getBoundingClientRect().toJSON(),
+          }
+        })
+      assert.equal(state.geometry.picture.height, 128)
+      assert.equal(state.geometry.menu.width, state.geometry.card.width)
+      assert.ok(state.geometry.menu.bottom <= state.geometry.footer.top)
+      assert.ok(state.geometry.card.height <= state.geometry.dialog.height / 2)
       await page.screenshot({ path: join(artifacts, `copy-open-${width}.png`) })
       await action.click()
       await expect(menu).toHaveCount(0)
@@ -257,10 +297,10 @@ try {
       await expect(menu).toHaveCount(0)
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toBe(state.locations[1])
+        .toBe(state.availableLocations[1].path)
       state.copied = await page.evaluate(() => navigator.clipboard.readText())
-      for (const path of state.locations)
-        await expect(location).not.toContainText(path)
+      for (const entry of state.availableLocations)
+        await expect(location).not.toContainText(entry.path)
       state.graphs = await page.evaluate(
         () => window.__dinksterTest.app.activeTab().store.doc.graphs,
       )

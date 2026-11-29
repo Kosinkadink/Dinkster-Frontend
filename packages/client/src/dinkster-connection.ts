@@ -998,6 +998,10 @@ export interface MountLocations {
   readonly importMount?: string | null
 }
 
+export type AssetLocation =
+  | { readonly storage: 'vault'; readonly path: string }
+  | { readonly storage: 'mount'; readonly path: string; readonly mount: string; readonly virtualPath: string }
+
 export interface MountSettings {
   readonly mounts: readonly MountDescriptor[]
   readonly importMount?: string
@@ -3910,16 +3914,27 @@ export class DinksterConnection {
   }
 
   async fetchAssetLocations(digest: string, signal?: AbortSignal): Promise<readonly string[]> {
+    return (await this.fetchAssetLocationDetails(digest, signal)).map((location) => location.path)
+  }
+
+  async fetchAssetLocationDetails(digest: string, signal?: AbortSignal): Promise<readonly AssetLocation[]> {
     const query = new URLSearchParams({ digest, scope: 'local', project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations?${query}`, signal === undefined ? undefined : { signal })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown) => {
+    return payload.locations.map((value: unknown): AssetLocation => {
       if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
         throw new Error('GET asset locations: malformed location')
       }
-      return (value as { path: string }).path
+      const row = value as Record<string, unknown>
+      const path = row['path'] as string
+      if (row['storage'] === 'vault') return { storage: 'vault', path }
+      if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
+          row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
+        return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+      }
+      throw new Error('GET asset locations: malformed location')
     })
   }
 
