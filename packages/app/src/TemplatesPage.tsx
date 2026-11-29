@@ -53,13 +53,14 @@ export function TemplatesPage(props: {
   const [states, setStates] = createSignal<ReadonlyMap<string, readonly ModelDownloadState[]>>(new Map())
   const [stopping, setStopping] = createSignal(false)
   const ref = (entry: CollectionEntry) => entry.ref as TemplateCollectionRef
-  const available = createMemo(() => {
+  const owner = createMemo(() => {
     backendTick()
     activeTabId()
-    const owner = backend()
-    return owner !== undefined && props.app.backends.get().includes(owner) && owner.templatesEnabled.get()
+    const current = backend()
+    return current !== undefined && props.app.backends.get().includes(current) && current.templatesEnabled.get()
+      ? current : undefined
   })
-  const owner = createMemo(() => available() ? backend() : undefined)
+  const available = () => owner() !== undefined
   const load = createMemo(() => {
     const current = owner()
     const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()

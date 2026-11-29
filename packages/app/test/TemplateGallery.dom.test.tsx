@@ -118,8 +118,7 @@ describe('TemplatesPage', () => {
     vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
     const host = document.createElement('div')
     document.body.append(host)
-    const [currentBackend, setCurrentBackend] = createSignal(backend)
-    const dispose = render(() => <TemplatesPage app={app} backend={currentBackend()} onOpen={async () => true}
+    const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
       onBlank={() => {}} onOpenStorage={() => {}} />, host)
     try {
       await vi.waitFor(() => expect(host.textContent).toContain('Loading starter templates...'))
@@ -160,7 +159,7 @@ describe('TemplatesPage', () => {
       let otherAnswer!: (value: typeof settings) => void
       vi.spyOn(other.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { otherAnswer = resolve }))
       vi.spyOn(other.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
-      setCurrentBackend(other)
+      app.setTabTarget(app.activeTab()!.id, other.id)
       await vi.waitFor(() => expect(otherAnswer).toBeDefined())
       expect(host.textContent).not.toContain('Replacement starter')
       expect(host.textContent).not.toContain('Other engine starter')
