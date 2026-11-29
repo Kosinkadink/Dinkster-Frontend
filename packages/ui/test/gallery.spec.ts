@@ -19,6 +19,86 @@ const expectNoAxeViolations = async (page: Page) => {
     ),
   ).toEqual([])
 }
+
+test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
+  await page.goto('/#controls')
+  await page.clock.install()
+  const add = page.getByRole('button', { name: 'Add item', exact: true })
+  const tooltip = page.getByRole('tooltip')
+  await add.hover()
+  await page.clock.fastForward(1000)
+  await expect(add).not.toHaveAttribute('title')
+  await expect(tooltip).toHaveText('Add item')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove item', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText('Remove this item')
+  await page.evaluate(() => { window.location.hash = '#tooltips' })
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Memory details', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(1)
+  await expect(tooltip).toContainText('Memory currently in use')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+})
+
+test('color chooser edits accepted RGB values without changing invalid, disabled or refused values', async ({ page }) => {
+  await page.goto('/#color-input')
+  const trigger = page.getByRole('button', { name: 'Brush color', exact: true })
+  const chosen = page.getByRole('status', { name: 'Chosen brush color' })
+  const original = await chosen.textContent()
+  await expect(page.getByRole('button', { name: 'Unavailable brush color', exact: true })).toBeDisabled()
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Color value', exact: true })
+  const field = dialog.getByRole('textbox', { name: 'Color value', exact: true })
+  await expect(field).toBeFocused()
+  await field.fill('#12xx56')
+  await page.keyboard.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByText('Enter an RGB color as #rrggbb.')).toBeVisible()
+  await expect(chosen).toHaveText(original!)
+  await field.fill('#FF0000')
+  await expect(chosen).toHaveText('#ff0000')
+  await expect(field).toHaveValue('#ff0000')
+  await expect(field).toHaveAttribute('aria-invalid', 'false')
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('slider', { name: 'Saturation and value' })).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(chosen).toHaveText('#ff0303')
+  await field.fill('#ff0000')
+  const hue = dialog.getByRole('slider', { name: 'Hue', exact: true })
+  const bounds = (await hue.boundingBox())!
+  await hue.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } })
+  await expect(chosen).toHaveText('#00ffff')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await trigger.click()
+  await expect(dialog).toHaveCount(0)
+  await trigger.click()
+  await page.getByRole('heading', { name: 'Color chooser', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  const refused = page.getByRole('button', { name: 'Unchanged brush color', exact: true })
+  await trigger.click()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await hue.focus()
+  await page.keyboard.press('Tab')
+  await expect(dialog).toHaveCount(0)
+  await expect(refused).toBeFocused()
+  await refused.click()
+  await field.fill('#123456')
+  await expect(field).toHaveValue(original!)
+  await expect(refused).toHaveText(original!)
+  await expect(chosen).toHaveText('#00ffff')
+})
+
 test('list rows expand independently of their sibling menu and navigation does not imply expansion', async ({ page }) => {
   await page.goto('/#lists')
   const servers = page.getByRole('list', { name: 'Backend servers' })
@@ -579,7 +659,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.goto('/#controls')
   await expect(
     page.getByRole('button', { name: 'Add item', exact: true }),
-  ).toHaveAttribute('title', 'Add item')
+  ).not.toHaveAttribute('title')
   const samples = page.getByRole('region', {
     name: 'Button roles and fills',
     exact: true,
@@ -1465,12 +1545,18 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
       menu: style('[data-testid="canvas-chrome-corner-settings"] .minimap-menu').borderTopColor,
+      minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
+      minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
+      zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
       fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
       listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
   })
+  expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
+  expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
+  expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
   expect(outlines.listColor).toBe(outlines.fitColor)

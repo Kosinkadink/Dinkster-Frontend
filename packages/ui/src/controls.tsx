@@ -19,6 +19,21 @@ import { ProductSelect } from './select.js'
 import githubMark from '../../../branding/providers/github-mark.svg?url'
 import googleMark from '../../../branding/providers/google-mark.svg?url'
 
+/** Reserve the widest translated state label without adding it to the accessible name. */
+export function ProductActionLabel(props: {
+  readonly labels?: readonly string[] | undefined
+  readonly children: JSX.Element
+}) {
+  return (
+    <Show when={props.labels?.length} fallback={props.children}>
+      <span class="dinkster-action-label">
+        <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
+        <span>{props.children}</span>
+      </span>
+    </Show>
+  )
+}
+
 export type ProductRole = keyof typeof rules.buttonRoles
 export type ProductFill = keyof typeof rules.buttonFills
 
@@ -188,7 +203,6 @@ export function ProductWindowAction(
         intent={local.intent ?? 'neutral'}
         pending={local.pending ?? false}
         aria-label={local.label}
-        title={local.shortcut ? undefined : local.label}
         data-tooltip-label={local.label}
         data-tooltip-shortcut={local.shortcut}
         aria-description={local.shortcut ? productShortcutKeys(local.shortcut).join('+') : undefined}
@@ -255,7 +269,7 @@ export function ProductIconButton(
       pending={local.pending}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
-      title={button['data-tooltip-label'] ? undefined : local.label}
+      data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
       <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
@@ -296,11 +310,12 @@ export function ProductCancelButton(
 export function ProductTextButton(
   props: Omit<ButtonAttributes, 'children'> & {
     label: string
+    labels?: readonly string[] | undefined
     icon?: LucideIcon
     intent?: ProductRole
   },
 ) {
-  const [local, button] = splitProps(props, ['label', 'icon', 'intent'])
+  const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent'])
   return (
     <button
       {...button}
@@ -309,7 +324,7 @@ export function ProductTextButton(
       data-role={local.intent ?? 'neutral'}
     >
       <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      {local.label}
+      <ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel>
     </button>
   )
 }
@@ -495,18 +510,22 @@ export function ProductCheckbox(
 
 /** An on/off setting that changes the moment it is pressed. */
 export function ProductSwitch(props: {
+  id?: string
   checked: boolean
   label: string
+  'aria-describedby'?: string | undefined
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
   return (
     <button
+      id={props.id}
       type="button"
       role="switch"
       class="dinkster-switch"
       aria-checked={props.checked}
       aria-label={props.label}
+      aria-describedby={props['aria-describedby']}
       disabled={props.disabled}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {

@@ -26,7 +26,7 @@ import {
   type Prompt,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterCompletedExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
+import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
 import { requestFailureReason, subscribeRequestFailures } from '../src/request-failure.js'
 
@@ -690,6 +690,13 @@ describe('shared model management', () => {
     expect(calls.at(-1)?.url).toBe('/engine/api/models/settings?project=work+%2F+client')
     await expect(connection.updateModelSettings(state.settings, state.revision)).resolves.toEqual(state)
     expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
+    payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
+    const loaded = await connection.fetchModelSettings()
+    expect(loaded.settings.readFoldersWhileRunning).toBe(true)
+    await connection.updateModelSettings({ ...loaded.settings, locations: [] }, loaded.revision)
+    expect(calls.at(-1)?.body).toEqual({
+      settings: { ...state.settings, locations: [], readFoldersWhileRunning: true }, revision: state.revision,
+    })
     payload = { ...state, locations: [{ ...state.locations[0], enabled: true }], restartRequired: true }
     await expect(connection.setModelLocationEnabled('studio / second', true)).resolves.toMatchObject({ restartRequired: true, locations: [{ enabled: true }] })
     expect(calls.at(-1)).toEqual({ url: '/engine/api/models/locations/studio%20%2F%20second/projects/work%20%2F%20client', body: { enabled: true } })
@@ -704,6 +711,7 @@ describe('shared model management', () => {
 
   it.each([
     { ...state, changesAllowed: 'true' },
+    { ...state, settings: { ...state.settings, readFoldersWhileRunning: 'true' } },
     { ...state, locations: [{ ...state.locations[0], enabled: 'false' }] },
     { ...state, locations: [{ ...state.locations[0], path: '/another/folder' }] },
     { ...state, locations: [] },
@@ -908,6 +916,8 @@ describe('mount listing decode', () => {
     }
     const mounts = await connectionWith([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
+      { id: 'invalid-wait', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: 'true' } },
       {
         id: 'impossible-files',
         mode: 'read',
@@ -929,6 +939,7 @@ describe('mount listing decode', () => {
     ]).listMounts()
     expect(mounts).toEqual([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
     ])
   })
 
@@ -2709,9 +2720,11 @@ describe('reconcileDinksterExecutions', () => {
     },
   )
 
-  it('hydrates persisted image outputs after run_finished observed an unfinished job', async () => {
+  it.each(['completed', 'failed', 'cancelled'] as const)('hydrates saved files after a live terminal event: %s', async (state) => {
     const job: Record<string, unknown> = { state: 'running' }
     const { conn, store, seedRunning } = harness({ '/api/jobs/cid/j1': job })
+    let hydration: Promise<void> | undefined
+    conn.onLiveTerminal((execution) => { hydration = hydrateDinksterTerminalExecution(conn, store, execution) })
     seedRunning('j1')
     conn.ingest({ type: 'run_finished', jobId: 'j1' })
     expect(store.get(ref('j1'))!.status).toBe('running')
@@ -2720,14 +2733,26 @@ describe('reconcileDinksterExecutions', () => {
     const outputs = { save: { images: {
       typeId: 'IMAGE', fingerprint: 'saved-image', meta: { shape: [2, 48, 64, 3] },
     } } }
-    Object.assign(job, { state: 'completed', outputs, artifacts: [],
+    const artifacts = [{ nodeId: 'save', digest: `blake3:${'7'.repeat(64)}`,
+      name: 'saved.mp4', size: 137, mediaType: 'video/mp4', virtualPath: 'mounts/renders/saved.mp4' }]
+    Object.assign(job, { state, ...(state === 'completed' ? { outputs } : {}), artifacts,
       automaticValues: [{ nodeId: 'save', inputId: 'fps', value: 24, source: 'default' }] })
-    conn.ingest({ type: 'job_state', jobId: 'j1', state: 'completed' })
-    expect(store.get(ref('j1'))!.status).toBe('completed')
-    await hydrateDinksterCompletedExecution(conn, store, ref('j1'))
-    expect(store.get(ref('j1'))!.outputs).toEqual(outputs)
+    conn.ingest({ type: 'job_state', jobId: 'j1', state })
+    expect(hydration).toBeDefined()
+    await hydration
+    expect(store.get(ref('j1'))!.status).toBe(state === 'failed' ? 'error' : state)
+    expect(store.get(ref('j1'))!.outputs).toEqual(state === 'completed' ? outputs : {})
+    expect(store.get(ref('j1'))!.artifacts).toEqual(artifacts)
     expect(store.get(ref('j1'))!.artifactsHydrated).toBe(true)
     expect(store.get(ref('j1'))!.automaticValues).toEqual([{ runtimeNodeId: 'save', inputId: 'fps', value: 24, workedOut: false }])
+
+    const cached = harness({ '/api/jobs/cid/j1': job })
+    cached.seedRunning('j1')
+    cached.conn.ingest({ type: 'job_state', jobId: 'j1', state })
+    await reconcileDinksterExecutions(cached.conn, cached.store)
+    expect(cached.store.get(ref('j1'))).toMatchObject({
+      status: state === 'failed' ? 'error' : state, artifacts, artifactsHydrated: true,
+    })
   })
 
   it('completes a run whose terminal event was missed, hydrating output descriptors', async () => {

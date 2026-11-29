@@ -90,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   app.dispose()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -116,16 +117,23 @@ async function twoBackends(): Promise<{
 describe('owned collection pages', () => {
   it.each([['workflow', workflowsSource], ['board', boardsSource]] as const)('%s continuation cursors are refused against another backend', async (kind, source) => {
     const { a, b, tab } = (await twoBackends())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 27, 12, 0, 0))
     const listA = vi
       .spyOn(a.connection, 'listLibrary')
-      .mockResolvedValue({ records: [record()], cursor: 'pageA2' })
+      .mockResolvedValue({ records: [
+        record({ modified: new Date(2026, 10, 27, 4, 0, 47).getTime() / 1000, labels: [WORKFLOW_LABEL, 'review'] }),
+        record({ id: 'yesterday', modified: new Date(2026, 10, 26, 23, 59, 43).getTime() / 1000 }),
+      ], cursor: 'pageA2' })
     const src = source(app)
 
     const page = await src.page({ query: '', limit: 24 })
     expect(page.items[0]!.owner).toBe(a.id)
-    expect(page.items[0]!.subtitle).toMatch(/^Modified /)
-    expect(page.items[0]!.details).toContainEqual({ label: `${kind} id`, text: 'r1' })
-    expect(page.items[0]!.details).toContainEqual({ label: 'backend', text: 'A' })
+    expect(page.items.map((entry) => entry.subtitle)).toEqual(['Modified today, 4:00 AM', 'Modified 11/26/2026'])
+    if (kind === 'workflow') expect(page.items[0]!.details?.some((detail) => detail.label === 'modified')).toBe(false)
+    expect(page.items[0]!.badges).toContain('review')
+    expect(page.items[0]!.badges).not.toContain('rev 1')
+    expect(JSON.parse(page.items[0]!.diagnostics!)).toMatchObject({ revision: 1, id: 'r1', backend: 'A' })
     expect(page.cursor).toBeDefined()
 
     // Same backend: the continuation decodes back to the raw server cursor.
@@ -154,12 +162,7 @@ describe('owned collection pages', () => {
     const templates = await templatesSource(app).page({ query: '', limit: 24 })
     expect(templates.owner).toBe(a.id)
     expect(templates.items[0]!.owner).toBe(a.id)
-    expect(templates.items[0]!.details).toEqual([
-      { label: 'template id', text: 't1' },
-      { label: 'pack', text: 'core' },
-      { label: 'backend', text: 'A' },
-      { label: 'digest', text: 'sha256:x' },
-    ])
+    expect(JSON.parse(templates.items[0]!.diagnostics!)).toMatchObject({ id: 't1', pack: 'core', backend: 'A', digest: 'sha256:x' })
     // Empty pages carry the owner too - PAGE-scoped operations (clear all)
     // need a target even when the corpus is empty or the query matched
     // nothing.

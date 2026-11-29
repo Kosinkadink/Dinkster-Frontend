@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
@@ -16,29 +16,9 @@ import { useAppMessage } from './locale.js'
 import { ModelSettings } from './ModelSettings.js'
 import { MountFolderForm } from './MountFolderForm.js'
 import { failureMessage, folderFailureMessage, folderWriteFailureMessage } from './request-failure.js'
+import { FolderPath } from './FolderPath.js'
 
 type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
-
-function FolderPath(props: { readonly value: string }) {
-  const split = () => Math.max(props.value.lastIndexOf('/'), props.value.lastIndexOf('\\'))
-  const [shortened, setShortened] = createSignal(false)
-  let path!: HTMLElement
-  let prefix!: HTMLSpanElement
-  let suffix!: HTMLSpanElement
-  const measure = () => setShortened(prefix.scrollWidth + suffix.scrollWidth > path.clientWidth)
-  onMount(() => {
-    const observer = new ResizeObserver(measure)
-    observer.observe(path)
-    void document.fonts?.ready.then(measure)
-    onCleanup(() => observer.disconnect())
-  })
-  createEffect(() => { props.value; queueMicrotask(measure) })
-  return <code ref={path} class="storage-folder-path" title={props.value}>
-    <span ref={prefix}>{split() < 0 ? '' : props.value.slice(0, split())}</span>
-    <Show when={shortened()}><span>...</span></Show>
-    <span ref={suffix}>{split() < 0 ? props.value : props.value.slice(split())}</span>
-  </code>
-}
 
 export function StoragePanel(props: {
   readonly app: AppState
@@ -119,10 +99,14 @@ export function StorageFolders(props: {
   }
   createEffect(() => {
     const connection = props.connection
+    useSignal(connection.principalGeneration)()
     generation++
     setSettings(undefined)
     setLocations(undefined)
     setModels(undefined)
+    setError('')
+    setOperatorNotice(false)
+    setNotification(undefined)
     setBusy(false)
     setEditing(undefined)
     setLeaving(undefined)
@@ -176,15 +160,19 @@ export function StorageFolders(props: {
       filesDone: sum.filesDone + row.filesDone, filesTotal: sum.filesTotal + row.filesTotal,
       bytesDone: sum.bytesDone + row.bytesDone, bytesTotal: sum.bytesTotal + row.bytesTotal,
       elapsedSeconds: Math.max(sum.elapsedSeconds, row.elapsedSeconds),
-    }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, elapsedSeconds: 0 })
+      waitingForRun: sum.waitingForRun === true && row.waitingForRun === true,
+    }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, elapsedSeconds: 0, waitingForRun: true })
   }
+  const readingLabel = (progress: MountScanProgress) => progress.waitingForRun
+    ? message('storagePanel.waitingForRun')
+    : message('storagePanel.reading', { done: progress.filesDone, total: progress.filesTotal })
   const scan = (progress: MountScanProgress) => {
     const bytes = formatByteProgress(progress.bytesDone, progress.bytesTotal)
-    return <div class="dinkster-stack">
-      <ProductProgress label={message('storagePanel.reading', { done: progress.filesDone, total: progress.filesTotal })}
+    return <Show when={!progress.waitingForRun || progress.bytesTotal > 0}><div class="dinkster-stack">
+      <ProductProgress label={readingLabel(progress)}
         value={progress.bytesTotal > 0 ? progress.bytesDone / progress.bytesTotal : undefined} />
       <span class="dinkster-metadata">{message('storagePanel.bytesRead', { done: bytes.received, total: bytes.total })}</span>
-    </div>
+    </div></Show>
   }
   const kinds = (ids: readonly string[]) => {
     const result = new Map<string, { count: number | undefined; bytes: number | undefined; folders: Set<string> }>()
@@ -298,7 +286,7 @@ export function StorageFolders(props: {
         <Show when={!location.active}><span>{message('modelSettings.inactive')}</span></Show>
       </span>}
       trailing={<Show when={reading(counts(location.mounts))} fallback={modelTotal(location.mounts)}>
-        {(progress) => message('storagePanel.reading', { done: progress().filesDone, total: progress().filesTotal })}
+        {(progress) => readingLabel(progress())}
       </Show>}
       {...disclosure}
       status={reading(counts(location.mounts)) || counts(location.mounts).some((mount) => mount.state === 'failed')
@@ -328,7 +316,7 @@ export function StorageFolders(props: {
       <Show when={!['ready', 'failed', 'scanning'].includes(mount.state)}><span>{mount.state}</span></Show>
     </span>}
     trailing={<Show when={reading([mount])} fallback={<Show when={mount.entryCount !== undefined}>{message('storagePanel.files', { count: mount.entryCount! })}</Show>}>
-      {(progress) => message('storagePanel.reading', { done: progress().filesDone, total: progress().filesTotal })}
+      {(progress) => readingLabel(progress())}
     </Show>}
     status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning"><span class="storage-save-warning">
       <span>{folderWriteFailureMessage(reason())}</span><ProductTextButton label={message('common.tryAgain')} disabled={disabled() || mount.state === 'scanning'}
@@ -337,7 +325,7 @@ export function StorageFolders(props: {
     action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: mount.id })} items={used ? [
         { label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) },
         ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
-        { label: message(mount.mode === 'read' ? 'storagePanel.allowSaving' : 'storagePanel.stopSaving'), intent: mount.mode === 'read' ? 'add' : 'remove', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
+        { label: message('storagePanel.readOnly'), checked: mount.mode === 'read', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
           if (mount.mode === 'read') changeAccess(mount.id, 'readwrite')
           else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
           else changeAccess(mount.id, 'read')
@@ -345,7 +333,8 @@ export function StorageFolders(props: {
         { label: message('projectFolders.up'), disabled: disabled() || folders()[0]?.id === mount.id, onSelect: () => move(mount.id, -1) },
         { label: message('projectFolders.down'), disabled: disabled() || folders().at(-1)?.id === mount.id, onSelect: () => move(mount.id, 1) },
         { label: message('storagePanel.readAgain'), disabled: disabled() || mount.state === 'restart-required', onSelect: () => { void perform(() => props.connection.retryMount(mount.id)) } },
-        { label: message('projectFolders.remove'), disabled: disabled(), onSelect: () => { setReplacement(''); setLeaving({ id: mount.id, model: false }) } },
+        'separator',
+        { label: message('projectFolders.remove'), intent: 'remove', disabled: disabled(), onSelect: () => { setReplacement(''); setLeaving({ id: mount.id, model: false }) } },
       ] : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount.id) }]} />} />}>
       <li class="dinkster-row" data-mount-id={mount.id}>{removalQuestion(mount.id, false)}</li>
     </Show>

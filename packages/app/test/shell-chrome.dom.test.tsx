@@ -1198,11 +1198,11 @@ describe('shared shell panel chrome', () => {
     const { host, dispose } = floatingPanel({ panel: {
       indicator: () => count() === 0
         ? undefined
-        : { count: count(), severity: 'info', label: 'Queue ready' },
+        : { count: count(), severity: 'warning', label: '1 problem' },
     } })
     const badge = () => host.querySelector('[data-testid="panel-indicator"]')
-    expect(badge()?.getAttribute('data-severity')).toBe('info')
-    expect(badge()?.querySelector('.visually-hidden')?.textContent).toBe('Queue ready')
+    expect(badge()?.getAttribute('data-severity')).toBe('warning')
+    expect(badge()?.querySelector('.visually-hidden')?.textContent).toBe('1 problem')
     setCount(0)
     expect(badge()).toBeNull()
     dispose()
@@ -1844,6 +1844,30 @@ describe('DockZoneHost', () => {
 })
 
 describe('left rail tooltip hover session', () => {
+  it('keeps keyboard help when the pointer leaves an unrelated canvas without a session', () => {
+    const root = document.createElement('div')
+    const target = document.createElement('button')
+    target.dataset['tooltipLabel'] = 'Search Dinkster'
+    const canvas = document.createElement('canvas')
+    root.append(target, canvas)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    target.focus()
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab' }))
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+
+    canvas.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    expect(document.activeElement).toBe(target)
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(controller.visible).toBeUndefined()
+    detach()
+  })
+
   it('keeps the original delay deadline while moving between adjacent pending targets', () => {
     vi.useFakeTimers()
     const controller = new TooltipController(() => 500)
