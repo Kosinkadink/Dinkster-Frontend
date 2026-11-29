@@ -1027,6 +1027,7 @@ export interface ModelSettings {
   readonly version: 1
   readonly downloadLocation: string | null
   readonly locations: readonly ModelLocation[]
+  readonly readFoldersWhileRunning?: boolean
 }
 
 export interface ModelSettingsState {
@@ -1052,6 +1053,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       ...(typeof raw['kind'] === 'string' ? { kind: raw['kind'] } : {}) }
   }
   if (settings['version'] !== 1 || (settings['downloadLocation'] !== null && !nonemptyString(settings['downloadLocation'])) ||
+    (settings['readFoldersWhileRunning'] !== undefined && typeof settings['readFoldersWhileRunning'] !== 'boolean') ||
     !Array.isArray(settings['locations']) || !Array.isArray(value['locations']) || !nonemptyString(value['revision']) ||
     !nonemptyString(value['project']) || typeof value['changesAllowed'] !== 'boolean' || typeof value['restartRequired'] !== 'boolean' ||
     !Array.isArray(value['pendingRemovals']) || !value['pendingRemovals'].every((id) => typeof id === 'string')) return invalid()
@@ -1085,7 +1087,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       !Array.isArray(raw['identities']) || raw['identities'].length === 0 || !raw['identities'].every(nonemptyString)) return invalid()
     return { name: raw['name'], kind: raw['kind'], identities: raw['identities'] as string[] }
   })
-  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations }, locations: facts,
+  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
+    ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
     restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
 }
@@ -1096,6 +1099,7 @@ export interface MountScanProgress {
   readonly bytesDone: number
   readonly bytesTotal: number
   readonly elapsedSeconds: number
+  readonly waitingForRun?: boolean
 }
 
 export interface MountEntry {
@@ -2022,7 +2026,7 @@ export class DinksterConnection {
   private readonly listeners = new Set<(e: NormalizedEvent) => void>()
   private readonly resumedListeners = new Set<() => void>()
   private readonly problemListeners = new Set<(problem: Diagnostic) => void>()
-  private readonly liveCompletionListeners = new Set<(execution: ExecutionRef) => void>()
+  private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
   private readonly mountListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<() => void>()
@@ -2157,10 +2161,10 @@ export class DinksterConnection {
     return new ExecutionRequestError(problem, response.status, payload)
   }
 
-  /** Subscribe to persisted completed job_state messages, excluding fetched replays. */
-  onLiveCompletion(listener: (execution: ExecutionRef) => void): () => void {
-    this.liveCompletionListeners.add(listener)
-    return () => this.liveCompletionListeners.delete(listener)
+  /** Subscribe to persisted terminal job_state messages, excluding fetched replays. */
+  onLiveTerminal(listener: (execution: ExecutionRef) => void): () => void {
+    this.liveTerminalListeners.add(listener)
+    return () => this.liveTerminalListeners.delete(listener)
   }
 
   /** Subscribe to the server's droppable memory telemetry stream. */
@@ -2205,10 +2209,11 @@ export class DinksterConnection {
     if (live && !(raw instanceof ArrayBuffer)) this.noteLiveJobEvent(raw)
     const events = this.normalizer.normalize(raw)
     this.emit(events)
-    if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' || raw['state'] !== 'completed') return
+    if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' ||
+      (raw['state'] !== 'completed' && raw['state'] !== 'failed' && raw['state'] !== 'cancelled')) return
     const jobId = raw['jobId']
     if (typeof jobId !== 'string' || jobId === '') return
-    for (const listener of [...this.liveCompletionListeners]) listener(this.executionFor(jobId))
+    for (const listener of [...this.liveTerminalListeners]) listener(this.executionFor(jobId))
   }
 
   // -- Schemas ----------------------------------------------------------------
@@ -3809,6 +3814,7 @@ export class DinksterConnection {
         ? scanProgress as Record<string, unknown>
         : undefined
       const validProgress = scanProgress === undefined || (progress !== undefined &&
+        (progress['waitingForRun'] === undefined || typeof progress['waitingForRun'] === 'boolean') &&
         ['filesDone', 'filesTotal', 'bytesDone', 'bytesTotal'].every((field) => {
           const number = progress[field]
           return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0
@@ -4081,10 +4087,14 @@ export class DinksterConnection {
   }
 
   /** Fetch and validate one immutable blueprint through the owning backend transport. */
-  async fetchBlueprintBody(packId: string, blueprintId: string): Promise<WorkflowDocument | undefined> {
+  async fetchBlueprintBody(packId: string, blueprintId: string, expectedDigest?: string): Promise<WorkflowDocument | undefined> {
     const res = await this.fetchFn(`${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/blueprints/${encodeURIComponent(blueprintId)}`)
     if (!res.ok) return undefined
-    try { return loadDocument(JSON.parse(await res.text()) as unknown).document }
+    try {
+      const text = await res.text()
+      if (expectedDigest !== undefined && `sha256:${sha256Hex(new TextEncoder().encode(text))}` !== expectedDigest) return undefined
+      return loadDocument(JSON.parse(text) as unknown).document
+    }
     catch { return undefined }
   }
 

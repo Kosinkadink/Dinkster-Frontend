@@ -19,6 +19,8 @@ import ArrowUp from 'lucide/dist/esm/icons/arrow-up.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import ArrowDown from 'lucide/dist/esm/icons/arrow-down.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import ArrowRight from 'lucide/dist/esm/icons/arrow-right.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import FolderOpen from 'lucide/dist/esm/icons/folder-open.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Group from 'lucide/dist/esm/icons/group.mjs'
@@ -183,6 +185,7 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   'list-tree': ListTree,
   'scroll-text': ScrollText,
   forward: Forward,
+  'arrow-right': ArrowRight,
   archive: Archive,
   unplug: Unplug,
   repeat: Repeat,
@@ -218,7 +221,7 @@ export function paintToolboxIcon(
   paintIconNodes(ctx, ICONS[icon], x, y, size, color)
 }
 
-/** Paint a controller chip using the meaning of its after-run or refresh mode. */
+/** Paint a controller chip using numeric or choice stepping direction. */
 export function paintSeedControllerIcon(
   ctx: CanvasRenderingContext2D,
   mode: SeedControllerMode,
@@ -226,9 +229,9 @@ export function paintSeedControllerIcon(
   y: number,
   size: number,
   color: string,
-  trigger: 'after_generate' | 'after_refresh' = 'after_generate',
+  choice = false,
 ): void {
-  paintIconNodes(ctx, (trigger === 'after_refresh' ? CONTROLLER_ICONS : SEED_MODE_ICONS)[mode], x, y, size, color)
+  paintIconNodes(ctx, (choice ? CONTROLLER_ICONS : SEED_MODE_ICONS)[mode], x, y, size, color)
 }
 
 /** Paint a seed's after-run mode as drawn before the value of an in-row number. */

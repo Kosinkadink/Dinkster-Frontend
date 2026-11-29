@@ -115,11 +115,16 @@ import { EngineStatesGallery } from './engine-states.js'
 import { PageTabsGallery } from './page-tabs.js'
 import { SearchGallery } from './search.js'
 import { BoardGallery } from './board.js'
+import { BoardCardsGallery } from './board-cards.js'
+import { BoardResultsGallery } from './board-results.js'
+import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
 import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
+import { TooltipsGallery } from './tooltips.js'
+import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
   { label: 'Buttons and fields', href: '#controls', icon: MousePointer },
@@ -130,6 +135,8 @@ const navigation = [
   { label: 'Account data', href: '#account-data', icon: User },
   { label: 'Settings', href: '#settings', icon: Settings },
   { label: 'Board', href: '#board', icon: LayoutList },
+  { label: 'Board cards', href: '#board-cards', icon: LayoutList },
+  { label: 'Board results', href: '#board-results', icon: LayoutList },
   {
     label: 'Canvas',
     href: '#canvas',
@@ -233,7 +240,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#engine-states', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -252,6 +259,8 @@ function Gallery() {
             ? 'Dropdowns'
             : route().endsWith('field-alignment')
             ? 'Field alignment'
+            : route() === '#tooltips'
+            ? 'Tooltips'
             : route() === '#signed-out'
             ? 'Signed-out shell'
             : (navigation.find((item) => item.href === route())?.label ??
@@ -262,7 +271,7 @@ function Gallery() {
             ? 'Fixed examples drawn by the canvas renderer the editor uses, without a backend.'
             : 'The live shared components. Use a pointer or keyboard to inspect hover, focus and pressed states.'
         }
-        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#node-search' || route() === '#settings'}
+        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#node-search' || route() === '#settings'}
       >
         <Show
           when={!loading()}
@@ -555,6 +564,15 @@ function Gallery() {
             <Match when={route() === '#board'}>
               <BoardGallery />
             </Match>
+            <Match when={route() === '#board-cards'}>
+              <BoardCardsGallery />
+            </Match>
+            <Match when={route() === '#board-results'}>
+              <BoardResultsGallery />
+            </Match>
+            <Match when={route() === '#result-pictures'}>
+              <ResultPicturesGallery />
+            </Match>
             <Match when={route() === '#node-search'}>
               <NodeSearchGallery />
             </Match>
@@ -576,6 +594,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#dropdowns'}>
               <SelectGallery />
+            </Match>
+            <Match when={route() === '#tooltips'}>
+              <TooltipsGallery />
             </Match>
             <Match when={route() === '#field-alignment' || route() === '#site-field-alignment'}>
               <FieldAlignmentGallery />
@@ -637,6 +658,7 @@ function Gallery() {
                   />
                   <ProductIconButton
                     label="Remove item"
+                    data-tooltip-label="Remove this item"
                     icon={Trash2}
                     intent="remove"
                     onClick={() => setDialog(true)}
@@ -1802,6 +1824,27 @@ function WindowToolbarGallery() {
 function GalleryRoot() {
   const [route, setRoute] = createSignal(window.location.hash)
   const [narrow, setNarrow] = createSignal(narrowQuery.matches)
+  const tooltips = new TooltipController()
+  const [tooltip, setTooltip] = createSignal(tooltips.visible)
+  tooltips.register({
+    id: 'gallery.dom',
+    resolve(target, options) {
+      const dom = target as Partial<DomTooltipTarget>
+      return dom.kind === 'dom' && dom.label ? {
+        lines: [dom.label],
+        ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
+        ...(options.detailed && dom.detail ? { detail: dom.detail } : {}),
+      } : undefined
+    },
+  })
+  onMount(() => {
+    createEffect(() => {
+      if (route() === '#tooltips') return
+      const detach = attachDomTooltips(document.getElementById('root')!, tooltips)
+      const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
+      onCleanup(() => { detach(); tooltips.hide(); unsubscribe(); setTooltip(undefined) })
+    })
+  })
   // The site pages use the site form throughout. The gallery uses the Canvas
   // page's frame, except that below the breakpoint its other pages keep the
   // site form's narrow frame. Their content uses the site form, except the
@@ -1824,7 +1867,7 @@ function GalleryRoot() {
     window.addEventListener('hashchange', update)
     onCleanup(() => window.removeEventListener('hashchange', update))
   })
-  return (
+  return (<>
     <Show
       when={route().startsWith('#site-') && route() !== '#site-field-alignment'}
       fallback={
@@ -1858,7 +1901,8 @@ function GalleryRoot() {
         }}
       />
     </Show>
-  )
+    <Show when={tooltip()}>{(tip) => <ProductTooltip tip={tip()} label="Context help" />}</Show>
+  </>)
 }
 
 render(() => <GalleryRoot />, document.getElementById('root')!)

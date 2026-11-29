@@ -75,7 +75,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart } from '@dinkster/ui'
 import {
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
@@ -113,6 +113,7 @@ import {
   nodeSearchFields,
   searchVisibilityOf,
   isAssetWidgetInput,
+  isComboWidgetInput,
   isPortEndpoint,
   planOccurrenceLinkMutation,
   samePortRef,
@@ -146,7 +147,8 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { Check, CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 'lucide-solid'
+import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 'lucide-solid'
+import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runClock } from './execution-activity.js'
 import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from './app-state.js'
@@ -437,35 +439,40 @@ export function palettePickCommitsImmediately(type: string, placement: PaletteAn
 export function storedValueProblems(
   registry: ReturnType<AppState['widgetRegistryForTab']>,
   graphId: string,
-  row: StoredValueRow,
+  row: StoredValueRow & { readonly nodeTitle?: string; readonly label?: string },
   value: Json | undefined,
 ): Diagnostic[] {
   const refs = [{ graphId, nodeId: row.nodeId, portId: row.inputId, valueKey: row.valueKey, direction: 'input' as const }]
+  const describe = (diagnostic: Diagnostic): Diagnostic => {
+    const nodeMessage = row.label === undefined ? diagnostic.message : `${row.label}: ${diagnostic.message}`
+    return { ...diagnostic, refs, message: row.nodeTitle === undefined ? nodeMessage : `${row.nodeTitle}: ${nodeMessage}`,
+      data: { ...diagnostic.data, nodeMessage } }
+  }
   const kind = registry.kind(row.spec.widgetType)
   if (!kind) {
-    return [diag('warning', 'schema', 'widget.kindUnavailable', `${row.nodeId}.${row.valueKey}: widget kind '${row.spec.widgetType}' is not available; using the raw-value editor`, { refs })]
+    return [describe(diag('warning', 'schema', 'widget.kindUnavailable', 'This kind of field is not available; its saved value is shown as text.'))]
   }
   // JSON cannot store undefined, so undefined means "not stored". An
   // explicit null IS stored (ASSET and MOUNT use it as "no value") and must
   // reach the validator.
   if (value === undefined) return []
-  const where = `${row.nodeId}.${row.valueKey}`
+  if (row.derivedValue !== undefined) value = row.derivedValue
   if (row.spec.widgetType === 'ASSET' && row.spec.selection !== true && typeof value === 'string') {
     // Model names are valid bindings; the backend presence read owns their availability.
     if (row.spec.kind?.startsWith('model/')) return []
-    return [unresolvedAssetImportDiagnostic({
+    return [describe(unresolvedAssetImportDiagnostic({
       graphId,
       nodeId: row.nodeId,
       inputId: row.inputId,
       valueKey: row.valueKey,
       requested: value,
       ...(row.spec.kind !== undefined ? { expectedKind: row.spec.kind } : {}),
-    })]
+    }))]
   }
   if (!kind.valueSchema.validate(value, row.spec)) {
-    return [diag('warning', 'schema', `widget.${row.spec.widgetType}.badValue`, `${where}: stored value does not fit this widget's value shape`, { refs })]
+    return [describe(diag('warning', 'schema', `widget.${row.spec.widgetType}.badValue`, 'The saved value does not fit this field.'))]
   }
-  return kind.validate(value, row.spec).map((d) => ({ ...d, message: `${where}: ${d.message}`, refs }))
+  return kind.validate(value, row.spec).map(describe)
 }
 
 export function unresolvedAssetImportDiagnostic(args: {
@@ -476,13 +483,12 @@ export function unresolvedAssetImportDiagnostic(args: {
   readonly requested: string
   readonly expectedKind?: string
 }): Diagnostic {
-  const where = `${args.nodeId}.${args.valueKey}`
   const basename = unresolvedAssetBasename(args.requested)
   return diag(
     'error',
     'schema',
     'widget.ASSET.unresolvedImport',
-    `${where}: imported file "${basename}" is unavailable`,
+    `imported file "${basename}" is unavailable`,
     {
       refs: [{ graphId: args.graphId, nodeId: args.nodeId, portId: args.inputId, valueKey: args.valueKey, direction: 'input' }],
       data: { requested: args.requested, expectedKind: args.expectedKind ?? 'unspecified' },
@@ -1973,6 +1979,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly inputId: string
     readonly mode: ControllerMode
     readonly trigger: 'after_generate' | 'after_refresh'
+    readonly choice: boolean
     readonly lifetime: object
     readonly refusal: Diagnostic | undefined
   }
@@ -2018,8 +2025,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     controller: ControllerMenuState,
     mode: ControllerMode,
   ): Promise<void> => {
-    // The compact canvas-row menu is the sole controller surface. Refuse
-    // when the tab object that opened it is gone.
+    // Refuse when the tab object that opened the menu is gone.
     if (!props.app.tabs.get().includes(controller.tab) || pendingController() === controller.lifetime) return
     const store = controller.tab.store
     const stack = controller.tab.graphStack.get()
@@ -2481,8 +2487,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [menu, setMenu] = createSolidSignal<OwnedMenuAnchor | undefined>(undefined)
   let refreshMenuScopes: (() => void) | undefined
   createEffect(on(selectionScopesChanged, () => refreshMenuScopes?.(), { defer: true }))
-  const appViewEnabled = createMemo(() => (settingsTick(), props.app.appViewEnabled))
-  createEffect(() => { appViewEnabled(); setMenu(undefined) })
+  const exposureEnabled = createMemo(() => (settingsTick(), props.app.exposureEnabled))
+  createEffect(() => { exposureEnabled(); setMenu(undefined) })
   /** Set in onMount; invoking needs the controller + renderer closures. */
   let menuInvoke: (item: MenuActionItem) => void = () => {}
 
@@ -3508,6 +3514,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           inputId: hit.row.familyOwner?.valueKey ?? hit.row.valueKey,
           mode: hit.row.controllerMode,
           trigger: hit.row.spec.controller ?? 'after_generate',
+          choice: isComboWidgetInput({ widget: hit.row.spec }),
         })
       },
       onBadgeClick: (node, badge, rect) => {
@@ -4962,7 +4969,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const target = ed.target
           const node = fieldNodes.find((item) => item.id === target.nodeId)
           const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === target.valueKey)
-          if (node !== undefined && row?.kind === 'widget' && (row.readOnly || row.disabled || editorDriven)) {
+          if (node !== undefined && row?.kind === 'widget' && !row.inert && (row.readOnly || row.disabled || editorDriven)) {
             setRowFocus({ ...rowFocusAt(tab, node, row), ...(editorDriven ? {
               cancellation: 'A wire now feeds this field. Your edit was not kept.',
             } : {}) })
@@ -4982,7 +4989,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? undefined : buttonFocusAt(tab, node, row))
         } else {
           const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
-          setRowFocus(node === undefined || row?.kind !== 'widget' || focus.tabId !== tab.id || focus.graphId !== graphId
+          setRowFocus(node === undefined || row?.kind !== 'widget' || row.inert || focus.tabId !== tab.id || focus.graphId !== graphId
             ? undefined
             : { ...rowFocusAt(tab, node, row), ...(focus.markOnly ? { markOnly: true } : {}), ...(focus.tooltipOnly ? { tooltipOnly: true } : {}), ...(focus.note === undefined ? {} : { note: focus.note }),
               ...(focus.cancellation === undefined || !rowIsDriven(node.id, row) ? {} : { cancellation: focus.cancellation }) })
@@ -5123,7 +5130,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             out.push(problem)
           } else {
             out.push(...storedValueProblems(widgetRegistry(), scene.graphId,
-              { nodeId: node.id, inputId: row.inputId, valueKey: row.valueKey, spec: row.spec }, node.node.values[row.valueKey]))
+              { nodeId: node.id, nodeTitle: node.layout.title, label: row.label,
+                inputId: row.inputId, valueKey: row.valueKey, spec: row.spec,
+                ...(row.derivedValue === undefined ? {} : { derivedValue: row.derivedValue }) }, node.node.values[row.valueKey]))
           }
         }
       }
@@ -5152,8 +5161,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           .filter((d) => d.code === 'node.rule.failed')
           .map((d): Diagnostic => managedRules.find((problem) => problem.refs?.[0]?.nodeId === node.id &&
             problem.data?.['rule'] === d.data?.['rule']) ??
-            { ...d, origin: 'compile', refs: ruleProblemRefs(d, scene.graphId, node.id) }))
-      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...lastRunAutomatic]
+            { ...d, origin: 'compile', message: `${node.title || reg?.resolve(node.type)?.displayName || node.type}: ${d.message}`,
+              refs: ruleProblemRefs(d, scene.graphId, node.id), data: { ...d.data, nodeMessage: d.message } }))
+      const instancePath = viewInstancePath(tab)
+      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...lastRunAutomatic].map((diagnostic) => {
+        const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
+        return instancePath !== undefined && node !== undefined && diagnostic.anchor?.occurrence === undefined &&
+          (diagnostic.code === 'solve.varConflict' || diagnostic.code === 'node.rule.failed')
+          ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
+          : diagnostic
+      })
       setInstanceDiagnostics(sceneDiags)
       if (hostFocused()) props.app.solveDiagnostics.set(sceneDiags)
     }
@@ -5718,6 +5735,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     function openWidgetEditor(hit: Extract<Hit, { kind: 'widget' }>, missingAssetDigest?: string, caret?: { x: number; y: number }): void {
       const tab = activeTab()
       if (!tab) return
+      if (hit.row.inert) return
       if (hit.row.readOnly || hit.row.disabled) {
         focusEditorRow({ nodeId: hit.node.id, valueKey: hit.row.valueKey })
         return
@@ -5864,8 +5882,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           look: tokens.nodeLook,
           nodeTop: hit.node.y,
           nodeBottom: hit.node.y + hit.node.layout.height,
-          sideEdges: rowSideEdges(hit.node.layout.rows, hit.row),
+          sideEdges: {
+            ...rowSideEdges(hit.node.layout.rows, hit.row),
+            ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
+          },
           storedAtOpen: stored ?? null,
+          ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: () => setRowHandedOff(untrack(editor)),
           ...(help === undefined ? {} : { help }),
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
@@ -5949,7 +5971,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         (row.viewId === 'core.text' || row.viewId === 'core.line') &&
         widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi === undefined
       const stops = node.layout.rows.filter((row): row is WidgetLayoutRow | Extract<LayoutRow, { kind: 'button' }> =>
-        row.kind === 'button' || (row.kind === 'widget' && !rowIsDriven(node.id, row)))
+        row.kind === 'button' || (row.kind === 'widget' && !row.inert && !rowIsDriven(node.id, row)))
       const index = stops.findIndex((row) => row.kind === 'button'
         ? 'buttonId' in from && row.buttonId === from.buttonId
         : 'valueKey' in from && row.valueKey === from.valueKey)
@@ -5977,7 +5999,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     const rowHit = (node: SceneNode, row: WidgetLayoutRow): Extract<Hit, { kind: 'widget' }> => {
-      const width = row.width ?? node.layout.width - row.inset * 2
+      const width = renderer.widgetContentWidth(node, row)
       return {
         kind: 'widget', node, row,
         x: node.x + row.inset, y: node.y + row.y, width, height: row.height,
@@ -6035,7 +6057,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(row.disabled ? [row.disabledReason || 'Disabled'] : []),
         ...(!driven && item?.kind === 'input' && item.tooltip ? [item.tooltip] : []),
       ].join('. ') || undefined
-      const declared = effectiveWidgetDefault(row.spec)
+      const declared = row.recordSelection !== undefined && row.recordSelection.depth > 0
+        ? undefined : effectiveWidgetDefault(row.spec)
       const panelWire = rowNodeOf(node.id)?.wired?.[row.valueKey]
       const companion = renderer.fieldCompanion(node.id, row.valueKey) ?? (panelWire === undefined ? undefined
         : panelWire.value === undefined ? { value: null, state: 'unknown' as const } : { value: panelWire.value })
@@ -6055,11 +6078,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId: currentGraphId(tab),
         nodeId: node.id,
         valueKey: row.valueKey,
-        rect: { x: node.x + row.inset, y: node.y + row.y + inset, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - inset * 2 },
+        rect: { x: node.x + row.inset, y: node.y + row.y + inset, width: renderer.widgetContentWidth(node, row), height: row.height - inset * 2 },
         look: tokens.nodeLook,
         nodeTop: node.y,
         nodeBottom: node.y + node.layout.height,
-        sideEdges: rowSideEdges(node.layout.rows, row),
+        sideEdges: {
+          ...rowSideEdges(node.layout.rows, row),
+          ...(renderer.getLensCapabilities().widgetRowAffordance?.(node, row) === undefined ? {} : { right: false }),
+        },
         ...(defaultText == null ? {} : { defaultText }),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
@@ -6088,7 +6114,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = activeTab()
       const node = rowNodeOf(from.nodeId)?.node
       const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === from.valueKey)
-      if (tab === undefined || node === undefined || row?.kind !== 'widget' || !editsRowsInPlace()) {
+      if (tab === undefined || node === undefined || row?.kind !== 'widget' || row.inert || !editsRowsInPlace()) {
         setRowFocus(undefined)
         return
       }
@@ -6163,8 +6189,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const hit = hitTest(renderer.getScene(), world.x, world.y, {
         scale: renderer.getViewport().scale,
         detailLevel: renderer.getDetailLevel(),
+        widgetContentWidth: (node, row) => renderer.widgetContentWidth(node, row),
       })
-      if (hit.kind === 'widget' && hit.row.spec.widgetType === 'ASSET') openWidgetEditor(hit)
+      if (hit.kind === 'widget' && hit.localX <= hit.width && hit.row.spec.widgetType === 'ASSET') openWidgetEditor(hit)
     }
 
     // -- camera bookmarks ------------------------------------------------------
@@ -7259,6 +7286,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       progress: state?.status === 'running' ? executionProgress(state) : undefined,
       queuedAt: state?.queuedAt,
       sync: props.app.frozenSyncStatus(tab),
+      boardRun: state?.artifact?.snapshot.ext?.['dinkster.boardCard'] !== undefined,
       tooltip: message('frozen.runTooltip', { id: tab.execution.prompt.slice(0, 8),
         state: state === undefined ? '' : executionStatusLabel(state.status).toLocaleLowerCase() }),
       live: props.app.liveTabFor(tab.store.doc.lineage),
@@ -7940,49 +7968,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data-testid="seed-controller-catcher"
             onPointerDown={(event) => { if (event.target === event.currentTarget) setControllerMenu(undefined) }}
           >
-            <div
-              ref={controllerMenuEl}
-              class="floating-surface seed-controller-menu"
-              data-testid="seed-controller-menu"
-              style={{ left: `${menu().x}px`, top: `${menu().y}px` }}
-              role="menu"
-              aria-busy={pendingController() === menu().lifetime}
-            >
-              <div class="seed-controller-title">After {menu().trigger === 'after_refresh' ? 'refresh' : 'generate'}</div>
-              <For each={[
-                { mode: 'fixed' as const, label: 'Fixed', description: menu().trigger === 'after_refresh' ? 'Keep this value after refresh.' : 'Keep this value after a successful run.' },
-                { mode: 'increment' as const, label: menu().trigger === 'after_refresh' ? 'Next' : 'Increment', description: menu().trigger === 'after_refresh' ? 'Choose the next option after refresh.' : 'Add the widget step after a successful run.' },
-                { mode: 'decrement' as const, label: menu().trigger === 'after_refresh' ? 'Previous' : 'Decrement', description: menu().trigger === 'after_refresh' ? 'Choose the previous option after refresh.' : 'Subtract the widget step after a successful run.' },
-                {
-                  mode: 'randomize' as const,
-                  label: menu().trigger === 'after_refresh' ? 'Randomize after refresh' : 'Randomize after run',
-                  description: menu().trigger === 'after_refresh'
-                    ? 'After each refresh, choose a random option; selecting this mode does not change the current value.'
-                    : 'After each successful run, choose a new seed within bounds; selecting this mode does not change the current value.',
-                },
-              ]}>
-                {(option) => (
-                  <ProductButton variant="ghost" size="compact"
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={menu().mode === option.mode}
-                    class={`seed-controller-option${menu().mode === option.mode ? ' selected' : ''}`}
-                    data-testid={`seed-controller-${option.mode}`}
-                    disabled={pendingController() === menu().lifetime}
-                    onClick={() => { void commitControllerMode(menu(), option.mode) }}
-                  >
-                    <CanvasSeedModeIcon mode={option.mode} trigger={menu().trigger} />
-                    <span><strong>{option.label}</strong><small>{option.description}</small></span>
-                    <Show when={menu().mode === option.mode}><Icon icon={Check} /></Show>
-                  </ProductButton>
-                )}
-              </For>
-              <Show when={menu().refusal} keyed>
-                {(refusal) => <ProductNotice tone="error" testId="controller-refusal">
-                  <strong>{refusal.code}</strong>: {refusal.message}
-                </ProductNotice>}
-              </Show>
-            </div>
+            <ControllerModeMenu ref={(element) => {
+              controllerMenuEl = element
+              element.style.left = `${menu().x}px`
+              element.style.top = `${menu().y}px`
+            }}
+              mode={menu().mode} trigger={menu().trigger} choice={menu().choice} pending={pendingController() === menu().lifetime}
+              refusal={menu().refusal} onMode={(mode) => { void commitControllerMode(menu(), mode) }} />
           </div>
         )}
       </Show>
@@ -8075,7 +8067,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   : f().status === 'queued'
                     ? message('frozen.queued')
                     : f().queuedAt === undefined ? '' : message('frozen.ran', { time: runClock(f().queuedAt!) })}
-                {' '}{message(f().sync === 'in-sync' ? 'frozen.sync.inSync' : f().sync === 'diverged' ? 'frozen.sync.diverged' : 'frozen.sync.noLive')}
+                <Show when={!f().boardRun}>
+                  {' '}{message(f().sync === 'in-sync' ? 'frozen.sync.inSync' : f().sync === 'diverged' ? 'frozen.sync.diverged' : 'frozen.sync.noLive')}
+                </Show>
               </span>
               <Show when={f().schemasUnavailable}>
                 <span class="frozen-schema-warning" data-testid="frozen-schema-missing">

@@ -1,15 +1,73 @@
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import { requestFailureReason, type DinksterConnection, type LibraryStorage } from '@dinkster/client'
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { requestFailureReason, type DinksterConnection, type LibraryStorage, type ModelSettingsState } from '@dinkster/client'
 import { ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason } from './request-failure.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 
 export function LibraryStorageSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage'>
+  readonly connection: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'>
   readonly onCopyId?: (id: string) => void
 }) {
   const message = useAppMessage()
+  const [modelSettings, setModelSettings] = createSignal<ModelSettingsState>()
+  const [readingBusy, setReadingBusy] = createSignal(false)
+  const [readingError, setReadingError] = createSignal('')
+  let readingGeneration = 0
+  let readingRequest = 0
+  const refreshReading = async (): Promise<void> => {
+    const connection = props.connection
+    const generation = readingGeneration
+    const request = ++readingRequest
+    const current = () => generation === readingGeneration && request === readingRequest
+    setModelSettings(undefined)
+    setReadingBusy(true)
+    setReadingError('')
+    try {
+      const next = await connection.fetchModelSettings()
+      if (current()) setModelSettings(next)
+    } catch (cause) {
+      if (current()) setReadingError(failureReason(cause) ?? message('request.failure'))
+    } finally {
+      if (current()) setReadingBusy(false)
+    }
+  }
+  createEffect(() => {
+    const connection = props.connection
+    const reset = () => {
+      readingGeneration++
+      void refreshReading()
+    }
+    onCleanup(connection.principalGeneration.subscribe(reset))
+    onCleanup(() => { readingGeneration++ })
+    reset()
+  })
+  const saveReading = async (enabled: boolean): Promise<void> => {
+    const state = modelSettings()
+    if (readingBusy() || !state?.changesAllowed) return
+    const generation = readingGeneration
+    const request = ++readingRequest
+    const current = () => generation === readingGeneration && request === readingRequest
+    setReadingBusy(true)
+    setReadingError('')
+    const connection = props.connection
+    try {
+      const next = await connection.updateModelSettings({ ...state.settings, readFoldersWhileRunning: enabled }, state.revision)
+      if (!current()) return
+      setModelSettings(next)
+    } catch {
+      if (!current()) return
+      setReadingError(message('storageSettings.readingSaveFailed'))
+      try {
+        const next = await connection.fetchModelSettings()
+        if (current()) setModelSettings(next)
+      } catch {
+        if (current()) setModelSettings({ ...state, changesAllowed: false })
+      }
+    } finally {
+      if (current()) setReadingBusy(false)
+    }
+  }
   const [status, setStatus] = createSignal<LibraryStorage>()
   const [limit, setLimit] = createSignal<number | null>(null)
   const [busy, setBusy] = createSignal(false)
@@ -94,6 +152,19 @@ export function LibraryStorageSettings(props: {
   }
   const byteFields = ['temporaryBytes', 'adoptedBytes', 'reclaimableBytes'] as const
   return <section class="dinkster-stack" data-testid="library-storage-settings">
+    <ProductSettingsSection title={message('storageSettings.folderReading')}>
+      <ProductSettingRow id="library-storage-reading" label={message('storageSettings.readFoldersWhileRunning')}
+        description={message('storageSettings.readingDescription')} error={readingError() || undefined}
+        modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message('storageSettings.readFoldersWhileRunning') })}
+        copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
+        menuItems={[{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', disabled: !props.onCopyId, onSelect: () => props.onCopyId?.('library-storage-reading') }]}>
+        <ProductSwitch id="library-storage-reading" label={message('storageSettings.readFoldersWhileRunning')}
+          aria-describedby={`library-storage-reading-description${readingError() ? ' library-storage-reading-error' : ''}`}
+          checked={modelSettings()?.settings.readFoldersWhileRunning === true}
+          disabled={readingBusy() || modelSettings()?.changesAllowed !== true}
+          onChange={(enabled) => { void saveReading(enabled) }} />
+      </ProductSettingRow>
+    </ProductSettingsSection>
     <Show when={status()} fallback={<Show when={error() !== undefined} fallback={<p role="status">{message('storageSettings.loading')}</p>}>
       <ProductEmptyState tone="error" title={message('storageSettings.loadFailed')} hint={error() || undefined} action={
         <ProductButton onClick={() => { void refresh() }}>{message('storageSettings.retry')}</ProductButton>
