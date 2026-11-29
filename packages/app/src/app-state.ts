@@ -8,6 +8,8 @@
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
+import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
+import Workflow from 'lucide-solid/icons/workflow'
 import { isPageTab, type PageTab } from './page-tabs.js'
 import type { PaletteEntry } from './NodePalette.js'
 import {
@@ -2770,9 +2772,8 @@ export class AppState {
     if (this.executionLogFocus.get()?.token === token) this.executionLogFocus.set(undefined)
   }
   readonly placementStatus = createSignal<string | undefined>(undefined)
-  /** Short-lived operation feedback rendered by the status bar. */
-  readonly transientStatus = createSignal<string | undefined>(undefined)
-  private transientStatusTimer: ReturnType<typeof setTimeout> | undefined
+  readonly toastNotifications = createSignal<readonly ProductToastItem[]>([])
+  private toastSequence = 0
   readonly settingsOpenRequest = createSignal<{ readonly category: string; readonly id: string } | undefined>(undefined)
 
   openSettings(request?: { readonly category: string; readonly id: string }): void {
@@ -3794,7 +3795,9 @@ export class AppState {
           previous !== execution.status &&
           terminal.includes(execution.status)
         ) {
-          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'))
+          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'), {
+            subject: { icon: Workflow, name: execution.workflowName ?? this.tabTitleFor(execution.ref) },
+          }, `cancel:${key}`)
           this.log(
             execution.status === 'error' ? 'error' : 'info',
             this.backendFor(execution.ref.connection)?.label ?? String(execution.ref.connection),
@@ -7809,17 +7812,13 @@ export class AppState {
     return this.tabs.get().find((t) => t.id === this.activeTabId.get())
   }
 
-  /** Publish polite, auto-clearing operation feedback in the status bar. */
-  showTransientStatus(message: string): void {
-    if (this.transientStatusTimer !== undefined) clearTimeout(this.transientStatusTimer)
-    this.transientStatus.set(message)
-    const timer = setTimeout(() => {
-      if (this.transientStatusTimer !== timer) return
-      this.transientStatusTimer = undefined
-      this.transientStatus.set(undefined)
-    }, 4_000)
-    this.transientStatusTimer = timer
-    ;(timer as unknown as { unref?: () => void }).unref?.()
+  /** Toasts own their visible lifetime, including pointer and keyboard holds. */
+  showTransientStatus(message: string, options: Omit<ProductToastNotification, 'message'> = {}, replace?: string): string {
+    const notification = { ...options, id: replace ?? `status:${++this.toastSequence}`, message }
+    this.toastNotifications.update((items) => items.some((item) => item.id === notification.id)
+      ? items.map((item) => item.id === notification.id ? notification : item)
+      : [...items, notification])
+    return notification.id
   }
 
   /**
@@ -8405,12 +8404,11 @@ export class AppState {
       if (native) {
         const result = await native.saveFile(new TextEncoder().encode(text), filename)
         if (result.status === 'closed') {
-          this.showTransientStatus(`Save closed: ${filename}`)
           return false
         }
         this.clearAdjustmentNotice(tab.id)
         this.dismissImportProblems(tabId)
-        this.showTransientStatus(`Saved: ${result.name}`)
+        this.showTransientStatus('Saved', { subject: { icon: Workflow, name: result.name } })
         return true
       }
       const blob = new Blob([text], {
@@ -8425,14 +8423,14 @@ export class AppState {
       anchor.click()
       this.clearAdjustmentNotice(tab.id)
       this.dismissImportProblems(tabId)
-      this.showTransientStatus(`Download started: ${filename}`)
+      this.showTransientStatus('Download started', { subject: { icon: Workflow, name: filename } })
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.exportFailed', `failed to export workflow: ${message}`),
       ])
-      this.showTransientStatus(`Could not export ${filename}: ${message}`)
+      this.showTransientStatus(`Could not export ${filename}: ${message}`, { tone: 'error', persistent: true })
       return false
     } finally {
       if (anchor !== undefined || url !== undefined) {
@@ -8462,10 +8460,10 @@ export class AppState {
       const text = await file.text()
       if (!stillWanted()) return false
       if (!await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)) {
-        if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`)
+        if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`, { tone: 'error', persistent: true })
         return false
       }
-      this.showTransientStatus(`Imported ${file.name}`)
+      this.showTransientStatus('Imported', { subject: { icon: Workflow, name: file.name } })
       return true
     } catch (error) {
       if (!stillWanted()) return false
@@ -8473,7 +8471,7 @@ export class AppState {
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.importFailed', `failed to import workflow file: ${message}`),
       ])
-      this.showTransientStatus(`Could not import ${file.name}: ${message}`)
+      this.showTransientStatus(`Could not import ${file.name}: ${message}`, { tone: 'error', persistent: true })
       return false
     }
   }
@@ -8507,7 +8505,7 @@ export class AppState {
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.importFailed', `failed to open workflow file picker: ${message}`),
       ])
-      this.showTransientStatus(`Could not open workflow file picker: ${message}`)
+      this.showTransientStatus(`Could not open workflow file picker: ${message}`, { tone: 'error', persistent: true })
     }
   }
 
@@ -8740,7 +8738,7 @@ export class AppState {
     if (!requested) return false
     const unavailable = this.saveUnavailableReason(requested)
     if (unavailable !== undefined) {
-      this.showTransientStatus(unavailable)
+      this.showTransientStatus(unavailable, { tone: 'error', persistent: true })
       return false
     }
     // Saves for one tab are strictly serialized: a second save issued while
@@ -8776,7 +8774,7 @@ export class AppState {
     if (!tab) return false
     const unavailable = this.saveUnavailableReason(tab)
     if (unavailable !== undefined) {
-      this.showTransientStatus(unavailable)
+      this.showTransientStatus(unavailable, { tone: 'error', persistent: true })
       return false
     }
     const backend = this.backendForTab(tab)
@@ -8843,10 +8841,10 @@ export class AppState {
       if (unchanged) {
         this.clearAdjustmentNotice(tab.id)
       }
-      const background = this.activeTab()?.id === tab.id ? '' : ` ${tab.title}`
       this.showTransientStatus(unchanged
-        ? `Saved${background} to ${backend.label} library`
-        : `Saved${background} snapshot to ${backend.label} library; newer changes remain unsaved`)
+        ? `Saved to ${backend.label} library`
+        : `Saved snapshot to ${backend.label} library; newer changes remain unsaved`,
+      { subject: { icon: Workflow, name: tab.title } })
       return true
     } catch (e) {
       // Exact-object liveness after the awaits: a late failure from a
@@ -8857,7 +8855,7 @@ export class AppState {
       this.reportProblems(tab.id, [
         diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`))
+      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
       return false
     }
   }
@@ -10679,13 +10677,14 @@ export class AppState {
     const key = executionKey(ref)
     if (this.cancellingExecutions.get().has(key)) return
     const execution = this.store.get(ref)
+    const subject = { icon: Workflow, name: execution?.workflowName ?? this.tabTitleFor(ref) }
     if (!execution || (execution.status !== 'running' && execution.status !== 'queued')) {
-      this.showTransientStatus(t('execution.cancel.finished'))
+      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info', subject }, `cancel:${key}`)
       return
     }
     const backend = this.backendFor(ref.connection)
     if (!backend) {
-      this.showTransientStatus(t('execution.cancel.unavailable'))
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
       return
     }
     this.cancellingExecutions.set(new Set([...this.cancellingExecutions.get(), key]))
@@ -10694,9 +10693,10 @@ export class AppState {
       const current = this.store.get(ref)?.status
       this.showTransientStatus(t(state === 'completed' || state === 'failed'
         ? 'execution.cancel.finished'
-        : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'))
+        : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'),
+      { tone: state === 'cancelled' || current === 'cancelled' ? 'success' : 'info', subject }, `cancel:${key}`)
     } catch {
-      this.showTransientStatus(t('execution.cancel.unavailable'))
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
     } finally {
       const pending = new Set(this.cancellingExecutions.get())
       pending.delete(key)

@@ -148,7 +148,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     { ...png, name: 'first.png' },
     { ...png, name: 'second.png' },
   ])
-  await expect(editor).toContainText('POST /api/assets/media failed: 500')
+  await expect(editor).toContainText('The action could not be completed. The engine reported an error.')
   await expect(trigger).toBeEnabled()
   expect(posts).toBe(4)
   await editor.getByRole('button', { name: 'cancel' }).click()
@@ -225,5 +225,5 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().length)).toBe(problemsBeforeOpenFailure + 1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().some((problem) =>
     problem.code === 'workflow.importFailed' && problem.message.includes('failed to open workflow file picker: picker blocked by proof')))).toBe(true)
-  await expect(page.getByTestId('transient-status')).toContainText('picker blocked by proof')
+  await expect(page.locator('.dinkster-toast-message').filter({ hasText: 'picker blocked by proof' })).toBeVisible()
 })
