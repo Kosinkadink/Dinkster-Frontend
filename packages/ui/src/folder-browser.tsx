@@ -9,6 +9,7 @@ import {
   ProductTextInput,
 } from './controls.js'
 import { ProductDialog } from './messages.js'
+import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
 
@@ -190,7 +191,7 @@ export function ProductFolderDialog(props: {
               onClick={up}
             />
             <div class="dinkster-folder-path">
-              <ProductTextInput
+              <ProductPathInput
                 aria-label={strings.folderPath}
                 value={draft()}
                 disabled={busy()}
