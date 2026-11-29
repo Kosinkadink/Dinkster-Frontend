@@ -191,7 +191,9 @@ describe('solver problems in the reader\'s words', () => {
       nodes: { producer_internal: { type: from.type, title: 'Load image' }, consumer_internal: { type: to.type, ...extra } },
       links: { wire_internal: { from: ['producer_internal', 'source_internal'], to: ['consumer_internal', 'target_internal'] } },
     })
-    return solveGraphTypes(def, (type) => type === from.type ? from : type === to.type ? to : undefined)
+    return solveGraphTypes(def, Object.assign((type: string) => type === from.type ? from : type === to.type ? to : undefined, {
+      typeDisplayNames: typeDisplayNamesForCatalog(new Map([['seg-pack.SEGS', 'seg-pack'], ['other-pack.SEGS', 'other-pack']]), new Set(['seg-pack', 'other-pack'])),
+    }))
   }
 
   it.each([
@@ -202,6 +204,8 @@ describe('solver problems in the reader\'s words', () => {
     ['solve.linkMismatch', { kind: 'asset', element: image }, { kind: 'union', names: ['asset<LATENT>', 'INT'] }, 'Samples needs stored latent data or a whole number, but Load image sends a stored image.'],
     ['solve.linkMismatch', { kind: 'stream', element: image }, { kind: 'stream', element: latent }, 'Samples needs a stream of latent values, but Load image sends a stream of images.'],
     ['solve.linkMismatch', { kind: 'concrete', name: 'constructor' }, latent, 'Samples needs latent data, but Load image sends constructor.'],
+    ['solve.linkMismatch', { kind: 'concrete', name: 'seg-pack.SEGS' }, { kind: 'concrete', name: 'other-pack.SEGS' }, 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
+    ['solve.varConflict', { kind: 'concrete', name: 'seg-pack.SEGS' }, T('private', ['other-pack.SEGS']), 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
   ] as const)('names the title, shown row and types for %s', (code, from, to, text) => {
     const problems = pair(source(from), sink(to)).diagnostics.filter((diagnostic) => diagnostic.code === code)
     expect(problems).toHaveLength(1)
@@ -298,12 +302,15 @@ describe('solver problems in the reader\'s words', () => {
     expect(problem?.anchor?.port).toEqual({ node: 'b', port: 'in_internal' })
   })
 
-  it('names the selected type rather than the stored variant key', () => {
-    const target = named('Choose model', [{ kind: 'typeChoice', id: 'target_internal', displayName: 'source', required: true, rows: [], variants: [{ key: 'private_variant', type: image, rows: [] }] }])
-    const diagnostics = pair(source(latent), target, { dynamic: { target_internal: { selected: 'private_variant' } } }).diagnostics
+  it.each([
+    [image, latent, 'Source is set to image, but Load image sends latent data.'],
+    [{ kind: 'concrete', name: 'other-pack.SEGS' }, { kind: 'concrete', name: 'seg-pack.SEGS' }, 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
+  ] as const)('names the selected type %j rather than the stored variant key', (selected, incoming, message) => {
+    const target = named('Choose model', [{ kind: 'typeChoice', id: 'target_internal', displayName: 'source', required: true, rows: [], variants: [{ key: 'private_variant', type: selected, rows: [] }] }])
+    const diagnostics = pair(source(incoming), target, { dynamic: { target_internal: { selected: 'private_variant' } } }).diagnostics
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['solve.linkMismatch', 'solve.slot.staleSpecialization'])
     const problem = diagnostics.find((diagnostic) => diagnostic.code === 'solve.slot.staleSpecialization')
-    expect(problem?.message).toBe('Choose model: Source is set to image, but Load image sends latent data.')
+    expect(problem?.message).toBe(`Choose model: ${message}`)
     for (const diagnostic of diagnostics) expect(diagnostic.data).toMatchObject({ sourceNode: 'producer_internal', sourcePort: 'source_internal' })
   })
 })

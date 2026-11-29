@@ -58,7 +58,7 @@ import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
-import { typeAtomDisplayLabel, typeDisplayAliases, typeIdOwner, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
+import { typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -336,13 +336,13 @@ export function solveGraphTypes(
 ): SolveResult {
   const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
   const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
-    const expectedId = canonicalTypeIdOf(expected)
-    const actualId = canonicalTypeIdOf(actual)
-    if (expectedId === undefined || actualId === undefined || expectedId === actualId || words(expected, 'name') !== words(actual, 'name')) return undefined
-    const expectedOwner = typeIdOwner(expectedId, resolve.typeDisplayNames)
-    const actualOwner = typeIdOwner(actualId, resolve.typeDisplayNames)
-    if (expectedOwner === undefined && actualOwner === undefined) return undefined
-    return `Expected ${words(expected)}${expectedOwner === undefined ? '' : ` from ${expectedOwner}`}; got ${words(actual)}${actualOwner === undefined ? '' : ` from ${actualOwner}`}.`
+    const expectedIds = atomNamesOf(expected)
+    const actualIds = atomNamesOf(actual)
+    if (!expectedIds?.length || !actualIds?.length || words(expected, 'name') !== words(actual, 'name')) return undefined
+    const owners = typeListOwners([...expectedIds, ...actualIds], resolve.typeDisplayNames)
+    if (owners.size === 0) return undefined
+    const describe = (ids: readonly string[]) => ids.map((id) => `${words(typeExprFromTypeId(id))}${owners.has(id) ? ` from ${owners.get(id)}` : ''}`).join(' or ')
+    return `Expected ${describe(expectedIds)}; got ${describe(actualIds)}.`
   }
   const typeDescription = (...types: readonly TypeExpr[]): string =>
     [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
@@ -1071,7 +1071,7 @@ export function solveGraphTypes(
     if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
       const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = (incoming === undefined ? undefined : sameNameRefusal(selected, incoming.fromType)) ?? `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
+      message = (incoming === undefined ? declared === undefined ? undefined : sameNameRefusal(declared[1], selected) : sameNameRefusal(selected, incoming.fromType)) ?? `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
         ? `the input ${declared === undefined ? rowLabel(target, 'input') : rowLabel({ node: ownerNode, port: asPortId(declared[0]) }, 'input')} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}`
         : `${origin} sends ${words(incoming.fromType)}`}.`
     } else if (incoming !== undefined && outgoing !== undefined) {
@@ -1113,7 +1113,7 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
-      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', `${capitalized(rowLabel(slot.ref, 'input'))} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`, {
+      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? `${capitalized(rowLabel(slot.ref, 'input'))} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`, {
         accessibleDescription: typeDescription(slot.selectedType, solved),
         anchor: { port: slot.ref },
         data: { sourceNode: trace.ref.node, sourcePort: trace.ref.port },
