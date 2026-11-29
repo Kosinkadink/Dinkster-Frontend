@@ -412,7 +412,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-toast-list { display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); min-height: 0; max-width: 100%; }
 .dinkster-toast-list[data-expanded] { overflow-y: auto; }
 .dinkster-toast-row { flex: none; max-width: 100%; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
-.dinkster-toast-row[hidden] { display: none; }
+.dinkster-toast-row[data-folded] { position: absolute; visibility: hidden; pointer-events: none; }
 .dinkster-toast-message { position: relative; align-items: center; gap: var(--dinkster-space-4); padding: var(--dinkster-space-8); overflow: hidden; animation: dinkster-page-rise 240ms cubic-bezier(.2, .7, .2, 1); }
 .dinkster-toast-message > .dinkster-message-copy { min-width: 0; overflow-wrap: anywhere; }
 .dinkster-toast-message > .dinkster-icon { flex: none; margin-inline-end: var(--dinkster-space-4); }
