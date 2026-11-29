@@ -286,7 +286,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('Dinkster-Desktop')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Size includes the shared software store')
+  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
@@ -305,8 +305,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('This computer')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Size measures installed software only')
-  expect(facts().textContent).not.toContain('Size includes the shared software store')
+  expect(facts().textContent).toContain('Installed software only')
+  expect(facts().textContent).not.toContain('Includes the shared software store')
   expect(summary().textContent).toContain('Running - Used by 0 projects')
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
@@ -332,17 +332,18 @@ it('keeps recorded facts with their selected installation through late replies, 
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size.')
+  expect(facts().textContent).toContain('Could not measure installation size.')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
   expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
     && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
-  expect(facts().textContent).toContain('Not known')
+  expect(facts().textContent).not.toContain('Not known')
   sizeUnavailable = false
   size = 2 * 1024 ** 3
-  ;[...facts().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...facts().querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')

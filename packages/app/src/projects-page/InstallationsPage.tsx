@@ -129,7 +129,6 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const message = useAppMessage()
   const page = createPageLoad<InstallationFacts>()
   const space = createPageLoad<InstallationSpace>()
-  const [dismissedSpace, setDismissedSpace] = createSignal<Error>()
   const [folderError, setFolderError] = createSignal<string>()
   const [openingFolder, setOpeningFolder] = createSignal(false)
   const openFolder = async () => {
@@ -173,8 +172,6 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
 
   return <>
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-    <Show when={space.error() !== dismissedSpace() && space.error()}>{(error) =>
-      <ProductErrorBanner onDismiss={() => setDismissedSpace(error())}>{error().message}</ProductErrorBanner>}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.factsLoading')}>
     {(facts) => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
@@ -187,10 +184,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       [
         { label: message('installations.version'), value: facts.build?.version ?? message('installations.noSelectedBuild') },
         { label: message('installations.size'), value: <Show when={!space.pending()} fallback={message('installations.sizeLoading')}>
-          <Show when={!space.error() && space.value()?.space.allocatedBytes !== null && space.value()} fallback={message('installations.sizeUnknown')}>
+          <Show when={!space.error() && space.value()?.space.allocatedBytes !== null && space.value()} fallback={space.error()?.message ?? message('installations.sizeUnknown')}>
             {(result) => formatByteSize(result().space.allocatedBytes!)}
           </Show>
-        </Show>, action: <Show when={space.error()}><ProductTextButton label={message('common.tryAgain')} disabled={space.pending()} onClick={() => { void space.load(readSpace) }} /></Show>,
+        </Show>, action: <Show when={space.error()}><ProductTextButton label={message('common.retry')} disabled={space.pending()} onClick={() => { void space.load(readSpace) }} /></Show>,
           note: space.value() && !space.error() && !space.pending()
             ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
