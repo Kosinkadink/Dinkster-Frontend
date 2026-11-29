@@ -215,7 +215,7 @@ export function Shell(props: {
   const mount = async (projectId: string, run: number, initialProjectName?: string): Promise<void> => {
     // A project scope cannot overlap the editor still being built for an older open.
     await mounting.catch(() => undefined)
-    if (run !== attempt || editorProject() === projectId) return
+    if (run !== attempt) return
     mounting = (async () => {
       disposeEditor?.()
       disposeEditor = undefined

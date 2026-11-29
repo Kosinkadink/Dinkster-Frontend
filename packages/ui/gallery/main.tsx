@@ -122,10 +122,12 @@ import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
+import { LogGallery } from './log.js'
 import { FolderBrowserGallery } from './folder-browser.js'
 import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
+import { ToastGallery } from './toasts.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -266,6 +268,8 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#toasts'
+            ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
             : (navigation.find((item) => item.href === route())?.label ??
@@ -599,6 +603,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#models'}>
               <ModelsGallery />
+            </Match>
+            <Match when={route() === '#log'}>
+              <LogGallery />
             </Match>
             <Match when={route() === '#run-controls'}>
               <Section title="Run controls" components="RunActivityControl, WorkflowQueueControl, RunRow, RunSection, ProductCancelButton">
@@ -1196,6 +1203,11 @@ function Gallery() {
                 />
               </Section>
             </Match>
+            <Match when={route() === '#toasts'}>
+              <Section title="Toast stack" components="ProductToastStack, ProductFixesNotice">
+                <ToastGallery />
+              </Section>
+            </Match>
             <Match when={route() === '#messages'}>
               <Section
                 title="Menus"
@@ -1259,6 +1271,7 @@ function Gallery() {
                 title="Messages"
                 components="ProductNotice, ProductErrorBanner, ProductToast, ProductField"
               >
+                <ProductLink href="#toasts">Toast stack examples</ProductLink>
                 <ProductNotice>
                   This is a standing page notice. It has no dismiss action.
                 </ProductNotice>

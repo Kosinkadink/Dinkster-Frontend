@@ -601,8 +601,8 @@ test('pending actions keep focus and cannot repeat; service refusal keeps entere
   await expect(save).toBeDisabled()
   await expect(page.getByRole('status')).toContainText('Saved.')
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
-  expect(
-    await page.evaluate(
+  await expect.poll(
+    () => page.evaluate(
       () => (window as unknown as { model: AccountModel }).model.state.flash,
     ),
   ).toBeNull()

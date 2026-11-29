@@ -209,14 +209,14 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
       <Show when={needs()}>{(entry) => entry().details}</Show>
       <Show when={progress()}>
         {(entry) => (
-          <div class="dinkster-model-download-progress">
+          <div class="dinkster-progress-group">
             <Show when={entry().state !== 'waiting'}>
               <ProductProgress
                 label={entry().progressLabel}
                 value={entry().progress}
               />
             </Show>
-            <div class="dinkster-model-download-progress-caption">
+            <div class="dinkster-progress-caption">
               <span>{entry().progressLabel}</span>
               <Show when={entry().stop}>
                 {(stop) => (

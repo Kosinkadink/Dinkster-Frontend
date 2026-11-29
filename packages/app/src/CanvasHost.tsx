@@ -2491,6 +2491,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   createEffect(() => { exposureEnabled(); setMenu(undefined) })
   /** Set in onMount; invoking needs the controller + renderer closures. */
   let menuInvoke: (item: MenuActionItem) => void = () => {}
+  let openEditorMenu: (target: MenuTarget, event: MouseEvent) => void = () => {}
 
   // Backend schemas + this document's subgraph definitions, one flat list.
   // Extensions add entries by registering schemas, not by patching the UI.
@@ -2784,6 +2785,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       repaintMinimap?.()
     }
     updateTheme()
+    createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
     createEffect(() => {
       const summaries = { ...editorSummaries() }
@@ -3241,6 +3243,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
       if (groups.length === 0) {
+        if (target.kind === 'saveTarget') {
+          openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
+          return
+        }
         setMenu(undefined)
         return
       }
@@ -3257,6 +3263,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
         }
       }
+    }
+
+    openEditorMenu = (target, event) => {
+      const rect = canvasEl.getBoundingClientRect()
+      const vp = renderer.getViewport()
+      openCanvasMenu(target, (event.clientX - rect.left - vp.x) / vp.scale, (event.clientY - rect.top - vp.y) / vp.scale)
     }
 
     let hoveredToolboxButtonId: string | undefined
@@ -4822,7 +4834,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : undefined
       const built = valuesUpdated ?? repositioned ?? (() => {
         props.app.extensionRevision.get()
-        const resolve = documentResolver(doc, (type) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type))
+        const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
+          typeDisplayNames: shown?.typeDisplayNames,
+        }))
         const occurrenceView = occurrenceDynamicView(doc, resolve, path, path.length === 0 ? graphId : doc.root)
         const valueRegistry = widgetRegistry()
         const fresh = buildScene({
@@ -4837,7 +4851,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey) &&
             storedValueProblems(valueRegistry, graphId, row, value).some((d) => d.severity !== 'info'),
           renderVirtualNode: (node) => props.app.virtualNodeKinds.get(node.type)?.render(node),
-          tokens: defaultTokens,
+          tokens: { ...defaultTokens, typeDisplayNames: shown?.typeDisplayNames },
           measure,
           widgetMeasure,
           ...(editorControls === undefined ? {} : { editorControls }),
@@ -5367,6 +5381,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // about executions or the data lens.
       const lens = props.app.lensRegistry.resolve(props.app.lensFor(tab.id))
       const context = {
+        typeDisplayNames: (registry() ?? keptRegistry())?.typeDisplayNames,
         execNodes: exec?.nodes,
         activities: exec?.activities,
         runtimeIdsOf: model.ownRuntimeIds,
@@ -5493,6 +5508,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           badges: decorations.badges,
           rowProblems: model.rowProblems,
           outputTexts: nodeOutputTexts,
+          ...(lens.nodeBodyContent ? { dataPanels: Object.fromEntries(scene.nodes.flatMap((node) => {
+            const rows = lens.nodeBodyContent!(node, context)
+            return rows === null ? [] : [[node.id, rows]]
+          })) } : {}),
+          typeDisplayNames: (registry() ?? keptRegistry())?.typeDisplayNames,
         },
       })
       setPreviewA11yTargets(selectedInputPreviewA11yTargets(scene, model.selectedInputPreviews))
@@ -7438,6 +7458,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data-refusal-id={refusal.id}
             data-frozen={refusal.diagnostic.code === 'Frozen' ? '' : undefined}
             role={refusal.diagnostic.code === 'Frozen' ? 'status' : 'alert'}
+            aria-description={refusal.diagnostic.accessibleDescription}
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
           >
             <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
@@ -7740,6 +7761,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
             <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale} canvas={canvasEl} covers={covers()}
+              {...(item()!.field.viewId !== 'core.saveTarget' ? {} : { saveTargetMenu: (event: MouseEvent, part: 'mount' | 'name' | undefined) =>
+                openEditorMenu({ kind: 'saveTarget', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
               pictureHeight={item()!.nodeId === boundarySceneId('inputs') ? {
                 // The panel has no stored size: its picture's new height is stored when the drag ends.
                 preview: () => {},
@@ -7773,7 +7796,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   wired={item()?.wired === true} readOnly={item()?.field.readOnly === true} disabled={item()?.field.disabled === true}
                   fetchMounts={at().fetchMounts} commit={at().commit}
                   openStorage={() => props.app.commands.get('storage.open')?.run()}
-                  {...(effectiveWidgetDefault(item()!.field.spec) === undefined ? {} : { declared: effectiveWidgetDefault(item()!.field.spec)! })}
                   help={at().help}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }}
                   preview={(value) => {
@@ -8136,6 +8158,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             entries={paletteEntries}
             recentTypes={recentNodeTypes}
             widgetRegistry={widgetRegistry()}
+            typeDisplayNames={(registry() ?? keptRegistry())?.typeDisplayNames}
             catalogRecovery={registry()?.schemas.size === 0 && activeTab() !== undefined
               ? <Show when={props.app.backendForTab(activeTab()!)} keyed>{(backend) => <NodeCatalogRecovery app={props.app} backend={backend} />}</Show>
               : undefined}

@@ -175,10 +175,14 @@ const upscale = schema('Upscale', 'Upscale', [
   field('scale', 'scale', 'FLOAT', 4, { min: 1, max: 8, step: 0.5 }),
   out('IMAGE', 'IMAGE'),
 ])
-const saveImage = schema('Save Image', 'Save Image', [
-  pin('images', 'IMAGE'),
-  field('filename_prefix', 'filename_prefix', 'STRING', 'out'),
-])
+const saveImage: NodeSchema = {
+  ...schema('Save Image', 'Save Image', [
+    pin('images', 'IMAGE'),
+    out('images', 'IMAGE'),
+    field('filename_prefix', 'filename_prefix', 'STRING', 'out'),
+  ]),
+  isOutputNode: true,
+}
 const intValue = schema('Int', 'Int', [
   field('value', 'value', 'INT', 0, { min: -1000, max: 1000 }),
   out('INT', 'INT'),

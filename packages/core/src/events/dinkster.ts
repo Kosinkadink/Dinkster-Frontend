@@ -477,6 +477,7 @@ export class DinksterNormalizer implements EventNormalizer {
       if (nodeId === undefined) return this.malformed('node_event progress without a nodeId')
       const step = num(data['step'])
       const total = num(data['total'])
+      const text = str(data['text'])
       const executionArm = msg['executionArm'] === 'native' || msg['executionArm'] === 'comfyui'
         ? msg['executionArm']
         : undefined
@@ -485,6 +486,11 @@ export class DinksterNormalizer implements EventNormalizer {
       const worker = str(msg['worker'])
       const progress: NodeProgress = {
         state: 'running',
+        report: {
+          ...(step !== undefined ? { step } : {}),
+          ...(total !== undefined ? { total } : {}),
+          ...(text !== undefined ? { text } : {}),
+        },
         ...(executionArm !== undefined ? { executionArm } : {}),
         ...(provider !== undefined ? { provider } : {}),
         ...(pack !== undefined ? { pack } : {}),

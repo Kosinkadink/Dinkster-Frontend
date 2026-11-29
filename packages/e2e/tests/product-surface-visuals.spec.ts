@@ -1,6 +1,8 @@
 import { expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 import type { Route } from '@playwright/test'
 
+test.use({ timezoneId: 'UTC' })
+
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'))
   await page.route('/api/**', emptyVisualBackend)
@@ -100,6 +102,45 @@ const closeGallery = async (page: Page): Promise<void> => {
     await close.first().click()
   await expect(page.getByTestId('templates-page')).toBeHidden()
 }
+
+test('minimap bar stays fixed across zoom digit counts and fits the maximum zoom', async ({ page }, testInfo) => {
+  await boot(page)
+  await closeGallery(page)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('minimap')).toBeVisible()
+  const level = page.getByTestId('canvas-zoom-level')
+  const bar = page.locator('.canvas-corner-bar')
+  const measurements = []
+  for (const percent of [100, 5, 98, 400]) {
+    await level.click()
+    await page.getByTestId('canvas-zoom-menu').locator('.dinkster-canvas-closed-row-open').click()
+    await page.getByTestId('canvas-zoom-input').fill(String(percent))
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('canvas-zoom-menu')).toBeHidden()
+    await expect(level).toHaveText(`${percent}%`)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport().scale)).toBe(percent / 100)
+    await page.mouse.move(0, 0)
+    await level.blur()
+    await page.screenshot({ path: testInfo.outputPath(`minimap-zoom-${percent}.png`) })
+    measurements.push(await bar.evaluate((element) => {
+      const bar = element.getBoundingClientRect()
+      const value = element.querySelector('.canvas-zoom-level > span')!
+      const bounds = value.getBoundingClientRect()
+      const text = document.createRange()
+      text.selectNodeContents(value)
+      const ink = text.getBoundingClientRect()
+      return { x: bar.x, width: bar.width, valueRight: bounds.right, textRight: ink.right, fits: ink.left >= bounds.left && ink.right <= bounds.right }
+    }))
+  }
+  console.log('Minimap zoom geometry:', measurements)
+  for (const measured of measurements) {
+    expect(measured.x).toBe(measurements[0]!.x)
+    expect(measured.width).toBe(measurements[0]!.width)
+    expect(measured.valueRight).toBe(measurements[0]!.valueRight)
+    expect(measured.textRight).toBeCloseTo(measured.valueRight, 0)
+    expect(measured.fits).toBe(true)
+  }
+})
 
 for (const theme of ['dark', 'light'] as const) {
   test(`a load starts on the saved ${theme} theme's frame colour before any script`, async ({ page }) => {
