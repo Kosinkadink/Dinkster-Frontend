@@ -16,6 +16,7 @@ export function useFixesNoticeStrings(): () => FixesNoticeStrings {
   const message = useAppMessage()
   return () => ({
     adjusted: (count) => message('fixesNotice.adjusted', { count }),
+    adjustedCompact: (count) => message('fixesNotice.count', { count }),
     undone: message('fixesNotice.undone'),
     review: message('fixesNotice.review'),
     undo: message('fixesNotice.undo'),

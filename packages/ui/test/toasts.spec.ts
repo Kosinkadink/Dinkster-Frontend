@@ -1,5 +1,24 @@
 import { expect, test } from '../../e2e/visual.js'
 
+test('adjustment toasts shorten only the visible label when space is limited', async ({ page }) => {
+  await page.setViewportSize({ width: 358, height: 700 })
+  await page.goto('/#toasts')
+  await page.getByRole('button', { name: 'Show adjusted toast', exact: true }).click()
+  const notice = page.getByRole('region', { name: '4 things were adjusted', exact: true })
+  await expect(notice.getByText('4 adjusted', { exact: true })).toBeVisible()
+  await expect(notice.getByRole('status', { name: '4 things were adjusted', exact: true })).toBeVisible()
+  await notice.getByRole('button', { name: 'Review', exact: true }).click()
+  await notice.getByRole('button', { name: 'Sampler steps: 12000 to 10000', exact: true }).click()
+  await expect(page.getByRole('status', { name: '', exact: true }).filter({ hasText: 'Sampler selected' })).toBeVisible()
+  await notice.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Adjustments undone', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Redo adjustments', exact: true }).click()
+  await expect(notice.getByText('4 adjusted', { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(notice.getByText('4 things were adjusted', { exact: true })).toBeVisible()
+  await expect(notice.getByText('4 adjusted', { exact: true })).toHaveCount(0)
+})
+
 test('the stack keeps staying notices visible, unfolds on request, and clears without revealing folded toasts', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
