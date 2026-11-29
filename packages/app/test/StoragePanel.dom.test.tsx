@@ -92,10 +92,16 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(warnings('[data-model-location="portraits"]')).toHaveLength(0)
   const studioWarnings = warnings('[data-model-location="studio"]')
   expect(studioWarnings).toHaveLength(2)
-  expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras', 'vae'])
-  expect(studioWarnings[0]!.textContent?.match(/Dinkster is not allowed to read this folder\./g)).toHaveLength(1)
+  expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
+  expect(studioWarnings[0]!.textContent).toBe('Dinkster is not allowed to read these folders.loras, vaeTry again')
   expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
+  expect(studioWarnings[1]!.textContent).toBe('This folder cannot be reached.clipTry again')
+  for (const id of ['models', 'studio']) {
+    const row = root.querySelector(`[data-model-location="${id}"]`)!
+    row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+    expect(row.textContent).not.toContain('No model kinds reported yet.')
+  }
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
@@ -109,6 +115,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.textContent).toContain('This folder cannot be reached.')
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
+  root.querySelector<HTMLButtonElement>('[data-model-location="models"] [aria-expanded="false"]')!.click()
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
   retry(root.querySelector('[data-model-location="studio"]')!)
