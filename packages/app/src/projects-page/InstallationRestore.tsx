@@ -16,13 +16,31 @@ export interface InstallationRefusal {
   readonly neededBytes?: number
 }
 
-async function request<T>(path: string, init?: RequestInit, onRefusal?: (refusal: InstallationRefusal) => void): Promise<T> {
+export interface DevelopmentSource {
+  readonly kind: 'folder' | 'git'
+  readonly location: string
+  readonly version?: string
+  readonly live?: boolean
+}
+
+export interface DevelopmentSources {
+  readonly engine: DevelopmentSource
+  readonly packs: readonly DevelopmentSource[]
+  readonly editor: { readonly kind: 'released' | 'folder' | 'git' | 'dev'; readonly location?: string; readonly version?: string }
+}
+
+interface PlanRefusals {
+  readonly refusal?: InstallationRefusal | null
+  readonly refusals?: Readonly<Record<string, InstallationRefusal>>
+}
+
+async function request<T>(path: string, init?: RequestInit, onRefusal?: (refused: PlanRefusals) => void): Promise<T> {
   try {
     const response = await fetchRequest(`/supervisor/${path}`, { ...init, cache: 'no-store' })
     if (!response.ok) {
       if (onRefusal && response.status === 409) {
         const body = await response.clone().json().catch(() => undefined)
-        if (typeof body?.refusal?.code === 'string') onRefusal(body.refusal)
+        if (typeof body?.refusal?.code === 'string' || body?.refusals) onRefusal(body)
       }
       throw await requestFailure(response, true, { logDetail: true })
     }
@@ -39,6 +57,11 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   const [changing, setChanging] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [refusal, setRefusal] = createSignal<InstallationRefusal>()
+  const [refusals, setRefusals] = createSignal<Readonly<Record<string, InstallationRefusal>>>({})
+  const receiveRefusals = (result: PlanRefusals) => {
+    setRefusal(result.refusal ?? undefined)
+    setRefusals(result.refusals ?? {})
+  }
   const [unresolved, setUnresolved] = createSignal(false)
   let disposed = false
   let observed = false
@@ -72,22 +95,27 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string
+  } | DevelopmentSources & {
+    readonly operation: 'development'; readonly root: string
   }): Promise<boolean> {
     if (blocked()) return false
     setChanging(true)
     setError(undefined)
     setRefusal(undefined)
+    setRefusals({})
     let submitted = false
     try {
       let planId: string
       if ('planId' in target) planId = target.planId
       else {
-        const review = await request<{ plan: { id: string; refusal?: InstallationRefusal | null }; activeJob: SetupJob | null }>(
-          target.operation === 'move' ? 'installations/move/plan'
+        const postedPlan = target.operation === 'move' || target.operation === 'development'
+        const { operation, ...inputs } = target
+        const review = await request<{ plan: { id: string } & PlanRefusals; activeJob: SetupJob | null }>(
+          postedPlan ? `installations/${operation}/plan`
             : `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
-          target.operation === 'move' ? {
+          postedPlan ? {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ root: target.root, destination: target.destination }),
+            body: JSON.stringify(inputs),
           } : undefined,
         )
         if (disposed) return false
@@ -95,8 +123,8 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
           await page.load(async () => review.activeJob)
           return false
         }
-        if (review.plan.refusal) {
-          setRefusal(review.plan.refusal)
+        if (review.plan.refusal || Object.keys(review.plan.refusals ?? {}).length) {
+          receiveRefusals(review.plan)
           return false
         }
         planId = review.plan.id
@@ -104,7 +132,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       submitted = true
       const job = await request<SetupJob>(`installations/${target.operation}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId }),
-      }, target.operation === 'move' ? setRefusal : undefined)
+      }, target.operation === 'move' || target.operation === 'development' ? receiveRefusals : undefined)
       if (!disposed) await page.load(async () => job)
       return true
     } catch (failure) {
@@ -117,7 +145,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
           setUnresolved(true)
         }
         await refresh()
-        if (!refusal()) setError(target.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
+        if (!refusal() && !Object.keys(refusals()).length) setError(target.operation === 'restore' ? (failure as Error).message : message('installations.jobs.failed'))
       }
       return false
     } finally {
@@ -159,7 +187,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   })
   onCleanup(() => { disposed = true })
   void refresh()
-  return { page, refresh, blocked, changing, error, refusal, dismissError: () => setError(undefined), start, cancel }
+  return { page, refresh, blocked, changing, error, refusal, refusals, dismissError: () => setError(undefined), start, cancel }
 }
 
 interface RestorePlan {

@@ -30,6 +30,7 @@ import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPa
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
 import { InstallationMove } from './InstallationMove.js'
+import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -217,6 +218,7 @@ export function InstallationsView(props: {
   const [narrowDetail, setNarrowDetail] = createSignal(false)
   const [restoring, setRestoring] = createSignal<{ root: string; entry: number }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
+  const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [dismissedRead, setDismissedRead] = createSignal<Error>()
   const [notification, setNotification] = createSignal<{ message: string }>()
@@ -301,11 +303,11 @@ export function InstallationsView(props: {
 
   return <>
     <ProductProjectsView
-      narrowPanel={page.error() && !page.value() || showSetup() || narrowDetail() ? 'detail' : 'list'}
-      back={{ label: message('projects.place.installations'), onSelect: () => { setSettingUp(false); setNarrowDetail(false) } }}
+      narrowPanel={page.error() && !page.value() || showSetup() || developing() || narrowDetail() ? 'detail' : 'list'}
+      back={{ label: message('projects.place.installations'), disabled: Boolean(developing()) && jobs.changing(), onSelect: () => { setDeveloping(undefined); setSettingUp(false); setNarrowDetail(false) } }}
       list={<>
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
-          newLabel={message('setup.start')} onNew={() => { setSettingUp(true); setNarrowDetail(true) }} />
+          newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
             projects={page.value()?.all.map((row) => {
@@ -319,8 +321,8 @@ export function InstallationsView(props: {
               <ProductTextButton label={message('setup.cancel')} disabled={jobs.changing() || jobFor(row.id)?.state === 'cancelling'}
                 onClick={() => { void jobs.cancel() }} />
             </Show>}
-            selected={showSetup() ? undefined : selected()?.root}
-            onSelect={(root) => { setChosen(root); setSettingUp(false); setNarrowDetail(true) }} />
+            selected={showSetup() ? undefined : developing()?.root ?? selected()?.root}
+            onSelect={(root) => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setChosen(root); setSettingUp(false); setNarrowDetail(true) }} />
         </ProductPageAnswer>
       </>}
     >
@@ -329,7 +331,7 @@ export function InstallationsView(props: {
           <ProductErrorBanner onDismiss={() => setDismissedRead(error())}>{error().message}</ProductErrorBanner>}</Show>
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
         <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={!restoring() && !moving() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
+        <Show when={!restoring() && !moving() && !developing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
             ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
@@ -340,7 +342,7 @@ export function InstallationsView(props: {
             void refresh()
           }} />
         }>
-          <Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
+          <Show when={developing()} keyed fallback={<Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
@@ -353,6 +355,10 @@ export function InstallationsView(props: {
                       label: message('installations.move.action'),
                       disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => setMoving({ root, name: installation().name }),
+                    }, {
+                      label: message('installations.development.title'),
+                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
+                      onSelect: () => { setDeveloping({ root, name: installation().name }); setNarrowDetail(true) },
                     }]} />
                     <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
@@ -365,7 +371,8 @@ export function InstallationsView(props: {
                   onRestore={(entry) => setRestoring({ root, entry })} />
               </>}</Show>
             </div>}
-          </Show>
+          </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
+            onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
       <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} jobs={jobs}

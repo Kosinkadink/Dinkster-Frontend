@@ -1,0 +1,193 @@
+import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
+import { X } from 'lucide-solid'
+import {
+  ProductButton, ProductErrorBanner, ProductField, ProductIconButton, ProductPanel,
+  ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
+  ProductSwitch, ProductTextButton,
+} from '@dinkster/ui'
+import { requestFailure, requestFetch } from '@dinkster/client'
+import { desktopFileBridge } from '../desktop-bridge.js'
+import { useAppMessage } from '../locale.js'
+import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
+
+const fetchRequest = requestFetch((url, init) => fetch(url, init))
+interface SourceChoice { readonly location: string; readonly version: string; readonly live: boolean }
+const emptySource = (): SourceChoice => ({ location: '', version: '', live: false })
+const sourceKind = (location: string) => /^(?:[a-z][a-z0-9+.-]*:\/\/|[^\s/\\]+@[^\s/\\]+:)/iu.test(location.trim()) ? 'git' : 'folder'
+const sourceInput = (value: SourceChoice): DevelopmentSource => sourceKind(value.location) === 'git'
+  ? { kind: 'git', location: value.location.trim(), ...(value.version.trim() ? { version: value.version.trim() } : {}) }
+  : { kind: 'folder', location: value.location.trim(), live: value.live }
+
+function SourceFields(props: {
+  readonly prefix: string
+  readonly value: SourceChoice
+  readonly kind?: 'folder' | 'git' | 'dev'
+  readonly busy: boolean
+  readonly autofocus?: boolean
+  readonly liveLabel?: string
+  readonly errors: Readonly<Record<string, string>>
+  readonly onChange: (value: SourceChoice) => void
+  readonly onChoose: ((current: string) => Promise<string | undefined>) | undefined
+}) {
+  const message = useAppMessage()
+  const kind = createMemo(() => props.kind ?? sourceKind(props.value.location))
+  const address = createMemo(() => props.value.location.trim())
+  const [refs, setRefs] = createSignal<readonly string[]>([])
+  const [lookupError, setLookupError] = createSignal<string>()
+  let input!: HTMLInputElement
+  onMount(() => { if (props.autofocus) input.focus() })
+  createEffect(() => {
+    const location = address()
+    setRefs([])
+    setLookupError(undefined)
+    if (kind() !== 'git' || !location) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetchRequest(`/supervisor/installations/git-refs?${new URLSearchParams({ address: location })}`, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
+        const result = await response.json() as { branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }
+        if (controller.signal.aborted) return
+        if (result.refusal) { setLookupError(message('installations.development.refsFailed')); return }
+        setRefs([...new Set([...result.branches, ...result.tags])])
+        if (!props.value.version && result.defaultBranch) props.onChange({ ...props.value, version: result.defaultBranch })
+      } catch {
+        if (!controller.signal.aborted) setLookupError(message('installations.development.refsFailed'))
+      }
+    }, 250)
+    onCleanup(() => { clearTimeout(timer); controller.abort() })
+  })
+  const changeLocation = (location: string) => props.onChange({ ...props.value, location, version: '',
+    live: sourceKind(location) === sourceKind(props.value.location) && props.value.live })
+  return <div class="dinkster-stack">
+    <ProductField label={message(kind() === 'dev' ? 'installations.development.address' : 'installations.development.source')}
+      error={props.errors[`${props.prefix}.location`] ?? props.errors[props.prefix] ?? ''}>{(attributes) =>
+      <ProductPathInput {...attributes} ref={input} value={props.value.location} readOnly={props.busy}
+        placeholder={props.kind ? undefined : message('installations.development.placeholder')}
+        onInput={(event) => changeLocation(event.currentTarget.value)} />
+    }</ProductField>
+    <Show when={props.onChoose && kind() === 'folder'}><ProductTextButton label={message('installations.move.chooseFolder')}
+      disabled={props.busy} onClick={async () => {
+        const chosen = await props.onChoose?.(props.value.location)
+        if (chosen) changeLocation(chosen)
+      }} /></Show>
+    <Show when={kind() === 'git'}>
+      <ProductField label={message('installations.version')} error={props.errors[`${props.prefix}.version`] ?? lookupError() ?? ''}>{(attributes) =>
+        <ProductSelect {...attributes} editable value={props.value.version} disabled={props.busy}
+          options={refs().map((value) => ({ value, label: value }))}
+          onChange={(version) => props.onChange({ ...props.value, version })} />
+      }</ProductField>
+    </Show>
+    <Show when={kind() === 'folder' && props.liveLabel && props.value.location.trim()}>
+      <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
+        onChange={(live) => props.onChange({ ...props.value, live })} />
+      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
+    </Show>
+  </div>
+}
+
+export function InstallationDevelopment(props: {
+  readonly root: string
+  readonly name: string
+  readonly jobs: ReturnType<typeof createInstallationJobs>
+  readonly onDismiss: () => void
+}) {
+  const message = useAppMessage()
+  const [engine, setEngine] = createSignal<SourceChoice>(emptySource())
+  const [packs, setPacks] = createSignal<readonly SourceChoice[]>([])
+  const [editorKind, setEditorKind] = createSignal<'released' | 'folder' | 'git' | 'dev'>('released')
+  const [editor, setEditor] = createSignal<SourceChoice>(emptySource())
+  const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
+  const [error, setError] = createSignal<string>()
+  const [picking, setPicking] = createSignal(false)
+  const [canChoose, setCanChoose] = createSignal(false)
+  const bridge = desktopFileBridge()
+  const folderUrl = new URL('/', location.href).href
+  let form!: HTMLFormElement
+  let disposed = false
+  onCleanup(() => { disposed = true })
+  onMount(async () => {
+    try {
+      const capabilities = await bridge?.fileCapabilities(folderUrl)
+      if (!disposed) setCanChoose(capabilities?.nativeFolderChoice === true)
+    } catch { /* A missing native picker leaves the source fields available. */ }
+  })
+  const busy = () => props.jobs.changing() || picking()
+  const edited = () => { setErrors({}); setError(undefined) }
+  const choose = async (_current: string) => {
+    if (busy() || !bridge || !canChoose()) return undefined
+    setPicking(true)
+    try {
+      const chosen = await bridge.chooseDirectory(folderUrl)
+      return disposed ? undefined : chosen
+    }
+    catch { if (!disposed) setError(message('projects.new.folderFailed')); return undefined }
+    finally { if (!disposed) setPicking(false) }
+  }
+  const fieldProblem = (refusal: InstallationRefusal) => message(`installations.development.${
+    ['empty-source', 'invalid-source', 'remote-dev-server'].includes(refusal.code) ? refusal.code : 'invalid-source'}`)
+  const apply = async () => {
+    if (busy()) return
+    if (props.jobs.blocked()) { setError(message('installations.jobs.failed')); return }
+    setErrors({})
+    setError(undefined)
+    if (!engine().location.trim()) {
+      setErrors({ 'engine.location': message('installations.development.empty-source') })
+      form.querySelector<HTMLInputElement>('input')?.focus()
+      return
+    }
+    const editorValue = editor()
+    const started = await props.jobs.start({ operation: 'development', root: props.root,
+      engine: sourceInput(engine()), packs: packs().map(sourceInput),
+      editor: editorKind() === 'released' ? { kind: 'released' } : { kind: editorKind(), location: editorValue.location.trim(),
+        ...(editorKind() === 'git' && editorValue.version.trim() ? { version: editorValue.version.trim() } : {}) },
+    })
+    if (disposed) return
+    if (started) { props.onDismiss(); return }
+    const problems = Object.fromEntries(Object.entries(props.jobs.refusals()).map(([field, refusal]) => [field, fieldProblem(refusal)]))
+    setErrors(problems)
+    const visibleFields = new Set(['engine', 'engine.location', 'editor'])
+    const includeFields = (prefix: string, value: SourceChoice, kind: string = sourceKind(value.location), live = false) => {
+      visibleFields.add(prefix)
+      visibleFields.add(`${prefix}.location`)
+      if (kind === 'git') visibleFields.add(`${prefix}.version`)
+      if (kind === 'folder' && live && value.location.trim()) visibleFields.add(`${prefix}.live`)
+    }
+    includeFields('engine', engine(), sourceKind(engine().location), true)
+    packs().forEach((value, index) => includeFields(`packs.${index}`, value, sourceKind(value.location), true))
+    if (editorKind() !== 'released') includeFields('editor', editor(), editorKind())
+    if (props.jobs.refusal() || Object.keys(problems).some((key) => !visibleFields.has(key))) {
+      setError(message('installations.development.failed'))
+    }
+    queueMicrotask(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+  }
+  return <div class="dinkster-stack">
+    <ProductProjectHeader title={message('installations.development.title')} subtitle={message('installations.development.explanation', { name: props.name })} />
+    <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
+    <form ref={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
+      <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.engine')}>
+        <SourceFields prefix="engine" value={engine()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.runFolder')}
+          onChange={(value) => { edited(); setEngine(value) }} onChoose={canChoose() ? choose : undefined} />
+      </ProductProjectSection></ProductPanel>
+      <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.packs')}>
+        <Index each={packs()}>{(row, index) => <div class="dinkster-row-main">
+          <div class="dinkster-row-copy"><SourceFields prefix={`packs.${index}`} value={row()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.watch')}
+            onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={canChoose() ? choose : undefined} /></div>
+          <ProductIconButton label={message('installations.development.removePack')} icon={X} intent="remove" disabled={busy()}
+            onClick={() => { edited(); setPacks((values) => values.filter((_, position) => position !== index)) }} />
+        </div>}</Index>
+        <ProductTextButton label={message('installations.development.addPack')} intent="add" disabled={busy()}
+          onClick={() => { edited(); setPacks((values) => [...values, emptySource()]) }} />
+      </ProductProjectSection></ProductPanel>
+      <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.editor')}>
+        <ProductField label={message('installations.development.source')} error={errors().editor ?? ''}>{(attributes) => <ProductSelect {...attributes}
+          value={editorKind()} disabled={busy()} options={(['released', 'folder', 'git', 'dev'] as const).map((value) => ({ value, label: message(`installations.development.editor.${value}`) }))}
+          onChange={(value) => { edited(); setEditor(emptySource()); setEditorKind(value as 'released' | 'folder' | 'git' | 'dev') }} />}</ProductField>
+        <Show when={editorKind() !== 'released'}><SourceFields prefix="editor" kind={editorKind() as 'folder' | 'git' | 'dev'} value={editor()} busy={busy()} errors={errors()}
+          onChange={(value) => { edited(); setEditor(value) }} onChoose={canChoose() ? choose : undefined} /></Show>
+      </ProductProjectSection></ProductPanel>
+      <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
+        <ProductButton type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
+    </form>
+  </div>
+}

@@ -1658,6 +1658,126 @@ it('checks Move destinations before starting and follows the original row throug
   } finally { dispose() }
 })
 
+it('builds development sources from structured inputs and keeps plan and start refusals under their fields', async () => {
+  vi.useFakeTimers()
+  const plans: unknown[] = []
+  const starts: unknown[] = []
+  let finishStart: (response: Response) => void = () => {}
+  const pendingStart = new Promise<Response>((resolve) => { finishStart = resolve })
+  let job: Record<string, unknown> | null = null
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith('/development/plan')) {
+      plans.push(JSON.parse(String(init?.body)))
+      return Response.json({ plan: { id: `dev-${plans.length}`, refusals: plans.length === 1
+        ? { 'packs.0.location': { code: 'invalid-source', detail: 'PRIVATE_SOURCE' } } : {} }, activeJob: null })
+    }
+    if (url.pathname.endsWith('/development')) {
+      starts.push(JSON.parse(String(init?.body)))
+      if (starts.length === 1) return Response.json({ refusals: { 'editor.location': { code: 'remote-dev-server' } } }, { status: 409 })
+      return pendingStart
+    }
+    if (url.pathname.endsWith('/jobs/dev-build')) return Response.json(job)
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    const form = () => document.querySelector<HTMLFormElement>('form')!
+    const submit = () => form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    const inputs = () => [...form().querySelectorAll<HTMLInputElement>('input:not([type="hidden"])')]
+    const edit = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }
+    expect(document.activeElement).toBe(inputs()[0])
+    expect(button('Choose folder')).toBeUndefined()
+    expect(button('Build')!.disabled).toBe(false)
+    submit()
+    expect(plans).toHaveLength(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Type or choose a source.')
+    edit(inputs()[0]!, ' /work/engine ')
+    const switches = () => [...form().querySelectorAll<HTMLButtonElement>('[role="switch"]')]
+    expect(switches()[0]!.getAttribute('aria-checked')).toBe('false')
+    switches()[0]!.click()
+    button('Add pack')!.click()
+    expect(document.activeElement).toBe(inputs()[1])
+    const packInput = inputs()[1]!
+    edit(packInput, '/work/pack')
+    expect(inputs()[1]).toBe(packInput)
+    switches()[1]!.click()
+    // Released is the default; the editor's source picker switches to a loopback dev server.
+    form().querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent === 'Dev server')!.click()
+    edit(inputs()[2]!, 'http://elsewhere:5173')
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(starts).toHaveLength(0)
+    expect(packInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.body.textContent).not.toContain('PRIVATE_SOURCE')
+    edit(packInput, '/work/pack-fixed')
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Use an address on this computer.')
+    edit(inputs()[2]!, 'http://127.0.0.1:5173')
+    submit(); await vi.advanceTimersByTimeAsync(0)
+    submit()
+    expect(plans).toHaveLength(3)
+    expect(plans[2]).toEqual({ root: stable.root, engine: { kind: 'folder', location: '/work/engine', live: true },
+      packs: [{ kind: 'folder', location: '/work/pack-fixed', live: true }], editor: { kind: 'dev', location: 'http://127.0.0.1:5173' } })
+    expect(starts).toEqual([{ planId: 'dev-2' }, { planId: 'dev-3' }])
+    expect(inputs()[0]!.readOnly).toBe(true)
+    expect(button('Build')!.disabled).toBe(false)
+    ;[...document.querySelectorAll<HTMLElement>('[data-project-selection]')][1]!.click()
+    expect(form()).not.toBeNull()
+    job = { id: 'dev-build', root: stable.root, operation: 'development', state: 'running', error: null,
+      progress: { stage: 'building', completed: 3, total: 8, unit: 'items' } }
+    finishStart(Response.json(job, { status: 202 })); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('form')).toBeNull()
+    expect(document.querySelector('[data-project-selection]')?.textContent).toContain('Building from development sources')
+    expect(button('Cancel')).toBeDefined()
+  } finally { dispose() }
+})
+
+it('ignores stale Git refs without losing typed commits or changing the released editor default', async () => {
+  vi.useFakeTimers()
+  let finishOld: (response: Response) => void = () => {}
+  const oldRefs = new Promise<Response>((resolve) => { finishOld = resolve })
+  let plan: unknown
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/git-refs')) return url.searchParams.get('address') === 'https://example.com/old.git' ? oldRefs
+      : Response.json({ branches: ['topic', 'main'], tags: ['v1'], defaultBranch: 'topic', refusal: null })
+    if (url.pathname.endsWith('/development/plan')) {
+      plan = JSON.parse(String(init?.body))
+      return Response.json({ plan: { id: 'refused', refusals: { 'editor.version': { code: 'other' } } }, activeJob: null })
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    const form = document.querySelector<HTMLFormElement>('form')!
+    const source = form.querySelector<HTMLInputElement>('input')!
+    const edit = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }
+    edit(source, 'https://example.com/old.git'); await vi.advanceTimersByTimeAsync(250)
+    edit(source, 'git@example.com:new.git'); await vi.advanceTimersByTimeAsync(250)
+    const version = form.querySelector<HTMLInputElement>('input[role="combobox"]')!
+    expect(version.value).toBe('topic')
+    edit(version, 'abc123def')
+    finishOld(Response.json({ branches: ['stale'], tags: [], defaultBranch: 'stale', refusal: null }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(version.value).toBe('abc123def')
+    button('Add pack')!.click()
+    form.querySelector<HTMLButtonElement>('button[aria-label="Remove"]')!.click()
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(plan).toEqual({ root: stable.root, engine: { kind: 'git', location: 'git@example.com:new.git', version: 'abc123def' }, packs: [], editor: { kind: 'released' } })
+    expect(document.body.textContent).toContain('Could not build from these sources. Check them and try again.')
+    expect(document.querySelector('form')).not.toBeNull()
+  } finally { dispose() }
+})
+
 it('offers only the available native Move picker and appends the installation name without changing cancelled choices', async () => {
   let finishCapabilities: (value: { nativeFolderChoice: boolean }) => void = () => {}
   const capabilities = new Promise<{ nativeFolderChoice: boolean }>((resolve) => { finishCapabilities = resolve })
