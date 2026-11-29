@@ -142,6 +142,15 @@ export function LibraryModels(props: {
         .map((job) => ({ id: job.mount, mounts: [job.mount], path: job.destination.replace(/[\\/][^\\/]*$/, '') })),
     ]
   })
+  const reading = createMemo(() => {
+    const readers = mounts().filter((mount) => mount.state === 'scanning' && locations().some((location) =>
+      (folder() === '' || location.id === folder()) && location.mounts.includes(mount.id)))
+    return readers.length === 0 ? undefined : readers.reduce((sum, mount) => ({
+      filesDone: sum.filesDone + (mount.scanProgress?.filesDone ?? 0), filesTotal: sum.filesTotal + (mount.scanProgress?.filesTotal ?? 0),
+      bytesDone: sum.bytesDone + (mount.scanProgress?.bytesDone ?? 0), bytesTotal: sum.bytesTotal + (mount.scanProgress?.bytesTotal ?? 0),
+      waitingForRun: sum.waitingForRun && mount.scanProgress?.waitingForRun === true,
+    }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, waitingForRun: true })
+  })
   const providersFor = (variant: LogicalModelVariant) => locations().filter((location) =>
     (folder() === '' || location.id === folder()) && variant.providers.some((provider) => location.mounts.some((mount) => provider.sourceId === `mount:${mount}`)))
   createEffect(() => {
@@ -304,19 +313,21 @@ export function LibraryModels(props: {
             ...locations().map((location) => ({ id: location.id, label: location.id, value: location.id })),
           ]} onSelect={(option) => setFolder(option.value)} />
         </div>
-        <For each={mounts().filter((mount) => mount.state === 'scanning' && locations().some((location) => (folder() === '' || location.id === folder()) && location.mounts.includes(mount.id)))}>
-          {(mount) => <div role="status">
-            {message(mount.scanProgress?.waitingForRun ? 'library.models.waitingForRun' : 'library.models.reading', { folder: mount.id })}
-            <Show when={mount.scanProgress}>{(progress) => <>
-              <Show when={!progress().waitingForRun || progress().bytesTotal > 0}>
-                <span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span>
-                <ProductProgress label={mount.id} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
-              </Show>
-            </>}</Show>
+        <Show when={reading()}>
+          {(progress) => <div role="status" class="dinkster-progress-group dinkster-metadata">
+            <div class="dinkster-progress-caption">
+              <span>{message('library.models.reading')}</span>
+              <Show when={progress().waitingForRun} fallback={
+                <Show when={progress().bytesTotal > 0}><span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span></Show>
+              }><span>{message('library.models.waitingForRun')}</span></Show>
+            </div>
+            <Show when={progress().bytesTotal > 0}>
+              <ProductProgress label={message('library.models.reading')} value={progress().bytesDone / progress().bytesTotal} />
+            </Show>
           </div>}
-        </For>
+        </Show>
         <div class="library-model-items">
-          <Show when={rows().length > 0} fallback={<ProductEmptyState title={message('library.models.noMatch')} />}>
+          <Show when={rows().length > 0} fallback={<Show when={!reading()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
             <ProductModelList label={message('library.models.title')} models={rows()}
               onDownload={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)

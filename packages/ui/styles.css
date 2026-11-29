@@ -2405,9 +2405,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-row .dinkster-fact { min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
 .dinkster-model-download-row .dinkster-fact dt { color: var(--dinkster-text-secondary); }
 .dinkster-model-download-row .dinkster-fact dd { color: var(--dinkster-text-primary); text-align: left; overflow-wrap: anywhere; }
-.dinkster-model-download-progress { display: grid; gap: var(--dinkster-space-8); }
-.dinkster-model-download-progress-caption, .dinkster-model-download-failure { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
-.dinkster-model-download-progress-caption { color: var(--dinkster-text-secondary); }
+.dinkster-progress-group { display: grid; gap: var(--dinkster-space-8); }
+.dinkster-progress-caption, .dinkster-model-download-failure { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
+.dinkster-progress-caption { color: var(--dinkster-text-secondary); }
 .dinkster-model-download-failure { color: var(--dinkster-danger-foreground); }
 .dinkster-model-download-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--dinkster-space-16); }
 .dinkster-model-download-footer > p { flex: 1 1 220px; }
