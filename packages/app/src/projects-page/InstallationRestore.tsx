@@ -91,7 +91,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   }
   const refresh = () => page.load(read)
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(target: { readonly operation: 'restore'; readonly planId: string } | {
+  async function start(target: { readonly operation: 'restore' | 'remove'; readonly planId: string } | {
     readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string
@@ -132,7 +132,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       submitted = true
       const job = await request<SetupJob>(`installations/${target.operation}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planId }),
-      }, target.operation === 'move' || target.operation === 'development' ? receiveRefusals : undefined)
+      }, target.operation === 'move' || target.operation === 'development' || target.operation === 'remove' ? receiveRefusals : undefined)
       if (!disposed) await page.load(async () => job)
       return true
     } catch (failure) {

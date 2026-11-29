@@ -31,6 +31,7 @@ import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
+import { InstallationRemove } from './InstallationRemove.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { WslModelCopy } from '../wsl-job.js'
@@ -228,6 +229,7 @@ export function InstallationsView(props: {
   const [restoring, setRestoring] = createSignal<{ root: string; entry: number }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
+  const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [dismissedRead, setDismissedRead] = createSignal<Error>()
   const [notification, setNotification] = createSignal<{ message: string }>()
@@ -340,7 +342,7 @@ export function InstallationsView(props: {
           <ProductErrorBanner onDismiss={() => setDismissedRead(error())}>{error().message}</ProductErrorBanner>}</Show>
         <Show when={jobs.page.error()}><ProductTextButton label={message('setup.retry')} onClick={() => { void jobs.refresh() }} /></Show>
         <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-        <Show when={!restoring() && !moving() && !developing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
+        <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
             ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
@@ -368,6 +370,10 @@ export function InstallationsView(props: {
                       label: message('installations.development.title'),
                       disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => { setDeveloping({ root, name: installation().name }); setNarrowDetail(true) },
+                    }, {
+                      label: message('installations.remove.action'), intent: 'remove',
+                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
+                      onSelect: () => setRemoving({ root, name: installation().name, running: canStop(installation()) }),
                     }]} />
                     <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
@@ -389,6 +395,8 @@ export function InstallationsView(props: {
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>
+      <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} name={target.name} running={target.running} jobs={jobs}
+        onDismiss={() => setRemoving(undefined)} />}</Show>
     </ProductProjectsView>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </>

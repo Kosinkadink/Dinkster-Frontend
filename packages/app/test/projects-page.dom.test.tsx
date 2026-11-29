@@ -1677,6 +1677,95 @@ it('checks Move destinations before starting and follows the original row throug
   } finally { dispose() }
 })
 
+it('reviews removal without deleting, requires fresh approval after refusal, and follows the removal job', async () => {
+  vi.useFakeTimers()
+  let plans = 0
+  let starts = 0
+  let cancels = 0
+  let unsafe = true
+  let removed = false
+  let job: Record<string, unknown> | null = null
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith('/remove/plan')) {
+      plans++
+      expect(JSON.parse(String(init?.body))).toEqual({ root: stable.root })
+      return Response.json({ plan: { id: `remove-${plans}`, root: stable.root, sizeBytes: null,
+        deletedManagedSoftware: [{ path: `${stable.root}/current1`, sizeBytes: 3072 }],
+        retainedUserFiles: [{ path: `${stable.root}/outputs`, reason: 'user-files' }],
+        retainedSharedSoftware: [{ path: '/cache/shared-python', reason: 'shared', installations: [{ root: nightly.root, name: 'Nightly' }] }],
+        folder: { path: stable.root, removeIfEmpty: true },
+        refusal: unsafe ? { code: 'user-location-inside-software', message: 'PRIVATE_REMOVAL_DETAIL' } : null }, activeJob: job })
+    }
+    if (url.pathname.endsWith('/remove')) {
+      starts++
+      expect(JSON.parse(String(init?.body))).toEqual({ planId: `remove-${plans}` })
+      if (starts === 1) return Response.json({ error: 'plan-changed', refusal: { code: 'plan-changed', message: 'PRIVATE_REMOVAL_DETAIL' } }, { status: 409 })
+      job = { id: `remove-stable-${starts}`, root: stable.root, operation: 'remove', state: 'running', error: null, progress: null, installation: null }
+      return Response.json(job, { status: 202 })
+    }
+    if (url.pathname.includes('/jobs/remove-stable-')) {
+      if (init?.method === 'DELETE') { cancels++; job = { ...job, state: 'cancelling' } }
+      return Response.json(job)
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({
+    all: removed ? [nightly] : [stable, nightly], open: stable, engine: 'ready',
+  }) }} />, document.body)
+  const openRemoval = async () => {
+    document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(items.at(-1)!.textContent).toBe('Remove installation')
+    items.at(-1)!.click()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    await openRemoval()
+    expect(button('Stop and remove')!.disabled).toBe(true)
+    expect(document.querySelector('dialog')!.textContent).toContain('cannot be removed safely')
+    expect(document.body.textContent).not.toContain('PRIVATE_REMOVAL_DETAIL')
+    button('Cancel')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(starts).toBe(0)
+    unsafe = false
+    await openRemoval()
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.textContent).toContain('Not known')
+    expect(dialog.textContent).toContain('3 KB')
+    expect(dialog.textContent).toContain('Software shared with Nightly')
+    expect(dialog.textContent).toContain(`${stable.root}/outputs`)
+    expect(starts).toBe(0)
+    button('Stop and remove')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('dialog')!.textContent).toContain('What removal will delete has changed')
+    expect(button('Stop and remove')!.disabled).toBe(true)
+    button('Stop and remove')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(starts).toBe(1)
+    button('Review again')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(plans).toBe(3)
+    button('Stop and remove')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('dialog')).toBeNull()
+    expect(document.querySelector('[data-project-selection]')!.textContent).toContain('Removing installation')
+    button('Cancel')!.click(); await vi.advanceTimersByTimeAsync(0)
+    expect(cancels).toBe(1)
+    expect(document.querySelector('[data-project-selection]')!.textContent).toContain('Cancelling removal')
+    job = { ...(job ?? {}), state: 'cancelled' }
+    await vi.advanceTimersByTimeAsync(750)
+    expect(document.querySelector('[data-project-selection]')!.textContent).toContain('Removal cancelled')
+    await openRemoval()
+    button('Stop and remove')!.click(); await vi.advanceTimersByTimeAsync(0)
+    removed = true
+    job = { ...(job ?? {}), state: 'completed', result: { status: 'applied', retainedUserFiles: [{ path: `${stable.root}/outputs`, reason: 'user-files' }] } }
+    await vi.advanceTimersByTimeAsync(750)
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.textContent).toContain('Nightly')
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: Installation removed`])
+    expect(starts).toBe(3)
+  } finally { dispose() }
+})
+
 it('builds development sources from structured inputs and keeps plan and start refusals under their fields', async () => {
   vi.useFakeTimers()
   const plans: unknown[] = []
