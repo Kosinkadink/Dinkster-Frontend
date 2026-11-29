@@ -332,7 +332,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Allocation cannot be measured')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size.')
+  expect(document.body.textContent).not.toContain('Allocation cannot be measured')
+  const sizeFailures: RequestFailure[] = []
+  subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
+  expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
+    && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('Not known')
   sizeUnavailable = false

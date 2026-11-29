@@ -2188,6 +2188,7 @@
   "installations.size": "Size",
   "installations.sizeLoading": "Measuring installation size",
   "installations.sizeUnknown": "Not known",
+  "installations.sizeFailed": "Could not measure installation size.",
   "installations.sizeScope": "Size measures installed software only. Models, outputs, workflows and other user files are not included.",
   "installations.sizeSharedScope": "Size includes the shared software store, which may also serve other installations. Models, outputs, workflows and other user files are not included.",
   "installations.noSelectedBuild": "No selected build",

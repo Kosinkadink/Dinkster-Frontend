@@ -158,10 +158,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const readSpace = async () => {
     try {
       const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
-      if (!response.ok) throw await requestFailure(response)
+      if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as InstallationSpace
-    } catch (failure) {
-      throw new Error(failureMessage(failure))
+    } catch {
+      throw new Error(message('installations.sizeFailed'))
     }
   }
   const refresh = () => { void page.load(read); void space.load(readSpace) }

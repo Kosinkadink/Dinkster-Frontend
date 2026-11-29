@@ -2184,6 +2184,7 @@
   "installations.size": "大小",
   "installations.sizeLoading": "正在测量安装大小",
   "installations.sizeUnknown": "未知",
+  "installations.sizeFailed": "无法测量安装大小。",
   "installations.sizeScope": "大小仅计算已安装的软件，不包括模型、输出、工作流及其他用户文件。",
   "installations.sizeSharedScope": "大小包括可能供其他安装使用的共享软件存储，不包括模型、输出、工作流及其他用户文件。",
   "installations.noSelectedBuild": "未选择构建",
