@@ -362,6 +362,58 @@ export function problemDisplay(
   return labels.length === 0 ? diagnostic.message : `${labels.join('; ')}: ${diagnostic.message}`
 }
 
+export interface NodeProblemGroup {
+  readonly key: string
+  readonly graphId: string
+  readonly nodeId?: string
+  readonly instancePath?: readonly string[]
+  readonly lines: readonly NodeProblemLine[]
+}
+
+/** One block per node occurrence; diagnostics without a node stay visible together. */
+export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
+  instancePath: readonly string[] | undefined): readonly NodeProblemGroup[] {
+  const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
+  const paths = new Map<string, readonly string[][]>()
+  const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
+    if (parents.has(id)) return
+    paths.set(id, [...(paths.get(id) ?? []), [...path]])
+    for (const node of Object.values(document.graphs[id]?.nodes ?? {})) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) visit(child, [...path, node.id], new Set([...parents, id]))
+    }
+  }
+  visit(document.root, [], new Set())
+  for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
+    const targets = diagnosticNodeTargets(diagnostic, document)
+    const places = targets.length === 0 ? [{ nodeId: undefined, graphId, instancePath: undefined }] : targets.flatMap((target) => {
+      const into = target.graphId ?? graphId
+      const exact = target.instancePath ?? (into === graphId ? instancePath : undefined)
+      return (exact === undefined ? paths.get(into) ?? [[]] : [exact]).map((path) => ({
+        nodeId: target.nodeId, graphId: into, instancePath: path,
+      }))
+    })
+    const seen = new Set<string>()
+    for (const place of places) {
+      const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
+      if (seen.has(key)) continue
+      seen.add(key)
+      const group: NodeProblemGroup & { lines: NodeProblemLine[] } = groups.get(key) ?? { key, graphId: place.graphId,
+        ...(place.nodeId === undefined ? {} : { nodeId: place.nodeId }),
+        ...(place.instancePath === undefined ? {} : { instancePath: place.instancePath }), lines: [] }
+      const row = place.nodeId === undefined ? undefined : diagnosticRow(diagnostic, place.nodeId, undefined)
+      if (!group.lines.some((line) => line.row === row && line.diagnostic.code === diagnostic.code &&
+        line.diagnostic.message === diagnostic.message)) {
+        group.lines.push({ kind: problemKindOf(diagnostic), diagnostic, ...(row === undefined ? {} : { row }) })
+      }
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()].map((group) => ({ ...group,
+    lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
+  })).sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
+}
+
 export interface ProblemGroup {
   readonly key: string
   readonly title: string

@@ -1856,8 +1856,7 @@ export function App(props: {
         },
       }
     },
-    all: () => {
-      const diagnostics = problemDiagnostics()
+    all: (diagnostics) => {
       const tab = activeTab()
       if (tab === undefined || diagnostics.length === 0) return undefined
       const fixes = diagnostics.flatMap((diagnostic) => {
