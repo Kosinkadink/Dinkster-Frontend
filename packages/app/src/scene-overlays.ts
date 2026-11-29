@@ -940,8 +940,17 @@ export function deriveSceneOverlays(args: {
   // The global setting is the default; a stored node.mirrorPreviews override
   // wins for that node, so derivation runs when anything can estimate and
   // each node's effective value gates its own estimate.
-  const nodeMirrorsOn = (nodeId: string): boolean =>
-    args.def?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
+  const nodeMirrorsOn = (nodeId: string, path: readonly string[] | undefined = instancePath): boolean => {
+    let graph = args.def
+    if (args.doc !== undefined && path !== instancePath) {
+      graph = args.doc.graphs[args.doc.root]
+      for (const hop of path ?? []) {
+        const child = graph?.nodes[hop] && subgraphDefIdOf(graph.nodes[hop]!.type)
+        graph = child === undefined ? undefined : args.doc.graphs[child]
+      }
+    }
+    return graph?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
+  }
   const anyMirrorsOn = args.mirrorPreviews === true ||
     (args.def !== undefined && Object.values(args.def.nodes).some((n) => n.mirrorPreviews === true))
   const recordedProducerArgs = {
@@ -962,7 +971,19 @@ export function deriveSceneOverlays(args: {
     anyMirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           enabled: nodeMirrorsOn,
-          producerValue: currentProducerValue,
+          producerValue: (nodeId, outputId, path) => {
+            if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return currentProducerValue(nodeId, outputId)
+            if (exec === undefined) return undefined
+            const sourceOccurrences = occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource })
+            const display = recordedProducerDisplay({
+              ...recordedProducerArgs,
+              runtimeIdsOf: (id) => sourceOccurrences.own.get(id) ?? [],
+            }, nodeId, outputId, true)
+            return display?.stale === true ? undefined : display?.value
+          },
+          ...(args.doc === undefined || instancePath === undefined ? {} : {
+            occurrence: { document: args.doc, instancePath },
+          }),
         })
       : undefined
 
