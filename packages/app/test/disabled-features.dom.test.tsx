@@ -38,6 +38,7 @@ it('retains the loaded Library page and selection when a dock resize is committe
   }))
   vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
   ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
   const host = document.createElement('div')
   document.body.append(host)
   dispose = render(() => <App app={app} />, host)

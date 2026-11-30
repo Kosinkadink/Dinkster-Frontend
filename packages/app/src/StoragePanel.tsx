@@ -9,7 +9,7 @@ import Star from 'lucide-solid/icons/star'
 import Lock from 'lucide-solid/icons/lock'
 import Plus from 'lucide-solid/icons/plus'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
-import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductErrorBanner, ProductField, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
@@ -70,6 +70,7 @@ export function StorageFolders(props: {
   const [locations, setLocations] = createSignal<MountLocations>()
   const [models, setModels] = createSignal<ModelSettingsState>()
   const [error, setError] = createSignal('')
+  const [loadError, setLoadError] = createSignal('')
   const [operatorNotice, setOperatorNotice] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders'>()
@@ -98,9 +99,9 @@ export function StorageFolders(props: {
       setLocations(paths.status === 'fulfilled' ? paths.value : undefined)
       setModels(modelState.status === 'fulfilled' ? modelState.value : undefined)
       setOperatorNotice(paths.status === 'rejected' || modelState.status === 'rejected')
-      setError('')
+      setLoadError('')
     } catch (cause) {
-      if (current()) setError(failureMessage(cause, message('request.storageLoadFailed')))
+      if (current()) setLoadError(failureMessage(cause, message('request.storageLoadFailed')))
     }
   }
   createEffect(() => {
@@ -111,6 +112,7 @@ export function StorageFolders(props: {
     setLocations(undefined)
     setModels(undefined)
     setError('')
+    setLoadError('')
     setOperatorNotice(false)
     setNotification(undefined)
     setBusy(false)
@@ -366,9 +368,10 @@ export function StorageFolders(props: {
     </Show>
 
   return <div class="storage-folders" data-testid="storage-folders">
-    <Show when={error() && !leaving()}><ProductPanelMessage tone="error" message={message('panel.loadFailed')}
+    <Show when={error() && !leaving()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
+    <Show when={loadError()}><ProductPanelMessage tone="error" message={message('panel.loadFailed')}
       action={<ProductTextButton disabled={busy()} label={message('common.tryAgain')} onClick={() => { void load() }} />} /></Show>
-    <Show when={settings()} fallback={<Show when={!error()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
+    <Show when={settings()} fallback={<Show when={!loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
       <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>

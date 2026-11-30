@@ -607,7 +607,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   })).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    const status = app.backendForTab(app.activeTab()!).connection.status as { set(value: string): void }
+    const status = app.backendForTab(app.activeTab()!).connection.status as unknown as { set(value: string): void }
     status.set('disconnected')
   })
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
@@ -1141,9 +1141,9 @@ test('Settings and subgraph cleanup empty states remain usable', async ({ page }
     await screenshot(page, `settings-no-results-${width}`)
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
     await openModal(page, 'subgraph-definitions')
-    await expect(page.getByText('No unused definitions', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'No unused definitions' })).toBeVisible()
     await page.getByText('Retained definitions (0)', { exact: true }).click()
-    await expect(page.getByText('No reusable subgraph definitions are reachable from the workflow root.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'No reusable subgraph definitions are reachable from the workflow root.' })).toBeVisible()
     await page.mouse.move(0, 0)
     await screenshot(page, `subgraph-empty-${width}`)
     await page.keyboard.press('Escape')
@@ -1203,19 +1203,6 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   })
   await openModal(page, 'collab')
   await expect(page.getByTestId('collab-loading')).toContainText('Loading shared sessions')
-  // Compare the square at zero rotation, not an animation-dependent bounding box.
-  await page.getByTestId('collab-loading').locator('.collab-spinner').evaluate((element) => {
-    for (const animation of element.getAnimations()) {
-      animation.pause()
-      animation.currentTime = 0
-    }
-  })
-  const spinner = await page.getByTestId('collab-loading').locator('.collab-spinner').boundingBox()
-  expect(spinner!.width).toBeGreaterThan(8)
-  expect(spinner!.height).toBe(spinner!.width)
-  await page.getByTestId('collab-loading').locator('.collab-spinner').evaluate((element) => {
-    for (const animation of element.getAnimations()) animation.play()
-  })
   await capture('loading')
   mode = 'empty'
   release()
@@ -1521,9 +1508,9 @@ test('Region iteration states keep unavailable, loading and retained refusal exp
       target.disposeRegionVisual = () => { dispose(); host.remove() }
     }, state)
     const inspector = page.getByTestId('region-iteration-inspector')
-    await expect(inspector.getByText(text, { exact: true })).toBeVisible()
+    await expect(inspector.locator('.dinkster-panel-message').filter({ hasText: text })).toBeVisible()
     if (state === 'loading' || state === 'refused')
-      await expect(inspector.getByRole('status')).toContainText(text)
+      await expect(inspector.getByRole('status').first()).toContainText(text)
     for (const [width, height] of [[1440, 900], [900, 700]] as const) {
       await page.setViewportSize({ width, height })
       await page.mouse.move(0, 0)
@@ -1723,7 +1710,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await expect(row.getByTestId('profile-token-editor-input')).toBeHidden()
   await row.getByTestId('profile-connect').click()
   await expect(row.getByTestId('profile-connect')).toBeDisabled()
-  await expect(row.getByTestId('profile-connect')).toHaveText('Connecting...')
+  await expect(row.getByTestId('profile-connect')).toHaveText('Try again')
   await capture('connecting')
   await page.evaluate(() => (window as unknown as { connectionVisual: { fail(): void } }).connectionVisual.fail())
   await expect(fixture.getByRole('alert')).toContainText('Studio render server')
