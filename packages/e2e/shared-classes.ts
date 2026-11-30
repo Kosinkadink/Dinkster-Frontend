@@ -34,6 +34,7 @@ export function watchSharedClasses(
 ) {
   const declared = new Set(allowed)
   const errors = new Set<string>()
+  const internals = new WeakMap<Element, ElementInternals>()
   const check = (value: string | null) => {
     for (const name of value?.split(/\s+/u).filter(Boolean) ?? [])
       if (!declared.has(name))
@@ -47,7 +48,8 @@ export function watchSharedClasses(
     for (const element of elements) {
       check(element.getAttribute('class'))
       if (element instanceof HTMLTemplateElement) observe(element.content)
-      if (element.shadowRoot) observe(element.shadowRoot)
+      const shadow = internals.get(element)?.shadowRoot ?? element.shadowRoot
+      if (shadow) observe(shadow)
     }
   }
   const receive = (records: MutationRecord[]) => {
@@ -185,6 +187,18 @@ export function watchSharedClasses(
   restore.push(() => {
     Element.prototype.attachShadow = attachShadow
   })
+  const attachInternals = HTMLElement.prototype.attachInternals
+  if (attachInternals) {
+    HTMLElement.prototype.attachInternals = function () {
+      const value = attachInternals.call(this)
+      internals.set(this, value)
+      if (value.shadowRoot) observe(value.shadowRoot)
+      return value
+    }
+    restore.push(() => {
+      HTMLElement.prototype.attachInternals = attachInternals
+    })
+  }
   // Template contents are not descendants of their host for mutation observation.
   // Observe parser results before callers can mutate and clear detached children.
   for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
