@@ -57,6 +57,26 @@ try {
   await input.press('ArrowDown')
   await page.locator('[data-group="core.nodes"] [aria-selected=true]').filter({ hasText: 'Benchmark node 000' }).waitFor({ state: 'visible' })
   console.log('Keyboard wrap reaches the last result and returns to the first.')
+  const list = page.getByRole('listbox', { name: 'Search Dinkster' })
+  for (const viewport of [{ width: 900, height: 600 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport)
+    await list.evaluate(element => { element.scrollTop = element.scrollHeight })
+    await page.locator('[data-group="core.nodes"] [role=option]').filter({ hasText: 'Benchmark node 653' }).waitFor({ state: 'visible' })
+    const box = await list.boundingBox()
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await page.mouse.move(point.x, point.y)
+    const position = await list.evaluate(element => element.scrollTop)
+    await page.mouse.move(point.x + 1, point.y)
+    const selectedUnderPointer = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role=option]')?.getAttribute('aria-selected') === 'true', { x: point.x + 1, y: point.y })
+    if (!selectedUnderPointer || await list.evaluate(element => element.scrollTop) !== position) {
+      throw new Error('Pointer highlight moved the scrolled list or missed its row')
+    }
+  }
+  await input.fill('node 653')
+  await page.locator('[data-group="core.nodes"] [role=option]').filter({ hasText: 'Benchmark node 653' }).waitFor({ state: 'visible' })
+  await input.fill('')
+  await page.locator('[data-group="core.nodes"] [role=option]').filter({ hasText: 'Benchmark node 000' }).waitFor({ state: 'visible' })
+  console.log('Resizing, scrolling to the tail, pointer selection and filtering preserve reachable results.')
 } finally {
   await browser.close()
 }

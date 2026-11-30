@@ -470,11 +470,17 @@ export function ProductSearch(props: {
       return <For each={all}>{(row) => <Row row={row} />}</For>
     }
     let body!: HTMLDivElement
+    let before!: HTMLDivElement
+    let after!: HTMLDivElement
     let stride = 0
     let gap = 0
     const [start, setStart] = createSignal(0)
     const [end, setEnd] = createSignal(24)
     const [spacing, setSpacing] = createSignal(0)
+    createEffect(() => {
+      before.style.height = `${Math.max(0, start() * spacing() - gap)}px`
+      after.style.height = `${Math.max(0, (all.length - end()) * spacing() - gap)}px`
+    })
     const offset = () => body.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - list.clientTop
     const update = () => {
       const row = body.querySelector<HTMLElement>('[role="option"]')
@@ -507,11 +513,11 @@ export function ProductSearch(props: {
       observer.observe(list)
       onCleanup(() => { windows.delete(window); observer.disconnect() })
     })
-    return <div ref={body} style={{
-      display: 'grid', gap: 'inherit',
-      'padding-top': `${start() * spacing()}px`,
-      'padding-bottom': `${(all.length - end()) * spacing()}px`,
-    }}><For each={all.slice(start(), end())}>{(row, index) => <Row row={row} position={start() + index() + 1} size={all.length} />}</For></div>
+    return <div ref={body} class="dinkster-search-group">
+      <div ref={before} hidden={start() === 0} aria-hidden="true" />
+      <For each={all.slice(start(), end())}>{(row, index) => <Row row={row} position={start() + index() + 1} size={all.length} />}</For>
+      <div ref={after} hidden={end() === all.length} aria-hidden="true" />
+    </div>
   }
   return (
     <div
