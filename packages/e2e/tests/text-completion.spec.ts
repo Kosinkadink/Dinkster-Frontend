@@ -192,6 +192,7 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   const compactEditor = page.getByTestId('widget-editor')
   await expect(compactEditor).toHaveAttribute('data-editor-surface', 'in-row')
   await expect(compactEditor.locator('input')).toBeVisible()
+  await expect(compactEditor.locator('input')).toHaveAttribute('spellcheck', 'false')
   await expect(compactEditor.locator('textarea')).toHaveCount(0)
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-in-row.png`,
@@ -224,6 +225,10 @@ test('ordinary Text uses a compact editor and switches views only from its conte
       view: tab.store.doc.view.graphs.g0!.nodes.clip!.views?.text,
     }
   })).toEqual({ value: '', view: 'multiline' })
+
+  const fullBox = await openEditor(page)
+  await expect(fullBox).toHaveAttribute('spellcheck', 'true')
+  await page.keyboard.press('Escape')
 
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() => {
