@@ -148,6 +148,28 @@ describe('settings registry', () => {
 
 describe('keybindings', () => {
   const event = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, ...over }) as KeyboardEvent
+  it('dispatches each binding and preserves the other binding across edits, removal and reload', () => {
+    const store = storage()
+    const keys = new KeybindingRegistry(new SettingsRegistry(store))
+    keys.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBe('delete')
+    keys.set('delete', ['Delete', 'Alt+Backspace'])
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBeUndefined()
+    expect(keys.match(event('Backspace', { altKey: true }))).toBe('delete')
+    keys.set('delete', ['Alt+Backspace'])
+    const restored = new KeybindingRegistry(new SettingsRegistry(store))
+    restored.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(restored.combos('delete')).toEqual(['alt+backspace'])
+    expect(restored.match(event('Delete'))).toBeUndefined()
+    expect(restored.match(event('Backspace', { altKey: true }))).toBe('delete')
+    restored.register({ command: 'other', combo: 'Alt+Backspace' })
+    expect(restored.conflicts().get('alt+backspace')).toEqual(['delete', 'other'])
+    restored.reset('delete')
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace'])
+    expect(restored.conflicts().size).toBe(0)
+  })
   it('reloads remote overrides from the settings envelope', () => {
     const store = storage()
     const settings = new SettingsRegistry(store)
