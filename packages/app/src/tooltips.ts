@@ -268,7 +268,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
       : state === 'unknown' ? translate('canvas.hover.widget.unknown') : undefined
-    const prefix = absence !== undefined ? '' : state === 'expected'
+    const prefix = absence !== undefined || saveTarget && !t.connected ? '' : state === 'expected'
       ? translate('canvas.hover.widget.arriving')
       : state === 'cached'
         ? translate('canvas.hover.widget.cached')
@@ -286,7 +286,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
         ? [formatReadOnlyWidgetValue(value, row.spec)]
         : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
     const incomingReadout = absence === undefined
-      ? readout(incomingValue) : [absence]
+      ? saveTarget && !t.connected && t.destination !== undefined ? [t.destination] : readout(incomingValue) : [absence]
     const storedReadout = t.companion && t.connected
       ? readout(value)
         .map((text, index) => index === 0 ? translate('canvas.hover.widget.reused', { value: text }) : text) : []

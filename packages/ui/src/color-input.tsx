@@ -17,7 +17,7 @@ import {
   CanvasColorSquare,
   type CanvasColorPoint,
 } from './canvas-color.js'
-import { ProductTextInput } from './controls.js'
+import { ProductFieldError, ProductTextInput } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
 
@@ -203,9 +203,9 @@ export function ProductColorInput(
               />
             </label>
             <Show when={invalid()}>
-              <p id={errorId} class="dinkster-field-error">
+              <ProductFieldError id={errorId}>
                 {strings.colorInvalid}
-              </p>
+              </ProductFieldError>
             </Show>
             <CanvasColorPicker
               point={point()}
