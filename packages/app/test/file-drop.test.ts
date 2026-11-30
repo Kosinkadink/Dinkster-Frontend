@@ -261,23 +261,33 @@ describe('file-drop lifecycle gates', () => {
     }
   }
 
-  it.each(['deletion', 'navigation'] as const)('aborts immediately and idempotently on graph %s', (loss) => {
+  it.each(['deletion', 'navigation', 'instance deletion', 'sibling navigation'] as const)('aborts immediately and idempotently on graph %s', (loss) => {
     const documents = source<WorkflowDocument>()
     const stacks = source<readonly string[]>()
+    const paths = source<readonly string[]>()
+    const concrete = loss === 'instance deletion' || loss === 'sibling navigation'
     const abort = new AbortController()
     const retired = vi.fn()
     const stop = watchFileDropGraphOwner({
       graphId: 'g0', document: documents.signal, graphStack: stacks.signal,
+      instancePath: concrete ? ['left'] : undefined, instancePathSignal: paths.signal,
       cancel: () => abort.abort(), onRetired: retired,
     })
     expect(abort.signal.aborted).toBe(false)
     if (loss === 'deletion') documents.emit({ graphs: {} } as unknown as WorkflowDocument)
-    else stacks.emit(['g0', 'g1'])
+    else if (loss === 'navigation') stacks.emit(['g0', 'g1'])
+    else if (loss === 'instance deletion') documents.emit({ root: 'root', graphs: {
+      root: { id: 'root', nodes: { right: { id: 'right', type: '#g0', values: {} } } },
+      g0: { id: 'g0', nodes: {} },
+    } } as unknown as WorkflowDocument)
+    else paths.emit(['right'])
     expect(abort.signal.aborted).toBe(true)
-    expect(retired).toHaveBeenCalledTimes(loss === 'deletion' ? 1 : 0)
+    const retirement = loss === 'deletion' || loss === 'instance deletion' ? 1 : 0
+    expect(retired).toHaveBeenCalledTimes(retirement)
     documents.emit({ graphs: {} } as unknown as WorkflowDocument)
     stacks.emit(['g0', 'g2'])
-    expect(retired).toHaveBeenCalledTimes(loss === 'deletion' ? 1 : 0)
+    paths.emit(['left'])
+    expect(retired).toHaveBeenCalledTimes(retirement)
     stop(); stop()
   })
 

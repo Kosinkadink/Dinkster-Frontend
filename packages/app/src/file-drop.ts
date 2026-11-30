@@ -1,4 +1,4 @@
-import { defaultValuesOf, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
+import { defaultValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 
@@ -60,9 +60,11 @@ export function startCanvasFileDrop(locked: boolean, start: () => void): boolean
   return true
 }
 
-/** Cancel a pending drop as soon as its graph is deleted or navigated away from. */
+/** Cancel a pending import when its graph or concrete destination is lost. */
 export function watchFileDropGraphOwner(p: {
   readonly graphId: string
+  readonly instancePath: readonly string[] | undefined
+  readonly instancePathSignal: { readonly subscribe: (listener: (path: readonly string[]) => void) => () => void }
   readonly document: { readonly subscribe: (listener: (document: WorkflowDocument) => void) => () => void }
   readonly graphStack: { readonly subscribe: (listener: (stack: readonly string[]) => void) => () => void }
   readonly cancel: () => void
@@ -76,15 +78,20 @@ export function watchFileDropGraphOwner(p: {
     p.cancel()
   }
   const stopDocument = p.document.subscribe((document) => {
-    if (document.graphs[p.graphId] === undefined) cancel(true)
+    if (document.graphs[p.graphId] === undefined ||
+        (p.instancePath !== undefined && graphAtInstancePath(document, p.instancePath)?.id !== p.graphId)) cancel(true)
   })
   const stopStack = p.graphStack.subscribe((stack) => {
     if (stack.at(-1) !== p.graphId) cancel(false)
+  })
+  const stopPath = p.instancePathSignal.subscribe((path) => {
+    if (JSON.stringify(path) !== JSON.stringify(p.instancePath)) cancel(false)
   })
   return () => {
     live = false
     stopDocument()
     stopStack()
+    stopPath()
   }
 }
 

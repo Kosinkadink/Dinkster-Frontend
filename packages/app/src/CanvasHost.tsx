@@ -6760,6 +6760,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         cancelable: true,
       })
       const graphId = currentGraphId(tab)
+      const instancePath = viewInstancePath(tab)
       const backend = props.app.backendForTab(tab)
       const project = activeProjectId()
       let graphRetired = false
@@ -6785,6 +6786,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const live = !settled && props.app.tabs.get().includes(tab) && activeTab() === tab &&
           activeProjectId() === project &&
           props.app.backendForTab(tab) === backend && !graphRetired && currentGraphId(tab) === graphId &&
+          JSON.stringify(viewInstancePath(tab)) === JSON.stringify(instancePath) &&
           tab.execution === undefined && !externallyModalLocked()
         if (!live && !settled) finish()
         return live
@@ -6801,6 +6803,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const stopSplitWatch = props.app.editorSplits.layout.subscribe(cancelIfOwnerLost)
       const stopGraphOwnerWatch = watchFileDropGraphOwner({
         graphId,
+        instancePath,
+        instancePathSignal: tab.instancePath,
         document: tab.store.document,
         graphStack: tab.graphStack,
         cancel: finish,
