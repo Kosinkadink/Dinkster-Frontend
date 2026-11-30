@@ -792,6 +792,61 @@ describe('shared model management', () => {
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
     revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
 
+  it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
+    let payload: unknown = fixtures['available']
+    let status = 200
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: state.project,
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(status, payload)
+      } })
+    const read = () => connection.fetchModelLocationChildren('studio / models', 'shared:7')
+    const available = await read()
+    expect(requested?.url).toBe('/engine/api/models/locations/studio%20%2F%20models/children?project=work+%2F+client&revision=shared%3A7')
+    expect(requested?.init?.cache).toBe('no-store')
+    expect(available.children.status).toBe('available')
+    if (available.children.status === 'unavailable') throw new Error('Expected discovered entries')
+    expect(available.children.entries.find((row) => row.name === 'upscale_models')?.kinds).toEqual(['model/upscale', 'model/upscaler'])
+    expect(available.children.entries.find((row) => row.name === 'not_a_known_kind')).toEqual({ name: 'not_a_known_kind', kinds: [], state: 'available' })
+    expect(available.children.entries.find((row) => row.name === 'linked')?.state).toBe('symlink')
+    for (const key of ['truncated', 'unavailable']) {
+      payload = fixtures[key]
+      expect((await read()).children.status).toBe(key)
+    }
+    for (const invalid of [
+      { ...available, location: 'another-root' },
+      { ...available, revision: 'shared:6' },
+      { ...available, children: { status: 'available' } },
+      { ...available, children: { status: 'available', entries: [...available.children.entries, available.children.entries[0]] } },
+      { ...available, children: { status: 'unavailable', reason: 'unknown' } },
+      { ...available, children: { status: 'available', entries: [{ name: 'linked', kinds: [], state: 'available-ish' }] } },
+      { ...available, children: { status: 'available', entries: [{ name: 'models', kinds: ['media/image'], state: 'available' }] } },
+    ]) {
+      payload = invalid
+      await expect(read()).rejects.toThrow('Malformed model folder children')
+    }
+    status = 409
+    payload = { error: 'model settings changed; refresh' }
+    await expect(read()).rejects.toMatchObject({ status: 409 })
+    const cancel = new AbortController()
+    cancel.abort(new Error('Panel closed'))
+    await expect(connection.fetchModelLocationChildren('studio / models', 'shared:7', cancel.signal)).rejects.toThrow('Panel closed')
+    let transportSignal: AbortSignal | undefined
+    const waiting = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_, init) => {
+        transportSignal = init?.signal ?? undefined
+        return new Promise((_, reject) => transportSignal?.addEventListener('abort', () => reject(transportSignal?.reason), { once: true }))
+      } })
+    const closing = new AbortController()
+    const pending = waiting.fetchModelLocationChildren('studio / models', 'shared:7', closing.signal)
+    const canceled = expect(pending).rejects.toThrow('Panel closed')
+    closing.abort(new Error('Panel closed'))
+    await canceled
+    expect(transportSignal?.aborted).toBe(true)
+  })
+
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {
     const calls: { url: string; body: unknown }[] = []
     let status = 200
