@@ -34,14 +34,39 @@ it.each([false, true])('commits arithmetic in a local in-row editor on Tab (reve
   } finally { dispose() }
 })
 
+it('keeps the Save mount filter query while narrowing choices and clears it when reopened', async () => {
+  const dispose = render(() => <SaveTargetSpace value={{ mount: 'output', prefix: 'renders/first' }} wired={false}
+    fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
+      { id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' },
+    ] })} commit={async () => true} queue={() => {}} />, document.body)
+  try {
+    const mount = document.querySelector<HTMLButtonElement>('button')!
+    await vi.waitFor(() => expect(mount.textContent).toContain('output'))
+    mount.click()
+    const filter = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
+    for (const character of 'tern') {
+      filter.value += character
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+      await Promise.resolve()
+    }
+    expect(filter.value).toBe('tern')
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['alternate'])
+    filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(document.querySelector('input[role="combobox"]')).toBeNull()
+    mount.click()
+    expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')!.value).toBe('')
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(3)
+  } finally { dispose() }
+})
+
 it('edits only unwired mapped Save parts and discards a draft when that part becomes blocked', async () => {
   const [mode, setMode] = createSolidSignal<'name-wired' | 'mount-unknown' | 'readOnly' | 'disabled'>('name-wired')
   const changes: Json[] = []
   const dispose = render(() => <SaveTargetSpace value={undefined} wired={false}
     parts={{
-      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive', declared: null,
+      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive',
         wired: mode() === 'mount-unknown', readOnly: false, disabled: false },
-      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name', declared: 'declared/name',
+      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name',
         wired: mode() === 'name-wired', readOnly: mode() === 'readOnly', disabled: mode() === 'disabled' },
     }}
     fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
@@ -50,22 +75,16 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   try {
     const name = document.querySelector('input')!
     const mount = document.querySelector('button')!
-    const reset = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to default')!
     await vi.waitFor(() => expect(mount.textContent).toContain('archive'))
     expect(name.value).toBe('arriving/name')
     expect(name.readOnly).toBe(true)
-    reset().click()
-    expect(name.value).toBe('arriving/name')
-    expect(mount.textContent).toContain('Project default')
-    mount.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }]))
     setMode('mount-unknown')
     expect(mount.textContent).toContain('Not known yet')
     expect(name.value).toBe('stored/name')
     expect(name.readOnly).toBe(false)
     name.value = 'new/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
     name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }, { prefix: 'new/name' }]))
+    await vi.waitFor(() => expect(changes).toEqual([{ prefix: 'new/name' }]))
     for (const state of ['readOnly', 'disabled'] as const) {
       setMode('mount-unknown')
       name.value = 'discard/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
@@ -74,7 +93,7 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
       expect(name.readOnly).toBe(true)
       name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await Promise.resolve()
-      expect(changes).toHaveLength(2)
+      expect(changes).toHaveLength(1)
     }
   } finally { dispose() }
 })
@@ -119,14 +138,14 @@ it('drops an open Save target draft when access changes and keeps its stored nam
   } finally { dispose() }
 })
 
-it('keeps mount recovery and declared-default reset inside the Save target editor without changing a wired target', async () => {
+it('keeps mount recovery inside the Save target editor without changing a wired target', async () => {
   const root = document.createElement('div'); document.body.append(root)
   const [wired, setWired] = createSolidSignal(false)
   const [requestState, setRequestState] = createSolidSignal(0)
   const [value, setValue] = createSolidSignal<Json>({ mount: 'usb1', prefix: 'shots/shot_042' })
   const commit = vi.fn(async () => true)
   const dispose = render(() => <SaveTargetSpace value={value()} wired={wired()}
-    declared={{ prefix: 'ComfyUI' }} help="Relative name only"
+    help="Relative name only"
     fetchMounts={async () => {
       requestState()
       return { activeOutputMount: 'output', mountChangesAllowed: false,
@@ -135,14 +154,14 @@ it('keeps mount recovery and declared-default reset inside the Save target edito
     commit={commit} queue={() => {}} />, root)
   const button = (label: string) => [...root.querySelectorAll('button')].find((entry) => entry.textContent === label)
   try {
-    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('usb1 not found.'))
+    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"usb1" not found.'))
     expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('usb1')
     setRequestState(1)
     expect(button('Use project default')).toBeUndefined()
     expect(root.querySelector('.dinkster-canvas-target-name')?.getAttribute('title')).toBe('Relative name only')
     button('Details')!.click()
     const recovery = document.querySelector('[role="dialog"] button') as HTMLButtonElement
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('usb1 is not on this machine.')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('"usb1" is not on this machine.')
     recovery.focus()
     const recoverKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     recovery.dispatchEvent(recoverKey)
@@ -155,13 +174,6 @@ it('keeps mount recovery and declared-default reset inside the Save target edito
     expect(root.querySelector('input')!.value).toBe('shots/shot_042')
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
-    expect(button('Reset to default')).toBeDefined()
-    button('Reset to default')!.focus()
-    const resetKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    button('Reset to default')!.dispatchEvent(resetKey)
-    expect(resetKey.defaultPrevented).toBe(false)
-    button('Reset to default')!.click()
-    expect(root.querySelector('input')!.value).toBe('ComfyUI')
     expect(button('Reset to default')).toBeUndefined()
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
@@ -169,6 +181,40 @@ it('keeps mount recovery and declared-default reset inside the Save target edito
     expect(button('Use project default')).toBeUndefined()
     expect(button('Reset to default')).toBeUndefined()
     expect(root.querySelector('input')!.readOnly).toBe(true)
+  } finally { dispose() }
+})
+
+it('opens Storage for a missing target until the project output is writable, then restores the fix in the same field', async () => {
+  const [ready, setReady] = createSolidSignal(false)
+  let opened = 0
+  const root = document.createElement('div'); document.body.append(root)
+  const commit = vi.fn(async () => true)
+  const dispose = render(() => <SaveTargetSpace value={{ mount: 'renders', prefix: 'portraits/first' }} wired={false}
+    fetchMounts={ready()
+      ? async () => ({ activeOutputMount: 'output', mountChangesAllowed: false,
+        mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }] })
+      : async () => ({ activeOutputMount: 'output', mountChangesAllowed: false,
+        mounts: [{ id: 'output', mode: 'readwrite', state: 'offline' }] })}
+    openStorage={() => { opened++ }} commit={commit} queue={() => {}} />, root)
+  const details = () => [...root.querySelectorAll('button')].find((entry) => entry.textContent === 'Details')!
+  try {
+    await vi.waitFor(() => expect(details()).toBeDefined())
+    details().click()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`"renders" is missing and this project's output mount "output" is not available.`)
+    const storage = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!
+    expect(storage.textContent).toBe('Open Storage')
+    storage.click()
+    expect(opened).toBe(1)
+    expect(root.querySelector('input')!.value).toBe('portraits/first')
+    setReady(true)
+    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"renders" not found.'))
+    details().click()
+    const fix = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!
+    expect(fix.textContent).toBe('Use project default')
+    fix.click()
+    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Project default')
+    expect(root.querySelector('input')!.value).toBe('portraits/first')
+    expect(commit).not.toHaveBeenCalled()
   } finally { dispose() }
 })
 
@@ -317,8 +363,9 @@ it.each([false, true])('edits structured save destinations with writable grants 
       { id: 'archive', mode: 'readwrite', state: 'ready' },
       { id: 'reference', mode: 'read', state: 'ready' },
       { id: 'offline', mode: 'readwrite', state: 'missing' },
+      { id: 'denied', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
     ] }) } }),
-    dispatchTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
+    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const root = document.createElement('div'); document.body.append(root)
   const open = () => render(() => <WidgetEditor app={app} ed={{
@@ -382,7 +429,7 @@ it.each([
   const registry = createWidgetRegistry()
   const app = { widgetRegistry: registry, widgetRegistryForTab: () => registry,
     registryForTab: () => ({ resolve: () => schema }), executionForTab: () => undefined,
-    dispatchTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
+    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const input = inputsOf(schema).find((row) => row.id === id)!
   const root = document.createElement('div'); document.body.append(root)
@@ -483,7 +530,7 @@ it('edits a crop region atomically, rejects invalid drafts and supports undo', a
   const registry = createWidgetRegistry()
   const app = {
     widgetRegistry: registry, widgetRegistryForTab: () => registry,
-    dispatchTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
+    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const root = document.createElement('div'); document.body.append(root)
   const dispose = render(() => <WidgetEditor app={app} ed={{
@@ -529,8 +576,9 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
       { id: 'archive', mode: 'readwrite', state: 'ready' },
       { id: 'reference', mode: 'read', state: 'ready' },
       { id: 'offline', mode: 'readwrite', state: 'missing' },
+      { id: 'denied', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
     ] }) } }),
-    dispatchTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
+    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)

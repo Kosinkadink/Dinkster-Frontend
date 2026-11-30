@@ -74,6 +74,7 @@ export interface PreviewRing {
 export interface ExecutionLogEntry {
   readonly level: 'info' | 'warning'
   readonly message: string
+  readonly code?: string
   /** Backend emit time when stamped, else client arrival time (epoch ms). */
   readonly timestamp: number
   /** Absent on run-level records not attributed to one node. */
@@ -83,9 +84,25 @@ export interface ExecutionLogEntry {
   readonly pythonLevel?: string
   /** Per-job envelope sequence number; strictly increasing within a run. */
   readonly seq: number
+  readonly rewriteId?: string
+  /** Newest applied rewrite; seq and timestamp keep the first observation. */
+  readonly updatedSeq?: number
 }
 
-/** Content-addressed file retained by a completed execution. */
+/** One retained progress line per runtime node, separate from printed logs. */
+export interface ExecutionProgressReport {
+  readonly step?: number
+  readonly total?: number
+  readonly text?: string
+  readonly startedAt: number
+  readonly updatedAt: number
+  readonly initialStep?: number
+  /** Last ordinary log before this line began; resolves same-millisecond ties. */
+  readonly afterLogSeq?: number
+  readonly endedAt?: number
+}
+
+/** Content-addressed file retained by an execution, including partial saves. */
 export interface ExecutionArtifact {
   readonly nodeId: string
   readonly digest: string
@@ -104,6 +121,8 @@ export interface ExecutionState {
   readonly status: ExecutionStatus
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
+  /** Reports retain their original position and final facts after node exit. */
+  readonly progressReports?: Readonly<Record<string, ExecutionProgressReport>>
   /** runtime node id -> one root-absence explanation. */
   readonly blockedNodes: Readonly<Record<string, NodeBlockedReason>>
   /** runtime parent id -> children created by that parent. */
@@ -128,6 +147,10 @@ export interface ExecutionState {
   readonly valueDiagnostics?: readonly ValueDiagnostic[]
   /** Execution log records, bounded FIFO within this execution only. */
   readonly logs: readonly ExecutionLogEntry[]
+  /** Replay identities retained for twice the log window, including evicted lines. */
+  readonly logRewriteIds?: Readonly<Record<string, true>>
+  /** Explicit coded node warnings survive eviction of unrelated log lines. */
+  readonly warnings?: readonly ExecutionLogEntry[]
   /** Records discarded from the front of `logs` by the buffer cap. */
   readonly logsDropped: number
   /** Latest frame WITHOUT node attribution (legacy binary protocol). */
@@ -448,6 +471,7 @@ export class ExecutionStore {
   }): void {
     const key = executionKey(state.ref)
     if (!this.canRestoreCompleted(state.ref)) return
+    const previous = this.get(state.ref)
     this.recentlyEvicted.delete(key)
     this.unconfirmed.delete(key)
     this.provisionallyLost.delete(key)
@@ -465,8 +489,11 @@ export class ExecutionStore {
       artifactsHydrated: true,
       previews: {},
       activities: [],
-      logs: [],
-      logsDropped: 0,
+      logs: previous?.logs ?? [],
+      logsDropped: previous?.logsDropped ?? 0,
+      ...(previous?.logRewriteIds === undefined ? {} : { logRewriteIds: previous.logRewriteIds }),
+      ...(previous?.progressReports === undefined ? {} : { progressReports: previous.progressReports }),
+      ...(previous?.warnings === undefined ? {} : { warnings: previous.warnings }),
       errors: [],
       ...(state.submittedBy === undefined ? {} : { submittedBy: state.submittedBy }),
       ...(state.automaticValues === undefined || state.automaticValues.length === 0 ? {} : { automaticValues: state.automaticValues }),
@@ -591,6 +618,24 @@ export class ExecutionStore {
         const nodes = event.snapshot
           ? mergeSnapshotNodes(state.nodes, event.nodes)
           : { ...state.nodes, ...liveNodes }
+        const progressReports = { ...state.progressReports }
+        for (const [nodeId, progress] of Object.entries(event.nodes)) {
+          const previous = progressReports[nodeId]
+          if (!event.snapshot && progress.report !== undefined) {
+            const first = previous === undefined || previous.endedAt !== undefined
+            progressReports[nodeId] = {
+              ...progress.report,
+              startedAt: first ? event.timestamp : previous.startedAt,
+              updatedAt: event.timestamp,
+              afterLogSeq: first ? state.logs.at(-1)?.seq ?? -1 : previous.afterLogSeq ?? -1,
+              ...(first
+                ? progress.report.step === undefined ? {} : { initialStep: progress.report.step }
+                : previous.initialStep === undefined ? {} : { initialStep: previous.initialStep }),
+            }
+          } else if (previous !== undefined && previous.endedAt === undefined && TERMINAL_NODE_STATES.has(nodes[nodeId]!.state)) {
+            progressReports[nodeId] = { ...previous, endedAt: event.timestamp }
+          }
+        }
         if (this.provisionallyLost.delete(state.key)) {
           // Live node progress disproves the provisional loss verdict just
           // like 'started' does (a resumed run's first event after a gap can
@@ -600,11 +645,12 @@ export class ExecutionStore {
             ...revived,
             status: 'running',
             nodes,
+            progressReports,
             errors: withoutLostDiagnostics(state.errors),
           })
           return
         }
-        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes })
+        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes, progressReports })
         return
       }
       case 'nodeBlocked':
@@ -711,6 +757,25 @@ export class ExecutionStore {
         return
       }
       case 'log': {
+        const rewriteKey = event.rewriteId === undefined ? undefined
+          : JSON.stringify([event.runtimeNodeId, event.origin, event.rewriteId])
+        const previous = rewriteKey === undefined ? undefined : state.logs.find((entry) => entry.rewriteId === event.rewriteId &&
+          entry.runtimeNodeId === event.runtimeNodeId && entry.origin === event.origin)
+        if (previous !== undefined) {
+          const newer = event.seq > (previous.updatedSeq ?? previous.seq)
+          const earlier = event.seq < previous.seq
+          if (!newer && !earlier) return
+          const replacement: ExecutionLogEntry = {
+            ...previous,
+            ...(newer ? { message: event.message, updatedSeq: event.seq } : {}),
+            ...(earlier ? { seq: event.seq, timestamp: event.emittedAt ?? event.timestamp } : {}),
+          }
+          const logs = state.logs.filter((entry) => entry !== previous)
+          const index = logInsertionIndex(logs, replacement.seq)
+          this.put({ ...state, logs: [...logs.slice(0, index), replacement, ...logs.slice(index)] })
+          return
+        }
+        if (rewriteKey !== undefined && state.logRewriteIds?.[rewriteKey]) return
         // The envelope seq identifies a record exactly, so a delivery whose
         // seq is already retained is a duplicate (a second window normalizing
         // the same wire event, a broadcast echo, or a replay of an applied
@@ -722,16 +787,32 @@ export class ExecutionStore {
         // were already tallied in logsDropped when they were evicted.
         const index = logInsertionIndex(state.logs, event.seq)
         if (index < 0) return
-        if (index === 0 && state.logs.length >= EXECUTION_LOG_CAP) return
         const entry: ExecutionLogEntry = {
           level: event.level,
           message: event.message,
+          ...(event.code === undefined ? {} : { code: event.code }),
           timestamp: event.emittedAt ?? event.timestamp,
           seq: event.seq,
           ...(event.runtimeNodeId !== undefined ? { runtimeNodeId: event.runtimeNodeId } : {}),
           ...(event.origin !== undefined ? { origin: event.origin } : {}),
           ...(event.logger !== undefined ? { logger: event.logger } : {}),
           ...(event.pythonLevel !== undefined ? { pythonLevel: event.pythonLevel } : {}),
+          ...(event.rewriteId === undefined ? {} : { rewriteId: event.rewriteId, updatedSeq: event.seq }),
+        }
+        const logRewriteIds = rewriteKey === undefined ? state.logRewriteIds
+          : Object.fromEntries([...Object.entries(state.logRewriteIds ?? {}), [rewriteKey, true as const]].slice(-EXECUTION_LOG_CAP * 2))
+        const previousWarning = state.warnings?.find((warning) => warning.runtimeNodeId === entry.runtimeNodeId && warning.code === entry.code)
+        const warnings = event.level === 'warning' && event.code !== undefined && event.origin === undefined && event.runtimeNodeId !== undefined &&
+          (previousWarning === undefined || previousWarning.seq < entry.seq)
+          ? [...(state.warnings ?? []).filter((warning) => warning !== previousWarning), entry].slice(-EXECUTION_LOG_CAP)
+          : state.warnings
+        if (index === 0 && state.logs.length >= EXECUTION_LOG_CAP) {
+          if (warnings !== state.warnings || logRewriteIds !== state.logRewriteIds) this.put({
+            ...state,
+            ...(warnings === undefined ? {} : { warnings }),
+            ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
+          })
+          return
         }
         const inserted = [...state.logs.slice(0, index), entry, ...state.logs.slice(index)]
         const dropped = Math.max(0, inserted.length - EXECUTION_LOG_CAP)
@@ -739,6 +820,8 @@ export class ExecutionStore {
           ...state,
           logs: dropped > 0 ? inserted.slice(dropped) : inserted,
           logsDropped: state.logsDropped + dropped,
+          ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
+          ...(warnings === undefined ? {} : { warnings }),
         })
         return
       }
@@ -832,7 +915,7 @@ export class ExecutionStore {
     this.put({ ...state, outputs: merged })
   }
 
-  /** Install the completed job's authoritative, already-decoded artifact list. */
+  /** Install the terminal job's authoritative, already-decoded artifact list. */
   hydrateArtifacts(ref: ExecutionRef, artifacts: readonly ExecutionArtifact[]): void {
     const state = this.map.get(executionKey(ref))
     if (!state) return

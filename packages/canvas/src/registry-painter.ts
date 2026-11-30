@@ -13,7 +13,7 @@ import { controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, ed
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitSummary, fitSummaryParts, summaryPartsWidth, summaryThumbnailReserve, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
-import { fitText, measureWidth, shareRowWidth, wrapText } from './text-fit.js'
+import { fitText, measureWidth, paintCenteredText, shareRowWidth, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
@@ -185,6 +185,26 @@ function paintLabelMarks(args: WidgetPaintArgs, companion: boolean, numeric: boo
  * Cached: see text-fit.ts (memoized measure + binary-search truncation). */
 export const ellipsize = fitText
 
+function paintWidgetProblem(args: WidgetPaintArgs, severity: 'error' | 'warning'): void {
+  const { ctx, row, x, y, width, rowHeight, tokens } = args
+  if (row.unfolded) return
+  const chrome = widgetChromeRect(x, y, width, row.height, tokens.rowGeometry.fieldInsetY)
+  const color = severity === 'error' ? tokens.colors.error : tokens.colors.warningMark
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = paint.diagnosticStroke
+  ctx.beginPath()
+  ctx.roundRect(chrome.x, chrome.y, chrome.width, chrome.height, chrome.radius)
+  ctx.stroke()
+  const size = paint.opener.iconSize
+  const left = x + paint.opener.iconInset
+  const top = y + rowHeight / 2 - size / 2
+  ctx.fillStyle = tokens.colors.widgetRaised
+  ctx.fillRect(left, top, size, size)
+  paintToolboxIcon(ctx, 'triangle-alert', left, top, size, color)
+  ctx.restore()
+}
+
 export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
   const painter: WidgetPainter = (args) => {
     const { ctx, row, value, x, y, width, rowHeight, tokens } = args
@@ -239,9 +259,10 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       const lead = labelMarkReserve(row)
       const picturesWidth = summaryThumbnailReserve(ctx, summary?.thumbnails)
       const companionZone = shareRowWidth(field.right - field.left, lead + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + picturesWidth + paint.labelWidthPadding)
-      ctx.fillText(fitText(ctx, row.label, Math.max(0, companionZone - lead - paint.labelClipPadding)), x + field.left + lead + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset), y + rowHeight / 2)
+      paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, companionZone - lead - paint.labelClipPadding)), x + field.left + lead + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset), y + rowHeight / 2, tokens.fontSize)
       paintLabelMarks(args, true, numeric)
       paintCompanionValue(args, summary, field)
+      if (args.editorSummary?.problem !== undefined) paintWidgetProblem(args, args.editorSummary.problem)
       return
     }
     // A field with nothing stored that declares automatic shows the value it
@@ -303,7 +324,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric || combo ? geometry.stepperZone : geometry.textEndInset
     const usableWidth = Math.max(0, width - leftControl - rightControl)
     const lead = labelMarkReserve(row)
-    const naturalLabelWidth = lead + measureWidth(ctx, row.label) + paint.labelWidthPadding
+    const naturalLabelWidth = lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
+      ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
     // Deficit-proportional label/value split (text-fit.ts): when both fit,
     // the label takes exactly its natural width; when they do not, each side
     // shrinks in proportion to its natural width with the label biased to
@@ -363,10 +385,15 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const paintLabel = () => {
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
-      ctx.fillText(
+      if (row.recordSelection !== undefined && row.recordSelection.depth > 0) {
+        paintToolboxIcon(ctx, 'arrow-right', x + paint.labelInset,
+          nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
+      }
+      paintCenteredText(ctx,
         ellipsize(ctx, row.label, Math.max(0, (multiline ? width : labelWidth) - lead - paint.labelClipPadding)),
         x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
+        tokens.fontSize,
       )
       paintLabelMarks({ ...args, value: resolved }, false, numeric)
     }
@@ -394,21 +421,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         rect: (rx, ry, rw, rh, style) => {
           if (style['role'] === 'widgetBackground') return // chrome already drawn
           if (style['role'] === 'widgetProblem') {
-            if (row.unfolded) return
-            const color = style['severity'] === 'error' ? tokens.colors.error : tokens.colors.warningMark
-            ctx.save()
-            ctx.strokeStyle = color
-            ctx.lineWidth = paint.diagnosticStroke
-            ctx.beginPath()
-            ctx.roundRect(chrome.x, chrome.y, chrome.width, chrome.height, chrome.radius)
-            ctx.stroke()
-            const size = paint.opener.iconSize
-            const left = x + paint.opener.iconInset
-            const top = y + rowHeight / 2 - size / 2
-            ctx.fillStyle = tokens.colors.widgetRaised
-            ctx.fillRect(left, top, size, size)
-            paintToolboxIcon(ctx, 'triangle-alert', left, top, size, color)
-            ctx.restore()
+            paintWidgetProblem(args, style['severity'] === 'error' ? 'error' : 'warning')
             return
           }
           if (style['role'] === 'numericRangeFill') {
@@ -503,8 +516,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             const joinLeft = x + lead + leftControl + paint.labelInset
             ctx.fillStyle = tokens.colors.valueMark
             ctx.textAlign = 'left'
-            ctx.fillText(ellipsize(ctx, viewRun, Math.max(0, sketchLeft - joinLeft - paint.labelValueGap)),
-              joinLeft, nameY + paint.curve.lineStep)
+            paintCenteredText(ctx, ellipsize(ctx, viewRun, Math.max(0, sketchLeft - joinLeft - paint.labelValueGap)),
+              joinLeft, nameY + paint.curve.lineStep, tokens.fontSize)
             return
           }
           const summary = viewStyle['role'] === 'widgetValue' ? args.editorSummary : undefined
@@ -560,7 +573,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               // A dragged plain number shows its moving value in the accent; a slider shows its fill instead.
               const draggedValue = inRow && args.dragging === true && !declaredSlider && role === 'widgetValue'
               // A value with a word before it ("auto", or a kept row's word) is dimmed with its word, as a placeholder is.
-              ctx.fillStyle = placeholder ? tokens.colors.label : draggedValue ? tokens.colors.widgetAffordanceActive
+              const wholeRecord = row.recordSelection !== undefined && row.recordSelection.depth > 0 &&
+                run === translate('canvas.record.wholeRecord')
+              ctx.fillStyle = placeholder || wholeRecord ? tokens.colors.label : draggedValue ? tokens.colors.widgetAffordanceActive
                 : marked ? tokens.colors.label : tokens.colors.value
               if (placeholder) ctx.font = `italic ${ctx.font}`
               ctx.beginPath()
@@ -570,7 +585,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               const textX = alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
-              else if (!(alignRight && paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens))) ctx.fillText(text, textX, textY)
+              else if (!(alignRight && paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens))) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
                 sketchLeft = textX - measureWidth(ctx, text) - paint.curve.gap - sketch.size
                 paintCurveSketch(ctx, { ...sketch, x: sketchLeft }, sketchStyle, tokens)
@@ -602,7 +617,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 ctx.fillStyle = tokens.colors.label
                 const codeFont = ctx.font
                 ctx.font = valueFont
-                ctx.fillText(valueWord!, wordRight, textY)
+                paintCenteredText(ctx, valueWord!, wordRight, textY, tokens.fontSize)
                 if (automaticDot > 0) {
                   const radius = paint.automaticDot.radius
                   ctx.fillStyle = tokens.colors.warningMark
@@ -666,6 +681,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       row.spec,
       { focused: false, connected: args.connected, readonly: true, ...(args.facts === undefined ? {} : { hostFacts: args.facts }) },
     )
+    if (args.editorSummary?.problem !== undefined) paintWidgetProblem(args, args.editorSummary.problem)
     if (declaredSlider) paintLabel()
     const visibleHeight = Math.max(0, multilineBottom - multilineTop - multilinePadding * 2)
     const contentHeight = multilineVisualRows * multilineHeight
@@ -838,7 +854,7 @@ function paintValueParts(
     if (part.look === 'gone') x -= gap
     ctx.font = fontOf(part)
     ctx.fillStyle = part.look === 'gone' ? tokens.colors.label : valueColor
-    ctx.fillText(index === last ? tail : part.text, x, y)
+    paintCenteredText(ctx, index === last ? tail : part.text, x, y, tokens.fontSize)
     if (part.look === 'gone') paintStaleValueStrikethrough(ctx, part.text, x, y, 'right', tokens.colors.label)
     x -= widths[index]!
   }

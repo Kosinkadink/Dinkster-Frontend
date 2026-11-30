@@ -1,4 +1,4 @@
-import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
+import { asNodeId, CURVE_HISTOGRAM_PREVIEW_CHANNEL, curveHistogramStream, effectiveWidgetDefault, elabInputsOf, formatByteSize, occurrenceKey, type AssetRef, type ElaboratedInterface, type Json, type JsonObject } from '@dinkster/core'
 import { canvasPaintTokens, clampPictureHeight, defaultTokens, IN_NODE_EDITORS, type EditorSummary, type EditorSummaryMap, type LayoutRow } from '@dinkster/canvas'
 import { audioRecordKind, curveEditorInterpolations, curveInterpolator, isSaveTarget, isProjectDefaultTarget, saveTargetDraft, webcamKind, type CurvePoint, type CurveValue } from '@dinkster/widgets'
 import {
@@ -6,6 +6,7 @@ import {
   CanvasCurvePlot,
   CanvasEditorButtons,
   CanvasEditorChoice,
+  CanvasEditorControls,
   CanvasEditorLine,
   CanvasEditorNote,
   CanvasEditorNumber,
@@ -17,8 +18,9 @@ import {
   type CanvasCurveStrip,
 } from '@dinkster/ui'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import type { ExecutionState, MountSettings } from '@dinkster/client'
+import { RequestFailure, type ExecutionState, type MountSettings } from '@dinkster/client'
 import { useAppMessage } from './locale.js'
+import { failureMessage } from './request-failure.js'
 import { frameFromVideo, webcamError, type WebcamDimensions } from './webcam.js'
 import { overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
 
@@ -27,7 +29,6 @@ type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
 
 export interface SaveTargetPart {
   readonly value: Json | undefined
-  readonly declared: Json | undefined
   readonly wired: boolean
   readonly readOnly: boolean
   readonly disabled: boolean
@@ -123,7 +124,7 @@ function saveTargetParts(node: {
     const stored = node.node?.values?.[id]
     return {
       value: wired ? wires.carried(node.id, id) : stored !== undefined ? stored : input?.derivedValue !== undefined ? input.derivedValue : input?.automatic?.value ?? declared,
-      declared, wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
+      wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
     }
   }
   return { mount: part(mountId), name: part(nameId) }
@@ -186,6 +187,7 @@ export function NodeEditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly canvas: HTMLCanvasElement
+  readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
   /** The canvas paints the node at a dragged picture height, and stores it when the drag ends. */
   readonly pictureHeight: {
     readonly preview: (height: number | undefined) => void
@@ -201,9 +203,14 @@ export function NodeEditorSpaceOverlay(props: {
   const shown = () => dragged() ?? stored()
   const grown = () => shown() - stored()
   let drag: { readonly pointerId: number; readonly y: number; readonly height: number } | undefined
+  let typingAtContextPress: boolean | undefined
   const resizeBar = (event: Event): HTMLElement | undefined =>
     event.target instanceof Element ? event.target.closest<HTMLElement>('.dinkster-canvas-editor-resize') ?? undefined : undefined
   const press = (event: PointerEvent): void => {
+    if (event.button === 2 && props.saveTargetMenu !== undefined) {
+      const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
+      typingAtContextPress = field !== null && field === document.activeElement
+    }
     const bar = resizeBar(event)
     if (bar === undefined || event.button !== 0 || props.item.row.picture === undefined) return
     event.preventDefault()
@@ -250,8 +257,17 @@ export function NodeEditorSpaceOverlay(props: {
   }
   const forwardContextMenu = (event: MouseEvent): void => {
     const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
-    if (field === document.activeElement && field !== null && !field.matches(':disabled, [readonly]') &&
+    const typing = props.saveTargetMenu === undefined ? field === document.activeElement : typingAtContextPress ?? field === document.activeElement
+    typingAtContextPress = undefined
+    if (typing && field !== null && !field.matches(':disabled, [readonly]') &&
         (!(field instanceof HTMLInputElement) || ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(field.type))) return
+    if (props.saveTargetMenu !== undefined) {
+      event.preventDefault()
+      event.stopPropagation()
+      const part = event.target instanceof Element ? event.target.closest('[data-save-target-part]')?.getAttribute('data-save-target-part') : undefined
+      props.saveTargetMenu(event, part === 'mount' || part === 'name' ? part : undefined)
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     props.canvas.dispatchEvent(new MouseEvent('contextmenu', {
@@ -286,9 +302,6 @@ export function NodeEditorSpaceOverlay(props: {
   )
 }
 
-/** Whether an editor's controls are live at this zoom; below it the canvas draws only its panel. */
-export const editorSpaceInteractive = (scale: number): boolean => scale >= defaultTokens.mediaControlMinScale
-
 /** Save target controls inside the shared fold-out editor space. */
 export function SaveTargetSpace(props: {
   readonly value: Json | undefined
@@ -296,7 +309,6 @@ export function SaveTargetSpace(props: {
   readonly wired: boolean
   readonly readOnly?: boolean
   readonly disabled?: boolean
-  readonly declared?: Json
   readonly help?: string
   readonly measured?: (height: number) => void
   readonly preview?: (value: Json | undefined) => void
@@ -345,8 +357,8 @@ export function SaveTargetSpace(props: {
     void fetch?.().then((value) => { if (live) setSettings(value) }).catch(() => { if (live) setFailed(true) })
     onCleanup(() => { live = false })
   }))
-  const ready = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready').map((entry) => entry.id) ?? []
-  const noDefault = () => settings() !== undefined && settings()!.activeOutputMount === undefined
+  const ready = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError).map((entry) => entry.id) ?? []
+  const noDefault = () => settings() !== undefined && !ready().includes(settings()!.activeOutputMount ?? '')
   const projectMount = () => settings()?.activeOutputMount ?? message(noDefault() ? 'saveTargetWidget.noOutputMount' : 'saveTargetWidget.projectDefault')
   const options = () => [
     { id: '', label: message('saveTargetWidget.projectDefaultIs', { mount: projectMount() }), closedLabel: message('saveTargetWidget.projectDefault') },
@@ -354,7 +366,7 @@ export function SaveTargetSpace(props: {
     ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mount()! }), closedLabel: mount()!, unavailable: true }] : []),
   ]
   const draft = () => saveTargetDraft({ stored: props.value ?? null, mount: mount(), prefix: prefix(),
-    ready: settings() === undefined || ready().length === 0 ? undefined : ready(), projectMount: projectMount() })
+    ready: settings() === undefined ? undefined : ready(), projectMount: projectMount() })
   createEffect(() => {
     const unchanged = mount() === sourceMount() && prefix() === sourcePrefix()
     const valuePreview = props.wired || blocked() || mountUnknown() || prefixUnknown() || unchanged ? undefined
@@ -377,7 +389,8 @@ export function SaveTargetSpace(props: {
     <CanvasEditorNote tone={mountTone() === 'warning' ? 'warning' : 'problem'} details={{
       label: message('runs.details'),
       title: failed() ? message('mountWidget.error') : mountStops()
-        ? message(mountGone() ? 'saveTargetWidget.bothTitle' : 'saveTargetWidget.noDefaultTitle', mountWords())
+        ? message(mountGone() ? settings()?.activeOutputMount === undefined ? 'saveTargetWidget.bothTitle' : 'saveTargetWidget.bothUnavailableTitle'
+          : 'saveTargetWidget.noDefaultTitle', mountWords())
         : mountGone() ? message('saveTargetWidget.missingTitle', mountWords()) : message('saveTargetWidget.noMounts'),
       body: message(mountStops() || !mountGone() ? 'saveTargetWidget.noDefaultBody' : 'saveTargetWidget.missingBody', mountWords()),
       ...(mountGone() && !noDefault() && !mountBlocked() ? { action: { label: message('saveTargetWidget.useProjectDefault'), onClick: () => { prefixInput?.focus(); setMount(null) } } }
@@ -385,12 +398,6 @@ export function SaveTargetSpace(props: {
     }}>{message(failed() ? 'saveTargetWidget.failedShort' : mountStops() ? 'saveTargetWidget.noDefaultShort'
       : mountGone() ? 'saveTargetWidget.missingShort' : 'saveTargetWidget.noMountsShort', mountWords())}</CanvasEditorNote>
   </Show>
-  const defaultTarget = () => isSaveTarget(props.declared) || isProjectDefaultTarget(props.declared) ? props.declared : undefined
-  const differs = () => {
-    if (props.parts !== undefined) return !prefixBlocked() && prefix() !== props.parts.name.declared || !mountBlocked() && mount() !== props.parts.mount.declared
-    const value = defaultTarget()
-    return value !== undefined && (prefix() !== value.prefix || mount() !== (isSaveTarget(value) ? value.mount : null))
-  }
   const store = async (): Promise<boolean> => {
     if (props.wired || blocked() || pending()) return false
     if (props.parts !== undefined) {
@@ -486,19 +493,6 @@ export function SaveTargetSpace(props: {
       onPick={pick}
       mountProblem={mountNote}
       {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
-      {...(!props.wired && !blocked() && differs() ? {
-        reset: { label: message('saveTargetWidget.reset'), onClick: () => {
-          prefixInput?.focus()
-          if (props.parts !== undefined) {
-            if (!mountBlocked()) setMount(typeof props.parts.mount.declared === 'string' ? props.parts.mount.declared : null)
-            if (!prefixBlocked()) setPrefix(typeof props.parts.name.declared === 'string' ? props.parts.name.declared : '')
-          } else {
-            const value = defaultTarget()!
-            setMount(isSaveTarget(value) ? value.mount : null)
-            setPrefix(value.prefix)
-          }
-        } },
-      } : {})}
       mountRef={(element) => { mountButton = element }}
       prefixRef={(element) => {
         prefixInput = element
@@ -603,20 +597,27 @@ export class AudioRecordController {
     return this.ports.upload !== undefined
   }
 
+  get hasProblem(): boolean {
+    return ['denied', 'noMicrophone', 'failed', 'uploadFailed'].includes(this.status())
+  }
+
   async findMicrophones(): Promise<void> {
     if (!navigator.mediaDevices?.enumerateDevices) return
     const found = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'audioinput')
     this.setDevices(found.map((device) => ({ deviceId: device.deviceId, label: device.label })))
     // A device that went away is no longer the chosen one.
     if (!found.some((device) => device.deviceId === this.device())) this.setDevice('')
-    if (found.length === 0) this.setStatus('noMicrophone')
-    else if (this.status() === 'noMicrophone') this.setStatus('idle')
+    if (found.length === 0) {
+      this.setError(undefined)
+      this.setStatus('noMicrophone')
+    } else if (this.status() === 'noMicrophone') this.setStatus('idle')
   }
 
   async record(): Promise<void> {
     const status = this.status()
     if (status === 'waiting' || status === 'recording' || status === 'saving' || !this.canUpload) return
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      this.setError(undefined)
       this.setStatus('noMicrophone')
       return
     }
@@ -635,6 +636,7 @@ export class AudioRecordController {
     } catch (reason) {
       if (request !== this.generation) return
       const name = reason instanceof Error ? reason.name : ''
+      this.setError(reason instanceof Error ? reason.message : String(reason))
       this.setStatus(name === 'NotAllowedError' ? 'denied' : name === 'NotFoundError' ? 'noMicrophone' : 'failed')
       return
     }
@@ -738,7 +740,7 @@ export class AudioRecordController {
       this.setStatus('idle')
     } catch (reason) {
       if (request !== this.generation || abort.signal.aborted) return
-      this.setError(reason instanceof Error ? reason.message : String(reason))
+      this.setError(failureMessage(reason, 'Recording could not be saved.'))
       this.setStatus('uploadFailed')
     }
   }
@@ -802,8 +804,6 @@ export class AudioRecordController {
 }
 
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
-const roundedSize = (bytes: number): string =>
-  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 const isClip = (value: Json | undefined): value is AudioClip =>
   value !== null && audioRecordKind.valueSchema.validate(value)
@@ -818,6 +818,8 @@ export function AudioRecordSpace(props: { readonly controller: AudioRecordContro
     : recorder.status() === 'idle' && stored() !== undefined ? 'ready' : recorder.status()
   const recording = () => recorder.status() === 'recording'
   const busy = () => recorder.status() === 'waiting' || recorder.status() === 'saving'
+  const problem = () => !props.wired && recorder.hasProblem
+  const problemText = () => message(`inNodeAudio.short.${shown()}`)
   const defaultLabel = () => message('inNodeAudio.defaultMicrophone')
   const deviceLabel = (device: { readonly deviceId: string; readonly label: string }, index: number) =>
     device.label || message('inNodeAudio.microphoneNumber', { number: index + 1 })
@@ -849,65 +851,77 @@ export function AudioRecordSpace(props: { readonly controller: AudioRecordContro
   }
   const detail = () => {
     if (props.wired) return undefined
-    if (recording()) return `${clock(recorder.seconds())}, ${roundedSize(recorder.bytes())}`
+    if (recording()) return `${clock(recorder.seconds())}, ${formatByteSize(recorder.bytes())}`
     const seconds = recorder.clipSeconds()
     return (shown() === 'ready' || shown() === 'uploadFailed') && seconds !== undefined ? clock(seconds) : undefined
   }
   return (
-    <Show when={recorder.canUpload || props.wired} fallback={<CanvasEditorNote tone="muted" wrap>{message('audioRecordWidget.native')}</CanvasEditorNote>}>
-      <CanvasRecorderStrip
-        recording={recording()}
-        roundLabel={message(recording() ? 'inNodeAudio.stop' : 'inNodeAudio.record')}
-        roundDisabled={props.wired || props.readOnly || busy()}
-        onRound={() => recording() ? recorder.stop() : void recorder.record()}
-        status={props.wired ? stored() === undefined ? message('inNodeEditor.notKnown') : '' : message(`inNodeAudio.status.${shown()}`)}
-        {...(detail() === undefined ? {} : { detail: detail()! })}
-        waveform={recorder.waveform()}
-        actions={actions()}
-      />
-      <CanvasEditorLine readOnly={props.readOnly} dimmed={props.wired || recording() || busy()}>
-        <CanvasEditorChoice label={message('inNodeAudio.microphone')} value={chosen()} options={choices()}
-          onOpen={() => void recorder.findMicrophones()}
-          onChange={(label) => {
-            const index = recorder.devices().findIndex((device, at) => deviceLabel(device, at) === label)
-            recorder.setDevice(index < 0 ? '' : recorder.devices()[index]!.deviceId)
-          }} />
-      </CanvasEditorLine>
-      <CanvasEditorLine readOnly={props.readOnly} dimmed={props.wired || recording() || busy()}>
-        <CanvasEditorNumber label={message('inNodeAudio.limit')} value={recorder.limit()} min={1} max={300}
-          onChange={(seconds) => recorder.setLimit(Math.round(seconds))} />
-      </CanvasEditorLine>
-      <Show when={shown() === 'uploadFailed'} fallback={
-        <Show when={!props.wired || stored() !== undefined}>
-          <CanvasEditorNote tone={stored() === undefined ? 'muted' : undefined}>
-            {stored() === undefined ? message('inNodeAudio.nothingStored') : props.wired ? stored()!.name ?? stored()!.digest : message('inNodeAudio.stored', { name: stored()!.name ?? stored()!.digest })}
+    <>
+      <Show when={recorder.canUpload || props.wired}>
+        <CanvasRecorderStrip
+          recording={recording()}
+          roundLabel={message(recording() ? 'inNodeAudio.stop' : 'inNodeAudio.record')}
+          roundDisabled={props.wired || props.readOnly || busy()}
+          onRound={() => recording() ? recorder.stop() : void recorder.record()}
+          status={props.wired ? stored() === undefined ? message('inNodeEditor.notKnown') : '' : problem() ? '' : message(`inNodeAudio.status.${shown()}`)}
+          {...(detail() === undefined ? {} : { detail: detail()! })}
+          waveform={recorder.waveform()}
+          actions={actions()}
+        />
+        <CanvasEditorLine readOnly={props.readOnly} dimmed={props.wired || recording() || busy()}>
+          <CanvasEditorChoice label={message('inNodeAudio.microphone')} value={chosen()} options={choices()}
+            onOpen={() => void recorder.findMicrophones()}
+            onChange={(label) => {
+              const index = recorder.devices().findIndex((device, at) => deviceLabel(device, at) === label)
+              recorder.setDevice(index < 0 ? '' : recorder.devices()[index]!.deviceId)
+            }} />
+        </CanvasEditorLine>
+        <CanvasEditorLine readOnly={props.readOnly} dimmed={props.wired || recording() || busy()}>
+          <CanvasEditorNumber label={message('inNodeAudio.limit')} value={recorder.limit()} min={1} max={300}
+            onChange={(seconds) => recorder.setLimit(Math.round(seconds))} />
+        </CanvasEditorLine>
+      </Show>
+      <Show when={problem()} fallback={
+        <Show when={!recorder.canUpload && !props.wired} fallback={
+          <Show when={!props.wired || stored() !== undefined}>
+            <CanvasEditorNote tone={stored() === undefined ? 'muted' : undefined}>
+              {stored() === undefined ? message('inNodeAudio.nothingStored') : props.wired ? stored()!.name ?? stored()!.digest : message('inNodeAudio.stored', { name: stored()!.name ?? stored()!.digest })}
+            </CanvasEditorNote>
+          </Show>
+        }>
+          <CanvasEditorNote tone="warning" details={{ label: message('runs.details'), title: message('audioRecordWidget.native') }}>
+            {message('inNodeEditor.nativeShort')}
           </CanvasEditorNote>
         </Show>
       }>
-        <CanvasEditorNote tone="problem">{recorder.error()}</CanvasEditorNote>
+        <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message(`inNodeAudio.problem.${shown()}`),
+          body: [recorder.error(), ...(!recorder.canUpload ? [message('audioRecordWidget.native')] : [])].filter(Boolean).join('\n') }}>
+          {problemText()}
+        </CanvasEditorNote>
       </Show>
-    </Show>
+    </>
   )
 }
 
 /** Keeps one recorder per tab, node and value key for as long as the host lives. */
 export function createAudioRecorders(): {
   readonly get: (key: string, ports: AudioRecordPorts) => AudioRecordController
+  readonly find: (key: string) => AudioRecordController | undefined
 } {
-  const recorders = new Map<string, AudioRecordController>()
+  const [recorders, setRecorders] = createSignal<ReadonlyMap<string, AudioRecordController>>(new Map())
   onCleanup(() => {
-    for (const recorder of recorders.values()) recorder.dispose()
-    recorders.clear()
+    for (const recorder of recorders().values()) recorder.dispose()
   })
   return {
+    find: (key) => recorders().get(key),
     get: (key, ports) => {
-      const existing = recorders.get(key)
+      const existing = untrack(recorders).get(key)
       if (existing !== undefined) {
         existing.setPorts(ports)
         return existing
       }
       const created = new AudioRecordController(ports)
-      recorders.set(key, created)
+      setRecorders((current) => new Map(current).set(key, created))
       return created
     },
   }
@@ -1112,6 +1126,7 @@ type CameraState = 'off' | 'starting' | 'live' | 'capturing' | 'error'
 export function WebcamSpace(props: {
   readonly value: Json | undefined
   readonly ports: WebcamPorts
+  readonly measured?: (height: number) => void
   readonly wired: boolean
   readonly readOnly?: boolean
   /** What the wire brought in the last run, when it is known. */
@@ -1122,6 +1137,7 @@ export function WebcamSpace(props: {
   const message = useAppMessage()
   const [camera, setCamera] = createSignal<CameraState>('off')
   const [error, setError] = createSignal<string>()
+  const [videoReady, setVideoReady] = createSignal(false)
   let stream: MediaStream | undefined
   let video: HTMLVideoElement | undefined
   let abort: AbortController | undefined
@@ -1132,6 +1148,7 @@ export function WebcamSpace(props: {
   const live = () => camera() === 'live' || camera() === 'capturing'
   const release = () => {
     cameraRequest++
+    setVideoReady(false)
     abort?.abort()
     abort = undefined
     for (const track of stream?.getTracks() ?? []) track.stop()
@@ -1186,30 +1203,32 @@ export function WebcamSpace(props: {
       setCamera('live')
     } catch (reason) {
       if (signal.aborted) return
-      setError(webcamError(reason))
+      setError(reason instanceof RequestFailure ? failureMessage(reason, 'Frame could not be saved.') : webcamError(reason))
       setCamera('live')
     }
   }
   const pictureMessage = () => {
     if (props.wired) return carried() === undefined ? message('inNodeWebcam.notKnown') : undefined
-    if (camera() === 'error') return error()
     if (live() || camera() === 'starting') return undefined
     return stored() === undefined ? message('inNodeWebcam.noFrame') : undefined
   }
   const note = () => {
     if (props.wired) return carried() === undefined ? undefined : message('inNodeWebcam.lastRun')
-    if (props.ports.upload === undefined) return message('inNodeWebcam.native')
-    if (camera() !== 'error' && error() !== undefined) return error()
     return stored() === undefined ? message('inNodeWebcam.nothingStored') : message('inNodeWebcam.stored', { name: stored()!.name ?? stored()!.digest })
   }
-  const noteTone = () => props.wired ? (carried() === undefined ? 'muted' : undefined)
-    : props.ports.upload === undefined || (stored() === undefined && error() === undefined) ? 'muted'
-      : camera() !== 'error' && error() !== undefined ? 'problem' : undefined
+  const noteTone = () => stored() === undefined ? 'muted' : undefined
+  const problem = () => !props.wired && (error() !== undefined || props.ports.upload === undefined)
+  const pictureHasContent = () => live() ? videoReady() : pictureMessage() === undefined && camera() !== 'starting' && shown() !== undefined
+  const problemNote = () => <CanvasEditorNote tone={error() === undefined ? 'warning' : 'problem'} details={{ label: message('runs.details'),
+    title: message(error() === undefined ? 'inNodeWebcam.native' : camera() === 'error' ? 'inNodeWebcam.unavailableTitle' : 'inNodeWebcam.captureFailedTitle'),
+    ...(error() === undefined ? {} : { body: [error(), ...(props.ports.upload === undefined ? [message('inNodeWebcam.native')] : [])].join('\n') }) }}>
+    {message(error() === undefined ? 'inNodeEditor.nativeShort' : camera() === 'error' ? 'inNodeWebcam.unavailableShort' : 'inNodeWebcam.captureFailedShort')}
+  </CanvasEditorNote>
   return (
     <>
       <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
         loading={camera() === 'starting'}
-        {...(pictureMessage() === undefined ? {} : { message: pictureMessage()! })}>
+        message={problem() && !pictureHasContent() ? problemNote() : pictureMessage()}>
         <Show when={live()} fallback={
           <Show when={pictureMessage() === undefined && camera() !== 'starting' ? shown() : undefined}>
             {(url) => <img src={url()} alt={message('webcam.preview')} />}
@@ -1219,9 +1238,10 @@ export function WebcamSpace(props: {
             video = element
             element.srcObject = stream ?? null
             void element.play().catch(() => undefined)
-          }} muted playsinline autoplay />
+          }} onLoadedData={() => setVideoReady(true)} onEmptied={() => setVideoReady(false)} muted playsinline autoplay />
         </Show>
       </CanvasEditorPicture>
+      <CanvasEditorControls measured={props.measured}>
       <CanvasEditorButtons buttons={live()
         ? [
             { label: message(camera() === 'capturing' ? 'webcam.capturing' : 'webcam.capture'), icon: canvasEditorIcons.capture,
@@ -1230,7 +1250,9 @@ export function WebcamSpace(props: {
           ]
         : [{ label: message('inNodeWebcam.start'), icon: canvasEditorIcons.capture,
             disabled: props.wired || props.readOnly || camera() === 'starting' || props.ports.upload === undefined, onClick: () => void start() }]} />
+      <Show when={problem() && pictureHasContent()}>{problemNote()}</Show>
       <Show when={note()}>{(text) => <CanvasEditorNote tone={noteTone()}>{text()}</CanvasEditorNote>}</Show>
+      </CanvasEditorControls>
     </>
   )
 }

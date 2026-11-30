@@ -146,6 +146,10 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
 
   // Zoomed out past the tabs, the open box is not drawn; it returns with them.
   const viewport = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('canvas.detailMode', 'fixed')
+    window.__dinksterTest!.app.settings.set('canvas.detailMinPercent', 50)
+  })
   await page.evaluate((v) => window.__dinksterTest!.renderer!.setViewport({ ...v, scale: 0.4 }), viewport)
   await expect(box).toHaveCount(0)
   await page.evaluate((v) => window.__dinksterTest!.renderer!.setViewport(v), viewport)
@@ -153,7 +157,7 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
 
   // One list behind the tab, the box and Problems: 2 + 1 causes.
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel').locator('details.problem')).toHaveCount(3)
+  await expect(page.getByTestId('problems-panel').getByTestId('problem-box-line')).toHaveCount(3)
 
   // A minimized node keeps every problem's tab, including a field check on a
   // row it no longer draws.
@@ -165,11 +169,96 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
     (window.__dinksterTest!.renderer!.getBadges()['gen'] ?? []).map((badge) => badge.glyph))).toEqual(['Error 2', 'Warning'])
 })
 
+test('numeric Ask me fixes keep other problems, recheck stale offers and undo one fix', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    app.registerSchemas([{
+      type: 'ProblemBoxNumbers', displayName: 'Numbers', category: 'test', source: 'v3', isOutputNode: false,
+      body: ['amount', 'other'].map((id) => ({
+        kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: { min: 0, max: 20, step: 4 }, default: 0 },
+      })),
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'numeric-problem-box', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        gen: { id: 'gen', type: 'ProblemBoxNumbers', values: { amount: 14, other: 29 } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { gen: { position: { x: 200, y: 120 } } } } } },
+    }, 'Numeric problems')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.gen!.values)
+  const box = page.getByTestId('problem-box')
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['gen'] ?? []).map((badge) => badge.id)))
+    .toContain('core.problem.warning')
+  const point = await tabPoint(page, 'gen', 'core.problem.warning')
+  await page.mouse.click(point.x, point.y)
+  await expect(box.getByTestId('problem-box-line')).toHaveCount(2)
+  await box.getByRole('button', { name: 'Use 12', exact: true }).click()
+  await expect.poll(values).toEqual({ amount: 12, other: 29 })
+  await expect(box.getByTestId('problem-box-line')).toHaveCount(1)
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual({ amount: 14, other: 29 })
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(values).toEqual({ amount: 12, other: 29 })
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual({ amount: 14, other: 29 })
+
+  // A remote edit can change a cause without closing the box or granting
+  // permission to silently replace the action the person already saw.
+  await page.evaluate(() => window.__dinksterTest!.app.dispatchTo(window.__dinksterTest!.app.activeTab()!, {
+    command: 'node.setValue', params: { graphId: 'g0', nodeId: 'gen', inputId: 'amount', value: 18 },
+  }))
+  await expect(box.getByRole('button', { name: 'Use 12', exact: true })).toBeVisible()
+  await box.getByRole('button', { name: 'Use 12', exact: true }).click()
+  await expect(box).toContainText('Could not apply this fix. The workflow changed.')
+  await expect.poll(values).toEqual({ amount: 18, other: 29 })
+  await box.getByRole('button', { name: 'Check again', exact: true }).click()
+  await expect(box.getByRole('button', { name: 'Use 16', exact: true })).toBeVisible()
+  expect(await values()).toEqual({ amount: 18, other: 29 })
+  await box.getByRole('button', { name: 'Use 16', exact: true }).click()
+  await expect.poll(values).toEqual({ amount: 16, other: 29 })
+  await expect(box.getByTestId('problem-box-line')).toHaveCount(1)
+  await box.getByRole('button', { name: 'Use 20', exact: true }).click()
+  await expect.poll(values).toEqual({ amount: 16, other: 20 })
+  await expect(box).toHaveCount(0)
+
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
+    const doc = app.activeTab()!.store.doc
+    await app.openDocument({ ...doc, lineage: 'undo-kept-number', graphs: { ...doc.graphs, g0: {
+      ...doc.graphs.g0!, nodes: { gen: { ...doc.graphs.g0!.nodes.gen!, values: { amount: 14, other: 20 } } },
+    } } }, 'Kept number')
+  })
+  await expect.poll(values).toEqual({ amount: 12, other: 20 })
+  await page.getByTestId('fixes-notice').getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(values).toEqual({ amount: 14, other: 20 })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['gen'] ?? []).filter((badge) => badge.id.startsWith('core.problem.')))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['gen'] ?? {})).toEqual({})
+  const kept = await rowPoint(page, 'gen', 'amount')
+  await page.mouse.move(kept.x, kept.y)
+  await expect(page.getByTestId('app-tooltip')).toContainText('Kept until you change it.')
+  await page.mouse.click(kept.x, kept.y)
+  const editor = page.getByTestId('widget-editor')
+  await expect(editor).toContainText('Kept until you change it.')
+  const input = editor.locator('input').first()
+  await expect(input).toBeEditable()
+  await input.fill('8')
+  await input.press('Enter')
+  await expect.poll(values).toEqual({ amount: 8, other: 20 })
+})
+
 test('a missing model opens only its own review and never queues a workflow', async ({ page }) => {
   const plans: unknown[] = []
   const submissions: string[] = []
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/prompt') submissions.push(request.url())
+    if (new URL(request.url()).pathname === '/api/jobs') submissions.push(request.url())
   })
   await page.route('**/api/models/presence', async (route) => {
     const { models } = route.request().postDataJSON() as { models: { name: string; kind: string }[] }
@@ -212,18 +301,20 @@ test('a missing model opens only its own review and never queues a workflow', as
   })).toBe(true)
   expect(plans).toEqual([])
   await page.screenshot({ path: process.env['DINKSTER_MODEL_BOX_CAPTURE'] ?? test.info().outputPath('missing-model-box.png') })
-  await box.getByRole('button', { name: 'Review download', exact: true }).click()
-  await expect(page.getByTestId('model-consent-row')).toHaveCount(1)
-  await expect(page.getByTestId('model-consent-row')).toContainText('missing-checkpoint.safetensors')
-  await expect(page.getByTestId('model-consent-phase')).toHaveText('Nothing downloads until you agree.')
+  await box.getByRole('button', { name: 'Download models', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Download models', exact: true })
+  const row = dialog.locator('.dinkster-model-download-row')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('missing-checkpoint.safetensors')
+  await expect(row).toContainText('No folder to save it in')
+  await expect(row.getByRole('button', { name: 'Choose a folder', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('asset-consent-acquire')).toHaveCount(0)
-  await page.getByTestId('model-consent-row').getByRole('button', { name: 'Review source', exact: true }).click()
   await expect.poll(() => plans.length).toBe(1)
   expect(plans[0]).toMatchObject({ name: 'missing-checkpoint.safetensors', kind: 'model/checkpoint', project: 'default', scope: 'local' })
-  await expect(page.getByTestId('model-consent-phase')).toHaveText('Choose a writable model destination in settings, then review again.')
   await page.screenshot({ path: process.env['DINKSTER_MODEL_REVIEW_CAPTURE'] ?? test.info().outputPath('missing-model-review.png') })
-  await page.getByTestId('asset-consent-cancel').click()
-  await expect(page.getByTestId('model-consent-row')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect(row).toHaveCount(0)
   expect(submissions).toEqual([])
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
 })
@@ -276,10 +367,69 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
-      await expect(storage.getByRole('heading', { name: 'Models', exact: true })).toBeVisible()
+      await expect(storage.getByRole('heading', { name: 'Model folders', exact: true })).toBeVisible()
     }
     await page.screenshot({ path: test.info().outputPath(`${status}-settings.png`) })
     expect(writes.filter((path) => !['/api/models/presence', '/api/workflows/plan'].includes(path))).toEqual([])
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   })
 }
+
+test('a long declared fix wraps inside a narrow Problems panel and stays one working action', async ({ page }) => {
+  const label = 'Reset the width to the largest tile this upscaler supports'
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'long-rule-fix-fixture', schemaWire: 2 },
+    nodes: { RuleSized: { displayName: 'Tiled upscaler', body: [
+      { kind: 'input', id: 'w', required: true, type: { kind: 'concrete', types: ['INT'] }, default: 3, widget: { type: 'NUMBER', min: 0 } },
+    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less',
+      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label }] } },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'long-rule-fix', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { r: { id: 'r', type: 'RuleSized', values: { w: 9 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { r: { position: { x: 120, y: 120 } } } } } },
+    }, 'Long rule fix')
+    app.settings.set('shell.layout.right.width', 300)
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  const action = panel.getByRole('button', { name: label, exact: true })
+  await expect(action).toBeVisible()
+  // Nothing in the panel is wider than the panel, and the label wraps onto more than one line.
+  await expect.poll(() => panel.evaluate((root) => {
+    const right = root.getBoundingClientRect().right
+    return root.scrollWidth <= root.clientWidth &&
+      Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
+        .every((element) => element.getBoundingClientRect().right <= right + 0.5)
+  })).toBe(true)
+  const lines = await action.evaluate((button) => {
+    const range = document.createRange()
+    range.selectNodeContents(button)
+    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size
+  })
+  expect(lines).toBeGreaterThan(1)
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toBeInViewport()
+  const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)
+  // The keyboard reaches the wrapped action and applies the fix without moving the selection.
+  await action.focus()
+  await expect(action).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(values).toEqual({ w: 6 })
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual({ w: 9 })
+  // A pointer on the label's last wrapped line is on the action too.
+  const box = await action.evaluate((button) => {
+    const rects = Array.from(button.querySelectorAll('span')).flatMap((span) => Array.from(span.getClientRects()))
+    const last = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
+    return { x: last.left + Math.min(8, last.width / 2), y: last.top + last.height / 2 }
+  })
+  await page.mouse.click(box.x, box.y)
+  await expect.poll(values).toEqual({ w: 6 })
+})

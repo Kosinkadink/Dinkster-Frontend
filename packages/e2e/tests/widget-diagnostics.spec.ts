@@ -15,15 +15,15 @@
  *   the dormant stored literal underneath must not nag
  * - diagnostics REPLACE per scene build (never accumulate) and clear the
  *   moment the value is fixed through the real editor
- * - every message is anchored as <nodeId>.<valueKey> so a report names the
- *   exact node and input
+ * - every message names the visible node and field, while refs retain the
+ *   storage address for focus and fixes
  */
 import { expect, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const problems = (page: Page) => page.getByTestId('problems-panel')
 
-const problemEntries = (page: Page, code: string) =>
-  problems(page).locator('details.problem', { hasText: code })
+const problemEntries = (page: Page, text: string) =>
+  problems(page).getByTestId('problem-box-line').filter({ hasText: text })
 
 async function openEditor(page: Page, nodeId: string, inputId: string): Promise<void> {
   const point = await page.evaluate(({ nodeId, inputId }) => {
@@ -67,6 +67,7 @@ async function openFixture(
       kind: 'input', id, type: { kind: 'concrete', name: widgetType === 'COMBO' ? 'COMBO' : widgetType }, optional: false,
       widget: { widgetType, options, default: defaultValue },
     })
+    window.__dinksterTest!.app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
     window.__dinksterTest!.app.registerSchemas([
       {
         type: 'DiagWidgetsTest', displayName: 'Diag Widgets', category: 'test', source: 'v3', isOutputNode: false,
@@ -131,9 +132,7 @@ test('an additive nested combo field keeps the node editable and reports its nam
     }, 'Additive widget field')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  await expect(problems(page)).toContainText('schema.widget.unknownField')
-  await expect(problems(page)).toContainText('TolerantWidgets.choice')
-  await expect(problems(page)).toContainText('futureHint')
+  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
   await openEditor(page, 'sample', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('cubic'); await search.press('ArrowDown'); await search.press('Enter')
@@ -142,10 +141,9 @@ test('an additive nested combo field keeps the node editable and reports its nam
   )).toBe('cubic')
   await openRailPanel(page, 'Problems')
   await expect(problems(page)).toBeVisible()
-  await expect(problems(page)).toContainText('futureHint')
+  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('shell.layout.right.width', 560))
-  await problemEntries(page, 'schema.widget.unknownField').first().locator('summary').click()
   await page.screenshot({ path: testInfo.outputPath('additive-widget-warning.png'), animations: 'disabled' })
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 2, dinkster: { version: 'clean-widget-fixture', schemaWire: 2 }, nodes: {},
@@ -154,38 +152,35 @@ test('an additive nested combo field keeps the node editable and reports its nam
     const app = window.__dinksterTest!.app
     await app.refreshBackendSchemas(app.backendForTab(app.activeTab()!))
   })
-  await expect(problems(page)).not.toContainText('schema.widget.unknownField')
+  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(0)
 })
 
 test('out-of-range stored INT reports anchored in Problems and clears when fixed in the editor', async ({ page }) => {
   await openFixture(page, { count: 999 })
-  // Anchored as node.valueKey so the report names the exact input.
-  await expect(problems(page)).toContainText('widget.INT.aboveMax')
-  await expect(problems(page)).toContainText('widgets.count: 999 > max 100')
+  // The panel names the visible node and field.
+  await expect(problems(page)).toContainText('count: Stored value 999 is outside the allowed values.')
   // Fixing the value through the real editor rebuilds the scene and the
   // diagnostic goes with it - replace semantics, not append.
   await openEditor(page, 'widgets', 'count')
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill('42'); await input.press('Enter')
-  await expect(problems(page)).not.toContainText('widget.INT')
+  await expect(problemEntries(page, 'count:')).toHaveCount(0)
 })
 
 test('a stored value of the wrong JSON shape reports badValue instead of crashing the validator', async ({ page }) => {
   // A hand-edited document can store anything; the kind's valueSchema gate
   // must catch the shape mismatch BEFORE validate() sees the value.
   await openFixture(page, { count: 'not a number' })
-  await expect(problems(page)).toContainText('widget.INT.badValue')
-  await expect(problems(page)).toContainText('widgets.count')
+  await expect(problems(page)).toContainText('count: The saved value does not fit this field.')
 })
 
 test('unknown stored COMBO option reports and clears when a listed option is picked', async ({ page }) => {
   await openFixture(page, { choice: 'omega' })
-  await expect(problems(page)).toContainText('widget.COMBO.unknownOption')
-  await expect(problems(page)).toContainText("widgets.choice: 'omega' is not in the option list")
+  await expect(problems(page)).toContainText("choice: 'omega' is not in the option list")
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('beta'); await search.press('ArrowDown'); await search.press('Enter')
-  await expect(problems(page)).not.toContainText('widget.COMBO')
+  await expect(problemEntries(page, 'is not in the option list')).toHaveCount(0)
 })
 
 test('invalid stored mount reports the grammar violation and clears through the picker', async ({ page }) => {
@@ -193,21 +188,20 @@ test('invalid stored mount reports the grammar violation and clears through the 
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
   await openFixture(page, { mount: '/etc/passwd' })
-  await expect(problems(page)).toContainText('widget.MOUNT.invalid')
-  await expect(problems(page)).toContainText('widgets.mount')
+  await expect(problems(page)).toContainText('mount: Mount must be a mount id')
   await openEditor(page, 'widgets', 'mount')
   await expect(page.getByTestId('mount-widget-editor')).toHaveAttribute('data-mounts', 'ready')
   await page.getByTestId('mount-widget-choice').click()
   await page.locator('[data-option-id="comfy-output"]').click()
   await page.getByTestId('mount-widget-apply').click()
-  await expect(problems(page)).not.toContainText('widget.MOUNT')
+  await expect(problemEntries(page, 'mount:')).toHaveCount(0)
 })
 
 test('explicit null ASSET and MOUNT are stored values that validate clean', async ({ page }) => {
   // null is "no value chosen", a legal state for both kinds - it must not
   // be mistaken for absent (skipped) OR for a shape violation (badValue).
   await openFixture(page, { image: null, mount: null })
-  await expect(problems(page)).toContainText('None.')
+  await expect(problems(page)).toContainText('No problems in this workflow')
 })
 
 test('a link-driven input does not report its dormant stored literal', async ({ page }) => {
@@ -216,19 +210,18 @@ test('a link-driven input does not report its dormant stored literal', async ({ 
   await openFixture(page, { count: 999 }, {
     l1: { id: 'l1', from: { node: 'src', port: 'out' }, to: { node: 'widgets', port: 'count' } },
   })
-  await expect(problems(page)).not.toContainText('widget.INT')
+  await expect(problemEntries(page, 'count:')).toHaveCount(0)
 })
 
 test('diagnostics replace per scene rebuild: unrelated edits never duplicate an entry', async ({ page }) => {
   await openFixture(page, { count: 999 })
-  await expect(problemEntries(page, 'widget.INT.aboveMax')).toHaveCount(1)
+  await expect(problemEntries(page, 'count: Stored value 999 is outside the allowed values.')).toHaveCount(1)
   // Editing a DIFFERENT widget rebuilds the scene; the standing diagnostic
   // must stay a single entry, not accumulate one copy per rebuild.
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('gamma'); await search.press('ArrowDown'); await search.press('Enter')
-  await expect(problemEntries(page, 'widget.INT.aboveMax')).toHaveCount(1)
-  await expect(problems(page)).toContainText('widgets.count: 999 > max 100')
+  await expect(problemEntries(page, 'count: Stored value 999 is outside the allowed values.')).toHaveCount(1)
 })
 
 test('node problem badges expose friendly details, clear live, and distinguish blocking warnings', async ({ page }) => {
@@ -246,16 +239,15 @@ test('node problem badges expose friendly details, clear live, and distinguish b
   await page.keyboard.down('Alt')
   await page.mouse.move(advisory.x, advisory.y)
   const tooltip = page.getByTestId('app-tooltip')
-  await expect(tooltip).toContainText('Node "Diag Widgets" (widgets)', { timeout: 1_500 })
-  await expect(tooltip).toContainText('input "count"')
+  await expect(tooltip).toContainText('Diag Widgets: count: Stored value 999 is outside the allowed values.', { timeout: 1_500 })
   await page.keyboard.up('Alt')
 
   await page.mouse.click(advisory.x, advisory.y)
   const box = page.getByTestId('problem-box')
   await expect(box).toHaveAttribute('data-node', 'widgets')
-  const detail = box.getByTestId('problem-box-line').filter({ hasText: '999 > max 100' })
+  const detail = box.getByTestId('problem-box-line').filter({ hasText: 'Stored value 999 is outside the allowed values.' })
   await expect(detail).toHaveAttribute('data-row', 'count')
-  await expect(detail).toContainText('count: 999 > max 100')
+  await expect(detail).toContainText('count: Stored value 999 is outside the allowed values.')
   await page.keyboard.press('Escape')
   await expect(box).toHaveCount(0)
 
@@ -287,16 +279,17 @@ test('node problem badges expose friendly details, clear live, and distinguish b
     (window.__dinksterTest!.renderer!.getBadges()['widgets'] ?? []).map((badge) => badge.id),
   )).not.toContain('core.problem.warning')
 
-  // Show on canvas opens the node's box with the picked problem's line
+  // Show on canvas opens the node's box with the problem's line
   // highlighted; nothing opened it before the click.
   await expect(page.getByTestId('problem-box')).toHaveCount(0)
   await openRailPanel(page, 'Problems')
-  const entry = problemEntries(page, 'compile.input.missing')
-  await entry.locator('summary').click()
-  await entry.getByRole('button', { name: 'Show on canvas' }).click()
+  const block = problems(page).getByRole('group', { name: 'Diag Widgets' })
+  await block.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
   await expect(box).toHaveAttribute('data-node', 'widgets')
   await expect(box.locator('[data-highlighted="true"]')).toHaveAttribute('data-row', 'required')
-  // The box words a required input as the row's own sentence; Problems keeps the compile message.
+  // The panel and the box word a required input as the same row sentence.
   await expect(box.locator('[data-highlighted="true"] .problem-box-message')).toHaveText(/^\S.* is required\.$/)
-  await expect(entry).toContainText('has no value or connection')
+  await expect(block.locator('.problem-box-message')).toHaveText(
+    await box.locator('[data-highlighted="true"] .problem-box-message').innerText())
 })
