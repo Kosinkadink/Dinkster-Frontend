@@ -43,7 +43,6 @@
 .runs-panel .collection-panel { flex: none; min-height: 16rem; padding: 0; }
 .runs-panel .collection-toolbar { flex-wrap: wrap; }
 .runs-panel .collection-content { display: block; }
-.runs-panel:has(.collection-state-list > .collection-error) > .run-section-title { display: none; }
 
 .execution-activity-card {
   display: grid;

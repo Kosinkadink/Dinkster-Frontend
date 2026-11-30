@@ -266,7 +266,7 @@ import {
   type ImportAssetDigestHint,
 } from './import-asset-autoresolve.js'
 import { createCoreLensRegistry } from './lenses.js'
-import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
+import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
 import { validFile3dAsset } from './file3d-preview.js'
 import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, type AssetLocationHint, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
 import { DockLayout } from './dock-layout.js'
@@ -783,6 +783,9 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
       return undefined
   }
 }
+
+const isMachineRefusal = (problem: Diagnostic, machine: string): boolean =>
+  problem.code === 'validation.machine-not-trusted' && problem.data?.['machine'] === machine
 
 const randomWorkspaceId = (prefix: string): string =>
   `${prefix}-${uuidv4()}`
@@ -1371,9 +1374,13 @@ export interface Tab {
    * truthful no matter what happens to the live document afterwards.
    */
   readonly execution?: ExecutionRef
+  /** A source document has no run and keeps the schemas it was opened with. */
+  readonly readOnlyDocument?: { readonly backend: Backend; readonly registry: SchemaRegistry | undefined }
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string
 }
+
+export { isReadOnlyTab } from './editors.js'
 
 export interface GlslEditorTarget {
   readonly tabId: string
@@ -2789,6 +2796,21 @@ export class AppState {
     } else this.modalPanel.set('settings')
   }
 
+  /** Settings / Machines with the keyboard on this machine's trust control; marking is left to the person. */
+  openMachineTrust(machine: string): void {
+    this.openSettings({ category: 'machines', id: machine })
+  }
+
+  /**
+   * The person trusted this engine's machine: the refusals that named it no
+   * longer hold, and the engine checks again on the next Run.
+   */
+  machineTrusted(backend: Backend, machine: string): void {
+    const refused = (problem: OwnedDiagnostic): boolean => isMachineRefusal(problem, machine) &&
+      this.tabs.get().some((tab) => tab.id === problem.owner && this.backendForTab(tab) === backend)
+    this.problems.update((problems) => problems.some(refused) ? problems.filter((problem) => !refused(problem)) : problems)
+  }
+
   /**
    * Shell panels are descriptors (identity, placement, component), and the
    * shell renders from them. The built-in shell registers panel descriptors
@@ -3014,6 +3036,7 @@ export class AppState {
     }
     for (const backend of this.backends.get()) retain(backend.id, backend.registry.get())
     for (const execution of this.store.executions.get().values()) retain(execution.ref.connection, this.registryForExecution(execution.ref))
+    for (const tab of this.tabs.get()) if (tab.readOnlyDocument) retain(tab.readOnlyDocument.backend.id, tab.readOnlyDocument.registry)
     for (const [connection, worlds] of this.extensionWorlds) {
       for (const [digest, world] of worlds) {
         if (retained.has(world) || (this.backendFor(connection) && this.extensionWorldLoads.has(world))) continue
@@ -3469,7 +3492,7 @@ export class AppState {
         return descriptor?.save !== undefined && descriptor.dirty?.() === true
       }
       const tab = activeTabNow()
-      return tab !== undefined && tab.execution === undefined && this.backendForTab(tab).protocol === 'dinkster'
+      return tab !== undefined && !isReadOnlyTab(tab) && this.backendForTab(tab).protocol === 'dinkster'
     })
     register('workflow.open', 'command.workflow.open', 'Ctrl+O', () => {
       setPanelOpen(this.panels, this.dock, 'library', 'left', true)
@@ -3483,7 +3506,7 @@ export class AppState {
       run: () => { const tab = activeTabNow(); if (tab) this.exportWorkflow(tab.id) },
       enabled: () => {
         const tab = activeTabNow()
-        return tab !== undefined && tab.execution === undefined
+        return tab !== undefined && !isReadOnlyTab(tab)
       },
     })
     register('edit.selectAll', 'command.edit.selectAll', 'Ctrl+A', () => this.canvasBridge.get()?.selectAll(), () => this.canvasBridge.get() !== undefined)
@@ -3592,7 +3615,7 @@ export class AppState {
     this.liveEmbeddingAndLoraInventory = new LiveEmbeddingAndLoraInventoryProvider({
       capture: () => {
         const tab = this.activeTab()
-        if (tab === undefined || tab.execution !== undefined) return undefined
+        if (tab === undefined || isReadOnlyTab(tab)) return undefined
         const backend = this.backendForTab(tab)
         return {
           id: JSON.stringify([tab.id, backend.id]),
@@ -3989,7 +4012,7 @@ export class AppState {
   }
 
   private workspaceTabRecords(tabs: readonly Tab[] = this.tabs.get()): readonly WorkspaceTabRecord[] {
-    return tabs.filter((tab) => !tab.execution).map((tab) => ({
+    return tabs.filter((tab) => !isReadOnlyTab(tab)).map((tab) => ({
       id: tab.id,
       title: tab.title,
       document: tab.store.doc,
@@ -4127,7 +4150,7 @@ export class AppState {
     const mutationSequence = this.workspaceMutationSequence
     const current = this.tabs.get()
     const active = this.activeTabId.get()
-    const liveById = new Map(current.filter((tab) => !tab.execution).map((tab) => [tab.id, tab]))
+    const liveById = new Map(current.filter((tab) => !isReadOnlyTab(tab)).map((tab) => [tab.id, tab]))
     const incoming = snapshot.tabs.filter((record) => !liveById.has(record.id)).map((record) => {
       const recovery = this.workspaceRecoveryDocuments.get(record.id)
       // Only enrich replay of the original creation record, not a later shared replacement.
@@ -4142,7 +4165,7 @@ export class AppState {
     for (const record of snapshot.tabs) this.workspaceUnacknowledgedTabAdditions.delete(record.id)
     // Absence cannot acknowledge an addition that never reached the authority.
     // Keep its local document while independent accepted operations reconcile.
-    const unacknowledged = current.filter((tab) => !tab.execution && this.workspaceUnacknowledgedTabAdditions.has(tab.id))
+    const unacknowledged = current.filter((tab) => !isReadOnlyTab(tab) && this.workspaceUnacknowledgedTabAdditions.has(tab.id))
     this.workspaceTabBaseline = [...snapshot.tabs, ...this.workspaceTabRecords(unacknowledged)]
     this.workspaceActiveBaseline = snapshot.active
     const nextLive: Tab[] = []
@@ -4172,16 +4195,16 @@ export class AppState {
       }
       nextLive.push(...unacknowledged)
       const retained = new Set(nextLive.map((tab) => tab.id))
-      for (const tab of current) if (!tab.execution && !retained.has(tab.id)) {
+      for (const tab of current) if (!isReadOnlyTab(tab) && !retained.has(tab.id)) {
         this.cleanupClosedTab(tab.id)
       }
       // A shared live tab whose lineage collides with a local frozen tab id
       // displaces the frozen view; drop it and release its pin exactly once,
       // or the duplicate id would leak the pin when the tab closes.
       const frozen = current.filter((tab) => {
-        if (!tab.execution) return false
+        if (!isReadOnlyTab(tab)) return false
         if (!retained.has(tab.id)) return true
-        this.store.release(tab.execution)
+        if (tab.execution) this.store.release(tab.execution)
         return false
       })
       const nextTabs = [...nextLive, ...frozen]
@@ -4287,7 +4310,7 @@ export class AppState {
     }
     const pending = current
       .filter((tab) =>
-        tab.execution === undefined &&
+        !isReadOnlyTab(tab) &&
         this.workspaceSessions.get(tab.id)?.tab !== tab &&
         !('status' in tab.store))
       .map((tab) => this.startWorkspaceTabPromotion(tab))
@@ -4656,7 +4679,7 @@ export class AppState {
   }
 
   private refreshWorkflowAssets(tab: Tab): void {
-    if (this.disposed || tab.execution) return
+    if (this.disposed || isReadOnlyTab(tab)) return
     this.refreshWorkflowFileFacts(tab)
     this.refreshWorkflowModels(tab)
     const backend = this.backendForTab(tab)
@@ -4750,7 +4773,7 @@ export class AppState {
 
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
-    const live = new Map(this.tabs.get().filter((t) => !t.execution).map((t) => [t.id, t]))
+    const live = new Map(this.tabs.get().filter((t) => !isReadOnlyTab(t)).map((t) => [t.id, t]))
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
@@ -4846,7 +4869,7 @@ export class AppState {
       workspaceRevision: this.workspacePersistedRevision,
       workspaceOperationWatermarks: this.workspaceOperationWatermarks,
       tabs: this.tabs.get()
-        .filter((t) => !t.execution)
+        .filter((t) => !isReadOnlyTab(t))
         .map((t) => {
           const localViewState = this.tabViewStates.get().get(t.id)
           const viewState = tabViewStateForDocument(localViewState, t.store.doc)
@@ -4931,7 +4954,7 @@ export class AppState {
         this.schedulePersistTabs()
       }
     }, (retired, committed) => {
-      if (this.tabs.get().filter((tab) => !tab.execution).every((tab) => committed.tabs.some((saved) =>
+      if (this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).every((tab) => committed.tabs.some((saved) =>
         persistedTabId(saved) === tab.id && canonicalJson(saved.doc) === canonicalJson(tab.store.doc)))) {
         this.clearProblems(this.recoveryStorageProblemsOwner)
       }
@@ -5045,7 +5068,7 @@ export class AppState {
         for (const tab of this.tabs.get()) {
           if (this.backendForTab(tab).id !== id) continue
           this.refreshWorkflowAssets(tab)
-          if (tab.execution) continue
+          if (isReadOnlyTab(tab)) continue
           const before = this.scanTabProblemFixes(tab, tab.store.doc, { lookupAnswers: previousAnswers })
           const fixes = this.scanTabProblemFixes(tab, tab.store.doc, { lookupAnswers: currentAnswers }).filter((fix) => fix.kind === 'number' &&
             !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
@@ -5180,7 +5203,7 @@ export class AppState {
             ...problem, message: `[${label}] ${problem.message}`,
           })))
           for (const tab of this.tabs.get()) {
-            if (tab.execution || this.backendForTab(tab).id !== id || this.schemaDiagnosticsPending.has(tab.id)) continue
+            if (isReadOnlyTab(tab) || this.backendForTab(tab).id !== id || this.schemaDiagnosticsPending.has(tab.id)) continue
             this.reportEnvironmentDrift(tab)
             this.reportUnresolvedTypes(tab)
             if (beforeRegistry !== undefined) {
@@ -5222,7 +5245,7 @@ export class AppState {
         this.backendsTick.update((value) => value + 1)
         const held = new Map<string, ReturnType<typeof fileFacts.read>>()
         for (const tab of this.tabs.get()) {
-          if (tab.execution || this.backendForTab(tab) !== nativeBackend) continue
+          if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           for (const { asset } of workflowAssetOccurrences(tab.store.doc, registry.get()?.resolve)) held.set(asset.digest, fileFacts.read(asset.digest))
           if (this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') continue
           const before = this.scanTabProblemFixes(tab, tab.store.doc, { fileFacts: previousFileFacts })
@@ -5463,7 +5486,7 @@ export class AppState {
         this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
-          if (tab.execution || this.backendForTab(tab) !== nativeBackend) continue
+          if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowModelChecks.get(tab.store)?.controller.abort()
           this.workflowModelChecks.delete(tab.store)
         }
@@ -5471,7 +5494,7 @@ export class AppState {
       })
       const disposeLibraryChanges = connection.onLibraryChanged(() => {
         for (const tab of this.tabs.get()) {
-          if (tab.execution || this.backendForTab(tab) !== nativeBackend) continue
+          if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
           this.workflowAssetChecks.delete(tab.store)
           this.workflowModelChecks.get(tab.store)?.controller.abort()
@@ -5785,6 +5808,7 @@ export class AppState {
   backendForTab(tab: Tab): Backend {
     const fallback = this.backends.get()[0]!
     if (tab.execution) return this.backendFor(tab.execution.connection) ?? fallback
+    if (tab.readOnlyDocument) return tab.readOnlyDocument.backend
     const target = this.tabTargets.get().get(tab.id)
     return (target && this.backendFor(target)) ?? fallback
   }
@@ -5803,12 +5827,13 @@ export class AppState {
     // Frozen views resolve with their execution's compile-time schemas, never
     // whatever registry the (possibly re-resolved) backend holds NOW.
     if (tab.execution) return this.registryForExecution(tab.execution)
+    if (tab.readOnlyDocument) return tab.readOnlyDocument.registry
     return this.backendForTab(tab).registry.get()
   }
 
   /** The kept node table the canvas draws from while `registryForTab` has none. */
   keptRegistryForTab(tab: Tab): SchemaRegistry | undefined {
-    return tab.execution ? undefined : this.backendForTab(tab).keptRegistry.get()
+    return isReadOnlyTab(tab) ? undefined : this.backendForTab(tab).keptRegistry.get()
   }
 
   /** Why what the engine answers is off for this tab: no engine is open, or its real node table has not arrived. */
@@ -5860,7 +5885,7 @@ export class AppState {
 
   scanTabReplacements(tab: Tab): readonly ReplacementScanItem[] {
     const registry = this.registryForTab(tab)
-    return tab.execution || registry === undefined ? []
+    return isReadOnlyTab(tab) || registry === undefined ? []
       : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve)
   }
 
@@ -5898,7 +5923,7 @@ export class AppState {
     readonly resolve?: SchemaResolver
     readonly keptOnly?: boolean
   } = {}): readonly StoredProblemFix[] {
-    if (tab.execution || this.registryForTab(tab) === undefined || options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size) return []
+    if (isReadOnlyTab(tab) || this.registryForTab(tab) === undefined || options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size) return []
     const { lookupAnswers, fileFacts, resolve } = options
     const fixes = new Map<string, StoredProblemFix>()
     // Keep definition-only causes: promoted fields can hide a definition's stored values.
@@ -5926,7 +5951,7 @@ export class AppState {
   }
 
   scanTabSaveTargetFixes(tab: Tab, readyMounts: ReadonlySet<string>, document = tab.store.doc): readonly StoredSaveTargetFix[] {
-    if (tab.execution || this.registryForTab(tab) === undefined) return []
+    if (isReadOnlyTab(tab) || this.registryForTab(tab) === undefined) return []
     const fixes = new Map<string, StoredSaveTargetFix>()
     for (const place of this.tabNodePlaces(tab, document)) {
       for (const fix of storedSaveTargetFixes(document, place, createActionHost(this, undefined, place), readyMounts)) {
@@ -5942,7 +5967,7 @@ export class AppState {
     options: Parameters<typeof applyStoredProblemFixes>[3] = {}): Promise<PressOutcome> {
     const store = tab.store
     const first = fixes[0] ?? options.saveTargets?.fixes[0]
-    if (tab.execution || first === undefined || !this.tabs.get().includes(tab))
+    if (isReadOnlyTab(tab) || first === undefined || !this.tabs.get().includes(tab))
       return Promise.resolve({ kind: 'cancelled', skipped: [], notes: [] })
     const place = { tab, ...first.part, button: '' }
     const numericCorrections = new Map<string, NumericCorrection>()
@@ -6497,7 +6522,7 @@ export class AppState {
     if (this.legacyBooleanPending.size === 0) return
     for (const tab of this.tabs.get()) {
       if (!this.legacyBooleanPending.has(tab.id)) continue
-      if (tab.execution) {
+      if (isReadOnlyTab(tab)) {
         this.legacyBooleanPending.delete(tab.id) // frozen snapshots never migrate
         continue
       }
@@ -6519,7 +6544,7 @@ export class AppState {
     if (this.schemaDiagnosticsPending.size === 0) return
     for (const tab of this.tabs.get()) {
       if (!this.schemaDiagnosticsPending.has(tab.id)) continue
-      if (tab.execution) {
+      if (isReadOnlyTab(tab)) {
         this.schemaDiagnosticsPending.delete(tab.id)
         continue
       }
@@ -6699,7 +6724,7 @@ export class AppState {
   setTabTarget(tabId: string, id: ConnectionId): void {
     const tab = this.tabs.get().find((t) => t.id === tabId)
     const backend = this.backendFor(id)
-    if (!tab || tab.execution || !backend) return
+    if (!tab || isReadOnlyTab(tab) || !backend) return
     this.tabTargets.update((m) => new Map(m).set(tabId, id))
     // The new target's schemas now interpret the document: re-arm the
     // legacy-boolean pass (idempotent; see legacyBooleanPending). The tick
@@ -6719,7 +6744,7 @@ export class AppState {
   setTabEditorKind(tabId: string, editorKind: string): void {
     editorKind = this.availableEditorKind(editorKind)
     const tab = this.tabs.get().find((t) => t.id === tabId)
-    if (!tab || tab.execution !== undefined || tab.editorKind === editorKind) return
+    if (!tab || isReadOnlyTab(tab) || tab.editorKind === editorKind) return
     if (editorKind !== GLSL_EDITOR_KIND && this.glslEditorTarget.get()?.tabId === tabId) this.glslEditorTarget.set(undefined)
     this.tabs.update((list) => list.map((t) => (t.id === tabId ? { ...t, editorKind } : t)))
     this.schedulePersistTabs()
@@ -6737,7 +6762,7 @@ export class AppState {
     }
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
     title = title.trim()
-    if (!tab || tab.execution || !title || title === tab.title ||
+    if (!tab || isReadOnlyTab(tab) || !title || title === tab.title ||
       ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind)) return
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
@@ -6761,7 +6786,7 @@ export class AppState {
     const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, copyTitle, backend)
     if (!prepared.ok) return undefined
     const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true,
-      replaceFrozen && source.execution ? source : undefined)
+      replaceFrozen && isReadOnlyTab(source) ? source : undefined)
     if (copy && !source.execution && source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
     return copy && this.tabs.get().find((tab) => tab.id === copy.id)
   }
@@ -6782,7 +6807,7 @@ export class AppState {
    */
   setTabAppArrange(tabId: string, appArrange: boolean): void {
     const tab = this.tabs.get().find((t) => t.id === tabId)
-    if (!tab || tab.execution !== undefined || (tab.appArrange === true) === appArrange) return
+    if (!tab || isReadOnlyTab(tab) || (tab.appArrange === true) === appArrange) return
     this.tabs.update((list) => list.map((t) => (t.id === tabId ? { ...t, appArrange } : t)))
   }
 
@@ -6793,7 +6818,7 @@ export class AppState {
     inputId: string,
     instancePath: readonly string[] = [],
   ): GlslEditorTarget | undefined {
-    if (tab.execution !== undefined || inputId !== 'fragment_shader') return undefined
+    if (isReadOnlyTab(tab) || inputId !== 'fragment_shader') return undefined
     const graph = tab.store.doc.graphs[graphId]
     const node = graph?.nodes[nodeId]
     const resolver = this.registryForTab(tab)?.resolve
@@ -6897,7 +6922,7 @@ export class AppState {
 
   private geometryResolvers(resolve: SchemaResolver): { boundaryPositionsFor: BoundaryPositionResolver; nodeHeightFor: NodeHeightResolver; groupGeometryFor: GroupGeometryResolver } {
     const input = (document: WorkflowDocument, graphId: string): Parameters<typeof buildScene>[0] => {
-      const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === document.lineage)
+      const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === document.lineage)
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
         tab !== undefined && this.backendForTab(tab).protocol !== 'dinkster')
       const path = tab?.graphStack.get().at(-1) === graphId ? tab.instancePath.get() : []
@@ -6938,12 +6963,14 @@ export class AppState {
     editorKind: string = GRAPH_EDITOR_KIND,
     store?: DocumentSession,
     initialRegistry?: SchemaRegistry,
+    readOnlyDocument?: Tab['readOnlyDocument'],
   ): Tab {
     const registry = (): SchemaRegistry | undefined => {
       // Frozen tabs resolve with their execution's compile-time registry; a
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution)
-      const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === document.lineage)
+      if (readOnlyDocument !== undefined) return readOnlyDocument.registry
+      const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === document.lineage)
       return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : initialRegistry
     }
     const resolve = this.resolverWithVirtualNodes(
@@ -6953,7 +6980,7 @@ export class AppState {
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
     return {
-      id: execution ? `frozen:${executionKey(execution)}` : document.lineage,
+      id: execution ? `frozen:${executionKey(execution)}` : readOnlyDocument ? `blueprint:${uuidv4()}` : document.lineage,
       title,
       editorKind: this.availableEditorKind(editorKind),
       // A caller-provided store (shared session) replaces the local default.
@@ -6964,6 +6991,7 @@ export class AppState {
       graphStack: createSignal<readonly string[]>([document.root]),
       instancePath: createSignal<readonly string[]>([]),
       ...(execution ? { execution } : {}),
+      ...(readOnlyDocument ? { readOnlyDocument } : {}),
     }
   }
 
@@ -7076,7 +7104,7 @@ export class AppState {
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
@@ -7084,7 +7112,7 @@ export class AppState {
 
   /** A person's edit and its newly caused numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
+    if (isReadOnlyTab(tab) || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
@@ -7119,7 +7147,7 @@ export class AppState {
 
   /** Plan, commit, then drill into one fresh empty definition. */
   async createEmptySubgraph(tab: Tab, graphId: string, position: Vec2): Promise<CommandOutcome> {
-    if (tab.execution) return { ok: false, diagnostics: [] }
+    if (isReadOnlyTab(tab)) return { ok: false, diagnostics: [] }
     const occurrenceNodeId = tab.store.predictedNodeId(graphId)
     if (occurrenceNodeId === undefined) return { ok: false, diagnostics: [] }
     const plan = planFreshSubgraphCreate(tab.store.doc, {
@@ -7152,7 +7180,7 @@ export class AppState {
 
   /** Plan and commit one fresh region occurrence and body definition. */
   async createRegion(tab: Tab, graphId: string, position: Vec2, kind: RegionKind): Promise<CommandOutcome> {
-    if (tab.execution) return { ok: false, diagnostics: [] }
+    if (isReadOnlyTab(tab)) return { ok: false, diagnostics: [] }
     const occurrenceNodeId = tab.store.predictedNodeId(graphId)
     if (occurrenceNodeId === undefined) return { ok: false, diagnostics: [] }
     const plan = planFreshSubgraphCreate(tab.store.doc, {
@@ -7171,6 +7199,25 @@ export class AppState {
       return { ok: false, diagnostics: plan.diagnostics }
     }
     return await this.dispatchTo(tab, plan.invocation)
+  }
+
+  async openBoardBlueprint(entry: BoardEntry, cardId: string): Promise<boolean> {
+    const card = entry.session.doc.items[cardId]
+    const backend = this.backends.get().find((candidate) => candidate.protocol === 'dinkster' && candidate.baseUrl === entry.baseUrl)
+    if (this.disposed || card?.kind !== 'blueprint' || card.source.kind !== 'pack' || !backend) return false
+    const intent = this.beginDocumentOpen()
+    const project = activeProjectId()
+    const registry = backend.registry.get()
+    const current = () => intent() && activeProjectId() === project && this.backends.get().includes(backend) &&
+      this.boards.entries.get().includes(entry) && entry.session.doc.items[cardId] === card
+    const document = await this.boards.loadCardDocument(entry.id, cardId, current)
+    if (!current()) return false
+    const tab = this.makeTab(document, card.name, undefined, GRAPH_EDITOR_KIND, undefined, registry, { backend, registry })
+    batch(() => {
+      this.tabs.update((tabs) => [...tabs, tab])
+      this.activeTabId.set(tab.id)
+    })
+    return true
   }
 
   /**
@@ -7323,7 +7370,7 @@ export class AppState {
    */
   async shareActiveTab(): Promise<string | undefined> {
     const tab = this.activeTab()
-    if (tab === undefined || tab.execution !== undefined) return 'only a live workflow tab can be shared'
+    if (tab === undefined || isReadOnlyTab(tab)) return 'only a live workflow tab can be shared'
     if (this.collabTabs.get().has(tab.id)) return 'this tab is already in a shared session'
     const backend = this.collabBackend()
     if (backend === undefined) return 'no Dinkster backend connected (collaboration is native-only)'
@@ -7489,7 +7536,7 @@ export class AppState {
     let owner: string | undefined
     const report = (d: Diagnostic) => this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d])
     const sessionRegistry = (): SchemaRegistry | undefined => {
-      const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === owner)
+      const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === owner)
       return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : undefined
     }
     const sessionResolver = this.resolverWithVirtualNodes(
@@ -7528,7 +7575,7 @@ export class AppState {
       if (ended) throw new CollabSessionEndedDuringJoinError()
       throw new Error('The shared session could not be opened; the existing tabs were kept')
     }
-    let prior = this.tabs.get().find((t) => t.id === owner && t.execution === undefined)
+    let prior = this.tabs.get().find((t) => t.id === owner && !isReadOnlyTab(t))
     if (expect !== undefined && (prior === undefined || this.liveTabContinuing(expect.store) !== prior ||
       expect.store.revision !== expect.revision || prior.store.revision !== expect.revision ||
       JSON.stringify(prior.store.doc) !== JSON.stringify(expect.store.doc))) {
@@ -7698,7 +7745,7 @@ export class AppState {
           this.collabRejoinPending.delete(key) // already live: nothing pending
           return
         }
-        restored = this.tabs.get().find((t) => t.id === record.documentId && t.execution === undefined)
+        restored = this.tabs.get().find((t) => t.id === record.documentId && !isReadOnlyTab(t))
         if (restored === undefined) {
           this.collabRejoinPending.delete(key) // its tab was not restored: record dies
           return
@@ -7725,7 +7772,7 @@ export class AppState {
         // while the restored store still owns the document. A tab closed or
         // replaced during the flight is a definite outcome regardless of how
         // the flight itself ended.
-        const current = this.tabs.get().find((t) => t.id === record.documentId && t.execution === undefined)
+        const current = this.tabs.get().find((t) => t.id === record.documentId && !isReadOnlyTab(t))
         if (
           e instanceof CollabRejoinTabGoneError ||
           e instanceof CollabSessionEndedDuringJoinError ||
@@ -7881,14 +7928,14 @@ export class AppState {
       }
       document = retained.document
     }
-    if (forkOnCollision && this.tabs.get().some((tab) => !tab.execution && tab.id === document.lineage)) {
+    if (forkOnCollision && this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.id === document.lineage)) {
       let lineage: LineageId
       do lineage = asLineageId(`${document.lineage}-import-${Date.now()}-${++newWorkflowOrdinal}`)
       while (this.tabs.get().some((tab) => tab.id === lineage))
       document = { ...document, lineage }
     }
     return { ok: true, document, publish: (target, replaceFrozen) => {
-      const replacesExisting = this.tabs.get().some((candidate) => !candidate.execution && candidate.id === document.lineage)
+      const replacesExisting = this.tabs.get().some((candidate) => !isReadOnlyTab(candidate) && candidate.id === document.lineage)
       if (replacesExisting) {
         this.markDocumentPersistenceDirty(document.lineage)
       }
@@ -8332,7 +8379,7 @@ export class AppState {
   /** Download a live tab through the same freshly-stamped export path as save. */
   async exportWorkflow(tabId: string): Promise<boolean> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
-    if (!tab || tab.execution) return false
+    if (!tab || isReadOnlyTab(tab)) return false
     const filename = workflowExportFilename(tab.title)
     const backend = this.backendForTab(tab)
     let url: string | undefined
@@ -8451,7 +8498,7 @@ export class AppState {
   }
 
   private stampedDocumentOf(tab: Tab): WorkflowDocument {
-    if (tab.execution) return tab.store.doc
+    if (isReadOnlyTab(tab)) return tab.store.doc
     const doc = stampAssetLocations(tab.store.doc, this.workflowAssetLocations.get(tab.store))
     const reg = this.registryForTab(tab)
     if (!reg) return doc
@@ -8704,6 +8751,7 @@ export class AppState {
 
   private saveUnavailableReason(tab: Tab): string | undefined {
     if (tab.execution) return 'Save is unavailable for an execution snapshot'
+    if (tab.readOnlyDocument) return 'Save is unavailable for a read-only Blueprint'
     const backend = this.backendForTab(tab)
     return backend.protocol === 'dinkster'
       ? undefined
@@ -10277,7 +10325,7 @@ export class AppState {
   private readonly completedComboRefreshPlans = new WeakSet<ComboRefreshPlan>()
 
   prepareComboRefresh(tab: Tab, route: string): ComboRefreshPlan | undefined {
-    if (tab.execution || !this.tabs.get().includes(tab)) return undefined
+    if (isReadOnlyTab(tab) || !this.tabs.get().includes(tab)) return undefined
     if (!this.settings.get<boolean>('features.seedController.enabled')) return undefined
     const backend = this.backendForTab(tab)
     const registry = this.registryForTab(tab)
@@ -10304,7 +10352,7 @@ export class AppState {
    * instead, before any await, from the artifact's occurrence provenance.
    */
   registerRun(tab: Tab, ref: ExecutionRef, artifact: CompileArtifact, timestamp?: number): void {
-    const plan = tab.execution ? undefined : this.preparedAdvancement(tab.store, artifact)
+    const plan = isReadOnlyTab(tab) ? undefined : this.preparedAdvancement(tab.store, artifact)
     this.installRun(ref, artifact, plan, timestamp)
   }
 
@@ -11105,7 +11153,7 @@ export class AppState {
     scope: ExecutionScope = { kind: 'full' },
     requiredRootNodes: readonly string[] = [],
   ): Promise<void> {
-    if (this.disposed || tab.execution) return // frozen views never queue
+    if (this.disposed || isReadOnlyTab(tab)) return // read-only views never queue
     this.queueRefusal.set(undefined)
     const promotion = this.workspacePromotions.get(tab.id)
     if (promotion?.tab === tab) {
@@ -11473,6 +11521,7 @@ export class AppState {
    * a workflow queue.
    */
   executionsForTab(tab: Tab): readonly ExecutionState[] {
+    if (tab.readOnlyDocument) return []
     if (tab.execution) {
       const state = this.store.get(tab.execution)
       return state ? [state] : []
@@ -11504,6 +11553,7 @@ export class AppState {
    * still valid), otherwise the latest execution of their lineage.
    */
   executionForTab(tab: Tab): ExecutionState | undefined {
+    if (tab.readOnlyDocument) return undefined
     if (tab.execution) return this.store.get(tab.execution)
     const execution = this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
     if (!execution?.resolvedSecretErrors?.length) return execution
@@ -11522,7 +11572,7 @@ export class AppState {
    * rather than showing a foreign or empty overlay.
    */
   private pinnedExecutionFor(tab: Tab): ExecutionState | undefined {
-    if (tab.execution) return undefined
+    if (isReadOnlyTab(tab)) return undefined
     const ref = this.overlayPins.get().get(tab.id)
     if (!ref) return undefined
     const state = this.store.get(ref)
@@ -11543,7 +11593,7 @@ export class AppState {
    */
   pinExecutionOverlay(tabId: string, ref: ExecutionRef): boolean {
     const tab = this.tabs.get().find((t) => t.id === tabId)
-    if (!tab || tab.execution) return false
+    if (!tab || isReadOnlyTab(tab)) return false
     const state = this.store.get(ref)
     if (state?.artifact?.snapshot.lineage !== tab.store.doc.lineage) return false
     this.overlayPins.update((pins) => new Map(pins).set(tabId, ref))
@@ -11562,7 +11612,7 @@ export class AppState {
 
   /** The live (editable) tab of a lineage, if it is open. */
   liveTabFor(lineage: LineageId): Tab | undefined {
-    return this.tabs.get().find((t) => !t.execution && t.store.doc.lineage === lineage)
+    return this.tabs.get().find((t) => !isReadOnlyTab(t) && t.store.doc.lineage === lineage)
   }
 
   /**
@@ -11585,7 +11635,7 @@ export class AppState {
     for (let next = this.sessionContinuations.get(current); next; next = this.sessionContinuations.get(current)) {
       current = next
     }
-    return this.tabs.get().find((tab) => !tab.execution && tab.store === current)
+    return this.tabs.get().find((tab) => !isReadOnlyTab(tab) && tab.store === current)
   }
 
   /**

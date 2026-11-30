@@ -805,6 +805,45 @@ const responsePayload = async (response: Response): Promise<Record<string, unkno
     : undefined
 }
 
+/**
+ * One machine reported by GET /api/machines and whether this account trusts
+ * it with secrets. `machineId` is null for a machine without an authenticated
+ * identity, which cannot be trusted.
+ */
+export interface MachineInfo {
+  readonly name: string
+  readonly status: string
+  readonly machineId: string | null
+  readonly trusted: boolean
+  readonly canChangeTrust: boolean
+  /**
+   * Why the machine is trusted: it is the engine itself ("local"), the person
+   * marked it ("marked"), it is signed in to the person's own account
+   * ("account"), or it is a Dinkster service ("service"); null when it is not
+   * trusted or the engine does not say.
+   */
+  readonly trustSource: MachineTrustSource | null
+  /**
+   * True for a machine trusted because it is signed in to this person's own
+   * account, which this person may stop trusting by revoking that sign-in.
+   */
+  readonly canStopTrust: boolean
+}
+
+export type MachineTrustSource = 'local' | 'marked' | 'account' | 'service'
+
+const machineTrustSources: readonly unknown[] = ['local', 'marked', 'account', 'service'] satisfies readonly MachineTrustSource[]
+
+const decodeMachine = (value: unknown): MachineInfo | undefined => {
+  if (!record(value)) return undefined
+  const { name, status, machineId, trusted, canChangeTrust } = value
+  const trustSource = machineTrustSources.includes(value['trustSource']) ? value['trustSource'] as MachineTrustSource : null
+  return typeof name === 'string' && typeof status === 'string' &&
+    (machineId === null || typeof machineId === 'string') &&
+    typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
+    ? { name, status, machineId, trusted, canChangeTrust, trustSource, canStopTrust: value['canStopTrust'] === true } : undefined
+}
+
 /** One execution location reported by GET /api/workers. */
 export interface WorkerInfo {
   readonly name: string
@@ -1565,10 +1604,16 @@ export interface AccountStatus {
   readonly canStartSignIn: boolean
   readonly signInUnavailableReason: 'account-unavailable' | 'account-sign-in-requires-engine-machine' | null
   readonly signedIn: boolean
+  /** Browser account page for ending computer sign-ins, never a credential. */
+  readonly machinesUrl?: string
   /** Non-secret revision of the engine-verified browser binding, absent on older engines. */
   readonly principalRevision?: string
   readonly profile: { readonly displayName: string | null; readonly email: string | null } | null
   readonly signIn: 'idle' | 'pending' | 'failed'
+  /** A pending sign-in that will trust this engine's computer with the account's secrets. */
+  readonly machineSignIn?: { readonly computerName: string }
+  /** Why the last attempt failed, such as `account-sign-in-denied` or `account-sign-in-expired`. */
+  readonly signInError?: string
 }
 
 function decodeAccountStatus(value: unknown): AccountStatus {
@@ -1591,14 +1636,24 @@ function decodeAccountStatus(value: unknown): AccountStatus {
     typeof signIn !== 'object' || signIn === null ||
     !(signIn['state'] === 'idle' || signIn['state'] === 'pending' || signIn['state'] === 'failed')) throw invalid()
   const person = profile as Record<string, unknown> | null
+  const machinesUrl = row['machinesUrl']
+  if (machinesUrl !== undefined) {
+    if (typeof machinesUrl !== 'string') throw invalid()
+    const address = new URL(machinesUrl)
+    if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) throw invalid()
+  }
   return {
     available: row['available'],
     canStartSignIn: row['canStartSignIn'],
     signInUnavailableReason: reason,
     signedIn: row['signedIn'],
+    ...(typeof machinesUrl === 'string' ? { machinesUrl } : {}),
     ...(row['principalRevision'] === undefined ? {} : { principalRevision: row['principalRevision'] as string }),
     profile: person === null ? null : { displayName: text(person['displayName']), email: text(person['email']) },
     signIn: signIn['state'],
+    ...(signIn['state'] === 'pending' && signIn['machineSignIn'] === true && typeof signIn['computerName'] === 'string'
+      ? { machineSignIn: { computerName: signIn['computerName'] } } : {}),
+    ...(signIn['state'] === 'failed' && typeof signIn['error'] === 'string' ? { signInError: signIn['error'] } : {}),
   }
 }
 
@@ -2430,6 +2485,53 @@ export class DinksterConnection {
     const workers = decodeWorkers(await res.json())
     if (workers === undefined) throw new Error('GET /api/workers: malformed response')
     return workers
+  }
+
+  /** The machines this engine can run on, this engine first, with this account's trust in each. */
+  async fetchMachines(): Promise<readonly MachineInfo[]> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const raw: unknown = await res.json()
+    const machines = record(raw) && Array.isArray(raw['machines']) ? raw['machines'].map(decodeMachine) : undefined
+    if (machines === undefined || machines.some((machine) => machine === undefined)) {
+      throw new Error('GET /api/machines: malformed response')
+    }
+    return machines as MachineInfo[]
+  }
+
+  /**
+   * Trust or stop trusting a machine for this account's secrets. `machineId`
+   * is the identity the person was shown; the engine answers 409 when the
+   * machine under that name has changed since.
+   */
+  async setMachineTrust(name: string, machineId: string, trusted: boolean): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/trust`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId, trusted }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('PUT /api/machines trust: malformed response')
+    return machine
+  }
+
+  /**
+   * Stop trusting a machine signed in to this person's own account: the engine
+   * revokes that machine's sign-in at the account service. Answers the
+   * machine as it is afterwards; 409 when the machine changed or is no longer
+   * signed in to the account.
+   */
+  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
+    return machine
   }
 
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
@@ -4626,6 +4728,17 @@ export class DinksterConnection {
     return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
   }
 
+  /**
+   * The single-use code a machine sign-in's browser page may ask for. Read
+   * only when the person says the page asks for it; status never carries it.
+   */
+  async accountSignInCode(signal?: AbortSignal): Promise<string> {
+    const payload = await this.accountRequest('POST', '/api/account/sign-in/code', signal) as Record<string, unknown> | null
+    const code = payload?.['code']
+    if (typeof code !== 'string' || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) throw new Error('Malformed account sign-in code')
+    return code
+  }
+
   async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountRequestGeneration
     return this.acceptAccountStatus(await this.accountRequest('POST', '/api/account/sign-out', signal), generation)
@@ -5048,8 +5161,11 @@ async function rejectionDetails(
         }]
       })
     : []
+  // A refusal over secrets names the node and input of each secret it refused.
+  const secretRefusals = res.status === 409 && payload?.['error'] === 'secrets-not-ready' && Array.isArray(payload['problems'])
+    ? payload['problems'] : []
   // Structured diagnostics (validation-shaped errors), anchored via provenance.
-  const rawDiags = nameRefusals.length > 0 ? nameRefusals : payload?.['diagnostics']
+  const rawDiags = nameRefusals.length > 0 ? nameRefusals : secretRefusals.length > 0 ? secretRefusals : payload?.['diagnostics']
   if (Array.isArray(rawDiags) && rawDiags.length > 0) {
     return { ...(assetsMissing === undefined ? {} : { assetsMissing }), diagnostics: rawDiags.map((d) => {
       const entry = (typeof d === 'object' && d !== null ? d : {}) as Record<string, unknown>
@@ -5081,6 +5197,8 @@ async function rejectionDetails(
         ...(typeof entry['title'] === 'string' ? { title: entry['title'] } : {}),
         ...(typeof entry['capability'] === 'string' ? { capability: entry['capability'] } : {}),
         ...(typeof entry['remedy'] === 'string' ? { remedy: entry['remedy'] } : {}),
+        ...(typeof entry['machine'] === 'string' ? { machine: entry['machine'] } : {}),
+        ...(typeof entry['action'] === 'string' ? { action: entry['action'] } : {}),
       }
       return diag(
         entry['severity'] === 'warning' ? 'warning' : 'error',

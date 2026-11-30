@@ -1,4 +1,11 @@
-import { vi } from 'vitest'
+import { beforeEach, vi } from 'vitest'
+
+// Unrelated DOM checks use reduced motion; motion checks opt into animated frames.
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+  }))
+})
 
 // happy-dom has no top layer; browser tests cover native popover placement.
 if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover !== 'function') {

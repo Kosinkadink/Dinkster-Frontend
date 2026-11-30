@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import { AudioLines, Box, ChevronRight, File, Film, Folder, Image as ImageIcon } from 'lucide-solid'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
 import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
@@ -34,10 +35,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
       }} />
     <div class="collection-text">
       <div class="asset-entry-heading">
-        <span class="collection-title" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
-        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
-          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
-        </Show>
+        <FileName class="collection-title" value={props.entry.title} />
       </div>
       <div class="asset-entry-metadata">
         <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
@@ -47,6 +45,9 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
           </span>
         </Show>
         <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>
+        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
+          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
+        </Show>
       </div>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>

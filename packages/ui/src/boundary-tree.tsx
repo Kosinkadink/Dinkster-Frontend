@@ -443,7 +443,7 @@ export function BoundaryTree(props: {
           fallback={
             <span
               class="boundary-tree-tab"
-              title={strings.close}
+              data-tooltip-label={strings.close}
               onClick={() => props.onToggle?.(sectionProps.section.id)}
             >
               <ProductIcon icon={ChevronDown} />
@@ -461,7 +461,7 @@ export function BoundaryTree(props: {
             <Grip />
             <span
               class="boundary-tree-chevron"
-              title={sectionProps.section.open ? strings.close : strings.open}
+              data-tooltip-label={sectionProps.section.open ? strings.close : strings.open}
               onClick={(event) => {
                 event.stopPropagation()
                 props.onToggle?.(sectionProps.section.id)

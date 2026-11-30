@@ -63,7 +63,7 @@ import {
   type ParamRow,
   type PreviewRow,
 } from './app-view-rows.js'
-import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 import type { EditorHostContext } from './editors.js'
 import { useSignal } from './solid-adapter.js'
 import { isTextTarget } from './settings.js'
@@ -461,7 +461,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   })
   onCleanup(() => previewLoader.dispose?.())
 
-  const frozen = (): boolean => activeTab()?.execution !== undefined
+  const frozen = (): boolean => isReadOnlyTab(activeTab())
 
   /**
    * Arrange mode shows the authoring tools (reorder, rename, remove); use
@@ -582,8 +582,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const resolve = reg ? (type: string) => reg.resolve(type) : undefined
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined,
-      tab.execution === undefined ? backend.fileFacts.read : undefined, true)
+    return buildParamRows(tab.store.doc, resolve, !isReadOnlyTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
+      !isReadOnlyTab(tab) ? backend.fileFacts.read : undefined, true)
   })
   const rows = createMemo(() => resolvedRows().filter((row) => row.kind !== 'live' || row.item.spec.hidden !== true))
 
@@ -591,7 +591,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   createEffect(() => {
     backendsTick()
     const tab = activeTab()
-    const lookups = tab !== undefined && tab.execution === undefined && registry() !== undefined
+    const lookups = tab !== undefined && !isReadOnlyTab(tab) && registry() !== undefined
       ? props.app.backendForTab(tab).lookups : undefined
     for (const [client, demand] of lookupDemands) {
       if (client === lookups) continue
@@ -635,11 +635,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
-    const live = tab.execution !== undefined || boundExec?.artifact === undefined
+    const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
       ? undefined
       : props.app.compileTabCached(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
-    const retained = tab.execution === undefined && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
+    const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)
       : undefined
     const exec = retained?.execution ?? boundExec
@@ -670,7 +670,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         runtimeIds,
         runtimeIdsOf: mapping?.own,
         running: runtimeIds.some((runtimeId) => exec?.nodes[runtimeId]?.state === 'running'),
-        frozen: tab.execution !== undefined,
+        frozen: isReadOnlyTab(tab),
         exactProducer,
         ...(retained === undefined ? {} : { retainedRuntimeIds: retained.retainedRuntimeIds }),
         companionSources: companionSourcesOf(def, undefined, (nodeId, inputId) => {

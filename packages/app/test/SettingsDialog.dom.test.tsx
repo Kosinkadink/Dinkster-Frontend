@@ -807,7 +807,7 @@ describe('SettingsDialog search', () => {
     expect(settings.get('proof.count')).toBe(2)
     expect(control.getAttribute('aria-invalid')).toBe('true')
     expect(control.getAttribute('aria-describedby')).toBe('setting-proof.count-error')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a finite number.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a number.')
     setLocale('zh')
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('\u8bf7\u8f93\u5165\u6709\u9650\u6570\u5b57\u3002')
 
