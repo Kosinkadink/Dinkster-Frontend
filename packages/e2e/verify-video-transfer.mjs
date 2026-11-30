@@ -236,11 +236,6 @@ try {
     await session.send('SystemInfo.getProcessInfo')
   ).processInfo.map((entry) => entry.id)
   const observedPids = new Set(pids)
-  const rss = () => {
-    const sample = processMemory(pids)
-    sample.processIds.forEach((pid) => observedPids.add(pid))
-    return sample.bytes
-  }
 
   for (const surface of surfaces) {
     await page.evaluate(
@@ -402,6 +397,13 @@ try {
       }
       record()
     })
+    const browserSamples = []
+    const rss = () => {
+      const sample = { timestamp: Date.now(), ...processMemory(pids) }
+      sample.processIds.forEach((pid) => observedPids.add(pid))
+      browserSamples.push(sample)
+      return sample.bytes
+    }
     const baseline = rss()
     const samples = [baseline]
     const engineSamples = []
@@ -468,6 +470,7 @@ try {
     page.on('response', trackResponse)
     page.on('requestfailed', trackFailure)
     try {
+      attempt.selectionStartedAt = Date.now()
       if (surface === 'field') {
         await page
           .locator('[data-editor-surface="asset-quick-list"]')
@@ -625,6 +628,7 @@ try {
             }),
           )
           .toEqual([payload.asset])
+        attempt.committedAt = Date.now()
         const query = new URL(uploads[0].url()).searchParams
         assert.equal(query.get('mount'), mount)
         assert.equal(new URL(uploads[0].url()).origin, new URL(frontend).origin)
@@ -636,9 +640,11 @@ try {
           scope: query.get('scope'),
           project: query.get('project') || 'default',
         }).toString()
+        const readbackStartedAt = Date.now()
         const readback = await fetch(stored, {
           signal: AbortSignal.timeout(180_000),
         })
+        const readbackHeadersAt = Date.now()
         assert.equal(readback.status, 200)
         let copied = 0
         const hash = createHash('sha256')
@@ -646,8 +652,16 @@ try {
           hash.update(chunk)
           copied += chunk.length
         }
+        const copiedHash = hash.digest('hex')
+        attempt.readback = {
+          startedAt: readbackStartedAt,
+          headersAt: readbackHeadersAt,
+          finishedAt: Date.now(),
+          size: copied,
+          sha256: copiedHash,
+        }
         assert.equal(copied, size)
-        assert.equal(hash.digest('hex'), sha256)
+        assert.equal(copiedHash, sha256)
       }
       await page.screenshot({
         path: join(artifacts, `${surface}-${expectedPolicy}-after.png`),
@@ -669,6 +683,7 @@ try {
           final: rss(),
           samples: samples.length,
           processIds: [...observedPids],
+          browserSamples,
           ...(enginePid ? { engineSamples } : {}),
         },
         reads: await page.evaluate(() => window.__transferReads),
@@ -703,6 +718,7 @@ try {
         final: rss(),
         samples: samples.length,
         processIds: [...observedPids],
+        browserSamples,
         ...(enginePid ? { engineSamples } : {}),
       }
       try {
