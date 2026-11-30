@@ -415,7 +415,7 @@ describe('CollectionPanel folder navigation', () => {
     />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-entry="RAW-group"]')).not.toBeNull())
 
-    const filters = root.querySelector<HTMLDetailsElement>('.collection-filter-disclosure')!
+    const filters = root.querySelector<HTMLDetailsElement>('[data-surface="collection-filters"]')!
     filters.open = true
     filters.dispatchEvent(new Event('toggle'))
     const group = root.querySelector<HTMLElement>('[data-entry="RAW-group"]')!
@@ -494,7 +494,7 @@ describe('CollectionPanel folder navigation', () => {
     expect(search.getAttribute('aria-label')).toBe('Search assets')
     expect(search.getAttribute('aria-controls')).toMatch(/^collection-results-/)
     expect(root.querySelector('.collection-toolbar input, .collection-toolbar button')).toBe(search)
-    expect(root.querySelector<HTMLDetailsElement>('.collection-filter-disclosure')?.open).toBe(false)
+    expect(root.querySelector<HTMLDetailsElement>('[data-surface="collection-filters"]')?.open).toBe(false)
     const filter = root.querySelector<HTMLButtonElement>('.collection-active-filter')!
     expect(filter.textContent).toContain('Kind: Images')
     filter.click()

@@ -182,7 +182,7 @@ test('previews and removes root-unreachable subgraph definitions', async ({ page
   await expect(orphan.locator('[data-state="unreachable"]')).toHaveText('Unreachable')
   await expect(orphan.locator('.subgraph-definition-facts')).toContainText('Body nodes1')
   await expect(orphan.locator('[aria-label="Nested definitions used by Old experiment"]')).toContainText('Old detailorphanChild')
-  const retainedSummary = dialog.locator('.subgraph-retained-definitions summary')
+  const retainedSummary = dialog.locator('[data-surface="retained-definitions"] summary')
   await retainedSummary.focus()
   await page.keyboard.press('Enter')
   const retainedList = dialog.locator('[aria-label="3 retained subgraph definitions"]')

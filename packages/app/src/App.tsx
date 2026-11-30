@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
-import { animateProductNumber, createProductMenuPresence } from '@dinkster/ui'
+import { animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -4083,11 +4083,10 @@ function Outputs(props: { app: AppState; execution: ExecutionState; details?: JS
   return (
     <>
       <Show when={props.chosen === undefined}>
-      <details class="runs-details" open={detailsOpen()} onClick={(event) => event.stopPropagation()}
-        onToggle={(event) => { const open = event.currentTarget.open; if (open !== detailsOpen()) { setLocalOpen(open); props.onInspect?.(open) } }}>
-        <summary>{message('runs.details')}</summary>
+      <ProductDisclosure surface="runs" title={message('runs.details')} open={detailsOpen()} onClick={(event) => event.stopPropagation()}
+        onToggle={(open) => { if (open !== detailsOpen()) { setLocalOpen(open); props.onInspect?.(open) } }}>
         <Show when={detailsOpen()}><Inspection /></Show>
-      </details>
+      </ProductDisclosure>
       </Show>
       <div class="outputs runs-output-thumbnails" data-chosen={props.chosen !== undefined} aria-label={`${images().length} execution images`}>
         <For each={imageGroups()} fallback={<Show when={props.chosen === undefined || (emptyState().state !== 'empty' && emptyState().state !== 'error')}>
