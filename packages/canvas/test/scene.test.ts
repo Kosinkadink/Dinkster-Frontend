@@ -2855,15 +2855,19 @@ describe('an editor on the Inputs panel', () => {
       }, links: { incoming: { id: 'incoming', from: { node: 'source', tap: 'amount' }, to: { node: 'first', port: 'exposed.item0.amount' } } } },
       detail: { id: 'detail', name: 'Detail', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
         sample: { id: 'sample', type: 'Grouped', values: {}, dynamic: { items: { members: ['item0'] } } },
+        other: { id: 'other', type: 'Grouped', values: {}, dynamic: { items: { members: ['item0'] } } },
         local: { id: 'local', type: 'Source', values: { amount: 0.9 } },
       }, links: { localWire: { id: 'localWire', from: { node: 'local', tap: 'amount' }, to: { node: 'sample', port: 'items.item0.amount' } } },
-      boundary: { body: [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'sample', port: 'items' } }] } },
+      boundary: { body: [
+        { kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'sample', port: 'items' } },
+        { kind: 'input', id: 'items', binds: { kind: 'construct', node: 'other', port: 'items' } },
+      ] } },
     }, view: { graphs: {} } })
     if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
     const document = loaded.document
     const resolve = documentResolver(document, (type) => type === 'Grouped' ? schema : type === 'Source' ? source : undefined)
     const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
-      fieldStatus: { '@boundary:inputs': { 'exposed.item0.amount': 23, 'exposed.item1.amount': 41 } },
+      fieldStatus: { '@boundary:inputs': { 'exposed.item0.amount': 23, 'exposed.item1.amount': 41, 'items.item0.amount': 59 } },
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
       occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId('first')]),
     })
@@ -2871,7 +2875,7 @@ describe('an editor on the Inputs panel', () => {
     expect(panel.fields!.wired['exposed.item0.amount']).toEqual({ value: 0.9 })
     expect(panel.fields!.wired['exposed.item1.amount']).toEqual({ value: 10 })
     expect(panel.layout.rows.filter((row) => row.kind === 'fieldStatus').map((row) => [row.valueKey, row.height]))
-      .toEqual([['exposed.item0.amount', 23], ['exposed.item1.amount', 41]])
+      .toEqual([['exposed.item0.amount', 23], ['exposed.item1.amount', 41], ['items.item0.amount', 59]])
     expect(document.graphs.root!.nodes.first!.values).toEqual({})
   })
 

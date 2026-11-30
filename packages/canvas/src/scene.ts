@@ -1843,6 +1843,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       const source = layoutNode(schema, inner.node, input.tokens, measure, input.widgetMeasure, {
         ...(inner.elaborated !== undefined ? { elaborated: inner.elaborated } : {}),
         fieldStatus: Object.fromEntries(Object.entries(input.fieldStatus?.[boundarySceneId('inputs')] ?? {})
+          .filter(([key]) => key === item.id || key.startsWith(`${item.id}.`))
           .map(([key, height]) => [rekey(key, item.id, binding.port), height])),
         ...(innerView?.views !== undefined ? { widgetRepresentations: innerView.views } : {}),
         ...(innerView?.textLines !== undefined ? { textBoxLines: innerView.textLines } : {}),
