@@ -1,4 +1,5 @@
 {
+  "settingsDialog.openAsTab": "Open as tab",
   "settingsPage.group.general": "General",
   "settingsPage.group.canvas": "Canvas",
   "settingsPage.group.runs": "Runs",

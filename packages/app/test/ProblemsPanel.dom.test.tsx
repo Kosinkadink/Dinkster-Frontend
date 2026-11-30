@@ -258,11 +258,11 @@ describe('ProblemsPanel browser interactions', () => {
     const replacement = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Replace secret')!
     expect(replacement).toBeDefined()
     replacement.click()
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: refused.anchor, openFieldInput: 'credential' })
+    expect(diagnosticFocus.get()).toMatchObject({ anchor: refused.anchor, openField: 'credential' })
     const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Locate or replace')!
     expect(button).toBeDefined()
     button.click()
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: missing.anchor, openFieldInput: 'image' })
+    expect(diagnosticFocus.get()).toMatchObject({ anchor: missing.anchor, openAssetInput: 'image' })
     expect(workflow.graphs['g0']!.nodes['n2']!.values).toEqual({})
     unmount()
   })
