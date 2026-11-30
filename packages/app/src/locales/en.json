@@ -2840,5 +2840,9 @@
   "canvas.record.fieldOf": "Field of {record}",
   "canvas.record.readField": "Read a field",
   "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
-  "canvas.editRefused": "Cannot make that change: it is not supported here."
+  "canvas.editRefused": "Cannot make that change: it is not supported here.",
+  "listCount.estimate.run": "Estimated count: {count}, from the last run.",
+  "listCount.estimate.asset": "Estimated count: {count}, from the file.",
+  "listCount.estimate.limit": "Estimated count: {count}. This node allows {limit} outputs.",
+  "listCount.estimate.use": "Use {count}"
 }

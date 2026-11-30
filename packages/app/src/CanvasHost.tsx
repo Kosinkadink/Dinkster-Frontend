@@ -75,7 +75,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, CountEstimateBox, createProductMenuPresence, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   defaultValuesOf,
@@ -183,6 +183,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
+import { listCountOffers, useListCountEstimate, type ListCountOffer } from './list-count-offers.js'
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
 import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
@@ -2411,6 +2412,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // Bumped when the scene is rebuilt, so the box follows a moved node.
   const [problemBoxTick, setProblemBoxTick] = createSolidSignal(0)
   let problemBoxElement: HTMLDivElement | undefined
+  const [problemBoxHeight, setProblemBoxHeight] = createSolidSignal(0)
+  const [countOfferHeights, setCountOfferHeights] = createSolidSignal<ReadonlyMap<ListCountOffer, number>>(new Map())
   /** The box a pointer press outside closed, so the same press on its tab does not reopen it. */
   let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info'; readonly at: number } | undefined
   let problemBoxHost: {
@@ -2422,6 +2425,41 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /** Shows the row and puts the cursor in it; with a digest, opens the missing asset's replacement. */
     readonly editField: (nodeId: string, row: string, missingAssetDigest?: string) => void
   } | undefined
+
+  const lastRunCounts = createMemo(() => {
+    executions(); overlayPins(); docTick(); comparisonCompilesChanged(); backendsTick(); registry()
+    const tab = activeTab()
+    if (tab === undefined || tab.execution !== undefined) return undefined
+    const execution = props.app.executionForTab(tab)
+    if (execution?.artifact === undefined) return undefined
+    const live = props.app.previewComparisonCompile(tab)
+    return lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
+  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  const countOfferState = createMemo(() => {
+    docTick(); backendsTick()
+    const tab = activeTab()
+    const held = registry()
+    if (tab === undefined || tab.execution !== undefined || held === undefined) return undefined
+    const document = tab.store.doc
+    const graphId = currentGraphId(tab)
+    const path = viewInstancePath(tab) ?? []
+    const counts = lastRunCounts()
+    return { tab, graphId, path, offers: listCountOffers(document, documentResolver(document, held.resolve), graphId, path, {
+      fileFacts: props.app.backendForTab(tab).fileFacts.read,
+      ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
+    }) }
+  })
+  const countOfferPlacement = (offer: ListCountOffer) => {
+    sceneVersion(); editorViewport(); problemBoxTick()
+    const place = problemBoxHost?.place(offer.nodeId)
+    if (place === undefined) return undefined
+    const canvas = canvasClientRect()
+    const offers = countOfferState()?.offers ?? []
+    const earlierHeight = offers.slice(0, offers.indexOf(offer)).filter(item => item.nodeId === offer.nodeId)
+      .reduce((height, item) => height + (countOfferHeights().get(item) ?? 0) + 8, 0)
+    const problemHeight = problemBox()?.nodeId === offer.nodeId ? problemBoxHeight() + 8 : 0
+    return { x: place.x + canvas.left, y: place.y + canvas.top + problemHeight + earlierHeight, width: place.maxWidth }
+  }
 
   const closeProblemBox = (): void => {
     if (problemBox() === undefined) return
@@ -5169,15 +5207,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = activeTab()
       return tab?.execution === undefined ? undefined : props.app.executionForTab(tab)?.automaticValues
     })
-    const lastRunCounts = createMemo(() => {
-      executions(); overlayPins(); docTick(); comparisonCompilesChanged(); backendsTick(); registry()
-      const tab = activeTab()
-      if (tab === undefined || tab.execution !== undefined) return undefined
-      const execution = props.app.executionForTab(tab)
-      if (execution?.artifact === undefined) return undefined
-      const live = props.app.previewComparisonCompile(tab)
-      return lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
-    }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
     let sceneViewportOwner: { readonly tabId: string; readonly graphId: string } | undefined
     let pendingViewport: { readonly tabId: string; readonly graphId: string; readonly viewport: ReturnType<CanvasRenderer['getViewport']> } | undefined
     let viewportPause: ReturnType<typeof setTimeout> | undefined
@@ -9033,7 +9062,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             <Show when={placement()}>
               {(at) => (
                 <NodeProblemBox
-                  ref={(element) => { problemBoxElement = element }}
+                  ref={(element) => {
+                    problemBoxElement = element
+                    const observer = new ResizeObserver(() => setProblemBoxHeight(element.getBoundingClientRect().height))
+                    observer.observe(element)
+                    onCleanup(() => { observer.disconnect(); setProblemBoxHeight(0) })
+                  }}
                   x={at().x}
                   y={at().y}
                   maxWidth={at().maxWidth}
@@ -9093,6 +9127,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           )
         }}
       </Show>
+
+      <For each={countOfferState()?.offers ?? []}>
+        {(offer) => <Show when={countOfferPlacement(offer)}>{(at) => <CountEstimateBox
+          x={at().x} y={at().y} width={at().width}
+          message={offer.limit === undefined
+            ? message(offer.sources.includes('asset') ? 'listCount.estimate.asset' : 'listCount.estimate.run', { count: offer.count })
+            : message('listCount.estimate.limit', { count: offer.count, limit: offer.limit })}
+          action={message('listCount.estimate.use', { count: offer.count })} disabled={offer.limit !== undefined}
+          ref={(element) => {
+            const observer = new ResizeObserver(() => setCountOfferHeights(previous => new Map(previous).set(offer, element.getBoundingClientRect().height)))
+            observer.observe(element)
+            onCleanup(() => {
+              observer.disconnect()
+              setCountOfferHeights(previous => { const next = new Map(previous); next.delete(offer); return next })
+            })
+          }}
+          onAction={() => {
+            const current = countOfferState()
+            if (current === undefined || !current.offers.includes(offer)) return
+            const invocation = useListCountEstimate(current.graphId, current.path, offer)
+            if (invocation !== undefined) void props.app.dispatchTo(current.tab, invocation)
+          }}
+        />}</Show>}
+      </For>
 
       <Show when={badgePopover()}>
         {(p) => (
