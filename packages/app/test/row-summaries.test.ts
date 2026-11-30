@@ -254,10 +254,10 @@ describe('a value that does not fit gives way in order', () => {
   const formsOf = (spec: WidgetSpec, value: Json) => [...new Set(widths.map((width) => paintRow(spec, value, width).text))]
 
   it.each([
-    ['LOAD_3D', {}],
-    ['IMAGECOMPARE', null],
-    ['CAMERA_ANGLE_VIEW', 'front'],
-  ] as const)('draws the %s opener upright, keeps its label first and never paints a lone ellipsis', (kind, value) => {
+    ['LOAD_3D', {}, 'Open 3D viewport'],
+    ['IMAGECOMPARE', null, 'Comparison'],
+    ['CAMERA_ANGLE_VIEW', 'front', 'Open camera angle'],
+  ] as const)('draws the %s header upright, keeps its label first and never paints a lone ellipsis', (kind, value, caption) => {
     for (const width of [600, 180, 140, 120]) {
       const { ctx, texts } = fakeCtx()
       const spec = specOf(kind)
@@ -267,7 +267,7 @@ describe('a value that does not fit gives way in order', () => {
       })
       expect(texts[0]?.text).toBe('populated')
       expect(texts.some((call) => call.text === '...')).toBe(false)
-      const opener = texts.filter((call) => call.text.startsWith('Open'))
+      const opener = texts.filter((call) => call.text === caption)
       if (width === 600) expect(opener).toHaveLength(1)
       for (const call of opener) {
         expect(call.font.startsWith('italic')).toBe(false)

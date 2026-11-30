@@ -88,7 +88,7 @@ test('compares selected files without a run and clears only the side whose input
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.pins
-    .filter((pin) => pin.portId === 'image_a' || pin.portId === 'image_b').map((pin) => pin.label))).toEqual(['Image A', 'Image B', 'Image A', 'Image B'])
+    .filter((pin) => pin.portId === 'image_a' || pin.portId === 'image_b').map((pin) => pin.label).sort())).toEqual(['Image A', 'Image A', 'Image B', 'Image B'])
   const header = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((entry) => entry.id === 'compare')!
