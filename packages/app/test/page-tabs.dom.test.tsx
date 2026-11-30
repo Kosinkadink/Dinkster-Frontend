@@ -1,6 +1,6 @@
 import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { buildDinksterRegistry } from '@dinkster/client'
+import { buildDinksterRegistry, type ConnectionStatus } from '@dinkster/client'
 import nodesPayload from '../../core/fixtures/dinkster-nodes.json'
 import { Images } from 'lucide-solid'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { App } from '../src/App.js'
 import { ASSET_DRAG_TYPE } from '../src/asset-browser/drag.js'
 import * as boardMedia from '../src/board-media.js'
 import { setPanelOpen } from '../src/panel-location.js'
-import { BOARD_MEDIA_TYPE, asPromptId, boundaryOf, emptyBoard, exposedKey, loadDocument } from '@dinkster/core'
+import { BOARD_MEDIA_TYPE, asPromptId, boundaryOf, emptyBoard, exposedKey, loadDocument, type Signal } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { runSearchAction } from '../src/universal-search.js'
 import {
@@ -230,6 +230,8 @@ describe('app page tabs', () => {
     document.body.append(root)
     let dispose = () => {}
     const backend = app.backends.get()[0]!
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
     const earlier = emptyBoard()
     const later = emptyBoard()
@@ -286,6 +288,7 @@ describe('app page tabs', () => {
     let dispose = () => {}
     const backend = app.addBackend('http://board-library:8000', 'Board library', false, 'dinkster')!
     backend.registry.set(app.registry.get())
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
     vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
     const board = { ...emptyBoard(), order: ['note'], items: { note: {
       id: 'note', kind: 'note' as const, text: 'Library reference text', rect: { x: 35, y: 70, width: 180, height: 90 },
@@ -300,6 +303,7 @@ describe('app page tabs', () => {
     const workflow = app.tabs.get()[0]!
     app.setTabTarget(workflow.id, backend.id)
     app.disconnectBackend(backend)
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     const workflows = app.tabs.get()
     try {
       expect(app.settings.get('features.board.enabled')).toBe(true)

@@ -548,7 +548,7 @@ test('Boundary is hidden at root and shows definition empty states at desktop an
   }
 })
 
-test('HTTP metadata errors expose shell status and panel retries', async ({ page }) => {
+test('HTTP metadata errors expose shell status and panel retries', async ({ page }, testInfo) => {
   let recover = false
   await page.route('**/offline-visual/api/**', async (route) => {
     if (!recover) return route.fulfill({ status: 503, body: 'Metadata fixture unavailable' })
@@ -577,9 +577,9 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: 'Backend data unavailable' })
-      await expect(state).toContainText('The engine reported an error.')
-      await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: 'Could not load this panel' })
+      await expect(state).not.toContainText('Engine not connected')
+      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
@@ -598,16 +598,37 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   }
   recover = true
   await openDock(page, 'library-toggle')
-  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Retry', exact: true }).click()
+  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).registry.get() !== undefined
   })).toBe(true)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const status = app.backendForTab(app.activeTab()!).connection.status as { set(value: string): void }
+    status.set('disconnected')
+  })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets'], ['storage-sidebar-toggle', 'storage'], ['memory-sidebar-toggle', 'resources']] as const) {
+      await openDock(page, toggle)
+      const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
+      await expect(state).toHaveText('Engine not connected Try again')
+      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      await page.mouse.move(width / 2, height / 2)
+      await page.keyboard.press('Escape')
+      await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-${name}-${width}.png`), animations: 'disabled' })
+    }
+    await openRail(page, 'Runs')
+    await chooseRunScope(page, 'all')
+    await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
+    await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
+  }
 })
 
-test('Library Assets and Runs use shared empty and loading states', async ({ page }) => {
+test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
   let release: (() => void) | undefined
   await page.route('**/collection-visual/api/**', async (route) => {
@@ -626,12 +647,13 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
-      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string }
+      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
       setTabTarget(tab: string, backend: string): void
       refreshBackendSchemas(backend: unknown): Promise<void>
     }
     const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')
     app.setTabTarget(app.activeTab().id, backend.id)
+    backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
   await openDock(page, 'library-toggle')
@@ -646,7 +668,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
     if (state === 'error') {
       const error = presentation.getByRole('alert')
-      await expect(error).toHaveText('Could not load Workflows. Retry')
+      await expect(error).toHaveText('Could not load Workflows. Try again')
       await expect(error.getByTestId('collection-retry')).toBeEnabled()
     }
     if (state === 'empty') {
@@ -676,6 +698,10 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     await expect(page.getByTestId('app-tooltip')).toBeHidden()
     await screenshot(page, `assets-outputs-empty-${width}`)
   }
+  await openDock(page, 'extensions-toggle')
+  await expect(page.getByTestId('extensions-empty')).toBeVisible()
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
+  await page.screenshot({ path: testInfo.outputPath('extensions-empty.png'), animations: 'disabled' })
 })
 
 test('A reopened workflow shows no missing node until the node definitions arrive without its type', async ({ page }) => {

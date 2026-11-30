@@ -11,7 +11,6 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState } from '@dinkster/client'
-import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
@@ -1777,6 +1776,7 @@ export function App(props: {
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
         <h3 class="run-section-title">{message('runs.section.finished')}</h3>
+        <BackendMetadataState independentMounts>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
@@ -1785,6 +1785,7 @@ export function App(props: {
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
           onSourceAction={librarySourceAction} />
+        </BackendMetadataState>
       </>}>
       <Show when={workflowExecutions().length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
         <Show when={workflowExecutions().some((execution) => !runIsPending(execution))}>
@@ -2173,7 +2174,7 @@ export function App(props: {
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
         <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery" icon={<Icon icon={CircleAlert} />}
+          <ProductEmptyState tone="error" testId="workflow-session-recovery"
             title={message('shell.workflow.recovery.failed')}
             hint={message('shell.workflow.recovery.description')}
             action={<ProductButton variant="primary" loading={recovering()} onClick={() => void recover()}>

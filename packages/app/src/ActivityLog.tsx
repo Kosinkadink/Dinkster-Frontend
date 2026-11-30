@@ -113,7 +113,7 @@ export function ActivityLog(props: ActivityLogProps) {
         <Show when={(props.dropped?.() ?? 0) > 0}><p class="execution-log-truncated">{message('executionLog.notice.discarded', { count: props.dropped!() })}</p></Show>
         <Show
           when={entries().length > 0}
-          fallback={<ProductEmptyState class="activity-log-empty" testId="activity-log-empty" title={message('activityLog.empty.title')} hint={message('activityLog.empty.description')} />}
+          fallback={<ProductEmptyState class="activity-log-empty" testId="activity-log-empty" title={message('activityLog.empty.title')} />}
         >
           <For each={entries()}>
             {(entry, index) => (<>

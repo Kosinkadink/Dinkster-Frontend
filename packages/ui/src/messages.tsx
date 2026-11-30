@@ -18,6 +18,7 @@ export function ProductPanelMessage(props: {
 }) {
   return <div class="dinkster-panel-message"
     data-kind={props.tone} data-testid={props.testId}
+    aria-live={props.tone === 'loading' ? 'polite' : undefined}
     role={props.tone === 'error' ? 'alert' : 'status'}>
     <Show when={props.tone === 'warning' || props.tone === 'error'}>
       <ProductIcon icon={props.tone === 'error' ? CircleAlert : TriangleAlert} />

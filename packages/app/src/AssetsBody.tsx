@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { failureMessage } from './request-failure.js'
+import { ProductTextButton } from '@dinkster/ui'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import { formatByteSize, type CollectionSource, type MessageParams } from '@dinkster/core'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
@@ -284,8 +285,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return (
     <div class="assets-panel" data-testid="assets-overlay">
       <Show when={outputUnconfigured()}>
-        <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} hint={message('outputMountSettings.configureHint')} action={
-          <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>
+        <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
+          <ProductTextButton onClick={() => props.onOpenStorage?.()} label={message('storagePanel.title')} />
         } />
       </Show>
       <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>

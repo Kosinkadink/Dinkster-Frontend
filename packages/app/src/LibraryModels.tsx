@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductProgress, type ProductModel } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -295,7 +295,7 @@ export function LibraryModels(props: {
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
-        <ProductButton intent="add" onClick={props.onAddModelFolder}>{message('library.models.addFolder')}</ProductButton>
+        <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
       } />}>
         <div class="library-model-filters">
           <div class="library-model-search">

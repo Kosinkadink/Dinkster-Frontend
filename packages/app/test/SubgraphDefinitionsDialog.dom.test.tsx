@@ -167,7 +167,7 @@ describe('SubgraphDefinitionsDialog', () => {
     document.body.append(root)
     const dispose = render(() => <SubgraphDefinitionsDialog app={app} />, root)
 
-    expect(root.querySelector('[data-state="empty"] strong')?.textContent).toBe('No unused definitions')
+    expect(root.querySelector('[data-state="empty"]')?.textContent).toContain('No unused definitions')
     expect(root.textContent).toContain('Every subgraph definition is reachable')
     expect(root.querySelector('[data-testid="confirm-subgraph-cleanup"]')).toBeNull()
     root.querySelector<HTMLDetailsElement>('.subgraph-retained-definitions')!.open = true

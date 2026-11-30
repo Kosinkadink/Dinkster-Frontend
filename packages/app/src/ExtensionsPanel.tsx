@@ -2,7 +2,6 @@ import type { CategoryStatus, PackStatus, ReadonlySignal } from '@dinkster/core'
 import { createMemo, Index, Show } from 'solid-js'
 import { useAppMessage } from './locale.js'
 import { ProductCheckbox } from './ProductControls.js'
-import { ProductNotice } from './ProductForm.js'
 import { ProductPanelMessage } from '@dinkster/ui'
 import { useSignal } from './solid-adapter.js'
 

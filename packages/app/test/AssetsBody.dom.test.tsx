@@ -326,7 +326,6 @@ describe('Assets dock body', () => {
     expect(health.querySelector('[data-source="mount:RAW-offline-cache"]')?.textContent).toContain('[VAEs DE]offline[Mount RAW-offline-cache]')
     expect(health.querySelector('[data-source="mount:RAW-broken-source"]')?.textContent).toContain('RAW backend failure')
     expect(root.querySelector('[data-collection-state="empty"]')?.textContent).toContain('[Noch keine Assets]')
-    expect(root.querySelector('[data-collection-state="empty"]')?.textContent).toContain('[Keine Assets in [Alle Assets].]')
     expect(listMountEntries).toHaveBeenCalledTimes(callsBeforeLocale)
     dispose()
   })

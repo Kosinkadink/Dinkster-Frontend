@@ -112,11 +112,7 @@ describe('CollectionPanel folder navigation', () => {
     expect(root.querySelector('[data-entry="first"]')).not.toBeNull()
     expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
     expect(root.querySelector('[data-testid="collection-source-action"]')).not.toBeNull()
-    root.querySelector<HTMLButtonElement>('[role="alert"] [aria-label="Dismiss error"]')!.click()
-    expect(root.querySelector('[role="alert"]')).toBeNull()
-    expect(root.querySelector('[data-entry="first"]')).not.toBeNull()
-    refresh(2)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+    expect(root.querySelector('[role="alert"] [aria-label="Dismiss error"]')).toBeNull()
     const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
     search.value = 'different list'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))

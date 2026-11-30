@@ -32,7 +32,6 @@ export type ProductEmptyStateTone = 'empty' | 'loading' | 'warning' | 'error'
 export function ProductEmptyState(props: {
   readonly title: JSX.Element
   readonly hint?: JSX.Element
-  readonly icon?: JSX.Element
   readonly action?: JSX.Element
   readonly tone?: ProductEmptyStateTone
   readonly class?: string
@@ -44,7 +43,7 @@ export function ProductEmptyState(props: {
       class={`product-empty-state${props.class ? ` ${props.class}` : ''}`}
       data-tone={tone()}
     >
-      <ProductPanelMessage tone={tone() === 'empty' ? undefined : tone() as 'loading' | 'warning' | 'error'}
+      <ProductPanelMessage tone={props.tone === 'empty' ? undefined : props.tone}
         testId={props.testId} message={<>{props.title}<Show when={props.hint !== undefined}>{' '}{props.hint}</Show></>}
         action={props.action} />
     </div>
