@@ -49,16 +49,20 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     const solved = solveProjectionGraph(link.from.graphId, link.from.instancePath)
     if (solved === undefined) return []
     return traceEndpointAll(solved.graph, link.from.endpoint, buildRerouteIndex(solved.graph)).flatMap((trace) => {
-      if (trace.kind !== 'output') return []
-      const type = solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+      const source = trace.kind === 'output' ? { ...trace.ref, side: 'output' as const }
+        : trace.kind === 'tapValue' ? { node: trace.node, port: trace.input, side: 'input' as const } : undefined
+      if (source === undefined) return []
+      const type = solved.result.portTypeOf(source.node, source.side, source.port)
       if (type === undefined) return []
       const projected = projectTypeThroughRegionInputs(document, link, type)
+      const listCount = projected === type ? solved.result.listCountOf(source.node, source.side, source.port) : undefined
       types.set(link.identity, projected)
       return !isPortEndpoint(link.to.endpoint) ? [] : [{
         type: projected,
+        ...(listCount === undefined ? {} : { listCount }),
         to: link.to.endpoint,
         label: `projected ${JSON.stringify(link.identity)}`,
-        variableSource: solved.variableSources.get(trace.ref.node)!,
+        variableSource: solved.variableSources.get(source.node)!,
       }]
     })
   })

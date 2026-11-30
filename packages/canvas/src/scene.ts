@@ -387,6 +387,8 @@ export interface SceneLink {
   /** Declared endpoint types, retained for link-splice search. */
   readonly fromType?: TypeExpr
   readonly toType?: TypeExpr
+  /** Exact item count for a list wire; absent means unknown, not empty. */
+  readonly listCount?: number
   /** Concrete type name driving link color, when statically known. */
   readonly typeName?: string
   /**
@@ -1370,6 +1372,14 @@ export function buildScene(input: BuildSceneInput): Scene {
     const type = tracedType(from)
     return type === undefined ? undefined : canonicalTypeIdOf(type)
   }
+  const countReroutes = buildRerouteIndex(effectiveGraph)
+  const tracedListCount = (from: LinkEndpoint): number | undefined => {
+    const counts = traceEndpointAll(effectiveGraph, from, countReroutes).map((trace) =>
+      trace.kind === 'output' ? solvedTypes.listCountOf(trace.ref.node, 'output', trace.ref.port)
+        : trace.kind === 'tapValue' ? solvedTypes.listCountOf(trace.node, 'input', trace.input) : undefined)
+    const first = counts[0]
+    return first !== undefined && counts.every((count) => count === first) ? first : undefined
+  }
   const bypassInput = (ref: PortRef, consumerType?: TypeExpr) => {
     const node = byId.get(ref.node)
     const elab = node?.elaborated
@@ -1603,6 +1613,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const to = endPoint(c.to, 'in')
     if (!from || !to) continue
     const typeName = tracedTypeName(c.from)
+    const listCount = tracedListCount(c.from)
     const types = consumerTypes(c.to)
     if (types.length === 0) types.push(undefined)
     links.push({
@@ -1616,6 +1627,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(from.type !== undefined ? { fromType: from.type } : typeName !== undefined ? { fromType: typeExprFromTypeId(typeName) } : {}),
       ...(to.type !== undefined ? { toType: to.type } : typeName !== undefined ? { toType: typeExprFromTypeId(typeName) } : {}),
       ...(typeName !== undefined ? { typeName } : {}),
+      ...(listCount !== undefined ? { listCount } : {}),
       ...(types.every((type) => tracedMaybeAbsent(c.from, type)) ? { maybeAbsent: true as const } : {}),
       ...(types.every((type) => tracedSourceMuted(c.from, type)) ? { sourceMuted: true as const } : {}),
       ...(from.kept === true ? { dimmed: true as const } : {}),
@@ -2013,6 +2025,7 @@ export function buildScene(input: BuildSceneInput): Scene {
         targets.forEach(({ anchor: to, identities }, aliasIndex) => {
           const type = identities.map((identity) => parentInputTypes.get(identity)).find((value) => value !== undefined) ?? pinType
           const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
+          const listCount = to.end.kind === 'port' ? solvedTypes.listCountOf(asNodeId(to.end.node), 'input', to.end.port) : undefined
           links.push({
             id: `${i === 0 ? `boundary:inputs:${item.id}` : `boundary:inputs:${item.id}:${i}`}${aliasIndex === 0 ? '' : `:alias:${aliasIndex}`}`,
             from: { kind: 'boundary', side: 'inputs', item: item.id },
@@ -2023,6 +2036,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             y2: to.y,
             ...(type === undefined ? {} : { fromType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
+            ...(listCount !== undefined ? { listCount } : {}),
             boundary: true,
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
@@ -2051,6 +2065,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       const pinType = outputsNode.layout.pins.find((p) => p.portId === item.id)?.type
       const type = item.binds.kind === 'port' || item.binds.kind === 'widgetTap' ? tracedType(item.binds) ?? pinType : pinType
       const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
+      const listCount = item.binds.kind === 'port' ? tracedListCount({ node: item.binds.node, port: item.binds.port })
+        : item.binds.kind === 'widgetTap' ? tracedListCount({ node: item.binds.node, tap: item.binds.tap }) : undefined
       const maybeAbsent = item.binds.kind === 'port' && tracedMaybeAbsent({ node: item.binds.node, port: item.binds.port })
       const sourceMuted = item.binds.kind === 'port' && tracedSourceMuted({ node: item.binds.node, port: item.binds.port })
       const projected = projectedAnchors('out', item, item.binds)
@@ -2067,6 +2083,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           y2: to.y,
           ...(type === undefined ? {} : { fromType: type }),
           ...(typeName !== undefined ? { typeName } : {}),
+          ...(listCount !== undefined ? { listCount } : {}),
           ...(maybeAbsent ? { maybeAbsent: true as const } : {}),
           ...(sourceMuted ? { sourceMuted: true as const } : {}),
           boundary: true,
