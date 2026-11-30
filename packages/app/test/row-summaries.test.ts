@@ -227,7 +227,7 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['BOUNDING_BOX at the origin', specOf('BOUNDING_BOX'), { x: 0, y: 0, width: 512, height: 512 }, 'x 0, y 0; 512 x 512'],
     ['BOUNDING_BOX with no width', specOf('BOUNDING_BOX'), { x: 0, y: 0, width: 0, height: 512 }, 'Invalid value'],
     ['BOUNDING_BOX below zero', specOf('BOUNDING_BOX'), { x: -4, y: 0, width: 8, height: 8 }, 'Invalid value'],
-    ['IMAGECOMPARE', specOf('IMAGECOMPARE'), null, 'Open image comparison'],
+    ['IMAGECOMPARE', specOf('IMAGECOMPARE'), null, 'Comparison'],
     ['CAMERA_ANGLE_VIEW', specOf('CAMERA_ANGLE_VIEW'), 'front', 'Open camera angle'],
     ['SAVE_TARGET default', specOf('SAVE_TARGET'), null, 'Default output'],
     ['SAVE_TARGET', specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'session/frame' }, 'renders/session/frame'],
