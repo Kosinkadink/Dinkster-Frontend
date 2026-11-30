@@ -124,7 +124,7 @@ export function ProjectImportDialog(props: {
     <div class="project-import-controls">
       <ProductSelect options={projects().map((project) => ({ id: project.id, label: project.name, value: project.id }))}
         selectedId={selected()} ariaLabel={message('projectImport.project')}
-        selectedLabel={<><ProductIcon icon={Folder} />{projects().find((project) => project.id === selected())?.name}</>}
+        selectedLabel={<span class="project-import-project"><ProductIcon icon={Folder} /><span>{projects().find((project) => project.id === selected())?.name}</span></span>}
         onSelect={(option) => { setSelected(option.value); setQuery('') }} />
       <ProductTextInput type="search" aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
         onInput={(event) => setQuery(event.currentTarget.value)} />

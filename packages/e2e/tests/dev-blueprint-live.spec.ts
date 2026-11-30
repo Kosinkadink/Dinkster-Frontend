@@ -96,7 +96,7 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await search.fill('Foreign tools only')
   await expect(page.locator('[data-group="core.blueprints"]').getByRole('option')).toHaveCount(0)
   await search.fill('Add blueprints from another project')
-  await page.getByRole('option', { name: /Add blueprints from another project/ }).click()
+  await page.locator('[data-group="core.commands"]').getByRole('option', { name: /Add blueprints from another project/ }).click()
   await expect(page.getByTestId('project-import')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 1 }))

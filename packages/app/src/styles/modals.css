@@ -20,6 +20,8 @@
 .project-import { display: flex; flex-direction: column; min-height: 0; gap: var(--dinkster-space-16); padding: var(--dinkster-space-16); }
 .project-import-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dinkster-space-8); }
 .project-import-controls > * { min-width: 0; }
+.project-import-project { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; }
+.project-import-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-import-results { min-height: 0; max-height: 50vh; overflow: auto; }
 .project-import-added { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-success-foreground); white-space: nowrap; }
 .project-import-error { display: block; color: var(--dinkster-danger-foreground); }
