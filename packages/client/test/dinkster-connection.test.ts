@@ -119,11 +119,14 @@ it('retires account caches and the event stream on verified identity changes, ne
     signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }
   let status = signedOut
   let delayed: Promise<Response> | undefined
+  let requestSignal: AbortSignal | null | undefined
   const sockets: WebSocketLike[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
-    fetchFn: async (url) => url.includes('/docs/pages/')
-      ? new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
-      : delayed ?? jsonResponse(200, status),
+    fetchFn: async (url, init) => {
+      if (url.includes('/docs/pages/')) return new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
+      if (url.endsWith('/needs')) requestSignal = init?.signal
+      return delayed ?? jsonResponse(200, url.endsWith('/needs') ? { packs: [], extra: [], unknown: [] } : status)
+    },
     webSocketFactory: () => {
       const socket: WebSocketLike = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
         send() {}, close() {} }
@@ -143,8 +146,18 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.onEvent((event) => events.push(event))
   const oldMessage = sockets.at(-1)!.onmessage!
   const oldValues = connection.values()
+  let finishNeeds!: (value: Response) => void
+  delayed = new Promise((resolve) => { finishNeeds = resolve })
+  const oldNeeds = connection.projectNeeds('default')
+  const needsRefused = expect(oldNeeds).rejects.toMatchObject({ name: 'AbortError', message: 'Account changed' })
+  expect(requestSignal?.aborted).toBe(false)
+  delayed = undefined
   status = { ...signedOut, signedIn: true, principalRevision: 'verified-a' }
   await connection.accountStatus()
+  expect(requestSignal?.aborted).toBe(true)
+  finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }))
+  await needsRefused
+  expect(await connection.projectNeeds('default')).toEqual({ packs: [], extra: [], unknown: [] })
   expect(connection.principalGeneration.get()).toBe(localGeneration + 1)
   expect(await connection.fetchDocsPage('test', 'digest')).toBe('verified-a')
   const query = { jobId: 'job-local', nodeId: 'n1', outputId: 'out' }
