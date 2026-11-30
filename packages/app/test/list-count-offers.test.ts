@@ -5,7 +5,8 @@ import {
   createLocalSession, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, semanticHashOf,
   type NodeSchema, type OccurrenceSolveOptions, type WorkflowDocument,
 } from '@dinkster/core'
-import { listCountOffers, useListCountEstimate } from '../src/list-count-offers.js'
+import { listCountOffers, listCountStates, useListCountEstimate } from '../src/list-count-offers.js'
+import { FileFacts } from '../src/file-facts.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -40,6 +41,29 @@ it('uses or answers estimates independently per occurrence, survives reload and 
         },
       } } : {}) }, view: { graphs: {} } }
     const path = nested ? ['left'] : []
+    let complete!: (value: unknown) => void
+    let metadata: unknown = new Promise(resolve => { complete = resolve })
+    const provider = new FileFacts(async () => metadata)
+    provider.reset(true)
+    const states = (doc = document) => listCountStates(doc, documentResolver(doc, schemas), 'body', path, {
+      fileFacts: provider.read, isReadingFile: digest => provider.isReading(digest),
+    })
+    const pending = provider.ensure(asset.digest)
+    expect(states()).toEqual([{ nodeId: 'unpack', inputId: 'count', state: 'reading', files: [asset.digest] }])
+    const changed = { ...document, graphs: { ...document.graphs, body: { ...body, nodes: { ...body.nodes,
+      source: { ...body.nodes.source, values: { video: { ...asset, digest: `blake3:${'b'.repeat(64)}` } } },
+    } } } }
+    expect(states(changed)).toEqual([{ nodeId: 'unpack', inputId: 'count', state: 'unavailable', files: [`blake3:${'b'.repeat(64)}`] }])
+    complete({ digest: asset.digest, metadata: { facts: {} } })
+    await pending
+    expect(provider.reason(asset.digest)).toBeUndefined()
+    expect(states()).toEqual([{ nodeId: 'unpack', inputId: 'count', state: 'unavailable', files: [asset.digest] }])
+    metadata = { digest: asset.digest, metadata: { facts: { frames: 85 } } }
+    const retried = provider.retry(asset.digest)
+    expect(states()[0]).toMatchObject({ state: 'reading' })
+    await retried
+    expect(states()).toEqual([{ nodeId: 'unpack', inputId: 'count', count: 85, sources: ['asset'] }])
+    provider.reset(false)
     for (const fromFile of [false, true]) {
       const session = createLocalSession(document, coreCommandRegistry([], schemas), { schemaResolverFor: doc => documentResolver(doc, schemas) })
       const read = (doc: WorkflowDocument, count: number | undefined, at = path) => {

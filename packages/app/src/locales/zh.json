@@ -2840,5 +2840,7 @@
   "listCount.estimate.run": "预计数量：{count}，来自上次运行。",
   "listCount.estimate.asset": "预计数量：{count}，来自文件。",
   "listCount.estimate.limit": "预计数量：{count}。此节点最多允许 {limit} 个输出。",
-  "listCount.estimate.use": "使用 {count}"
+  "listCount.estimate.use": "使用 {count}",
+  "listCount.estimate.reading": "正在读取数量...",
+  "listCount.estimate.unavailable": "数量不可用"
 }

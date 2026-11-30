@@ -183,7 +183,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
-import { listCountOffers, useListCountEstimate, type ListCountOffer } from './list-count-offers.js'
+import { listCountStates, useListCountEstimate, type ListCountState } from './list-count-offers.js'
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
 import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
@@ -2413,7 +2413,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [problemBoxTick, setProblemBoxTick] = createSolidSignal(0)
   let problemBoxElement: HTMLDivElement | undefined
   const [problemBoxHeight, setProblemBoxHeight] = createSolidSignal(0)
-  const [countOfferHeights, setCountOfferHeights] = createSolidSignal<ReadonlyMap<ListCountOffer, number>>(new Map())
+  const [countOfferHeights, setCountOfferHeights] = createSolidSignal<ReadonlyMap<ListCountState, number>>(new Map())
   /** The box a pointer press outside closed, so the same press on its tab does not reopen it. */
   let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info'; readonly at: number } | undefined
   let problemBoxHost: {
@@ -2444,12 +2444,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const graphId = currentGraphId(tab)
     const path = viewInstancePath(tab) ?? []
     const counts = lastRunCounts()
-    return { tab, graphId, path, offers: listCountOffers(document, documentResolver(document, held.resolve), graphId, path, {
-      fileFacts: props.app.backendForTab(tab).fileFacts.read,
+    const provider = props.app.backendForTab(tab).fileFacts
+    return { tab, graphId, path, provider, offers: listCountStates(document, documentResolver(document, held.resolve), graphId, path, {
+      fileFacts: provider.read, isReadingFile: digest => provider.isReading(digest),
       ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
     }) }
   })
-  const countOfferPlacement = (offer: ListCountOffer) => {
+  const countOfferPlacement = (offer: ListCountState) => {
     sceneVersion(); editorViewport(); problemBoxTick()
     const place = problemBoxHost?.place(offer.nodeId)
     if (place === undefined) return undefined
@@ -9131,10 +9132,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <For each={countOfferState()?.offers ?? []}>
         {(offer) => <Show when={countOfferPlacement(offer)}>{(at) => <CountEstimateBox
           x={at().x} y={at().y} width={at().width}
-          message={offer.limit === undefined
+          message={'count' in offer ? offer.limit === undefined
             ? message(offer.sources.includes('asset') ? 'listCount.estimate.asset' : 'listCount.estimate.run', { count: offer.count })
-            : message('listCount.estimate.limit', { count: offer.count, limit: offer.limit })}
-          action={message('listCount.estimate.use', { count: offer.count })} disabled={offer.limit !== undefined}
+            : message('listCount.estimate.limit', { count: offer.count, limit: offer.limit })
+            : message(offer.state === 'reading' ? 'listCount.estimate.reading' : 'listCount.estimate.unavailable')}
+          {...('count' in offer ? { action: message('listCount.estimate.use', { count: offer.count }) }
+            : offer.state === 'unavailable' ? { action: message('common.tryAgain') } : {})}
+          disabled={'count' in offer && offer.limit !== undefined}
           ref={(element) => {
             const observer = new ResizeObserver(() => setCountOfferHeights(previous => new Map(previous).set(offer, element.getBoundingClientRect().height)))
             observer.observe(element)
@@ -9145,9 +9149,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }}
           onAction={() => {
             const current = countOfferState()
-            if (current === undefined || !current.offers.includes(offer)) return
-            const invocation = useListCountEstimate(current.graphId, current.path, offer)
-            if (invocation !== undefined) void props.app.dispatchTo(current.tab, invocation)
+            if (current === undefined || !current.offers.includes(offer) || activeTab() !== current.tab ||
+                props.app.backendForTab(current.tab).fileFacts !== current.provider) return
+            if ('count' in offer) {
+              const invocation = useListCountEstimate(current.graphId, current.path, offer)
+              if (invocation !== undefined) void props.app.dispatchTo(current.tab, invocation)
+            } else if (offer.state === 'unavailable') {
+              void Promise.all(offer.files.map(digest => current.provider.retry(digest)))
+            }
           }}
         />}</Show>}
       </For>

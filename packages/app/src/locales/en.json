@@ -2844,5 +2844,7 @@
   "listCount.estimate.run": "Estimated count: {count}, from the last run.",
   "listCount.estimate.asset": "Estimated count: {count}, from the file.",
   "listCount.estimate.limit": "Estimated count: {count}. This node allows {limit} outputs.",
-  "listCount.estimate.use": "Use {count}"
+  "listCount.estimate.use": "Use {count}",
+  "listCount.estimate.reading": "Reading count...",
+  "listCount.estimate.unavailable": "Count unavailable"
 }

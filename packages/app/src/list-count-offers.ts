@@ -13,19 +13,36 @@ export interface ListCountOffer {
   readonly limit?: number
 }
 
+export type ListCountState = ListCountOffer | {
+  readonly nodeId: string
+  readonly inputId: string
+  readonly state: 'reading' | 'unavailable'
+  readonly files: readonly string[]
+}
+
 /** Held metadata can offer a count, but never changes a document by itself. */
 export function listCountOffers(
   document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly string[],
   options: OccurrenceSolveOptions = {},
   acceptField?: (nodeId: string, inputId: string) => boolean,
 ): readonly ListCountOffer[] {
+  return listCountStates(document, resolve, graphId, instancePath, options, acceptField)
+    .filter((state): state is ListCountOffer => 'count' in state)
+}
+
+/** Pending states follow only the selected files actually read by the count. */
+export function listCountStates(
+  document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly string[],
+  options: OccurrenceSolveOptions & { readonly isReadingFile?: (digest: string) => boolean } = {},
+  acceptField?: (nodeId: string, inputId: string) => boolean,
+): readonly ListCountState[] {
   const graph = document.graphs[graphId]
   if (graph === undefined) return []
   const path = instancePath.map(asNodeId)
   let solved: ReturnType<typeof solveOccurrenceTypes>
   const occurrence = occurrenceDynamicView(document, resolve, path, path.length === 0 ? graphId : document.root)
   const connectivity = buildGraphConnectivity(graph)
-  const offers: ListCountOffer[] = []
+  const offers: ListCountState[] = []
   for (const stored of Object.values(graph.nodes)) {
     const schema = resolve(stored.type)
     if (schema === undefined) continue
@@ -47,6 +64,13 @@ export function listCountOffers(
       if (source === undefined) continue
       solved ??= solveOccurrenceTypes(document, resolve, graphId, path, options)
       const fact = solved?.listCountFactOf(node.id, 'input', source)
+      if (fact === undefined) {
+        const files = solved?.listCountFilesOf(node.id, 'input', source) ?? []
+        if (files.length > 0) offers.push({ nodeId: node.id, inputId: valueKeyOf(field), files,
+          state: files.some(digest => options.isReadingFile?.(digest) === true) ? 'reading' : 'unavailable',
+        })
+        continue
+      }
       if (fact?.kind !== 'estimate') continue
       const count = node.values[valueKeyOf(field)] ?? (field.spec.widget && effectiveWidgetDefault(field.spec.widget))
       const answer = document.view.graphs[graphId]?.nodes[node.id]?.listCountAnswers?.[listCountAnswerKey(instancePath, valueKeyOf(field))]
