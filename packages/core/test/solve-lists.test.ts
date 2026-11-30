@@ -12,13 +12,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import { typesCompatible } from '../src/schema/type-relations.js'
-import { asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
-import type { GraphDef } from '../src/format/document.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
 import { type GroupSpec, type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
-import { solveGraphTypes } from '../src/schema/solve.js'
+import { solveGraphTypes, type SolveOptions } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
+import { solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
 
 // ---------------------------------------------------------------------------
 // Builders (house style of solve.test.ts)
@@ -268,6 +269,14 @@ describe('declared list counts', () => {
     const unknown = solveGraphTypes({ ...graph, nodes: { ...graph.nodes, four: { ...graph.nodes['four']!, type: 'Unknown' } } }, resolveCounts)
     expect(unknown.listCountOf(n('join'), 'output', 'out')).toBeUndefined()
     expect(unknown.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
+    const estimatedGraph = { ...graph, nodes: { ...graph.nodes, four: { ...graph.nodes['four']!, type: 'Unknown' } } }
+    const estimated = solveGraphTypes(estimatedGraph, resolveCounts, {
+      outputListCountEstimateOf: (node) => node === 'four' ? { kind: 'estimate', count: 6, sources: ['asset'] } : undefined,
+    })
+    expect(estimated.listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: 10, sources: ['asset'] })
+    expect(estimated.itemCountOf(n('join'), 'output', 'out')).toBeUndefined()
+    expect(estimated.listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    expect(estimated.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
   })
 
   it('keeps empty distinct from unknown and does not derive counts through cycles or muted nodes', () => {
@@ -319,6 +328,38 @@ describe('declared list counts', () => {
       connectivityOf: (node) => ({ isInputConnected: (port) => node === to.node && port === to.port, isOutputConnected: () => false }),
     }).listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
     expect(graph.nodes['local']!.values).toEqual({ in: ['default'] })
+  })
+
+  it('preserves estimate provenance across shared occurrences without changing exact counts or the document', () => {
+    const root = defOf({ nodes: { aSource: { type: 'Unknown' }, bSource: { type: 'Unknown' }, a: { type: '#body' }, b: { type: '#body' } },
+      links: { a: { from: ['aSource', 'out'], to: ['a', 'in'] }, b: { from: ['bSource', 'out'], to: ['b', 'in'] } } })
+    const body: GraphDef = { ...defOf({ nodes: { copy: { type: 'Preserve' } } }), id: asGraphDefId('body'), boundary: { body: [
+      { kind: 'input', id: 'in', binds: { kind: 'port', node: n('copy'), port: asPortId('in') } },
+      { kind: 'output', id: 'out', binds: { kind: 'port', node: n('copy'), port: asPortId('out') } },
+    ] } }
+    const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('estimated-counts'), root: root.id,
+      graphs: { g0: root, body }, view: { graphs: {} } }
+    const before = JSON.stringify(document)
+    const estimateOf = (path: readonly string[], node: string) => path.length === 0 && node.endsWith('Source')
+      ? { kind: 'estimate' as const, count: node === 'aSource' ? 7 : 0, sources: ['last-run' as const] } : undefined
+    const outer = solveOccurrenceTypes(document, resolveCounts, 'g0', [], estimateOf)!
+    for (const [node, count] of [['a', 7], ['b', 0]] as const) {
+      expect(outer.listCountFactOf(n(node), 'output', 'out')).toEqual({ kind: 'estimate', count, sources: ['last-run'] })
+      expect(outer.listCountOf(n(node), 'output', 'out')).toBeUndefined()
+      const inner = solveOccurrenceTypes(document, resolveCounts, 'body', [n(node)], estimateOf)!
+      expect(inner.listCountFactOf(n('copy'), 'input', 'in')).toEqual({ kind: 'estimate', count, sources: ['last-run'] })
+      expect(inner.listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    }
+    expect(JSON.stringify(document)).toBe(before)
+    const to = { node: n('copy'), port: asPortId('in') }
+    const project = (count: number, source: 'asset' | 'last-run') => ({ type: strings, to,
+      itemCountEstimate: { kind: 'estimate' as const, count, sources: [source] } })
+    const solve = (projectedInputs: NonNullable<SolveOptions['projectedInputs']>) =>
+      solveGraphTypes(body, resolveCounts, { projectedInputs }).listCountFactOf(n('copy'), 'output', 'out')
+    expect(solve([project(7, 'asset'), project(7, 'last-run')])).toEqual({ kind: 'estimate', count: 7, sources: ['asset', 'last-run'] })
+    expect(solve([project(7, 'asset'), project(2, 'last-run')])).toBeUndefined()
+    expect(solve([project(7, 'asset'), { type: strings, to }])).toBeUndefined()
+    expect(solve([project(7, 'asset'), { type: strings, to, itemCount: 3 }])).toEqual({ kind: 'known', count: 3 })
   })
 })
 
