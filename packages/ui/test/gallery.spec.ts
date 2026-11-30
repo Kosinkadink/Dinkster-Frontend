@@ -74,6 +74,19 @@ for (const control of [
     await page.getByRole('heading').first().dispatchEvent('pointerdown')
     await expect(target).toBeFocused()
     await expect(target).toHaveCSS('outline-style', 'none')
+    if (control.name === 'section tab') {
+      const curve = page.getByRole('application', { name: 'Curve' })
+      const border = curve.locator('.dinkster-canvas-curve-border')
+      await curve.focus()
+      await page.keyboard.press('ArrowRight')
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+      await page.getByRole('heading').first().dispatchEvent('pointerdown')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(116, 136, 139)')
+      await page.keyboard.press('ArrowRight')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+    }
   })
 }
 
