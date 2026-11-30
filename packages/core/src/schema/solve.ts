@@ -1215,6 +1215,7 @@ export function solveGraphTypes(
     let asset = false
     let unresolved = false
     const reading = new Set<string>()
+    const checked = new Set<string>()
     const evaluate = (text: string, context: FormulaContext): ReturnType<Formula['evaluate']> =>
       Formula.parse(text, context.scope).evaluate({
         ...context.values,
@@ -1231,7 +1232,7 @@ export function solveGraphTypes(
               path?.startsWith(`${ancestor.construct}.`) &&
               candidate.address.port === `${ancestor.construct}.${ancestor.member}${path.slice(ancestor.construct.length)}`)) : []
           for (const input of inputs) {
-            if (input.automatic === undefined) continue
+            if (input.automatic === undefined || checked.has(input.address.port)) continue
             // Defaults and held lookup answers cannot establish a workflow count.
             const automatic = input.spec.automatic
             const address = input.address.port
@@ -1247,6 +1248,7 @@ export function solveGraphTypes(
               unresolved = true
               return UNKNOWN
             }
+            checked.add(address)
           }
           return context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
         },
