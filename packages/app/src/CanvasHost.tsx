@@ -74,7 +74,7 @@ import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
+import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
 import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   defaultValuesOf,
@@ -3848,9 +3848,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               link.to.kind === 'port' && link.to.node === target.hit.node.id &&
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
+            const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
+            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string } | undefined
+            const value = summary?.value ?? target.hit.row.derivedValue ??
+              target.hit.node.node.values[target.hit.row.valueKey] ?? effectiveWidgetDefault(target.hit.row.spec) ?? null
+            const destination = target.kind === 'widget' && target.hit.row.viewId === 'core.saveTarget'
+              ? summary?.text ?? saveTargetDraft({ stored: value,
+                mount: isSaveTarget(value) ? value.mount : null,
+                prefix: isSaveTarget(value) || isProjectDefaultTarget(value) ? value.prefix : '',
+                ready: undefined,
+                projectMount: facts?.projectMount ?? message(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount'),
+              }).rowText
+              : undefined
             tooltipTarget = {
               ...target,
               ...(target.kind === 'widget' && companion ? { companion } : {}),
+              ...(destination === undefined ? {} : { destination }),
               connected: companion !== undefined || linked,
               ...(target.kind === 'widget' && numberIsKept(target.hit.node.id, target.hit.row.valueKey)
                 ? { keptNumberNote: message('problemFix.keptUntilChanged') } : {}),

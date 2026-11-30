@@ -27,13 +27,13 @@
   50% { opacity: 1; }
 }
 .boot-indicator-name {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--dinkster-type-title-size);
+  font-weight: var(--dinkster-weight-bold);
   letter-spacing: 0.5px;
   color: var(--dinkster-text-primary);
 }
 .boot-indicator-waiting {
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
   color: var(--dinkster-text-secondary);
 }
 
