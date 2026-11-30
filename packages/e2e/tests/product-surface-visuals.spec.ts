@@ -1293,7 +1293,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
     }
   }
-  await expect(gallery.getByText('Loading starter templates...', { exact: true })).toBeVisible()
+  await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
   await capture('loading')
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'

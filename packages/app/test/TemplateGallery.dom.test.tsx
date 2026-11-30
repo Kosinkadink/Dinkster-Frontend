@@ -121,7 +121,7 @@ describe('TemplatesPage', () => {
     const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
       onBlank={() => {}} onOpenStorage={() => {}} />, host)
     try {
-      await vi.waitFor(() => expect(host.textContent).toContain('Loading starter templates...'))
+      await vi.waitFor(() => expect(host.textContent).toContain('Loading templates...'))
       expect(host.textContent).not.toContain('Coordinated starter')
       expect(host.querySelector('[data-group="all"]')).toBeNull()
       expect(host.querySelector('.dinkster-skeleton')).toBeNull()

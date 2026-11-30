@@ -379,7 +379,7 @@ export function TemplatesGallery(props: {
           }}
           onOpen={open}
           drawing={drawing}
-          loadingLabel="Loading templates"
+          loadingLabel="Loading templates..."
           empty={state() === 'empty'
             ? 'No templates yet. Packs you add can bring their own.'
             : 'No template matches. Try other words or another group.'}

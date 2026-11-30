@@ -80,7 +80,7 @@ try {
     const search = gallery.getByRole('searchbox', { name: 'Search templates', exact: true })
     await expect(search).toBeVisible()
     if (delay) {
-      await expect(gallery.getByText('Loading starter templates...', { exact: true })).toBeVisible()
+      await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
       await expect(gallery.locator('.dinkster-template-filter, .dinkster-template-detail, .dinkster-skeleton')).toHaveCount(0)
       await gallery.screenshot({ path: `${out}${answer}-loading.png` })
     }
