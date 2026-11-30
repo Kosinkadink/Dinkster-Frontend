@@ -18,6 +18,7 @@ import {
   buildGraphConnectivity,
   buildRerouteIndex,
   canonicalTypeIdOf,
+  cardinalityOf,
   companionSourcesOf,
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
@@ -48,6 +49,7 @@ import {
   regionBoundaryLabels,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
+  rerouteInputTargets,
   outputsOf,
   allRowsOf,
   samePortRef,
@@ -1051,13 +1053,13 @@ export function buildScene(input: BuildSceneInput): Scene {
   // visible pin receives the solver's display type. Keeping this substitution
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
-  const { constraints: parentConstraints, types: parentInputTypes } = effective === undefined
-    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>() }
-    : projectedParentTypes(input.document, input.resolve, effective, def.id)
+  const { constraints: parentConstraints, types: parentInputTypes, outputListCountOf } =
+    projectedParentTypes(input.document, input.resolve, effective, effectiveGraph, sourcePath)
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, {
     resolveNode: (node) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
     projectedInputs: parentConstraints,
+    ...(outputListCountOf === undefined ? {} : { outputListCountOf }),
   })
   // Definition-owned identities (the shown body graph's own links and net
   // sinks) keep their ordinary scene ids so every selection/gesture seam
@@ -1374,9 +1376,18 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
   const countReroutes = buildRerouteIndex(effectiveGraph)
   const tracedListCount = (from: LinkEndpoint): number | undefined => {
-    const counts = traceEndpointAll(effectiveGraph, from, countReroutes).map((trace) =>
-      trace.kind === 'output' ? solvedTypes.listCountOf(trace.ref.node, 'output', trace.ref.port)
-        : trace.kind === 'tapValue' ? solvedTypes.listCountOf(trace.node, 'input', trace.input) : undefined)
+    if (isWidgetTapRef(from)) {
+      const count = solvedTypes.listCountOf(from.node, 'input', from.tap)
+      if (count !== undefined) return count
+    }
+    const counts = traceEndpointAll(effectiveGraph, from, countReroutes).flatMap((trace): (number | undefined)[] => {
+      if (trace.kind === 'output') return [solvedTypes.listCountOf(trace.ref.node, 'output', trace.ref.port)]
+      if (trace.kind === 'tapValue') return [solvedTypes.listCountOf(trace.node, 'input', trace.input)]
+      if (trace.kind !== 'undriven') return [undefined]
+      const targets = rerouteInputTargets(effectiveGraph, trace.reroute) ?? []
+      const arrivals = parentConstraints.filter((input) => targets.some((target) => samePortRef(target, input.to)))
+      return arrivals.length === 0 ? [undefined] : arrivals.map((input) => cardinalityOf(input.type) === 'list' ? input.itemCount : undefined)
+    })
     const first = counts[0]
     return first !== undefined && counts.every((count) => count === first) ? first : undefined
   }
@@ -2025,7 +2036,8 @@ export function buildScene(input: BuildSceneInput): Scene {
         targets.forEach(({ anchor: to, identities }, aliasIndex) => {
           const type = identities.map((identity) => parentInputTypes.get(identity)).find((value) => value !== undefined) ?? pinType
           const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
-          const listCount = to.end.kind === 'port' ? solvedTypes.listCountOf(asNodeId(to.end.node), 'input', to.end.port) : undefined
+          const listCount = to.end.kind === 'port' ? solvedTypes.listCountOf(asNodeId(to.end.node), 'input', to.end.port)
+            : to.end.kind === 'reroute' ? tracedListCount({ reroute: to.end.reroute as import('@dinkster/core').RerouteId }) : undefined
           links.push({
             id: `${i === 0 ? `boundary:inputs:${item.id}` : `boundary:inputs:${item.id}:${i}`}${aliasIndex === 0 ? '' : `:alias:${aliasIndex}`}`,
             from: { kind: 'boundary', side: 'inputs', item: item.id },
