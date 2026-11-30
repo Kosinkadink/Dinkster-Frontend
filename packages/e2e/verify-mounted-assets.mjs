@@ -5,7 +5,8 @@ import { chromium, expect } from '@playwright/test'
 
 const origin = process.env.DINKSTER_ASSETS_FRONTEND
 const artifacts = process.env.DINKSTER_ASSETS_ARTIFACTS
-const remaining = process.env.DINKSTER_ASSETS_REMAINING === 'true'
+const remaining = process.env.DINKSTER_ASSETS_REMAINING
+const errorsOnly = remaining === 'errors'
 const unconfiguredProject = process.env.DINKSTER_ASSETS_UNCONFIGURED_PROJECT
 assert.ok(origin && artifacts)
 assert.ok(unconfiguredProject)
@@ -160,52 +161,54 @@ try {
     await capture(single.page, 'single-mount')
     await single.page.close()
   }
-  await settings(['empty-output'], 'empty-output')
-  const empty = await open()
-  await expect(
-    empty.panel.getByText('No assets yet', { exact: true }),
-  ).toBeVisible()
-  await expect(
-    empty.panel.getByText('Loading assets', { exact: true }),
-  ).toHaveCount(0)
-  await capture(empty.page, 'empty')
-  await empty.page.close()
-  const unconfigured = await fetch(
-    new URL(
-      `/api/mounts?project=${encodeURIComponent(unconfiguredProject)}`,
-      origin,
-    ),
-  )
-  assert.equal(unconfigured.ok, true)
-  assert.equal((await unconfigured.json()).outputMount, null)
-  const noOutput = await open(undefined, 1440, unconfiguredProject)
-  await expect(
-    noOutput.panel.getByTestId('assets-output-unconfigured'),
-  ).toBeVisible()
-  await capture(noOutput.page, 'no-output')
-  await noOutput.page.close()
-  await settings(
-    original.mounts.map((mount) => mount.id),
-    original.outputMount,
-  )
+  if (!errorsOnly) {
+    await settings(['empty-output'], 'empty-output')
+    const empty = await open()
+    await expect(
+      empty.panel.getByText('No assets yet', { exact: true }),
+    ).toBeVisible()
+    await expect(
+      empty.panel.getByText('Loading assets', { exact: true }),
+    ).toHaveCount(0)
+    await capture(empty.page, 'empty')
+    await empty.page.close()
+    const unconfigured = await fetch(
+      new URL(
+        `/api/mounts?project=${encodeURIComponent(unconfiguredProject)}`,
+        origin,
+      ),
+    )
+    assert.equal(unconfigured.ok, true)
+    assert.equal((await unconfigured.json()).outputMount, null)
+    const noOutput = await open(undefined, 1440, unconfiguredProject)
+    await expect(
+      noOutput.panel.getByTestId('assets-output-unconfigured'),
+    ).toBeVisible()
+    await capture(noOutput.page, 'no-output')
+    await noOutput.page.close()
+    await settings(
+      original.mounts.map((mount) => mount.id),
+      original.outputMount,
+    )
 
-  let release
-  const gate = new Promise((resolve) => {
-    release = resolve
-  })
-  const loading = await open(async (page) =>
-    page.route(/\/api\/mounts(?:\?|$)/, async (route) => {
-      await gate
-      await route.continue()
-    }),
-  )
-  await expect(
-    loading.panel.getByText('Loading assets', { exact: true }),
-  ).toBeVisible()
-  await capture(loading.page, 'loading')
-  release()
-  await expect(loading.panel.getByTestId('collection-entry')).toHaveCount(60)
-  await loading.page.close()
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const loading = await open(async (page) =>
+      page.route(/\/api\/mounts(?:\?|$)/, async (route) => {
+        await gate
+        await route.continue()
+      }),
+    )
+    await expect(
+      loading.panel.getByText('Loading assets', { exact: true }),
+    ).toBeVisible()
+    await capture(loading.page, 'loading')
+    release()
+    await expect(loading.panel.getByTestId('collection-entry')).toHaveCount(60)
+    await loading.page.close()
+  }
   const failed = await open(async (page) =>
     page.route(/\/api\/mounts(?:\/[^/]+)?\/entries\?/, (route) =>
       route.abort('failed'),
