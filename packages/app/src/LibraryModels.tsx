@@ -1,9 +1,9 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { PageLoadError, ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
-import Search from 'lucide-solid/icons/search'
-import { ProductTextInput } from './ProductControls.js'
+import { PageLoadError, ProductButton, ProductConfirmation, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
+import { RotateCw } from 'lucide-solid'
+import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -34,6 +34,7 @@ export function LibraryModels(props: {
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([])
   const [observed, setObserved] = createSignal<readonly AssetBrowserItem[]>([])
   const [query, setQuery] = createSignal('')
+  const resultsId = createUniqueId()
   const [kind, setKind] = createSignal('')
   const [folder, setFolder] = createSignal('')
   const [loading, setLoading] = createSignal(true)
@@ -81,7 +82,7 @@ export function LibraryModels(props: {
       const allowed = new Set(nextSettings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
       const sources = discovered.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
         .map((mount) => mountAssetSource(connection, mount.id))
-      const errors: unknown[] = []
+      const failedSources = new Set<string>()
       const cached = await Promise.all(sources.map(async (source) => {
         const items: AssetBrowserItem[] = []
         let cursor: string | undefined
@@ -92,9 +93,9 @@ export function LibraryModels(props: {
             items.push(...page.items)
             cursor = page.cursor
           } while (cursor !== undefined)
-        } catch (cause) {
+        } catch {
           abort.signal.throwIfAborted()
-          errors.push(cause)
+          failedSources.add(source.id)
         }
         return { ...source, page: async () => ({ items }) }
       }))
@@ -104,7 +105,11 @@ export function LibraryModels(props: {
       if (!current()) return
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
-      setPartialError(errors.length ? pageLoadFailure(errors[0], message('panel.modelsLoadFailed')) : undefined)
+      setPartialError(failedSources.size > 0 ? new PageLoadError(failedSources.size === sources.length
+        ? message('panel.modelsLoadFailed')
+        : message('assets.models.partialFailure', { folders: nextSettings.locations
+          .filter((location) => location.mounts.some((id) => failedSources.has(`mount:${id}`)))
+          .map((location) => location.id).join(', ') }), true) : undefined)
       setLoadFailed(undefined)
     } catch (cause) {
       if (current()) setLoadFailed(pageLoadFailure(cause, message('panel.modelsLoadFailed')))
@@ -308,11 +313,13 @@ export function LibraryModels(props: {
         <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
       } />}>
         <div class="library-model-filters">
-          <div class="library-model-search">
-            <ProductIcon icon={Search} />
-            <ProductTextInput type="search" aria-label={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
+          <div class="model-search-row">
+            <SearchInput ariaLabel={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
               placeholder={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
-              value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+              value={query()} controls={resultsId} describedBy="" busy={loading()} variant="toolbar"
+              onClear={() => setQuery('')} onInput={(event) => setQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+            <ProductTextButton icon={RotateCw} label={message('assets.models.refresh')} disabled={loading()}
+              onClick={() => { void load(props.connection) }} />
           </div>
           <ProductSelect ariaLabel={message('library.models.kind')} selectedId={kind()} options={[
             { id: '', label: message('library.models.allKinds'), value: '' },
@@ -336,7 +343,7 @@ export function LibraryModels(props: {
             </Show>
           </div>}
         </Show>
-        <div class="library-model-items">
+        <div class="library-model-items" id={resultsId}>
           <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
             action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
           <Show when={rows().length > 0} fallback={<Show when={!reading() && !partialError()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>

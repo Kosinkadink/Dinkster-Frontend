@@ -44,7 +44,7 @@ export async function localMountScanAdapter(
   sources: readonly AssetSourceAdapter[],
   kind: string,
   accept: readonly string[] = [],
-  options: { signal?: AbortSignal; onSourceError?: (message: string) => void } = {},
+  options: { signal?: AbortSignal; onSourceError?: (message: string, source: AssetSourceAdapter) => void } = {},
 ): Promise<LogicalModelAdapter> {
   const scanned = await Promise.all(sources.map(async (source) => {
     try {
@@ -53,7 +53,7 @@ export async function localMountScanAdapter(
       options.signal?.throwIfAborted()
       const message = failureMessage(error, `${source.label}: Could not load models.`)
       if (options.onSourceError === undefined) throw error
-      options.onSourceError(message)
+      options.onSourceError(message, source)
       return []
     }
   }))

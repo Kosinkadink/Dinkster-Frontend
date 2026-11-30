@@ -187,6 +187,26 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.disconnect()
 })
 
+it('reads a machine sign-in and its code only through the code route', async () => {
+  const base = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let status: Record<string, unknown> = { ...base, signIn: { state: 'pending', machineSignIn: true, computerName: 'studio-pc' } }
+  const requests: string[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      requests.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+      return url.endsWith('/api/account/sign-in/code') ? jsonResponse(200, { code: 'KQ7M-2XPD' }) : jsonResponse(200, status)
+    },
+  })
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'pending', machineSignIn: { computerName: 'studio-pc' } })
+  expect(requests).toEqual(['GET /api/account'])
+  expect(await connection.accountSignInCode()).toBe('KQ7M-2XPD')
+  expect(requests.at(-1)).toBe('POST /api/account/sign-in/code')
+  status = { ...base, signIn: { state: 'pending' } }
+  expect(await connection.accountStatus()).not.toHaveProperty('machineSignIn')
+  status = { ...base, signIn: { state: 'failed', error: 'account-sign-in-expired' } }
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'failed', signInError: 'account-sign-in-expired' })
+})
+
 it('rejects a progress upload retired by an account change and accepts a new upload', async () => {
   let revision = 'local'
   const requests: UploadRequest[] = []
@@ -2931,6 +2951,38 @@ describe('submit', () => {
     expect(result).toHaveProperty('retryWithAssets')
     expect(result).toHaveProperty('assetsMissing', { error: 'assets-missing', assets: [],
       models: [{ name: 'wan_2.1_vae.safetensors', kind: 'model/vae' }] })
+  })
+
+  it('anchors each secret refusal to its node and input with the machine it names', async () => {
+    const { conn } = submitHarness(
+      (url, init) => nodesRoute(url) ??
+        (url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? jsonResponse(409, {
+              error: 'secrets-not-ready',
+              problems: [
+                { code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+                  machine: 'RipperPC', action: 'Trust this machine', nodeId: 'n1', inputId: 'a' },
+                { code: 'machine-not-trusted', message: 'Studio is not trusted to use the secret "image-host".',
+                  machine: 'Studio', nodeId: 'n0', inputId: 'a' },
+              ],
+            })
+          : undefined),
+    )
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok) throw new Error('unreachable')
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'error', code: 'validation.machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        anchor: { occurrence: { instancePath: [], node: 'n1' }, port: { node: 'n1', port: 'a' } },
+        data: { runtimeId: 'n1', inputId: 'a', machine: 'RipperPC', action: 'Trust this machine' },
+      }),
+      expect.objectContaining({
+        code: 'validation.machine-not-trusted',
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'a' } },
+        data: { runtimeId: 'n0', inputId: 'a', machine: 'Studio' },
+      }),
+    ])
   })
 
 })
