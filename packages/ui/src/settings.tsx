@@ -26,6 +26,7 @@ export function ProductShortcutCapture(props: Omit<ComponentProps<typeof Product
 /** Each box owns its context menu; recording and persistence remain with the caller. */
 export function ProductShortcutBindings(props: {
   id: string
+  commandId: string
   combos: readonly string[]
   recordingIndex: number | undefined
   pendingKeys: string | undefined
@@ -66,7 +67,7 @@ export function ProductShortcutBindings(props: {
       items={[
         { label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) },
         { label: props.addLabel, onSelect: () => props.onRecord(props.combos.length) },
-        { label: props.copyIdLabel, onSelect: props.onCopyId },
+        { label: props.copyIdLabel, description: props.commandId, onSelect: props.onCopyId },
       ]}>
       {capture(index, keys)}
     </ProductContextMenu>}</Index>

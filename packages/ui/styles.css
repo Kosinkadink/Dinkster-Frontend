@@ -2665,9 +2665,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label { position: relative; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label::before { position: absolute; top: calc((var(--dinkster-type-body-line) - 6px) / 2); left: calc(-1 * var(--dinkster-space-12)); width: 6px; height: 6px; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-accent-foreground); content: ''; }
 .dinkster-setting-control { display: flex; align-items: center; justify-content: end; gap: var(--dinkster-space-12); min-width: 0; max-width: 320px; }
-.dinkster-setting-row:has(.dinkster-shortcut-bindings) .dinkster-setting-control { max-width: 60cqi; width: auto; flex-wrap: wrap; }
-.dinkster-shortcut-bindings { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--dinkster-space-8); min-width: 0; }
-.dinkster-shortcut-bindings > [data-add-shortcut] { order: -1; flex: none; opacity: 0; pointer-events: none; color: var(--dinkster-text-secondary); }
+.dinkster-setting-row:has(.dinkster-shortcut-bindings) .dinkster-setting-control { align-items: baseline; max-width: 60cqi; width: auto; flex-wrap: wrap; }
+.dinkster-shortcut-bindings { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: end; gap: var(--dinkster-space-8); min-width: 0; padding-left: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
+.dinkster-shortcut-bindings > [data-add-shortcut] { position: absolute; left: 0; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; color: var(--dinkster-text-secondary); }
 .dinkster-setting-row:is(:hover, :focus-within) [data-add-shortcut] { opacity: 1; pointer-events: auto; }
 .dinkster-shortcut-bindings > [data-add-shortcut]:hover { background: var(--dinkster-interaction-hover); }
 .dinkster-setting-control > :is(.dinkster-input, .dinkster-select, .dinkster-stack) { width: 160px; }
@@ -2714,7 +2714,8 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-setting-control > .dinkster-text-button { order: 1; margin-left: auto; }
   .dinkster-setting-row:has(.dinkster-shortcut-bindings) { grid-template-columns: minmax(0, 1fr); }
   .dinkster-setting-row:has(.dinkster-shortcut-bindings) .dinkster-setting-control { width: 100%; max-width: 100%; justify-content: start; }
-  .dinkster-shortcut-bindings { justify-content: start; }
+  .dinkster-shortcut-bindings { justify-content: start; padding-left: 0; }
+  .dinkster-dialog .dinkster-shortcut-bindings > [data-add-shortcut], .dinkster-shortcut-bindings > [data-add-shortcut] { left: calc(-1 * var(--dinkster-space-16)); width: var(--dinkster-space-16); max-width: var(--dinkster-space-16); }
   .dinkster-setting-row:has(.dinkster-switch) > .dinkster-setting-control { width: auto; }
   .dinkster-setting-row[data-full-width='true'] > .dinkster-setting-control { width: 100%; }
 }

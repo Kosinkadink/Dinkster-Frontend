@@ -161,6 +161,7 @@ export function SettingsGallery() {
     return warnings.length ? warnings.join(' ') : undefined
   }
   const shortcutControl = (command: typeof commands[number]) => <ProductShortcutBindings id={command.id}
+    commandId={command.id}
     shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: command.label, shortcut })} describedBy={shortcutError(command.id) ? `${command.id}-warning` : undefined}
     combos={combos(command.id)} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={pendingKeys()}
     noneLabel="None" recordingLabel="Press the keys" cancelLabel="Esc cancels" addLabel="Add shortcut" removeLabel="Remove shortcut"

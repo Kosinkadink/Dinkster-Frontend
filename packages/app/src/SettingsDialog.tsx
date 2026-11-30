@@ -460,6 +460,7 @@ export function SettingsDialog(props: {
     const modified = () => JSON.stringify(combos()) !== JSON.stringify(props.keybindings.defaultCombos(command.id))
     const control = () => <ProductShortcutBindings
         id={controlId}
+        commandId={command.id}
         shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: commandLabel(), shortcut })}
         describedBy={conflictMessage() ? `${controlId}-warning` : undefined}
         combos={combos()} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={capture()?.pending}

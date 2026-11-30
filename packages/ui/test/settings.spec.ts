@@ -148,7 +148,7 @@ test('shortcut recording cancels, stores the chosen keys, and resets only the ch
   await expect(boxes).toHaveText(['Delete', 'Backspace'])
   await boxes.nth(0).focus()
   await boxes.nth(0).press('Shift+F10')
-  await expect(page.getByRole('menuitem')).toHaveText(['Remove shortcut', 'Add shortcut', 'Copy command ID'])
+  await expect(page.getByRole('menuitem')).toHaveText(['Remove shortcut', 'Add shortcut', 'Copy command IDedit.delete'])
   await page.keyboard.press('Escape')
   await expect(boxes.nth(0)).toBeFocused()
   await remove.locator('label').click({ button: 'right' })
