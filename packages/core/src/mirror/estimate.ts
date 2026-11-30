@@ -13,7 +13,7 @@
 import { companionSourceOf } from '../companion.js'
 import type { GraphDef, Json } from '../format/document.js'
 import { asPortId, portRefKey } from '../ids.js'
-import { buildRerouteIndex } from '../reroute.js'
+import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -22,6 +22,7 @@ import {
   valueKeyOf,
   type ElaboratedInput,
   type ElaboratedInterface,
+  type ElaboratedOutput,
   type PortAddress,
 } from '../schema/elaborate.js'
 import { allRowsOf, outputsOf, type NodeSchema, type TypeExpr } from '../schema/model.js'
@@ -208,8 +209,20 @@ export function deriveMirrorEstimates(
         let type = item.spec.type
         if (from !== undefined) {
           const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
-          if (source?.kind === 'literal') value = source.value
-          else if (source?.kind === 'producer') {
+          if (source?.kind === 'literal') {
+            value = source.value
+            const trace = traceEndpoint(def, from, index)
+            const originId = trace.kind === 'tapValue' ? trace.node : trace.kind === 'output' ? trace.ref.node : undefined
+            const originInterface = originId === undefined ? undefined : interfaceOfNode(originId)
+            let origin: ElaboratedInput | ElaboratedOutput | undefined
+            if (originInterface !== undefined) {
+              if (trace.kind === 'tapValue') origin = elabInputsOf(originInterface).find((input) => input.address.port === trace.input)
+              else if (trace.kind === 'output') origin = elabOutputsOf(originInterface).find((output) => output.address.port === trace.ref.port)
+            }
+            if (origin === undefined || origin.kept !== undefined || ('wireable' in origin && origin.wireable === false) || !(origin.ancestry ?? []).every((ancestor) =>
+              originInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
+            type = origin.spec.type
+          } else if (source?.kind === 'producer') {
             const proven = options.producerValue?.(source.node, source.output)
             value = proven !== undefined ? proven : estimateNode(source.node)?.outputs[source.output]
             const producerInterface = interfaceOfNode(source.node)
@@ -219,12 +232,12 @@ export function deriveMirrorEstimates(
             if (!(producerOutput.ancestry ?? []).every((ancestor) =>
               producerInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
             type = producerOutput.spec.type
-            const element = type.kind === 'list' ? type.element : type
-            const hasIntegralNumber = Array.isArray(value)
-              ? value.some((item) => typeof item === 'number' && Number.isInteger(item))
-              : typeof value === 'number' && Number.isInteger(value)
-            if (hasIntegralNumber && (element.kind !== 'concrete' || !['INT', 'FLOAT'].includes(element.name))) return UNKNOWN
           }
+          const element = type.kind === 'list' ? type.element : type
+          const hasIntegralNumber = Array.isArray(value)
+            ? value.some((item) => typeof item === 'number' && Number.isInteger(item))
+            : typeof value === 'number' && Number.isInteger(value)
+          if (hasIntegralNumber && (element.kind !== 'concrete' || !['INT', 'FLOAT'].includes(element.name))) return UNKNOWN
         } else {
           value = item.automatic === undefined ? residentValueOf(node.values, item)
             : item.automatic.state === 'worked-out' ? item.automatic.value : undefined

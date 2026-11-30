@@ -206,6 +206,17 @@ describe('deriveMirrorEstimates', () => {
       .toEqual({ ordinary: 14, text: '7' })
     const removedDriven = { ...driven, links: { l: link('l', port('producer', 'values.removed.int'), port('f', 'steps')) } }
     expect(deriveMirrorEstimates(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
+    const floatIdentity: NodeSchema = { ...knownIntSchema, type: 'KnownFloatNode', body: [
+      { ...intSchema.body[0]!, type: { kind: 'concrete', name: 'FLOAT' } } as NodeSchema['body'][number],
+      { ...output('out', 'FLOAT'), knownValue: { input: 'steps' } },
+    ] }
+    for (const from of [port('literal', 'out'), tap('literal', 'steps')]) {
+      const literalDriven = graph({ id: 'g0', nodes: {
+        literal: node('literal', floatIdentity.type, { steps: 7 }), f: node('f', consumer.type),
+      }, links: { l: link('l', from, port('f', 'steps')) } })
+      expect(deriveMirrorEstimates(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
+        .get('f')?.outputs).toEqual({ ordinary: 14 })
+    }
 
     const counted: NodeSchema = { ...intSchema, type: 'Counted',
       mirrorBindings: {
