@@ -5,7 +5,7 @@
  * inserts the node AND connects it in one undo step. Rewires keep their
  * disconnect-on-empty behavior, and Escape cancels without an edit.
  */
-import { expect, nativeTest, skipWithoutNativeCatalog, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest, skipWithoutNativeCatalog, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 /** Reset the viewport to identity so world coords == canvas CSS pixels. */
 async function identityViewport(page: Page): Promise<void> {
@@ -103,7 +103,11 @@ nativeTest.beforeEach(async ({ page, request }, testInfo) => {
   await prepareTest(page)
 })
 
-test('record type refusals use display words and preserve the existing wire in both drag directions', async ({ page }) => {
+nativeTest('record type refusals use display words and preserve the existing wire in both drag directions', async ({ page }) => {
+  await mockProjectPacks(page)
+  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
+  await page.reload()
+  await waitForWorkspaceReady(page)
   for (const displayName of [undefined, 'Generation settings']) {
     await page.evaluate(async (displayName) => {
       const app = window.__dinksterTest!.app
@@ -115,7 +119,7 @@ test('record type refusals use display words and preserve the existing wire in b
           body: [{ kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false }] },
       ])
       await app.openDocument({
-        format: 'dinkster-workflow', formatVersion: 1, lineage: 'record-refusal', root: 'g0',
+        format: 'dinkster-workflow', formatVersion: 1, lineage: crypto.randomUUID(), root: 'g0',
         graphs: { g0: { id: 'g0', name: 'Record refusal', nextOrdinal: 3, nodes: {
           source: { id: 'source', type: 'RecordSource', values: {} },
           sink: { id: 'sink', type: 'NumberSink', values: {} },
@@ -126,6 +130,7 @@ test('record type refusals use display words and preserve the existing wire in b
         } } } },
       }, 'Record refusal')
     }, displayName)
+    await waitForWorkspaceReady(page)
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toEqual(['source', 'sink'])
     await identityViewport(page)
     const source = await pinPoint(page, 'source', 'out', 'out')
