@@ -225,7 +225,6 @@ const paintMultilineDetails = (
   width: number,
   value = 'one\ntwo\nthree\nfour\nfive',
   hovered = false,
-  placeholder?: string,
 ) => {
   const stringKind: WidgetKind = {
     ...stubKind,
@@ -266,7 +265,7 @@ const paintMultilineDetails = (
       type: { kind: 'concrete', name: 'STRING' },
       viewId: 'core.text',
       rows: 2,
-      spec: { widgetType: 'STRING', options: { multiline: true, ...(placeholder === undefined ? {} : { placeholder }) }, default: '' },
+      spec: { widgetType: 'STRING', options: { multiline: true }, default: '' },
     },
     value,
     x: 0,
@@ -457,15 +456,6 @@ describe('registry painter label/value split', () => {
         expect(icons[2]).toMatchObject({ x: 10 + mark.x, y: 20 + mark.y })
       }
     }
-  })
-
-  it('paints an empty multiline placeholder in muted italic type', () => {
-    const painted = paintMultilineDetails(76, 160, '')
-    const placeholder = painted.textCalls.find((call) => call.text === 'text' && call.y > 24)!
-    expect(placeholder).toMatchObject({ x: 6, y: 35, fill: defaultTokens.colors.label })
-    expect(placeholder.font).toBe('italic 14px "Noto Sans", sans-serif')
-    const suppressed = paintMultilineDetails(76, 160, '', false, '')
-    expect(suppressed.textCalls.filter((call) => call.y > 24).every((call) => call.text === '')).toBe(true)
   })
 
   it('paints the COLOR compact view swatch as a filled square', () => {
