@@ -87,7 +87,7 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
-        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? 'unknown' : formatByteSize(props.item.size)}</dd>
+        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
         <dt>{message('assets.fact.virtualPath')}</dt><dd>{props.item.virtualPath ?? ''}</dd>
@@ -202,7 +202,7 @@ export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
   readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
@@ -234,7 +234,7 @@ export function AssetEntrySelection(props: {
             <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
               actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
-              digest={ref().digest} project={project} path={selected.virtualPath}
+              digest={ref().digest} name={selected.name} project={project}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>} />
           </>
         }}
@@ -315,13 +315,13 @@ export function LogicalModelVariantFacts(props: {
         </div>
       </Show>
       <Show when={variant().compatibility.status === 'incompatible'}>
-        <ProductNotice tone="warning" class="logical-model-compatibility">
+        <ProductNotice tone="warning">
           <strong>{message('assets.logicalModel.incompatible')}</strong>
           <Show when={variant().compatibility.reason}>{(reason) => `: ${reason()}`}</Show>
         </ProductNotice>
       </Show>
       <Show when={variant().conflicts.length > 0}>
-        <ProductNotice tone="warning" class="logical-model-conflict" testId="logical-model-conflict">
+        <ProductNotice tone="warning" testId="logical-model-conflict">
           {message('assets.logicalModel.nameConflict')}
         </ProductNotice>
       </Show>

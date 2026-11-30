@@ -352,8 +352,10 @@ cases. A violation exits nonzero with its source path and line.
 `--source <directory>` replaces the default source roots and may be repeated
 when checking another adopter. Paths are relative to the command's working
 directory; the stylesheet and primitive identities remain repository-owned.
-The legacy app's existing `check:raw-controls` ratchet remains independent until
-its shared-system adoption. Site sources are checked where their frontend
+The legacy app's existing `check:raw-controls` ratchet remains independent;
+the shared check also rejects literal fonts in app CSS, excluding node-output,
+3D-output and editor-widget selectors in their inventory stylesheets, not host
+selectors in those same files. Site sources are checked where their frontend
 artifact is built; the Python service does not need Node to consume it.
 
 ## App semantic projection
@@ -1322,7 +1324,10 @@ fixed route/timing events through the shared no-send reporting function.
 `callback.html` is a static rendering of `ProductAuthCard` and `ProductLink`.
 It embeds the shared stylesheet, bundled Noto faces and color wordmark, with no
 scripts or follow-up asset requests. A loopback listener may close immediately
-after its response. The page always includes a return-to-Dinkster link.
+after its response. The return-to-Dinkster link is optional: when there is no
+safe app destination, remove the whole anchor containing the
+`__CALLBACK_RETURN_URL__` destination slot before binding slots. Do not
+substitute an empty destination or a placeholder link.
 
 The `dinkster.site/1` manifest hashes the unbound template in `files` and provides
 `callback.template`, `callback.csp`, `callback.textSlots` and

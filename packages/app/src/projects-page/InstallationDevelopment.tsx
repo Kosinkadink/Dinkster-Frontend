@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
 import { Plus, X } from 'lucide-solid'
 import {
-  ProductButton, ProductErrorBanner, ProductField, ProductIconButton, ProductPanel,
+  ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch, ProductTextButton,
 } from '@dinkster/ui'
@@ -65,33 +65,34 @@ function SourceFields(props: {
     : 'installations.development.source')
   return <div class="dinkster-stack">
     <ProductField label={label()} {...(props.prefix.startsWith('packs.') ? {} : { layout: 'responsive' as const })}
-      error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}>{(attributes) =>
-      <div class="dinkster-stack"><div class="dinkster-row-main">
+      error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}
+      controls={kind() === 'folder' && (props.onChoose || props.liveLabel && props.value.location.trim()) ? <div class="dinkster-stack">
+        <div class="dinkster-actions">
+          <Show when={props.onChoose}><ProductTextButton label={message('installations.move.chooseFolder')}
+            disabled={props.busy} onClick={async () => {
+              try {
+                const chosen = await props.onChoose?.(props.value.location)
+                if (chosen && input.isConnected) changeLocation(chosen)
+              } finally {
+                if (input.isConnected) input.focus()
+              }
+            }} /></Show>
+          <Show when={props.liveLabel && props.value.location.trim()}>
+            <div class="dinkster-actions">
+              <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
+                onChange={(live) => props.onChange({ ...props.value, live })} />
+              <span>{props.liveLabel}</span>
+            </div>
+          </Show>
+        </div>
+        <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
+      </div> : undefined}>{(attributes) =>
+      <div class="dinkster-row-main">
       <div class="dinkster-row-copy"><ProductPathInput {...attributes} aria-label={label() || message('installations.development.source')} ref={input} value={props.value.location} readOnly={props.busy}
         placeholder={props.kind ? undefined : message('installations.development.placeholder')}
         onInput={(event) => changeLocation(event.currentTarget.value)} /></div>
       <Show when={props.onRemove}><ProductIconButton label={message('installations.development.removePack')} icon={X} disabled={props.busy}
         onClick={() => props.onRemove?.()} /></Show>
-      </div>
-      <Show when={kind() === 'folder'}><div class="dinkster-actions">
-    <Show when={props.onChoose && kind() === 'folder'}><ProductTextButton label={message('installations.move.chooseFolder')}
-      disabled={props.busy} onClick={async () => {
-        try {
-          const chosen = await props.onChoose?.(props.value.location)
-          if (chosen && input.isConnected) changeLocation(chosen)
-        } finally {
-          if (input.isConnected) input.focus()
-        }
-      }} /></Show>
-      <Show when={props.liveLabel && props.value.location.trim()}>
-        <div class="dinkster-actions">
-          <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
-            onChange={(live) => props.onChange({ ...props.value, live })} />
-          <span>{props.liveLabel}</span>
-        </div>
-      </Show>
-      </div></Show>
-      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
       </div>
     }</ProductField>
     <Show when={kind() === 'git'}>

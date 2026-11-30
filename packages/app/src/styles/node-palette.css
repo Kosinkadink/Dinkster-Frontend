@@ -32,7 +32,7 @@
   background: var(--dinkster-surface-inset);
   color: var(--dinkster-text-primary);
   border: none;
-  font: 12px/1.4 var(--dinkster-font-family);
+  font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
   padding: 6px 8px;
   outline: none;
 }

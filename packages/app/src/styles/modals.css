@@ -2,7 +2,7 @@
    the top layer needs no z-index) for every modal-placed panel; per-panel
    sizing keys off data-modal. display is gated on [open] so the UA's
    closed-dialog hiding is never overridden. */
-.modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
+.modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; pointer-events: auto; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
 .modal-surface[open] { display: flex; flex-direction: column; }
 .modal-surface::backdrop { background: var(--dinkster-modal-backdrop); }
 .modal-surface[data-modal='settings'] { width: min(960px, calc(100vw - var(--dinkster-space-32))); height: min(760px, calc(100vh - var(--dinkster-space-32))); max-width: calc(100vw - var(--dinkster-space-32)); max-height: calc(100vh - var(--dinkster-space-32)); min-width: 0; }
@@ -109,9 +109,6 @@
 .pack-settings-status, .pack-settings-error { margin: var(--dinkster-space-8); }
 .pack-settings-error { color: var(--dinkster-danger-foreground); }
 
-.product-notice { margin: var(--dinkster-space-8) 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }
-.product-notice[data-tone='warning'] { color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-background); border-color: var(--dinkster-warning-border); }
-.product-notice[data-tone='error'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-background); border-color: var(--dinkster-danger-border); }
 .product-action-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
 .product-action-status { min-width: 0; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
 .product-action-buttons { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }

@@ -5,7 +5,7 @@
  * directly (same discipline as menu-target.ts / app-view-rows.ts).
  */
 
-import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
+import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
 
 export type NumericCommitResult = { readonly ok: true; readonly value: IntegerWidgetValue } | { readonly ok: false; readonly error: string }
 type FloatNumericCommitResult = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string }
@@ -33,7 +33,6 @@ export function parseNumericCommit(raw: string, widgetType: 'INT', round?: unkno
 export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult
 export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult {
   const trimmed = raw.trim()
-  if (trimmed === '') return { ok: false, error: 'Enter a finite number.' }
   if (widgetType === 'INT') {
     if (/^(?:0|-?[1-9][0-9]*)$/.test(trimmed)) {
       try {
@@ -43,8 +42,9 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
         // Fall through to the exact-integer error.
       }
     }
-    return { ok: false, error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.' }
+    return { ok: false, error: 'Enter a whole number.' }
   }
+  if (trimmed === '') return { ok: false, error: 'Enter a finite number.' }
   const parsed = Number(trimmed)
   if (!Number.isFinite(parsed)) return { ok: false, error: 'Enter a finite number.' }
   if (typeof round !== 'number' || !Number.isFinite(round) || round <= 0) return { ok: true, value: parsed }
@@ -154,7 +154,11 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
 export function storedNumberNote(spec: WidgetSpec, stored: IntegerWidgetValue): string | undefined {
   const resolved = resolveTypedNumber(String(stored), spec, stored)
   if (resolved.kind !== 'store' || resolved.problem === undefined) return undefined
-  return `${resolved.problem.slice(0, resolved.problem.indexOf(' Enter uses'))} Kept until you change it.`
+  const constraints = numericStepConstraints(spec)
+  const value = constraints.integer ? BigInt(stored) : Number(stored)
+  if (constraints.max !== undefined && value > constraints.max) return t('canvas.hover.widget.above', { value: formatWidgetValue(resolved.value, spec) })
+  if (constraints.min !== undefined && value < constraints.min) return t('canvas.hover.widget.below', { value: formatWidgetValue(resolved.value, spec) })
+  return t('canvas.hover.widget.offStep', { step: String(constraints.step) })
 }
 
 /**

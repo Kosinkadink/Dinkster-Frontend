@@ -19,6 +19,7 @@ import { SharedWorkerTabAuthority } from '../src/workspace-worker-authority.js'
 import type { WorkspaceWorkerPortFactory } from '../src/workspace-worker-connection.js'
 import { WorkflowQueueControl } from '../src/WorkflowQueueControl.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { createAssetFieldImports } from '../src/asset-field-imports.js'
 
 class MemoryPort implements WorkerPortLike {
   peer: MemoryPort | undefined
@@ -138,24 +139,67 @@ const workspaceApp = async (startSharedWorkspace = true): Promise<{
 }
 
 describe('workspace promotion queueing', () => {
+  it.each(['promoted', 'edited', 'reopened'] as const)('keeps a file import only in its unchanged continuing session: %s', async (action) => {
+    const { app, enableAuthority } = await workspaceApp(false)
+    const spec = { widgetType: 'ASSET', kind: 'file/binary', options: { accept: ['application/octet-stream'] } }
+    const schema: NodeSchema = { ...outputSchema, body: [{ kind: 'input', id: 'asset', optional: true,
+      type: { kind: 'concrete', name: 'ASSET' }, widget: spec,
+    }] }
+    app.registry.set({ ...app.registry.get()!, schemas: new Map([[schema.type, schema]]), resolve: () => schema })
+    const doc = workflow()
+    expect(await app.openDocument(doc, 'File import')).toEqual([])
+    const local = app.activeTab()!
+    vi.spyOn(app.connection, 'listMounts').mockResolvedValue([])
+    vi.spyOn(app.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    const imported = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.bin', size: 3,
+      mediaType: 'application/octet-stream', virtualPath: 'mounts/imports/chosen.bin' }
+    let finish!: (asset: typeof imported) => void
+    vi.spyOn(app.connection, 'uploadNamedAsset').mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const ed: WidgetEditorState = { tab: local, graphId: 'g0',
+      target: { kind: 'input', nodeId: 'output', valueKey: 'asset' }, label: 'File', spec,
+      declaredType: { kind: 'concrete', name: 'ASSET' }, initial: null, multiline: false,
+      rect: { x: 0, y: 0, width: 180, height: 24 },
+      inRow: { look: 'original', nodeTop: 0, nodeBottom: 100, storedAtOpen: null },
+    }
+    const imports = createAssetFieldImports(app, (editor) => editor.tab === app.activeTab())
+    const pending = imports.start(ed, new File(['abc'], 'chosen.bin', { type: imported.mediaType }))
+    try {
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      await enableAuthority()
+      const promoted = app.activeTab()!
+      expect(promoted).not.toBe(local)
+      if (action === 'edited') expect((await app.dispatchEditTo(promoted, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'output', inputId: 'asset', value: { ...imported, name: 'other.bin' },
+      } })).ok).toBe(true)
+      if (action === 'reopened') {
+        app.closeTab(promoted.id)
+        expect(await app.openDocument(doc, 'Reopened file')).toEqual([])
+      }
+      finish(imported)
+      await pending
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.output!.values.asset)
+        .toEqual(action === 'promoted' ? imported : action === 'edited' ? { ...imported, name: 'other.bin' } : undefined)
+    } finally { imports.dispose(); app.dispose() }
+  })
+
   it.each(['promoted', 'edited', 'reopened'] as const)('applies a staged asset only to its unchanged continuation: %s', async (action) => {
     const { app, enableAuthority } = await workspaceApp(false)
     const schema: NodeSchema = { ...outputSchema, body: [{ kind: 'input', id: 'asset', optional: false,
       type: { kind: 'concrete', name: 'ASSET' },
-      widget: { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['application/x-safetensors'] } },
+      widget: { widgetType: 'ASSET', kind: 'file/binary', options: { accept: ['application/x-safetensors'] } },
     }] }
     app.registry.set({ ...app.registry.get()!, schemas: new Map([[schema.type, schema]]), resolve: () => schema })
     const doc = workflow()
     expect(await app.openDocument(doc, 'Asset selection')).toEqual([])
     const local = app.activeTab()!
     const ref = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.safetensors', size: 12,
-      mediaType: 'application/x-safetensors', virtualPath: 'models/chosen.safetensors' }
-    vi.spyOn(app.connection, 'listMounts').mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }])
-    vi.spyOn(app.connection, 'listMountEntries').mockResolvedValue({ entries: [{ ...ref, kind: 'model/checkpoint' }] })
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/imports/chosen.safetensors' }
+    vi.spyOn(app.connection, 'listMounts').mockResolvedValue([{ id: 'imports', mode: 'read', state: 'ready', kind: 'file/binary' }])
+    vi.spyOn(app.connection, 'listMountEntries').mockResolvedValue({ entries: [{ ...ref, kind: 'file/binary' }] })
     vi.spyOn(app.connection, 'fetchAssetLocations').mockResolvedValue([])
     const ed: WidgetEditorState = { tab: local, graphId: 'g0',
-      target: { kind: 'input', nodeId: 'output', valueKey: 'asset' }, label: 'Model',
-      spec: { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['application/x-safetensors'] } },
+      target: { kind: 'input', nodeId: 'output', valueKey: 'asset' }, label: 'File',
+      spec: { widgetType: 'ASSET', kind: 'file/binary', options: { accept: ['application/x-safetensors'] } },
       declaredType: { kind: 'concrete', name: 'ASSET' }, initial: null, multiline: false,
       rect: { x: 0, y: 0, width: 180, height: 24 },
     }
@@ -183,7 +227,7 @@ describe('workspace promotion queueing', () => {
         await vi.waitFor(() => expect(ed.tab.store.doc.graphs.g0!.nodes.output!.values.asset).toEqual(ref))
         await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
       } else {
-        expect(root.querySelector('.asset-error')?.textContent).toContain('The edit was not accepted.')
+        expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('The edit was not accepted.')
         expect(ed.tab.store.doc.graphs.g0!.nodes.output!.values.asset).not.toEqual(ref)
         expect(close).not.toHaveBeenCalled()
       }

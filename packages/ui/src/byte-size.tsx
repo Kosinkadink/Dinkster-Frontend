@@ -8,8 +8,7 @@ import {
   splitProps,
   type ComponentProps,
 } from 'solid-js'
-import { CircleAlert } from 'lucide-solid'
-import { ProductIcon, ProductTextInput } from './controls.js'
+import { ProductFieldError, ProductTextInput } from './controls.js'
 import { useProductStrings } from './strings.js'
 
 export function ProductByteSizeInput(
@@ -148,10 +147,9 @@ export function ProductByteSizeInput(
       />
       <Show when={error()}>
         {(message) => (
-          <p id={errorId} class="dinkster-field-error" role="alert">
-            <ProductIcon icon={CircleAlert} />
+          <ProductFieldError id={errorId}>
             {message()}
-          </p>
+          </ProductFieldError>
         )}
       </Show>
     </div>

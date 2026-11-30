@@ -1,5 +1,7 @@
 import { batch, createSignal, onCleanup } from 'solid-js'
 
+export const LOADING_DELAY_MS = 200
+
 export class PageLoadError extends Error {
   constructor(message: string, readonly retryable = true) {
     super(message)
@@ -34,7 +36,7 @@ export function createPageLoad<T>() {
           setLoading(true)
         }
       })
-    }, 200)
+    }, LOADING_DELAY_MS)
     cancel = () => {
       clearTimeout(loadingTimer)
       clearTimeout(revealTimer)

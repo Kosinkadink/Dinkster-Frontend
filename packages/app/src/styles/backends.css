@@ -1,7 +1,7 @@
 /* -- multi-backend chrome ------------------------------------------------ */
 
 .tab-target {
-  font-size: 12px;
+  font-size: var(--dinkster-type-canvas-size);
   margin-right: 8px;
 }
 
@@ -65,6 +65,7 @@
 .backend-state-dot:is([data-status='connecting'], [data-problem]) { border-color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-foreground); }
 .backend-row-summary[data-problem] { color: var(--dinkster-warning-foreground); }
 .backend-add-form { display: grid; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
+.backend-add-form > .dinkster-actions { justify-content: flex-end; flex-wrap: nowrap; }
 .backend-add-form .product-field[data-layout='stack'] { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'label optional' 'control control' 'description description' 'message message'; gap: var(--dinkster-space-4) var(--dinkster-space-8); align-items: baseline; min-height: 0; padding: 0; border: 0; }
 .backend-add-form .product-field-copy { display: contents; }
 .backend-add-form .product-field-label { grid-area: label; }
@@ -113,6 +114,12 @@
 .runtime-override-group { margin-top: var(--dinkster-space-8); padding-top: var(--dinkster-space-4); border-top: 1px dashed var(--dinkster-border-subtle); }
 
 .agent-permissions { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
+.dinkster-engine-settings[data-empty] { display: none; }
+.dinkster-engine-settings[data-empty] + .dinkster-page-load .agent-permissions { padding-top: 0; border-top: 0; }
+.dinkster-engine-settings-failure { display: grid; width: fit-content; max-width: 100%; background: var(--dinkster-surface-raised); border-radius: var(--dinkster-radius-card); }
+.dinkster-engine-settings-failure > * { grid-area: 1 / 1; }
+.dinkster-engine-settings-failure[data-loading] > .dinkster-panel-message { visibility: hidden; }
+.dinkster-engine-settings-failure > .dinkster-actions { align-self: center; margin-inline: var(--dinkster-space-12); }
 .agent-permissions h3 { margin: 0; font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }
 .agent-permissions-list { display: grid; }
 .agent-permissions-row { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
