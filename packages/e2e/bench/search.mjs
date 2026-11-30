@@ -66,8 +66,20 @@ try {
   await page.locator('[data-group="core.nodes"] [aria-selected=true]').filter({ hasText: 'Benchmark node 000' }).waitFor({ state: 'visible' })
   console.log('Keyboard wrap reaches the last result and returns to the first.')
   const list = page.getByRole('listbox', { name: 'Search Dinkster' })
+  await page.mouse.move(10, 10)
+  await input.press('ArrowUp')
+  await last.filter({ hasText: 'Benchmark node 653' }).waitFor({ state: 'visible' })
   for (const viewport of [{ width: 900, height: 600 }, { width: 1440, height: 900 }]) {
+    await page.mouse.move(10, 10)
+    const selectedKey = await list.locator('[aria-selected=true]').getAttribute('data-key')
     await page.setViewportSize(viewport)
+    await page.waitForFunction(key => {
+      const list = document.querySelector('[role=listbox]')
+      const row = list?.querySelector('[aria-selected=true]')
+      if (row?.getAttribute('data-key') !== key) return false
+      const bounds = row.getBoundingClientRect(), viewport = list.getBoundingClientRect()
+      return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+    }, selectedKey)
     await list.evaluate(element => { element.scrollTop = element.scrollHeight })
     await page.locator('[data-group="core.nodes"] [role=option]').filter({ hasText: 'Benchmark node 653' }).waitFor({ state: 'visible' })
     const box = await list.boundingBox()

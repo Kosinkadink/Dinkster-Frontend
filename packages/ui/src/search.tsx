@@ -509,7 +509,11 @@ export function ProductSearch(props: {
     onMount(() => {
       windows.add(window)
       update()
-      const observer = new ResizeObserver(update)
+      const observer = new ResizeObserver(() => {
+        const key = current()
+        if (key === undefined) update()
+        else window.reveal(key)
+      })
       observer.observe(list)
       onCleanup(() => { windows.delete(window); observer.disconnect() })
     })

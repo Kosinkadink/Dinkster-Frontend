@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
 import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
@@ -188,8 +188,10 @@ export function UniversalSearch(props: { app: AppState }) {
     if (switchSetting(hostAction(ref.item)) !== undefined) return message('search.hint.change')
     return message('search.hint.open')
   }
+  // Canvas previews yield to row selection and rapid keyboard/pointer movement.
+  const previewRef = createDeferred(currentRef)
   const preview = createMemo(() => {
-    const ref = currentRef()
+    const ref = previewRef()
     if (ref?.kind !== 'result' || !nodeLike(ref.item)) return undefined
     const item = ref.item
     const schema = (catalog(), searchNodeSchema(props.app, item.action))
