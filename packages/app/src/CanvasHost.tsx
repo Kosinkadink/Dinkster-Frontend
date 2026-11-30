@@ -8012,7 +8012,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 if (choices.length === 1) { void read().commit(choices[0]!.invocation); return }
                 if (readerMenu() !== undefined) { closeReaderMenu(); return }
                 const anchor = event.currentTarget.getBoundingClientRect()
-                setReaderMenu({ x: anchor.left, y: anchor.bottom, worldX: 0, worldY: 0,
+                const canvas = canvasEl.getBoundingClientRect()
+                setReaderMenu({ x: anchor.left - canvas.left, y: anchor.bottom - canvas.top, worldX: 0, worldY: 0,
                   groups: [{ group: 'record-fields', items: choices.map((choice, index): MenuActionItem => ({
                     id: `record-field-${index}`, label: choice.label, action: { kind: 'command', invocation: choice.invocation },
                   })) }],
