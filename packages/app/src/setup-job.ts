@@ -84,10 +84,13 @@ class SetupRequestError extends RequestFailure {
   }
 }
 
-const problem = (error: unknown): SetupProblem => ({
-  code: error instanceof SetupRequestError ? error.code : 'connection-failed',
-  message: failureMessage(error),
-})
+const problem = (error: unknown): SetupProblem => {
+  const cause = error instanceof Error && error.cause instanceof SetupRequestError ? error.cause : error
+  return {
+    code: cause instanceof SetupRequestError ? cause.code : 'connection-failed',
+    message: failureMessage(cause),
+  }
+}
 
 export const setupJobActive = (job: SetupJob | null | undefined): boolean =>
   job?.state === 'running' || job?.state === 'cancelling'
@@ -149,7 +152,11 @@ export function createSetupController(options: {
       if (!disposed && current === generation) setJob(result.activeJob)
       return result.plan
     } catch (cause) {
-      throw pageLoadFailure(cause, t('setup.loadFailed'))
+      const failure = pageLoadFailure(cause, t('setup.loadFailed'))
+      failure.cause = cause
+      if (cause instanceof SetupRequestError && cause.status === 400)
+        failure.message = failureMessage(cause, t('setup.loadFailed'))
+      throw failure
     }
   }
 
