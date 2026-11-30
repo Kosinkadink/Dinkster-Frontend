@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
 import { windowBarPlatform } from './ShellChrome.js'
@@ -56,6 +56,8 @@ export function SetupForm(props: {
     }
   }
   const preparation = createWslJob(bridge, 'prepare', () => { void checkWsl() })
+  const [startErrorDismissed, setStartErrorDismissed] = createSignal(false)
+  createEffect(() => { if (!preparation.failedRead()) setStartErrorDismissed(false) })
   if (preparation.busy()) {
     setHost('wsl')
     void checkWsl()
@@ -218,12 +220,19 @@ export function SetupForm(props: {
               </Show>
             </Show>
             <WslJobProgress control={preparation} />
-            <Show when={hostError() || preparation.failedRead()}><ProductPanelMessage tone="error" message={message('wsl.readFailed')} action={
-              <ProductTextButton label={message('common.tryAgain')} disabled={hostChanging()} onClick={() => {
-                if (preparation.failedRead() && preparation.job()) preparation.retry()
-                else void checkWsl()
-              }} />
-            } /></Show>
+            <Show when={preparation.failedRead() && !preparation.job()} fallback={
+              <Show when={hostError() || preparation.failedRead()}><ProductPanelMessage tone="error" message={message('wsl.operationReadFailed')} action={
+                <ProductTextButton label={message('common.tryAgain')} disabled={hostChanging()} onClick={() => {
+                  if (preparation.failedRead() && preparation.job()) preparation.retry()
+                  else void checkWsl()
+                }} />
+              } /></Show>
+            }>
+              <Show when={!startErrorDismissed()}><ProductErrorBanner onDismiss={() => setStartErrorDismissed(true)}>
+                {message('wsl.readFailed')}
+                <ProductTextButton label={message('setup.retry')} disabled={hostChanging()} onClick={() => { void checkWsl() }} />
+              </ProductErrorBanner></Show>
+            </Show>
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive">{(attributes) =>
