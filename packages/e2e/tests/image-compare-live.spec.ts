@@ -41,18 +41,17 @@ test('compares selected files without a run and clears only the side whose input
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    const tab = app.activeTab()!
-    const backend = app.backendForTab(tab)
-    if (backend.protocol !== 'dinkster') throw new Error('Native backend required')
-    const assets = []
+    const assets: unknown[] = []
     for (const color of ['#ff0000', '#0000ff']) {
       const canvas = document.createElement('canvas')
       canvas.width = 64; canvas.height = 36
       const context = canvas.getContext('2d')!
       context.fillStyle = color; context.fillRect(0, 0, 64, 36)
       const blob = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'))
-      assets.push(await backend.connection.uploadMediaAsset(new File([blob], `${assets.length}.png`, { type: 'image/png' }),
-        { scope: 'local', kind: 'media/image', name: `${assets.length}.png` }))
+      const query = new URLSearchParams({ scope: 'local', kind: 'media/image', name: `${assets.length}.png`, project: 'default' })
+      const response = await fetch(`/api/assets/media?${query}`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob })
+      if (!response.ok) throw new Error(`Image upload failed: ${response.status}`)
+      assets.push((await response.json()).asset)
     }
     const diagnostics = await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'compare-selected-files', root: 'g0',
@@ -86,19 +85,19 @@ test('compares selected files without a run and clears only the side whose input
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
-    await app.dispatchEditTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'b', inputId: 'image', value: null } })
+    await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'b', inputId: 'image', value: null } })
   })
   await expect(picture).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-one-known-input.png') })
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'image', value: null } })
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'image', value: null } })
   })
   await expect(picture).toHaveAttribute('data-images', '0')
   await expect.poll(() => pixel(0.3)).toEqual([0, 0, 0, 0])
   await page.screenshot({ path: testInfo.outputPath('compare-no-known-inputs.png') })
-  expect(await page.evaluate(() => window.__dinksterTest!.app.executionForTab(window.__dinksterTest!.app.activeTab()!))).toBeUndefined()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.executionsForTab(window.__dinksterTest!.app.activeTab()!))).toEqual([])
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.preview)).toBeUndefined()
 })
 
@@ -159,6 +158,15 @@ test('compares real completed image batches in the node with independent keyboar
   await expect(editor).toContainText('Not known yet')
   await expect(editor.getByRole('button', { name: /^Image A frame/ })).toContainText('No images')
   await capture('compare-empty')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.queueSelection(app.activeTab()!, ['a', 'b'])
+  })
+  await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  await expect(picture()).toHaveAttribute('data-images', '2')
+  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await capture('compare-current-inputs-without-comparison-run')
   await run()
   await expect(picture()).toHaveAttribute('data-images', '2')
   await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
