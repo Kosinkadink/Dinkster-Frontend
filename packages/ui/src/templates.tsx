@@ -258,7 +258,9 @@ export function ProductTemplatesPage<T>(props: {
         <Show
           when={templates().length > 0}
           fallback={
-            props.error ?? <p class="dinkster-templates-empty">{props.empty}</p>
+            props.error ?? <Show when={!props.load?.page.error()}>
+              <p class="dinkster-templates-empty">{props.empty}</p>
+            </Show>
           }
         >
           <ProductTemplateTiles

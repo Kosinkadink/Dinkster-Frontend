@@ -1,14 +1,14 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
-import { ProductButton as SharedProductButton, ProductErrorBanner, ProductToast } from '@dinkster/ui'
+import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductTextButton, ProductToast } from '@dinkster/ui'
 import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow } from './ProductSurfaces.js'
 import { activeProjectId, migrateBrowserProjects } from './projects.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
 /** The engine owns project records; switching reloads the window's device scope. */
 export function ProjectsDialog(props: {
@@ -24,6 +24,8 @@ export function ProjectsDialog(props: {
   const [loading, setLoading] = createSignal(true)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
+  const [reload, setReload] = createSignal(0)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [draft, setDraft] = createSignal('')
   const [renamingId, setRenamingId] = createSignal<string>()
@@ -49,6 +51,7 @@ export function ProjectsDialog(props: {
   }
 
   createEffect(() => {
+    reload()
     const connection = currentConnection()
     const controller = new AbortController()
     lifetime = controller
@@ -57,6 +60,7 @@ export function ProjectsDialog(props: {
     setLoading(true)
     setBusy(false)
     setError(undefined)
+    setLoadError(undefined)
     setNotification(undefined)
     setDraft('')
     setRenameDraft('')
@@ -71,7 +75,7 @@ export function ProjectsDialog(props: {
         await migrateBrowserProjects(connection, globalThis.localStorage, controller.signal)
         await readProjects(connection, controller.signal)
       } catch (cause) {
-        if (!controller.signal.aborted) setError(failureMessage(cause, message('request.projectsLoadFailed')))
+        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed')))
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
@@ -132,6 +136,8 @@ export function ProjectsDialog(props: {
         setProjects((items) => items.map((item) => item.id === saved.id ? saved : item))
       }} />}</Show>
       <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
+      <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setReload((value) => value + 1)} /> : undefined} />}</Show>
       <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
       <p class="projects-dialog-intro">
         {message('projectsDialog.description')}

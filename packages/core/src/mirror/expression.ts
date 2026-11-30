@@ -18,6 +18,10 @@
 export const EXPRESSION_GRAMMAR_VERSION = 1
 /** Scalar Math Expression's simpleeval function set. */
 export const MATH_EXPRESSION_GRAMMAR_VERSION = 2
+/** Same language without a known floating-point summation contract. */
+export const PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION = 3
+export const isMathExpressionGrammar = (version: number | undefined): boolean =>
+  version === MATH_EXPRESSION_GRAMMAR_VERSION || version === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION
 export const MAX_EXPRESSION_LENGTH = 4096
 export const MAX_EXPRESSION_NODES = 256
 export const MAX_VECTOR_LENGTH = 4096
@@ -76,7 +80,7 @@ const expressionMirrorStructuralMessage = (message: string): boolean =>
 
 /** Human-readable evaluator failure for preview and structural classification. */
 export function expressionMirrorErrorMessage(error: ExpressionMirrorError, grammarVersion = EXPRESSION_GRAMMAR_VERSION): string {
-  if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && error.token !== undefined) {
+  if (isMathExpressionGrammar(grammarVersion) && error.token !== undefined) {
     return error.token === '' ? 'ends too early' : `cannot read ${JSON.stringify(error.token)} here`
   }
   if (error.message.startsWith('unknown expression name') || error.message.startsWith('unknown expression function')) {
@@ -1114,7 +1118,7 @@ function parse(expression: string, grammarVersion: number): AstNode {
   if (expression.length > MAX_EXPRESSION_LENGTH) {
     fail(`expression exceeds ${MAX_EXPRESSION_LENGTH} characters`)
   }
-  const parser = new Parser(tokenize(expression, grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION))
+  const parser = new Parser(tokenize(expression, isMathExpressionGrammar(grammarVersion)))
   const node = parser.parseExpression()
   if (parser.nodeCount > MAX_EXPRESSION_NODES) {
     fail(`expression exceeds ${MAX_EXPRESSION_NODES} syntax nodes`)
@@ -1142,9 +1146,10 @@ const BINARY_OPERATIONS: Record<BinOpKind, (a: ExpressionScalar, b: ExpressionSc
 
 function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | undefined>, grammarVersion: number): EvalValue {
   const evaluate = (item: AstNode): EvalValue => evaluateNode(item, names, grammarVersion)
+  const mathGrammar = isMathExpressionGrammar(grammarVersion)
   switch (node.t) {
     case 'const':
-      return grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && (node.v === null || typeof node.v === 'string')
+      return mathGrammar && (node.v === null || typeof node.v === 'string')
         ? node.v : requireScalar(node.v)
     case 'name': {
       const value = names.get(node.id)
@@ -1155,7 +1160,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     case 'bin': {
       const left = evaluate(node.left)
       const right = evaluate(node.right)
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
+      if (mathGrammar &&
         (typeof left === 'string' || typeof right === 'string')) {
         if (node.op === '+' && typeof left === 'string' && typeof right === 'string') {
           if (left.length + right.length > MAX_EXPRESSION_LENGTH) throw new ExpressionInputUnknown('string length')
@@ -1173,7 +1178,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
         // Unsupported string operations must not diagnose valid Python as invalid.
         throw new ExpressionInputUnknown('string operator')
       }
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === '**') {
+      if (mathGrammar && node.op === '**') {
         const base = requireScalar(left)
         const exponent = requireScalar(right)
         // simpleeval bounds the operator's base and exponent separately from pow().
@@ -1187,7 +1192,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     }
     case 'unary': {
       const operand = evaluate(node.operand)
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === 'not') return !truthy(operand)
+      if (mathGrammar && node.op === 'not') return !truthy(operand)
       // Grammar v1 requires a numeric operand even for `not`.
       const value = requireScalar(operand)
       if (node.op === 'not') return !truthy(value)
@@ -1209,7 +1214,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       for (let index = 0; index < node.ops.length; index += 1) {
         const right = evaluate(node.comparators[index]!)
         const op = node.ops[index]!
-        const matches = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION
+        const matches = mathGrammar
           ? compareValues(left, right, op)
           : COMPARE_OPERATORS[op]!(requireScalar(left), requireScalar(right))
         if (!matches) return false
@@ -1220,25 +1225,31 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     case 'ifexp':
       return evaluate(truthy(evaluate(node.test)) ? node.body : node.orelse)
     case 'call': {
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && !MATH_EXPRESSION_FUNCTIONS.has(node.func)) {
+      if (mathGrammar && !MATH_EXPRESSION_FUNCTIONS.has(node.func)) {
         fail(`unknown expression function '${node.func}'`)
       }
       // Own-property lookup only: inherited Object.prototype members such as
       // 'constructor' or 'toString' are not expression functions.
       const spec = Object.hasOwn(FUNCTIONS, node.func) ? FUNCTIONS[node.func] : undefined
       if (spec === undefined) fail(`unknown expression function '${node.func}'`)
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.func === 'int') {
+      if (mathGrammar && node.func === 'int') {
         return mathInt(node.args.map(evaluate))
       }
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.args.length === 0) {
+      if (mathGrammar && node.args.length === 0) {
         if (node.func === 'float') return 0
       }
       if (node.args.length < spec.minArgs || node.args.length > spec.maxArgs) {
         fail(`function ${node.func} received ${node.args.length} arguments`)
       }
       const args = node.args.map(evaluate)
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION) {
-        if (node.func === 'sum') return variadicSum(args, true)
+      if (mathGrammar) {
+        if (node.func === 'sum') {
+          if (grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
+            unwrapVariadic(args).some((value) => typeof value === 'number')) {
+            throw new ExpressionInputUnknown('runtime floating-point summation')
+          }
+          return variadicSum(args, true)
+        }
         if (node.func === 'round' && args[1] === null) return pyRound([args[0]!])
         if (node.func === 'min' || node.func === 'max') {
           if (args.length === 1 && !Array.isArray(args[0]) && typeof args[0] !== 'string') {
@@ -1247,7 +1258,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
           return variadicExtreme(args, node.func === 'min' ? -1 : 1, true)
         }
       }
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.func === 'float' && typeof args[0] === 'string') {
+      if (mathGrammar && node.func === 'float' && typeof args[0] === 'string') {
         const text = args[0].trim()
         if (/[^\x00-\x7f]/.test(text)) throw new ExpressionInputUnknown('Unicode float')
         if (!/^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/.test(text)) {
@@ -1260,9 +1271,9 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     case 'sub': {
       const container = evaluate(node.value)
       const rawIndex = evaluate(node.index)
-      const index = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && typeof rawIndex === 'boolean'
+      const index = mathGrammar && typeof rawIndex === 'boolean'
         ? toBigInt(rawIndex) : rawIndex
-      const sequence = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && typeof container === 'string'
+      const sequence = mathGrammar && typeof container === 'string'
         ? Array.from(container) : container
       if (!Array.isArray(sequence) || typeof index !== 'bigint') {
         fail('subscripts require a sequence and an integer index')

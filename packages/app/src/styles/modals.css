@@ -16,6 +16,20 @@
 .modal-surface[data-modal='settings'] .dinkster-search-body { flex: 1; min-height: 0; }
 .modal-surface[data-modal='settings'] .dinkster-search-list { overflow: auto; }
 .modal-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.modal-surface[data-modal='project-import'] { width: min(560px, calc(100vw - var(--dinkster-space-32))); min-width: 0; }
+.project-import { display: flex; flex-direction: column; min-height: 0; gap: var(--dinkster-space-16); padding: var(--dinkster-space-16); }
+.project-import-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dinkster-space-8); }
+.project-import-controls > * { min-width: 0; }
+.project-import-search { position: relative; display: flex; align-items: center; }
+.project-import-search > svg { position: absolute; left: var(--dinkster-space-8); color: var(--dinkster-text-muted); pointer-events: none; }
+.project-import-search > .dinkster-input { min-width: 0; width: 100%; padding-inline-start: var(--dinkster-space-32); }
+.project-import .dinkster-row-copy strong { font-weight: var(--dinkster-weight-bold); }
+.project-import-project { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; }
+.project-import-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-import-results { min-height: 0; max-height: 50vh; overflow: auto; }
+.project-import-added { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-success-foreground); white-space: nowrap; }
+.project-import-error { display: block; color: var(--dinkster-danger-foreground); }
+
 .desktop-management-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }
 .desktop-management-message { margin: 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }
 .desktop-mount-form { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--dinkster-space-8); }

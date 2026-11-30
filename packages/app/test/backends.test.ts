@@ -198,6 +198,82 @@ describe('compileInputForTab capabilities', () => {
 
 describe('addBackend / removeBackend', () => {
 
+  it('stops download polling after unsubscribe inside an account reset while preserving other observers', async () => {
+    vi.useFakeTimers()
+    let principal = 'first'
+    let reads = 0
+    const requirement = { name: 'shared.safetensors', kind: 'model/checkpoint' }
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/account') return Response.json({ available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: principal })
+      if (path === '/api/models/downloads') {
+        reads++
+        return Response.json({ instance: 'engine', jobs: [{ ...requirement, project: 'default',
+          provider: 'huggingface', source: 'https://huggingface.co/example/model/resolve/main/shared.safetensors',
+          repo: 'example/model', revision: 'c'.repeat(40), file: requirement.name, sha256: 'd'.repeat(64),
+          size: 8192, license: 'apache-2.0', destination: '/models/shared.safetensors', mount: 'models',
+          jobId: principal, status: 'failed', received: 317 }] })
+      }
+      return Response.json({})
+    })
+    const backend = addOffline('http://download-observer.test')
+    if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
+    const inventory = app.modelDownloadJobsFor(backend)
+    const state = app.modelDownloadStateFor(backend, requirement)
+    let stopInventory = () => {}
+    let stopState = () => {}
+    try {
+      await backend.connection.accountStatus()
+      stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
+      stopState = state.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['first'])
+      principal = 'live-observer'
+      await backend.connection.accountStatus()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.get()?.job?.jobId).toBe(principal)
+      const liveReads = reads
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(reads).toBeGreaterThan(liveReads)
+      stopState()
+      await vi.advanceTimersByTimeAsync(0)
+      const stoppedReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(stoppedReads)
+
+      stopInventory = inventory.subscribe((jobs) => { if (jobs.length === 0) stopInventory() })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['live-observer'])
+      principal = 'last-unsubscribe'
+      await backend.connection.accountStatus()
+      await vi.advanceTimersByTimeAsync(0)
+      const resetReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(resetReads)
+      expect(inventory.get()).toEqual([])
+
+      stopInventory = inventory.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inventory.get().map((job) => job.jobId)).toEqual(['last-unsubscribe'])
+      stopInventory()
+      const ordinaryReads = reads
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(ordinaryReads)
+      stopInventory = inventory.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      app.removeBackend(backend.id)
+      expect(inventory.get()).toEqual([])
+      const removedReads = reads
+      principal = 'removed'
+      await backend.connection.accountStatus()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toBe(removedReads)
+    } finally {
+      stopInventory(); stopState(); vi.useRealTimers()
+    }
+  })
+
   it('reviews standalone exact models and observes only the captured variant and backend', async () => {
     const name = 'weights.safetensors'
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name, size: 8192,

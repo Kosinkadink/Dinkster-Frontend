@@ -170,6 +170,11 @@ describe('app page tabs', () => {
       expect(app.tabs.get()).toBe(workflows)
       expect(app.activeTabId.get()).toBe('page:settings')
       const search = root.querySelector<HTMLInputElement>('.dinkster-search-input')!
+      search.value = 'canvas.detailMinPercent'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).toBeNull()
+      app.settings.set('canvas.detailMode', 'fixed')
+      expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).not.toBeNull()
       for (const definition of app.settings.list()) {
         if (['keybindings.overrides', 'search.recentActivations', 'shell.dock.layout'].includes(definition.id)) continue
         search.value = definition.id

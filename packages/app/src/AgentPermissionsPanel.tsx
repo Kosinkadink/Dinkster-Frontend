@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { createSignal, For, Index, onMount, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
 import { ProductSelect } from '@dinkster/ui'
@@ -26,7 +26,7 @@ const orderedCategories = (categories: Readonly<Record<string, boolean>>): reado
 export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
-  const [saving, setSaving] = createSignal<ReadonlySet<string>>(new Set())
+  const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
   const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
   const [delegations, setDelegations] = createSignal<readonly Delegation[]>([])
   const [name, setName] = createSignal(message('agentPermissions.defaultName'))
@@ -78,17 +78,26 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
-    if (saving().has(principal.principalId)) return
-    setSaving((current) => new Set([...current, principal.principalId]))
-    setErrors((current) => ({ ...current, [principal.principalId]: '' }))
-    try {
-      const categories = await props.connection.updatePrincipalPermissions(principal.principalId, { [category]: value })
-      setPrincipals((current) => current?.map((item) => item.principalId === principal.principalId ? { ...item, categories } : item))
-    } catch (cause) {
-      setErrors((current) => ({ ...current, [principal.principalId]: failureMessage(cause, message('request.permissionsSaveFailed')) }))
-    } finally {
-      setSaving((current) => new Set([...current].filter((id) => id !== principal.principalId)))
-    }
+    const id = principal.principalId
+    const state = writes.get(id) ?? { pending: Promise.resolve(), revision: 0, stored: principal.categories, errors: new Map<string, string>() }
+    writes.set(id, state)
+    const submitted = ++state.revision
+    setPrincipals((current) => current?.map((item) => item.principalId === id ? { ...item, categories: { ...item.categories, [category]: value } } : item))
+    setErrors((current) => ({ ...current, [id]: '' }))
+    state.pending = state.pending.then(async () => {
+      try {
+        state.stored = await props.connection.updatePrincipalPermissions(id, { [category]: value })
+        state.errors.delete(category)
+      } catch (cause) {
+        state.errors.set(category, failureMessage(cause, message('request.permissionsSaveFailed')))
+      } finally {
+        if (submitted === state.revision) {
+          setPrincipals((current) => current?.map((item) => item.principalId === id ? { ...item, categories: state.stored } : item))
+          setErrors((current) => ({ ...current, [id]: [...state.errors.values()].join(' ') }))
+        }
+      }
+    })
+    await state.pending
   }
 
   return (
@@ -109,7 +118,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
               <input id="delegate-session" value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
-            <button type="button" disabled={busy() || !scope() || !name().trim()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button>
+            <Show when={!busy() && scope() && name().trim()}><button type="button" onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>
             <Show when={token()}>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>
@@ -121,39 +130,38 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 <span>{delegation.expiresAt === undefined
                   ? message('agentPermissions.active', { scope: delegation.scope })
                   : message('agentPermissions.expires', { scope: delegation.scope, time: new Date(delegation.expiresAt * 1000).toLocaleString() })}</span>
-                <button type="button" disabled={busy()} onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button>
+                <Show when={!busy()}><button type="button" onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
               </div>
             )}</For>
             <Show when={notice()}><ProductNotice tone="error">{notice()}</ProductNotice></Show>
           </div>
         </Show>
         <div class="agent-permissions-list dinkster-list-rows">
-          <For each={principals()}>{(principal) => (
+          <Index each={principals()}>{(principal) => (
             <div class="agent-permissions-row dinkster-list-row" data-testid="agent-permissions-row">
               <div class="agent-permissions-identity">
-                <strong>{principal.principalId}</strong>
-                <span class="backend-badge">{principal.kind}</span>
+                <strong>{principal().principalId}</strong>
+                <span class="backend-badge">{principal().kind}</span>
               </div>
               <div class="agent-permissions-controls">
-                <For each={orderedCategories(principal.categories)}>{(category) => (
+                <For each={orderedCategories(principal().categories)}>{(category) => (
                   <label>
                     <ProductCheckbox
-                      checked={principal.categories[category] === true}
-                      disabled={saving().has(principal.principalId)}
+                      checked={principal().categories[category] === true}
                       testId="agent-permission-toggle"
                       dataAttributes={{ 'data-category': category }}
-                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: principal.principalId })}
-                      onChange={(checked) => void toggle(principal, category, checked)}
+                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: principal().principalId })}
+                      onChange={(checked) => void toggle(principal(), category, checked)}
                     />
                     <span>{categoryLabel(category)}</span>
                   </label>
                 )}</For>
               </div>
-              <Show when={errors()[principal.principalId]}>{(message) => (
+              <Show when={errors()[principal().principalId]}>{(message) => (
                 <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>
               )}</Show>
             </div>
-          )}</For>
+          )}</Index>
         </div>
       </section>
     </Show>

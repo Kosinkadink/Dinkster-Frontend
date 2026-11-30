@@ -62,7 +62,13 @@ export function ProductByteSizeInput(
     on(
       () => [local.value, local.disabled],
       () => {
-        if (submitted !== undefined && (local.disabled || local.error)) return
+        if (
+          submitted !== undefined &&
+          (local.disabled ||
+            local.error ||
+            parseByteSize(submitted) === local.value)
+        )
+          return
         restore()
       },
     ),

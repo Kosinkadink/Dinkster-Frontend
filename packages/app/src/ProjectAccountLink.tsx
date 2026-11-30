@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
-import { ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductSelect } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductPanelMessage, ProductSelect, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink'>
 
@@ -22,6 +23,7 @@ export function ProjectAccountLink(props: {
   const [saving, setSaving] = createSignal(false)
   const [removing, setRemoving] = createSignal(false)
   const [error, setError] = createSignal(false)
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [reload, setReload] = createSignal(0)
   let lifetime: AbortController | undefined
 
@@ -40,6 +42,7 @@ export function ProjectAccountLink(props: {
     setLoading(true)
     setSaving(false)
     setError(false)
+    setLoadError(undefined)
     void (async () => {
       try {
         const [record, account] = await Promise.all([connection.getProject(id, controller.signal), connection.accountStatus(controller.signal)])
@@ -51,8 +54,8 @@ export function ProjectAccountLink(props: {
         setChoices(listed)
         const link = record.accountProject
         setSelection(link && link.issuer === listed?.issuer && listed.projects.some((item) => item.id === link.id) ? link.id : '')
-      } catch {
-        if (!controller.signal.aborted) setError(true)
+      } catch (cause) {
+        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed')))
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
@@ -92,6 +95,8 @@ export function ProjectAccountLink(props: {
       ? <ProductButton intent="add" fill="solid" pending={saving()} disabled={!changed() || !project()?.uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton>
       : undefined}>
     <Show when={error() && !removing()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('projectAccount.error')}</ProductErrorBanner></Show>
+    <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setReload((value) => value + 1)} /> : undefined} />}</Show>
     <Show when={loading()} fallback={<>
       <Show when={project()}>{(record) => <>
         <p class="dinkster-description">{message('projectAccount.project', { name: record().name })}</p>

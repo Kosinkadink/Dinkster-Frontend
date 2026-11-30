@@ -111,7 +111,7 @@ test('failure observes the same minimum and a superseded failure cannot replace 
   await page.clock.runFor(1)
   await expect(section.getByRole('status')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveText(
-    'The account could not be read.',
+    'The account could not be read. Try again',
   )
   await expect(summary.getByRole('alert')).toHaveCount(0)
   await expect(summary.getByRole('button', { name: 'Try again' })).toHaveCount(
@@ -193,7 +193,7 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const alert = section.getByRole('alert')
   const retry = section.getByRole('button', { name: 'Try again' })
   const answer = section.getByText('alex@example.test', { exact: true })
-  await expect(alert).toHaveText('The account could not be read.')
+  await expect(alert).toHaveText('The account could not be read. Try again')
   await expect(answer).toBeVisible()
   await expect(
     summary.getByText('Alex Morgan uses alex@example.test.'),
@@ -203,8 +203,9 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const alertBounds = await alert.boundingBox()
   const retryBounds = await retry.boundingBox()
   const answerBounds = await answer.boundingBox()
-  expect(alertBounds!.y + alertBounds!.height).toBeLessThan(retryBounds!.y)
-  expect(retryBounds!.y + retryBounds!.height).toBeLessThan(answerBounds!.y)
+  expect(retryBounds!.y).toBeGreaterThanOrEqual(alertBounds!.y)
+  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(alertBounds!.y + alertBounds!.height)
+  expect(alertBounds!.y + alertBounds!.height).toBeLessThan(answerBounds!.y)
   expect(await frame.boundingBox()).toEqual(bounds)
   await retry.click()
   await page.clock.runFor(200)

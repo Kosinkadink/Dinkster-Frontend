@@ -21,7 +21,7 @@ import { WorkflowPicture } from './projects-page/workflow-picture.js'
 import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
-import { failureMessage } from './request-failure.js'
+import { pageLoadFailure } from './request-failure.js'
 
 const makes = ['image', 'video', 'audio', '3d', 'tool'] as const
 
@@ -73,7 +73,7 @@ export function TemplatesPage(props: {
         ])
         return { entries: catalog.items, noFolders: settings.locations.length === 0 }
       } catch (reason) {
-        throw new Error(failureMessage(reason, message('templatesPage.loadFailed')))
+        throw pageLoadFailure(reason, message('templatesPage.loadFailed'))
       }
     }
     return { page, read }

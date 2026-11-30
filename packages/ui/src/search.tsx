@@ -11,6 +11,7 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { DraftingCompass, ChevronRight, Search, X, type LucideIcon } from 'lucide-solid'
 import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
@@ -276,6 +277,9 @@ export function ProductSearch(props: {
   inputRef?: (element: HTMLInputElement) => void
   testId?: string
 }) {
+  const [groups, setGroups] = createStore<ProductSearchGroup[]>([])
+  // Provider completions must not detach a result between pointer down and click.
+  createEffect(() => setGroups(reconcile([...props.groups], { key: 'key' })))
   const id = createUniqueId()
   const listId = `${id}-list`
   const optionId = (key: string) =>
@@ -385,7 +389,7 @@ export function ProductSearch(props: {
   })
   const Row = (rowProps: { row: ProductSearchRow; position?: number; size?: number }) => {
     const row = rowProps.row
-    const kind = row.kind ?? 'result'
+    const kind = () => row.kind ?? 'result'
     const selected = () => isCurrent(row.key)
     const content = (
       <div
@@ -395,7 +399,7 @@ export function ProductSearch(props: {
         aria-selected={selected()}
         aria-posinset={rowProps.position}
         aria-setsize={rowProps.size}
-        data-kind={kind}
+        data-kind={kind()}
         data-key={row.key}
         data-modified={row.modified}
         data-full-width={row.fullWidth}
@@ -413,7 +417,7 @@ export function ProductSearch(props: {
           )}
         </Show>
         <span class="dinkster-search-row-title">
-          <Show when={kind === 'result'} fallback={row.title}>
+          <Show when={kind() === 'result'} fallback={row.title}>
             <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
           </Show>
           <Show when={row.note}>
@@ -450,7 +454,7 @@ export function ProductSearch(props: {
           <Show when={row.control}><div class="dinkster-search-row-control"
             onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
             onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
-          <Show when={kind === 'folder'}>
+          <Show when={kind() === 'folder'}>
             <Show when={row.count !== undefined}>
               <span class="dinkster-search-row-detail">{row.count}</span>
             </Show>
@@ -463,12 +467,8 @@ export function ProductSearch(props: {
     )
     return <Show when={row.menu} fallback={content}>{(menu) => <ProductContextMenu label={menu().label} items={menu().items}>{content}</ProductContextMenu>}</Show>
   }
-  const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => {
+  const WindowedRows = (groupProps: { rows: readonly ProductSearchRow[] }) => {
     const all = groupProps.rows
-    // Editor rows may wrap or expand; only the uniform one-line lists window.
-    if (all.length <= 100 || all.some((row) => row.control !== undefined || row.fullWidth)) {
-      return <For each={all}>{(row) => <Row row={row} />}</For>
-    }
     let body!: HTMLDivElement
     let before!: HTMLDivElement
     let after!: HTMLDivElement
@@ -495,6 +495,7 @@ export function ProductSearch(props: {
         setStart(first)
       })
     }
+    createEffect(() => { if (all.length > 0) update() })
     const window = {
       update,
       reveal: (key: string) => {
@@ -523,6 +524,13 @@ export function ProductSearch(props: {
       <div ref={after} hidden={end() === all.length} aria-hidden="true" />
     </div>
   }
+  const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => (
+    // Editor rows may wrap or expand; only uniform one-line lists window.
+    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth)}
+      fallback={<For each={groupProps.rows}>{(row) => <Row row={row} />}</For>}>
+      <WindowedRows rows={groupProps.rows} />
+    </Show>
+  )
   return (
     <div
       ref={root}
@@ -617,7 +625,7 @@ export function ProductSearch(props: {
             aria-label={props.label}
             onScroll={() => { for (const window of windows) window.update() }}
           >
-            <For each={props.groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
+            <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
                 const heading = `${id}-group-${encodeURIComponent(group.key).replace(/%/gu, '_')}`
                 return (

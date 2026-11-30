@@ -300,7 +300,7 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   )
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(
-    'Software history could not be read.',
+    'Could not load software history',
   )
   await expect(
     page.getByText('No recorded software snapshots.', { exact: true }),
@@ -542,7 +542,7 @@ for (const scope of ['every-project', 'only-project']) {
     })
     await expect(
       dialog.getByRole('button', { name: 'Close', exact: true }),
-    ).toBeDisabled()
+    ).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
     await finishRestore(false)
@@ -693,7 +693,7 @@ test('leaving software history ignores its late rejection', async ({
   ).toHaveCount(0)
 })
 
-test('an unreadable library is one plain notice, not an empty library or a storage prompt', async ({
+test('an unreadable library offers a plain load failure, not an empty library or a storage prompt', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -708,8 +708,8 @@ test('an unreadable library is one plain notice, not an empty library or a stora
   })
   await page.goto('/desktop-library.html')
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
-  await expect(page.getByRole('note')).toHaveText(
-    'By the way, these projects and files cannot be shown with the installed tools.',
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load projects Try again',
   )
   await expect(page.getByText('No projects yet.', { exact: true })).toHaveCount(
     0,
