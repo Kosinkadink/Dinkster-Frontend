@@ -20,7 +20,7 @@ import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
-import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
+import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -307,6 +307,35 @@ export interface SettingsViewState {
   readonly query: string
 }
 
+function EngineSettingsPage(props: {
+  readonly backends: readonly Pick<Backend, 'label' | 'connection'>[]
+  readonly onCopyId: (id: string) => void
+}) {
+  const message = useAppMessage()
+  const principals = createMemo(() => props.backends.map((backend) => useSignal(backend.connection.principalGeneration)))
+  const load = createMemo(() => {
+    principals().forEach((principal) => principal())
+    const backends = props.backends
+    const read = () => Promise.all(backends.map(async (backend) => {
+      const [runtime, permissions] = await Promise.allSettled([
+        backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
+      ])
+      return { backend, runtime, permissions }
+    }))
+    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+  })
+  createEffect(() => { const current = load(); void current.page.load(current.read) })
+  return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
+    <For each={current.page.value()}>{({ backend, runtime, permissions }) => <>
+      <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
+        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}
+        initialRead={async () => { if (runtime.status === 'rejected') throw runtime.reason; return runtime.value }} />
+      <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label}
+        initialRead={async () => { if (permissions.status === 'rejected') throw permissions.reason; return permissions.value }} />
+    </>}</For>
+  </Show>}</Show>
+}
+
 export function SettingsDialog(props: {
   readonly autofocusSearch?: boolean | undefined
   readonly onClose?: () => void
@@ -569,10 +598,7 @@ export function SettingsDialog(props: {
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
-        <Show when={group() === 'engine'}><For each={props.backends ?? []}>{(backend) => <>
-          <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
-          <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
-        </>}</For></Show>
+        <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
         <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
           accountMachinesUrl={props.accountMachinesUrl}
           focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
