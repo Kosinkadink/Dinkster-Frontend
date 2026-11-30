@@ -150,7 +150,7 @@ const capture = async (page, name) => {
     ),
   });
 };
-const menu = async (page, control, option) => {
+const menu = async (page, control, option, outside) => {
   await control.click();
   await expect(page.locator(`[data-option-id="${option}"]`)).toBeVisible();
   await page.keyboard.press("Escape");
@@ -159,8 +159,9 @@ const menu = async (page, control, option) => {
   await control.click();
   await expect(page.locator("[data-option-id]")).toHaveCount(0);
   await control.click();
-  await page.mouse.click(1, 1);
+  await outside.click();
   await expect(page.locator("[data-option-id]")).toHaveCount(0);
+  await expect(control).toBeVisible();
   await control.click();
   await page.locator(`[data-option-id="${option}"]`).click();
   await expect(control).toHaveAttribute("data-selected-id", option);
@@ -286,6 +287,7 @@ try {
             page,
             quick.getByTestId("asset-quick-mount"),
             "mount:looks-renders",
+            quick.getByRole("combobox", { name: "picture", exact: true }),
           );
         }
         await quick
@@ -319,6 +321,7 @@ try {
           page,
           editor.getByTestId("asset-source-select"),
           "mount:looks-renders",
+          editor.getByTestId("collection-search"),
         );
         await editor
           .getByRole("radiogroup", { name: "Folder depth", exact: true })
