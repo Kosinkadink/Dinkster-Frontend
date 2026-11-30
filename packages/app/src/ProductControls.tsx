@@ -51,7 +51,7 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
   return (
     <textarea
       {...textarea}
-      spellcheck={true}
+      spellcheck={textarea.spellcheck ?? true}
       class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
       aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
     />

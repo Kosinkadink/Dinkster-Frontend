@@ -15,11 +15,16 @@ it('checks spelling only in multiline typing fields, independent of browser defa
     <ProductTextArea aria-label="Description" />
     <SharedTextInput aria-label="Path" />
     <SharedTextArea aria-label="Note" />
+    <SharedTextArea aria-label="One-line row" spellcheck={false} />
+    <ProductTextArea aria-label="Technical row" spellcheck={false} />
     <NamePrompt x={0} y={0} testid="name" placeholder="Name" initial="sdxl_base" onCommit={() => undefined} onCancel={() => {}} />
   </>, document.body)
   try {
     for (const field of document.querySelectorAll('input')) expect(field.getAttribute('spellcheck')).toBe('false')
-    for (const field of document.querySelectorAll('textarea')) expect(field.getAttribute('spellcheck')).toBe('true')
+    expect(document.querySelector('[aria-label="Description"]')?.getAttribute('spellcheck')).toBe('true')
+    expect(document.querySelector('[aria-label="Note"]')?.getAttribute('spellcheck')).toBe('true')
+    expect(document.querySelector('[aria-label="One-line row"]')?.getAttribute('spellcheck')).toBe('false')
+    expect(document.querySelector('[aria-label="Technical row"]')?.getAttribute('spellcheck')).toBe('false')
   } finally { dispose() }
 })
 

@@ -485,7 +485,7 @@ export function ProductTextArea(
   >,
 ) {
   useFieldFocus()
-  return <textarea {...props} spellcheck={true} class="dinkster-input dinkster-textarea" />
+  return <textarea {...props} spellcheck={props.spellcheck ?? true} class="dinkster-input dinkster-textarea" />
 }
 
 export function ProductCheckbox(
