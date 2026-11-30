@@ -114,7 +114,11 @@ function EngineSettingRows(props: {
     const current = (): unknown => props.category === 'jobs' ? asRecord(value())['maxRunningJobs'] : definition.part ? asRecord(value())[definition.part] : value()
     const next = (item: unknown): unknown => props.category === 'jobs' ? { ...asRecord(value()), maxRunningJobs: item } : definition.part ? { ...asRecord(value()), [definition.part]: item } : item
     const count = (): number => Array.isArray(current()) ? (current() as unknown[]).length : Object.keys(asRecord(current())).length
+    const optionLabel = (item: string): string => definition.kind === 'precision'
+      ? ({ auto: message('runtimeSettings.dtype.auto'), float16: 'FP16', bfloat16: 'BF16', float32: 'FP32' }[item] ?? item)
+      : ['debug', 'info', 'warning', 'error', 'critical'].includes(item) ? message(`runtimeSettings.logging.${item}`) : item
     const shown = (): string => definition.kind === 'list' ? count() === 0 ? message('settingsPage.noneShortcut') : message(count() === 1 ? 'runtimeSettings.page.oneItem' : 'runtimeSettings.page.itemCount', { count: count() })
+      : definition.kind === 'precision' || definition.kind === 'level' ? optionLabel(String(current()))
       : typeof current() === 'boolean' ? message(current() ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off') : typeof current() === 'string' || typeof current() === 'number' ? String(current()) : JSON.stringify(current()) ?? message('runtimeSettings.page.unavailable')
     const description = (): string => props.section.source === 'runtime' && (!props.section.persistence.available || !props.section.persistence.persisted) ? message('runtimeSettings.page.memoryOnly') : ''
     const finishList = async (): Promise<void> => {
@@ -131,7 +135,7 @@ function EngineSettingRows(props: {
       onReset={() => {}} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId(id) }]}>
       <Show when={props.editable && definition.kind !== 'locked'} fallback={<output id={controlId} class="dinkster-setting-locked">{shown()}</output>}>
         <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} value={String(current())}
-          options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: definition.kind === 'precision' ? ({ auto: message('runtimeSettings.dtype.auto'), float16: 'FP16', bfloat16: 'BF16', float32: 'FP32' }[item] ?? item) : item }))}
+          options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: optionLabel(item) }))}
           onChange={(value) => { void save(id, next(value)) }} /></Show>
         <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} onChange={(item) => { void save(id, next(item)) }} /></Show>
         <Show when={definition.kind === 'number'}><ProductNumberInput id={controlId} ariaLabel={message(definition.label)} ariaDescribedBy={error()?.id === id ? `${controlId}-error` : undefined} value={Number(current())} min={1} integer onCommit={(raw) => { void save(id, next(Number(raw))) }} /></Show>

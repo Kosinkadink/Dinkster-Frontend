@@ -67,12 +67,13 @@ describe('RuntimeSettingsPanel', () => {
       if (category === 'jobs') throw new RuntimeSettingsError(400, { error: 'invalid-settings', category, message: 'Only two jobs are allowed' })
       return section(value, { source: 'runtime', mutability: 'on-worker-restart' })
     })
-    const categories = ['dtype-policy', 'jobs', 'fp8-matmul', 'engine-policy']
+    const categories = ['dtype-policy', 'jobs', 'fp8-matmul', 'engine-policy', 'logging']
     const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
       'dtype-policy': section({ diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }, { mutability: 'on-worker-restart' }),
       jobs: section({ maxRunningJobs: 2 }),
       'fp8-matmul': section(false, { writable: false }),
       'engine-policy': section({ preview: 'latent2rgb' }, { writable: false }),
+      logging: section({ level: 'info', overrides: {} }, { writable: false }),
     } }, update, true)
     await flush()
     root.querySelector<HTMLButtonElement>('[aria-label="Diffusion model precision"]')!.click()
@@ -90,7 +91,8 @@ describe('RuntimeSettingsPanel', () => {
     const locked = root.querySelector('output')!.closest('section')!
     expect(locked.textContent).toContain('latent2rgb')
     expect(locked.querySelectorAll('.dinkster-settings-note')).toHaveLength(1)
-    expect(locked.textContent).toContain('This server does not allow changing these settings from here.')
+    expect(locked.textContent).toContain('This engine does not allow changing these settings from here.')
+    expect([...locked.querySelectorAll('output')].map((item) => item.textContent)).toContain('Info')
     expect(locked.querySelector('input, [role="combobox"], [role="switch"]')).toBeNull()
     expect(root.textContent).not.toContain('Reset')
     expect(root.textContent).not.toContain('Unsaved changes')

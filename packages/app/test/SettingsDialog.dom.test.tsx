@@ -121,7 +121,7 @@ describe('SettingsDialog search', () => {
 
   it('hides fixed zoom in Automatic and restores its saved value in Fixed, including search', () => {
     const settings = isolatedSettings()
-    settings.register({ id: 'canvas.detailMode', name: 'Hide node details', type: 'combo', defaultValue: 'automatic', options: [{ value: 'automatic', label: 'Automatic' }, { value: 'fixed', label: 'Fixed zoom' }] })
+    settings.register({ id: 'canvas.detailMode', name: 'Hide node details', description: 'Automatic keeps details longer when fewer nodes are on screen.', type: 'combo', defaultValue: 'automatic', options: [{ value: 'automatic', label: 'Automatic' }, { value: 'fixed', label: 'Fixed zoom' }] })
     settings.register({ id: 'canvas.detailMinPercent', name: 'Fixed zoom (%)', type: 'number', defaultValue: 30, min: 10, max: 75 })
     settings.set('canvas.detailMinPercent', 42)
     const root = document.createElement('div')
@@ -130,17 +130,20 @@ describe('SettingsDialog search', () => {
     root.querySelector<HTMLAnchorElement>('a[href="#canvas"]')!.click()
     const field = () => root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
     expect(field()).toBeNull()
+    expect(root.textContent).toContain('Automatic keeps details longer')
     expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[role="combobox"][id="setting-canvas.detailMode"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.includes('Fixed zoom'))!.click()
     expect(field().disabled).toBe(false)
     expect(field().value).toBe('42')
+    expect(root.textContent).not.toContain('Automatic keeps details longer')
     field().value = '37'
     field().dispatchEvent(new InputEvent('input', { bubbles: true }))
     field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(settings.get('canvas.detailMinPercent')).toBe(37)
     settings.set('canvas.detailMode', 'automatic')
     expect(field()).toBeNull()
+    expect(root.textContent).toContain('Automatic keeps details longer')
     searchFor(root, 'Fixed zoom')
     expect(field()).toBeNull()
     expect(settings.get('canvas.detailMinPercent')).toBe(37)

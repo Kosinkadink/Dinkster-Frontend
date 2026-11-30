@@ -181,7 +181,10 @@ function SettingField(props: {
   }
   const [stringDraft, setStringDraft] = createSignal<string>()
   const name = () => { props.locale(); return definition.name }
-  const description = () => { props.locale(); return definition.description }
+  const description = () => {
+    props.locale(); props.changed()
+    return definition.id === 'canvas.detailMode' && props.settings.get(definition.id) !== 'automatic' ? undefined : definition.description
+  }
   const options = () => { props.locale(); return definition.options ?? [] }
   const describedBy = () => [description() === undefined ? undefined : ids.description, validation() === undefined ? undefined : `${controlId}-error`].filter(Boolean).join(' ') || undefined
   const value = () => { props.changed(); return props.settings.get(definition.id) }
