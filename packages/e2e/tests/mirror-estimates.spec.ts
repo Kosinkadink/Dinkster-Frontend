@@ -343,6 +343,53 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   expect(pageErrors).toEqual([])
 })
 
+test('read-only Formula values round without changing exact editable or stored values', async ({ page }) => {
+  const fields = [
+    { id: 'decimal', type: 'FLOAT', value: 0.5019607843137255 },
+    { id: 'tiny', type: 'FLOAT', value: -0.000010203 },
+    { id: 'integer', type: 'INT', value: '18446744073709551615' },
+  ]
+  await page.route('/api/nodes*', route => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'shown-values-test', schemaWire: 2 }, nodes: { 'e2e.shown.values': {
+      schemaVersion: 2, nodeType: 'e2e.shown.values', displayName: 'Shown values', category: 'test',
+      body: [
+        ...fields.map(field => ({ kind: 'input', id: field.id, type: concrete(field.type), required: true,
+          widget: { type: 'NUMBER', step: field.type === 'INT' ? 1 : 0.1 } })),
+        ...fields.map(field => ({ kind: 'output', id: `${field.id}Result`, type: concrete(field.type), mirror: { formula: field.id } })),
+        { kind: 'output', id: 'listResult', type: { kind: 'list', element: concrete('FLOAT') }, mirror: { formula: '[decimal, tiny]' } },
+      ],
+    } },
+  } }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.size)).toBe(1)
+  await page.evaluate(async fields => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shown-values', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Shown values', nodes: { values: { id: 'values', type: 'e2e.shown.values',
+        values: Object.fromEntries(fields.map(field => [field.id, field.value])), mirrorPreviews: true } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { values: { position: { x: 100, y: 100 }, size: { width: 360, height: 100 } } } } } },
+    }, 'Shown values')
+    await app.enableWorkspaceAuthority()
+  }, fields)
+  await expect.poll(() => nodeResult(page, 'values')).toEqual({
+    text: 'decimalresult: 0.502\ntinyresult: -0.0000102\nintegerresult: 18446744073709551615\nlistresult: 0.502\n-0.0000102',
+  })
+  const point = await page.evaluate(() => {
+    const r = window.__dinksterTest!.renderer!
+    const n = r.getScene().nodes.find(n => n.id === 'values')!
+    const row = n.layout.rows.find(row => row.kind === 'widget' && row.inputId === 'decimal')!
+    const v = r.getViewport(), box = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: box.left + (n.x + n.layout.width - 70) * v.scale + v.x, y: box.top + (n.y + row.y + row.height / 2) * v.scale + v.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  const editor = page.getByTestId('widget-editor').locator('input')
+  await expect(editor).toHaveValue('0.5019607843137255')
+  await editor.press('Escape')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.values!.values))
+    .toEqual(Object.fromEntries(fields.map(field => [field.id, field.value])))
+})
+
 test('scalar estimates propagate through calculated outputs with truthful provenance', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

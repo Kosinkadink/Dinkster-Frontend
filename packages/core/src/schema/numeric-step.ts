@@ -1,5 +1,6 @@
 /** Shared numeric stepping keeps canvas controls and queue-time advancement identical. */
 import { formatNumber } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
 import type { WidgetSpec } from './model.js'
 
@@ -316,6 +317,13 @@ export function randomNumericValue(
   while (points > 0 && quantize(min + points * constraints.step) > max) points--
   const value = quantize(min + Math.floor(random() * (points + 1)) * constraints.step)
   return Math.min(max, Math.max(min, value))
+}
+
+/** Read-only numeric rows do not inherit an editor's step precision. */
+export function formatReadOnlyWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+  return specialValueLabel(value, spec)
+    ?? (typeof value === 'number' && (spec.widgetType === 'FLOAT' || spec.widgetType === 'INT')
+      ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
 }
 
 export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
