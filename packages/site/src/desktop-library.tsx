@@ -182,7 +182,7 @@ function Library() {
                 <Show
                   when={installations()?.length}
                   fallback={
-                    <ProductEmptyState message="No local installations yet." />
+                    <ProductPanelMessage message="No installations yet" />
                   }
                 >
                   <ProductList label="Local installations">
@@ -254,7 +254,7 @@ function Library() {
                 fallback={
                   <Entries
                     title="Projects"
-                    empty="No projects yet."
+                    empty="No projects yet"
                     load={(cursor) =>
                       bridge!.projects(selectedInstallation.id, cursor)
                     }
@@ -300,7 +300,7 @@ function Library() {
                     </Show>
                     <Entries
                       title="Saved workflows"
-                      empty="No saved workflows in this project."
+                      empty="No workflows yet"
                       load={(cursor) =>
                         bridge!.workflows(
                           selectedInstallation.id,
@@ -311,7 +311,7 @@ function Library() {
                     />
                     <Entries
                       title="Files"
-                      empty="No recorded files in this project."
+                      empty="No files yet"
                       load={(cursor) =>
                         bridge!.assets(
                           selectedInstallation.id,
@@ -380,7 +380,7 @@ function SoftwareHistory(props: {
             <Show
               when={value().entries.length}
               fallback={
-                <ProductEmptyState message="No recorded software snapshots." />
+                <ProductPanelMessage message="No snapshots yet" />
               }
             >
               <ProductList label="Environment software history">
@@ -673,7 +673,7 @@ function Entries(props: {
         </ProductList>
       </Show>
       <Show when={!page.loading && !failed() && entries().length === 0}>
-        <ProductEmptyState message={props.empty} />
+        <ProductPanelMessage message={props.empty} />
       </Show>
       <Show when={page.loading}>
         <ProductLoading label={`Loading ${props.title.toLowerCase()}`} />
