@@ -24,7 +24,7 @@ import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 
-export interface PackSettingsClient {
+export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
   fetchPackSettings(packId: string): Promise<PackSettings>
   updatePackSettings(
     packId: string,
@@ -45,7 +45,9 @@ function PackSettingsPanel(props: {
   let revision = 0
   let generation = 0
   let stored: PackSettings | undefined
+  const principal = createMemo(() => useSignal(props.client.principalGeneration))
   const load = createMemo(() => {
+    principal()()
     const client = props.client
     const packId = props.packId
     const page = createPageLoad<PackSettings>()

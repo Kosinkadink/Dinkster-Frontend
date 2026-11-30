@@ -885,7 +885,7 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-pack-id="render.pack"]')).not.toBeNull())
@@ -926,6 +926,7 @@ describe('SettingsDialog search', () => {
     let rejectRead!: (cause: unknown) => void
     let resolveSave!: (value: PackSettings) => void
     const client = {
+      principalGeneration: coreSignal(0),
       fetchPackSettings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
       updatePackSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
     }
@@ -949,7 +950,7 @@ describe('SettingsDialog search', () => {
       toggle().click()
       await vi.waitFor(() => expect(client.updatePackSettings).toHaveBeenCalledTimes(1))
       toggle().click()
-      const next = { fetchPackSettings: vi.fn(async () => answer), updatePackSettings: vi.fn(async () => answer) }
+      const next = { principalGeneration: coreSignal(0), fetchPackSettings: vi.fn(async () => answer), updatePackSettings: vi.fn(async () => answer) }
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       resolveSave({ ...answer, values: { enabled: false } })
@@ -962,6 +963,17 @@ describe('SettingsDialog search', () => {
       replaceClient(next as typeof client)
       await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
       oldRead({ ...answer, values: { enabled: false } })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      replaceClient(client)
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(4))
+      const previousPrincipalRead = resolveRead
+      client.principalGeneration.set(1)
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(5))
+      expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
+      resolveRead(answer)
+      await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
+      previousPrincipalRead({ ...answer, values: { enabled: false } })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
     } finally { unmount() }
