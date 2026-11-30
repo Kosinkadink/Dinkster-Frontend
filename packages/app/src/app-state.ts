@@ -2783,7 +2783,10 @@ export class AppState {
 
   openSettings(request?: { readonly category: string; readonly id: string }): void {
     this.settingsOpenRequest.set(request)
-    this.pages.open('settings')
+    if (this.pages.tabs().some((tab) => isPageTab(tab) && tab.pageId === 'settings')) {
+      this.modalPanel.set('')
+      this.pages.open('settings')
+    } else this.modalPanel.set('settings')
   }
 
   /**
