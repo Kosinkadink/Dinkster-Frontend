@@ -9,6 +9,7 @@
  */
 
 import type { DynamicPortState, Json, WorkflowDocument } from '../format/document.js'
+import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import { asNodeId, isPortEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -80,7 +81,9 @@ export function storeKnownListCounts(tx: TransactionBuilder, resolve: SchemaReso
         .map((input) => ({ node, input }))
     })
     if (targets.length === 0) continue
-    const facts = solveGraphTypes(graph, resolve)
+    const facts = graphId === tx.current.root
+      ? solveOccurrenceTypes(tx.current, resolve, graphId, [])!
+      : solveGraphTypes(graph, resolve)
     for (const { node, input } of targets) {
       const count = facts.listCountOf(node.id, 'input', input.listCountOf!)
       if (count === undefined || node.values[input.id] === count) continue
