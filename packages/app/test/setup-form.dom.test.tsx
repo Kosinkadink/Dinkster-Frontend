@@ -6,6 +6,7 @@ import '../src/locale.js'
 import { SetupForm } from '../src/SetupForm.js'
 import { EditorFirstRunSetup } from '../src/EditorFirstRunSetup.js'
 import { processSource } from '../src/projects-page/ProjectsPage.js'
+import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
 import type { SetupJob, SetupPlan } from '../src/setup-job.js'
 import type { WslJob } from '../src/desktop-bridge.js'
 import { WslModelCopy } from '../src/wsl-job.js'
@@ -168,7 +169,11 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
 it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native start reply is lost', async (operation) => {
   vi.useFakeTimers()
   let starts = 0
-  const start = async () => { starts++; throw new Error('private native diagnostic') }
+  let rejectStart: (error: Error) => void = () => {}
+  const start = () => {
+    starts++
+    return new Promise<WslJob>((_, reject) => { rejectStart = reject })
+  }
   const native = {
     locale: async () => 'en', info: async () => ({}),
     wslStatus: async () => ({ available: true, ready: starts > 0 }),
@@ -177,24 +182,49 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     wslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
     cancelWslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
   }
+  const mount = () => render(() => operation === 'prepare'
+    ? <SetupForm surface="projects" />
+    : <InstallationsView source={{ installations: async () => ({ all: [
+      { root: '/wsl', name: 'WSL', engine: 'main' }, { root: '/local', name: 'Local', engine: 'main' },
+    ], engine: 'stopped' }) }} />, document.body)
+  const remount = () => {
+    const toolbar = document.querySelector('.dinkster-window-toolbar-host')
+    dispose!()
+    if (toolbar) document.body.append(toolbar)
+    dispose = mount()
+  }
+  vi.stubGlobal('dinksterDesktop', native)
   if (operation === 'prepare') {
     const toolbar = document.createElement('div')
     toolbar.className = 'dinkster-window-toolbar-host'
     toolbar.dataset['platform'] = 'win32'
     document.body.append(toolbar)
-    vi.stubGlobal('dinksterDesktop', native)
     vi.stubGlobal('fetch', async (url: string) => url.includes('/supervisor/folders')
       ? answer({ places: [] })
       : answer({ plan: { ...plan, root: new URL(url, location.href).searchParams.get('root') ?? plan.root }, activeJob: null }))
-    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    dispose = mount()
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLInputElement>('input[value="wsl"]')!.click()
     await vi.advanceTimersByTimeAsync(0)
   } else {
-    dispose = render(() => <WslModelCopy bridge={native} disabled={false} />, document.body)
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname.endsWith('/active')) return answer({ activeJob: null })
+      if (url.pathname.endsWith('/history')) return answer({ current: null, history: [] })
+      if (url.pathname.endsWith('/usage')) return answer({ projects: 0 })
+      if (url.pathname.endsWith('/space')) return answer({ space: { allocatedBytes: 0, store: null } })
+      if (url.pathname.endsWith('/facts')) return answer({ host: { kind: url.searchParams.get('root') === '/wsl' ? 'wsl' : 'local' }, build: null })
+      return answer({ sandboxPacks: false, available: true, detail: '', packs: [] })
+    })
+    dispose = mount()
+    await vi.advanceTimersByTimeAsync(0)
   }
   const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
   button(action).click()
+  remount()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button(action)).toBeUndefined()
+  rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
     ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
@@ -212,6 +242,24 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(750)
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
+  if (operation === 'copy-models') {
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
+  remount()
+  await vi.advanceTimersByTimeAsync(0)
+  if (operation === 'prepare') {
+    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(button(action)).toBeUndefined()
+    expect(button('Set up').disabled).toBe(true)
+  } else {
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
   expect(starts).toBe(1)
 })
 

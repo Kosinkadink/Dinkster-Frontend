@@ -56,7 +56,11 @@ export function SetupForm(props: {
       if (!disposed) setHostChanging(false)
     }
   }
-  const preparation = createWslJob(bridge, () => { void checkWsl() })
+  const preparation = createWslJob(bridge, 'prepare', () => { void checkWsl() })
+  if (preparation.busy()) {
+    setHost('wsl')
+    void checkWsl()
+  }
   createEffect(() => { if (!hostError() && !preparation.failedRead()) setHostErrorDismissed(false) })
   const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
   const isWsl = () => host() === 'wsl' || wslSetupJob()
@@ -212,7 +216,7 @@ export function SetupForm(props: {
                 <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div>
               </>}>
                 <p>{message('wsl.prepareDescription')}</p>
-                <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start('prepare') }}>{message('wsl.prepare')}</ProductButton></div></Show>
+                <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
               </Show>
             </Show>
             <WslJobProgress control={preparation} />

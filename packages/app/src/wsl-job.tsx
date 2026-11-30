@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, untrack, type Signal } from 'solid-js'
 import { ProductButton, ProductErrorBanner, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterDesktopBridge, WslJob } from './desktop-bridge.js'
@@ -6,26 +6,36 @@ import { useAppMessage } from './locale.js'
 
 export const wslJobActive = (job: WslJob | undefined) => job?.state === 'running' || job?.state === 'cancelling'
 
+const nativeJobs = new WeakMap<object, Partial<Record<'prepare' | 'copy-models', {
+  job: Signal<WslJob | undefined>
+  changing: Signal<boolean>
+  failedRead: Signal<boolean>
+}>>>()
+
 /** Desktop owns the operation; leaving the view only stops observing it. */
-export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 'copyWslModels' | 'wslJob' | 'cancelWslJob'> | undefined, onCompleted: () => void) {
-  const [job, setJob] = createSignal<WslJob>()
-  const [changing, setChanging] = createSignal(false)
-  const [failedRead, setFailedRead] = createSignal(false)
-  let disposed = false
-  onCleanup(() => { disposed = true })
+export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 'copyWslModels' | 'wslJob' | 'cancelWslJob'> | undefined, operation: 'prepare' | 'copy-models', onCompleted: () => void) {
+  const jobs = bridge ? nativeJobs.get(bridge) ?? {} : {}
+  // Native starts can outlive a view, including a lost reply with no job ID.
+  const state = jobs[operation] ??= {
+    job: createSignal<WslJob>(), changing: createSignal(false), failedRead: createSignal(false),
+  }
+  if (bridge) nativeJobs.set(bridge, jobs)
+  const [job, setJob] = state.job
+  const [changing, setChanging] = state.changing
+  const [failedRead, setFailedRead] = state.failedRead
   const busy = () => changing() || wslJobActive(job()) || failedRead()
-  const start = async (operation: 'prepare' | 'copy-models') => {
+  const start = async () => {
     if (busy()) return
     setChanging(true)
     setFailedRead(false)
     setJob(undefined)
     try {
       const result = operation === 'prepare' ? await bridge!.prepareWsl!() : await bridge!.copyWslModels!()
-      if (!disposed) setJob(result)
+      setJob(result)
     } catch {
-      if (!disposed) setFailedRead(true)
+      setFailedRead(true)
     } finally {
-      if (!disposed) setChanging(false)
+      setChanging(false)
     }
   }
   const cancel = async () => {
@@ -34,14 +44,14 @@ export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 
     setChanging(true)
     try {
       const result = await bridge!.cancelWslJob!(current.id)
-      if (!disposed) { setFailedRead(false); setJob(result) }
+      setFailedRead(false); setJob(result)
     } catch {
-      if (!disposed) setFailedRead(true)
+      setFailedRead(true)
     } finally {
-      if (!disposed) setChanging(false)
+      setChanging(false)
     }
   }
-  let completed: string | undefined
+  let completed = job()?.state === 'completed' ? job()!.id : undefined
   createEffect(() => {
     const current = job()
     if (current?.state === 'completed' && current.id !== completed) {
@@ -94,12 +104,12 @@ export function WslJobProgress(props: { readonly control: ReturnType<typeof crea
 export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridge, 'copyWslModels' | 'wslJob' | 'cancelWslJob'>; readonly disabled: boolean }) {
   const message = useAppMessage()
   const [notification, setNotification] = createSignal<{ message: string }>()
-  const control = createWslJob(props.bridge, () => setNotification({ message: message('wsl.copyCompleted') }))
+  const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
   const [dismissed, setDismissed] = createSignal(false)
   createEffect(() => { if (!control.failedRead()) setDismissed(false) })
   return <div class="dinkster-stack">
     <Show when={!control.busy() || control.failedRead() && !control.job()}><ProductTextButton label={message('wsl.copyModels')} disabled={props.disabled || control.failedRead()}
-      onClick={() => { void control.start('copy-models') }} /></Show>
+      onClick={() => { void control.start() }} /></Show>
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && !dismissed()}><ProductErrorBanner onDismiss={() => setDismissed(true)}>{message('wsl.copyReadFailed')}
       <Show when={control.job()}><ProductTextButton label={message('setup.retry')} onClick={control.retry} /></Show>
