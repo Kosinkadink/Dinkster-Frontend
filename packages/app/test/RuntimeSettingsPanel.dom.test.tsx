@@ -17,8 +17,8 @@ const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {})
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
-function mount(response: RuntimeSettings, update = vi.fn(), settingsPage = false) {
-  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update }
+function mount(response: RuntimeSettings, update = vi.fn(), settingsPage = false, clear = vi.fn()) {
+  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update, clearRuntimeSetting: clear }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <RuntimeSettingsPanel connection={connection} settingsPage={settingsPage} alwaysOpen={settingsPage} />, root)
@@ -31,6 +31,39 @@ afterEach(() => {
 })
 
 describe('RuntimeSettingsPanel', () => {
+
+  it('resets only the changed engine row to its reported default and restores refused resets', async () => {
+    const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
+    let stored = { diffusion: 'float16', textEncoder: 'bfloat16', vae: 'auto' }
+    let refuse = true
+    const clear = vi.fn(async (_category: string, field?: string) => {
+      if (refuse) throw new RuntimeSettingsError(403, { error: 'settings-changes-disabled', category: 'dtype-policy', granted: [] })
+      stored = { ...stored, [field!]: defaults[field as keyof typeof defaults] }
+      return section(stored, { default: defaults, source: 'runtime' })
+    })
+    const { root } = mount({ categories: { granted: ['dtype-policy'], available: ['dtype-policy'] }, settings: {
+      'dtype-policy': section(stored, { default: defaults, source: 'persisted', mutability: 'on-worker-restart' }),
+    } }, undefined, true, clear)
+    await flush()
+    const row = (id: string) => root.querySelector<HTMLElement>(`[data-setting-id="dtype-policy.${id}"]`)!
+    expect(row('diffusion').dataset.modified).toBe('true')
+    expect(row('textEncoder').dataset.modified).toBe('true')
+    expect(row('vae').dataset.modified).toBe('false')
+    expect(row('vae').querySelector('button')?.textContent).not.toBe('Reset')
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').textContent).toContain('FP16')
+    expect(row('diffusion').querySelector('[role="alert"]')).not.toBeNull()
+    refuse = false
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').dataset.modified).toBe('false')
+    expect(row('diffusion').textContent).not.toContain('Reset')
+    expect(row('diffusion').textContent).toContain('Auto')
+    expect(row('textEncoder').textContent).toContain('BF16')
+    expect(row('textEncoder').textContent).toContain('Reset')
+    expect(stored).toEqual({ diffusion: 'auto', textEncoder: 'bfloat16', vae: 'auto' })
+  })
 
   it.each([false, true])('says nothing when no engine settings are available (settings page: %s)', async (settingsPage) => {
     const { root, unmount } = mount({ categories: { granted: [], available: [] }, settings: {} }, undefined, settingsPage)
@@ -187,6 +220,7 @@ describe('RuntimeSettingsPanel', () => {
         .mockResolvedValueOnce(initial)
         .mockImplementationOnce(() => new Promise<RuntimeSettings>((resolve) => { resolveRefresh = resolve })),
       updateRuntimeSetting: vi.fn(async () => section({ maxRunningJobs: 4 }, { source: 'runtime' })),
+      clearRuntimeSetting: vi.fn(),
     }
     const root = document.createElement('div')
     document.body.append(root)

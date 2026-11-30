@@ -351,6 +351,7 @@ export type RuntimeSettingMutability = 'live' | 'on-worker-restart'
 
 export interface RuntimeSettingSection {
   readonly value: unknown
+  readonly default?: unknown
   readonly source: RuntimeSettingSource
   readonly mutability: RuntimeSettingMutability
   readonly writable: boolean
@@ -2627,6 +2628,19 @@ export class DinksterConnection {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(value),
+    })
+    if (!res.ok) {
+      const raw: unknown = await res.json().catch(() => undefined)
+      throw new RuntimeSettingsError(res.status, decodeRuntimeSettingsError(res.status, raw))
+    }
+    return await res.json() as RuntimeSettingSection
+  }
+
+  /** Remove a category or field override; defaults and permissions belong to the engine. */
+  async clearRuntimeSetting(category: string, field?: string): Promise<RuntimeSettingSection> {
+    const query = field === undefined ? '' : `?field=${encodeURIComponent(field)}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/settings/${encodeURIComponent(category)}${query}`, {
+      method: 'DELETE',
     })
     if (!res.ok) {
       const raw: unknown = await res.json().catch(() => undefined)
