@@ -130,8 +130,16 @@ test('Problems shows each declared rule once per occurrence and edits its intend
     app.registerSchemas([{
       type: 'RepeatedRuleSource', displayName: 'Rule source', category: 'test', source: 'v3', isOutputNode: true,
       body: [
-        ...['w', 'h'].map((id) => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'INT' }, optional: false,
-          widget: { widgetType: 'INT', options: {}, default: 3 } })),
+        { kind: 'section', id: 'size', displayName: 'Size', collapsedByDefault: true, rows: [
+          { kind: 'input', id: 'w', type: { kind: 'concrete', name: 'INT' }, optional: false,
+            widget: { widgetType: 'INT', options: {}, default: 3 } },
+        ] },
+        { kind: 'input', id: 'h', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'flag', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false,
+          widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+        { kind: 'input', id: 'curve', type: { kind: 'concrete', name: 'CURVE' }, optional: false,
+          widget: { widgetType: 'CURVE', options: {} } },
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
       ],
       validate: ['w <= 6', 'w % 2 == 0', 'h % 2 == 0'].map((formula) => ({
@@ -184,6 +192,11 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       for (const start of [root, instance === 'first' ? second : first]) {
         await start.click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+        if (field === 'w') await page.evaluate(async () => {
+          const app = window.__dinksterTest!.app
+          await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
+            params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
+        })
         const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
         await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
           .first().getByRole('button', { name: 'Edit field', exact: true }).click()
@@ -204,6 +217,25 @@ test('Problems shows each declared rule once per occurrence and edits its intend
   await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['inner']!.nodes['target']!.values['w'])).toBe(4)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.reportProblems(app.activeTab()!.id, ['flag', 'curve'].map((valueKey) => ({
+      severity: 'error' as const, origin: 'runtime' as const, code: 'runtime.field', message: `${valueKey} needs editing`,
+      refs: [{ graphId: 'root', nodeId: 'target', valueKey }],
+    })))
+  })
+  const values = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+  for (const field of ['flag', 'curve']) {
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      await root.getByTestId('problem-box-line').filter({ hasText: `${field} needs editing` })
+        .getByRole('button', { name: 'Edit field', exact: true }).click()
+      await expect(page.getByTestId('graph-canvas')).toBeFocused()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
+      expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(values)
+      if (field === 'curve') await expect(page.locator('.node-editor-space-overlay[data-node-id="target"][data-value-key="curve"]')).toBeVisible()
+    }
+    await page.screenshot({ path: evidencePath('problems-field-editor', `${field}-focused.png`) })
+  }
 })
 
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
