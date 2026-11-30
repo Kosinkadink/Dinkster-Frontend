@@ -316,6 +316,21 @@ try {
       await expect(editor.getByTestId('asset-apply')).toBeEnabled()
       await capture('empty-selection-stored-field')
       await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await page.getByTestId('assets-toggle').click()
+      const assets = page.getByTestId('assets-overlay')
+      await assets.getByTestId('collection-search').fill('png')
+      await expect(assets.getByTestId('collection-entry')).toHaveCount(3)
+      await assets
+        .getByRole('button', { name: 'Pictures', exact: true })
+        .click()
+      await capture('assets-pictures')
+      await assets
+        .getByTestId('collection-entry')
+        .filter({ hasText: '000074.png' })
+        .click()
+      await capture('assets-selected')
+      await assets.getByRole('button', { name: 'Names', exact: true }).click()
+      await capture('assets-names')
     } catch (error) {
       await capture('failed')
       throw error
