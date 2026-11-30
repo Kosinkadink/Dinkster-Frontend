@@ -13,6 +13,7 @@ export function ProductSlider(props: {
   readonly onCommit?: (value: number) => void
 }) {
   const [value, setValue] = createSignal(props.value)
+  const [pointerFocus, setPointerFocus] = createSignal(false)
   let track: HTMLDivElement | undefined
   let dragging = false
   let dragStartValue = props.value
@@ -42,6 +43,7 @@ export function ProductSlider(props: {
     update(props.min + Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * (props.max - props.min))
   }
   const keydown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
+    setPointerFocus(false)
     const changes: Record<string, number | undefined> = {
       ArrowRight: unit(),
       ArrowUp: unit(),
@@ -81,10 +83,13 @@ export function ProductSlider(props: {
       aria-valuenow={value()}
       aria-orientation="horizontal"
       aria-disabled={props.disabled}
+      data-pointer-focus={pointerFocus() ? 'true' : undefined}
+      onBlur={() => setPointerFocus(false)}
       onKeyDown={keydown}
       onPointerDown={(event) => {
         event.preventDefault()
         event.stopPropagation()
+        setPointerFocus(true)
         dragging = true
         dragStartValue = value()
         track?.setPointerCapture?.(event.pointerId)
