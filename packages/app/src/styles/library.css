@@ -556,6 +556,7 @@
   overflow: auto;
 }
 
+.library-panel:is([data-source='workflows'], [data-source='blueprints'], [data-source='boards']) .collection-state-list { align-content: start; justify-items: start; }
 .collection-state-list .collection-state { width: min(100%, 360px); }
 .collection-state-list:has(> .collection-error) { align-content: start; }
 .collection-state-list .collection-error { width: 100%; }

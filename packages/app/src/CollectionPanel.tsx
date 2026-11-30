@@ -70,6 +70,8 @@ export function CollectionPanel(props: {
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
+  /** Host actions placed after the view toggle, scoped to the selected source. */
+  readonly toolbarActions?: (sourceId: string) => JSX.Element
   /**
    * `owner` is the COMMITTED page's owner (CollectionPage owner): the
    * backend whose entries are actually on screen, not whatever backend is
@@ -849,6 +851,7 @@ export function CollectionPanel(props: {
             <Icon icon={Grid2X2} />
           </Show>
         </button></Show>
+        {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
 
