@@ -123,7 +123,7 @@ export function InstallationSandbox(props: {
               </div></Show>
             </Show>
             <Show when={!status.available && !windows}>
-              <ProductNotice tone="warning" inline>{reason
+              <ProductNotice tone="warning">{reason
                 ? message('installations.sandbox.unavailableReason', { reason })
                 : message('installations.sandbox.unavailable')}</ProductNotice>
               <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>

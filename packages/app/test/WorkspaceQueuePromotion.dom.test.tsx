@@ -183,7 +183,7 @@ describe('workspace promotion queueing', () => {
         await vi.waitFor(() => expect(ed.tab.store.doc.graphs.g0!.nodes.output!.values.asset).toEqual(ref))
         await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
       } else {
-        expect(root.querySelector('.asset-error')?.textContent).toContain('The edit was not accepted.')
+        expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('The edit was not accepted.')
         expect(ed.tab.store.doc.graphs.g0!.nodes.output!.values.asset).not.toEqual(ref)
         expect(close).not.toHaveBeenCalled()
       }

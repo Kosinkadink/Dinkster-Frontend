@@ -292,18 +292,20 @@ export function SetupForm(props: {
           </ProductPanel>
           </Show>
           </div>
-          <Show when={hostReady() && graphicsWarning()}><ProductNotice tone="warning">
+          <Show when={hostReady() && graphicsWarning()}><ProductNotice tone="warning" detail={
+            <For each={cardLines(false)}>{(line) => <span class="dinkster-message-detail">{line}</span>}</For>
+          }>
             {message(repairable() ? plan().variant ? 'setup.graphics.cpuRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
-            <For each={cardLines(false)}>{(line) => <><br /><span class="dinkster-description">{line}</span></>}</For>
           </ProductNotice></Show>
           <Show when={setup.job()}><div class="setup-job" role="status">
             <strong>{jobLine()}</strong>
             <Show when={setupJobActive(setup.job())}><ProductProgress label={progress() ?? jobLine()} value={progressValue()} /></Show>
             <Show when={setupJobActive(setup.job()) && progress()}><p class="dinkster-description">{progress()}</p></Show>
           </div></Show>
-          <Show when={hostReady() && plan().refusal}>{(refusal) => <ProductNotice tone="warning">
+          <Show when={hostReady() && plan().refusal}>{(refusal) => <ProductNotice tone="warning"
+            detail={refusal().code === 'library-held' ? message('setup.libraryHeldAction') : undefined}>
             <Show when={refusal().code === 'library-held'} fallback={refusal().message}>
-              {message('setup.libraryHeld')}<br />{message('setup.libraryHeldAction')}
+              {message('setup.libraryHeld')}
             </Show>
           </ProductNotice>}</Show>
           <Show when={hostReady() && !plan().refusal && !setupJobActive(setup.job()) && plan().downloadBytes === null && plan().downloadEstimate && plan().downloadEstimate!.bytes > plan().freeBytes}>
