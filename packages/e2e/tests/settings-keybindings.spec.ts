@@ -171,6 +171,7 @@ test('switch names align with their first line and changing a setting does not m
     }
     await expect(row).toHaveAttribute('data-modified', 'true')
     expect.soft((await row.boundingBox())!.height).toBe(height)
+    if (kind === 'text') await page.screenshot({ path: info.outputPath('text-changed.png') })
     await row.getByRole('button', { name: 'Reset', exact: true }).click()
     expect.soft((await row.boundingBox())!.height).toBe(height)
   }

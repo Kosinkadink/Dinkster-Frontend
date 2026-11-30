@@ -2669,6 +2669,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-settings :is(.dinkster-input, .dinkster-button) { min-height: var(--dinkster-control-compact-height); padding-block: var(--dinkster-space-4); }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; max-width: none; justify-content: start; }
 .dinkster-setting-row[data-full-width='true'][data-modified='true'] .dinkster-setting-control > .dinkster-text-button:first-child { position: absolute; top: var(--dinkster-space-8); right: 0; }
+.dinkster-setting-row[data-full-width='true'][data-modified='true']:has(.dinkster-input) .dinkster-setting-control > .dinkster-text-button:first-child { min-height: var(--dinkster-input-primary-height); }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control > .dinkster-input { flex-basis: 100%; width: 100%; }
 .dinkster-setting-control > .dinkster-stack > .dinkster-input { width: 100%; }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control > .dinkster-stack { width: 100%; }
