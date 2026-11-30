@@ -132,12 +132,10 @@ describe('product control primitives', () => {
       type('2 KB')
       blur()
       expect(commit.mock.calls).toEqual([[1610612736], [2048]])
-      setDisabled(true)
       setValue(2048)
       await flush()
-      setValue(1610612736)
       setError('Server refused the change')
-      setDisabled(false)
+      setValue(1610612736)
       await flush()
       expect(input.value).toBe('2 KB')
       expect(root.querySelector('[role="alert"]')!.textContent).toContain(
