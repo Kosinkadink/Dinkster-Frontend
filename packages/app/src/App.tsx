@@ -1848,12 +1848,13 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <h3 class="run-section-title">{message('runs.section.finished')}</h3>
         <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
-          listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
-          renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
-            ? <ProductEmptyState title={message('runs.stored.empty')} /> : undefined}
+          listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
+          renderState={(state) => state.kind === 'empty'
+            ? <Show when={runningRuns().length === 0 && queuedRuns().length === 0}>
+                <ProductEmptyState title={message('runs.stored.empty')} />
+              </Show> : undefined}
           entryContent={(entry, selected) => <StoredRun entry={entry()} selected={selected} />}
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
