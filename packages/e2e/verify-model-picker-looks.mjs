@@ -109,7 +109,7 @@ try {
           },
         });
       return route.fulfill({
-        json: { mounts, mountChangesAllowed: false, importMount: null },
+        json: { mounts, mountChangesAllowed: false },
       });
     });
     await page.route("**/api/assets/*/metadata*", (route) =>
