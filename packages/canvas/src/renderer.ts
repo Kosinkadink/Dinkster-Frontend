@@ -1112,7 +1112,10 @@ export class CanvasRenderer {
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
-      if (!animate) this.placementWires.clear()
+      if (!animate && this.placementWires.size > 0) {
+        this.placementWires.clear()
+        this.invalidate()
+      }
       this.folds.clear()
       this.foldPaint.clear()
     } else {
@@ -1210,7 +1213,7 @@ export class CanvasRenderer {
   setPlacementWire(nodeId: string, wire: GhostLink | undefined): void {
     if (wire === undefined) this.placementWires.delete(nodeId)
     else this.placementWires.set(nodeId, wire)
-    this.requestRender()
+    this.invalidate()
   }
 
   getOverlay(): OverlayState {
@@ -2683,7 +2686,7 @@ export class CanvasRenderer {
     // between them. Overlay transitions also invalidate cached empty tiles.
     const skipEmpty = scale <= cache.detailMaxScale && this.getDetailLevel() !== 'overview' &&
       this.scene.groups.length === 0 && this.scene.reroutes.length === 0 && this.scene.netStubs.length === 0 && this.scene.boundaryNodes.length === 0 &&
-      !overlay.selection?.size && !overlay.ghostLink && !overlay.ghostLinks && !overlay.hoveredLine &&
+      !this.placementWires.size && !overlay.selection?.size && !overlay.ghostLink && !overlay.ghostLinks && !overlay.hoveredLine &&
       !overlay.marquee && !overlay.groupResizeGhost && !overlay.placementGhost
     const pixelX = Math.round(x * densityX)
     const pixelY = Math.round(y * densityY)

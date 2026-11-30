@@ -377,10 +377,23 @@ it('keeps a folding editor behind the moving row below it in both directions', (
 it('keeps a dropped wire complete through pending placement and every arrival frame in either direction', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const offscreen = globalThis.OffscreenCanvas
   try {
     for (const arriving of ['lat', 'c2']) {
-      for (const reduced of [false, true]) {
+      for (const [reduced, cached] of [[false, false], [false, true], [true, false], [true, true]] as const) {
         const { ctx, calls } = recordingCtx()
+        if (cached) {
+          vi.stubGlobal('OffscreenCanvas', class {
+            private readonly paint = recordingCtx()
+            set width(_value: number) { this.paint.calls.length = 0 }
+            set height(_value: number) { this.paint.calls.length = 0 }
+            getContext() { return this.paint.ctx }
+            transferToImageBitmap() { return { paintCalls: [...this.paint.calls], close() {} } }
+          })
+          ctx.drawImage = (image) => {
+            if ('paintCalls' in image) calls.push(...image.paintCalls as PaintCall[])
+          }
+        } else vi.stubGlobal('OffscreenCanvas', undefined)
         const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
         try {
           const full = fixtureScene('clean')
@@ -441,11 +454,14 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
           }
           renderer.setScene(source)
           renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
           renderer.setPlacementWire(arriving, undefined)
           calls.length = 0
           renderer.renderNow()
           expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          renderer.setOverlay({ selection: new Set([source.nodes[0]!.id]) })
           renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
           renderer.setScene(source)
           calls.length = 0
           renderer.renderNow()
@@ -453,7 +469,10 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
         } finally { renderer.dispose() }
       }
     }
-  } finally { clock.mockRestore() }
+  } finally {
+    clock.mockRestore()
+    vi.stubGlobal('OffscreenCanvas', offscreen)
+  }
 })
 
 it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
