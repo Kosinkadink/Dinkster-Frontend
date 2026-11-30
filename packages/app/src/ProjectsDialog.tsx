@@ -75,7 +75,7 @@ export function ProjectsDialog(props: {
         await migrateBrowserProjects(connection, globalThis.localStorage, controller.signal)
         await readProjects(connection, controller.signal)
       } catch (cause) {
-        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed')))
+        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project')))
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }

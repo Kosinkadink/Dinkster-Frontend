@@ -223,7 +223,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
-    ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
+    ? 'Could not read the WSL2 operation' : "Could not read the copy's progress")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
     button('Check again').click()

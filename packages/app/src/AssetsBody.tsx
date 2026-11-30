@@ -117,7 +117,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         }
       } catch (reason: unknown) {
         if (!active || request !== generation) return
-        setDiscoveryError(pageLoadFailure(reason, message('panel.assetsLoadFailed')))
+        setDiscoveryError(pageLoadFailure(reason, message('panel.assetsLoadFailed'), message('request.access.assets')))
         setLoading(false)
         if (scanning) timer = setTimeout(() => { void discover() }, 1000)
       } finally {
