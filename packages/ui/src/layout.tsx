@@ -641,7 +641,7 @@ export function ProductTable<T>(props: {
             {(row) => (
               <tr>
                 <For each={props.columns}>
-                  {(column) => <td>{column.cell(row)}</td>}
+                  {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
                 </For>
               </tr>
             )}
