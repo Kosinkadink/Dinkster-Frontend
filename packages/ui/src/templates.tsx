@@ -1,6 +1,5 @@
 import {
   For,
-  Index,
   Show,
   createEffect,
   createSignal,
@@ -9,6 +8,8 @@ import {
 } from 'solid-js'
 import { Check, ChevronLeft, Download, Search } from 'lucide-solid'
 import { ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
+import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
+import type { createPageLoad } from './page-load.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -170,7 +171,7 @@ export function ProductTemplateTiles(props: {
  * middle, and the selected template on the right. `templates` is undefined
  * while loading.
  */
-export function ProductTemplatesPage(props: {
+export function ProductTemplatesPage<T>(props: {
   title: string
   groups: readonly {
     label: string
@@ -189,6 +190,10 @@ export function ProductTemplatesPage(props: {
   onOpen: (id: string) => void
   drawing: (entry: ProductTemplateEntry) => JSX.Element
   loadingLabel: string
+  load?: {
+    page: ReturnType<typeof createPageLoad<T>>
+    read: () => Promise<T>
+  }
   /** Shown in place of the tiles when no template is in the group or matches the search. */
   empty: string
   error?: JSX.Element
@@ -218,7 +223,8 @@ export function ProductTemplatesPage(props: {
     )
   }
   const escape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || props.pending) return
+    if (event.key !== 'Escape' || event.defaultPrevented || props.pending)
+      return
     if (detail() && back?.getClientRects().length) showList()
     else if (props.search !== '') {
       props.onSearch('')
@@ -246,6 +252,65 @@ export function ProductTemplatesPage(props: {
       ?.querySelector<HTMLElement>(`[data-group="${CSS.escape(target.id)}"]`)
       ?.focus()
   }
+  const tiles = () => (
+    <Show when={props.templates}>
+      {(templates) => (
+        <Show
+          when={templates().length > 0}
+          fallback={
+            props.error ?? <p class="dinkster-templates-empty">{props.empty}</p>
+          }
+        >
+          <ProductTemplateTiles
+            label={props.title}
+            templates={templates()}
+            selected={props.selected}
+            onSelect={select}
+            onOpen={props.onOpen}
+            drawing={props.drawing}
+          />
+        </Show>
+      )}
+    </Show>
+  )
+  const groups = () => (
+    <For each={props.groups}>
+      {(group) => {
+        const label = createUniqueId()
+        return (
+          <>
+            <span id={label} class="dinkster-templates-group-label">
+              {group.label}
+            </span>
+            <ul
+              class="dinkster-list-rows"
+              role="listbox"
+              aria-labelledby={label}
+              onKeyDown={moveGroup}
+            >
+              <For each={group.rows}>
+                {(row) => (
+                  <li
+                    class="dinkster-list-row dinkster-template-filter"
+                    role="option"
+                    data-group={row.id}
+                    aria-selected={row.id === props.group}
+                    tabindex={row.id === props.group ? 0 : -1}
+                    onClick={() => props.onGroup(row.id)}
+                  >
+                    <span class="dinkster-list-row-name">{row.label}</span>
+                    <span class="dinkster-template-filter-count">
+                      {row.count}
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </>
+        )
+      }}
+    </For>
+  )
   return (
     <div class="dinkster-templates-viewport" ref={page} onKeyDown={escape}>
       <div
@@ -259,44 +324,13 @@ export function ProductTemplatesPage(props: {
           <h1 id={heading} class="dinkster-title">
             {props.title}
           </h1>
-          <For each={props.groups}>
-            {(group) => {
-              const label = createUniqueId()
-              return (
-                <>
-                  <span id={label} class="dinkster-templates-group-label">
-                    {group.label}
-                  </span>
-                  <ul
-                    class="dinkster-list-rows"
-                    role="listbox"
-                    aria-labelledby={label}
-                    onKeyDown={moveGroup}
-                  >
-                    <For each={group.rows}>
-                      {(row) => (
-                        <li
-                          class="dinkster-list-row dinkster-template-filter"
-                          role="option"
-                          data-group={row.id}
-                          aria-selected={row.id === props.group}
-                          tabindex={row.id === props.group ? 0 : -1}
-                          onClick={() => props.onGroup(row.id)}
-                        >
-                          <span class="dinkster-list-row-name">
-                            {row.label}
-                          </span>
-                          <span class="dinkster-template-filter-count">
-                            {row.count}
-                          </span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </>
-              )
-            }}
-          </For>
+          <Show when={props.load} fallback={groups()}>
+            {(load) => (
+              <ProductPageAnswer page={load().page}>
+                {groups()}
+              </ProductPageAnswer>
+            )}
+          </Show>
         </div>
         <div class="dinkster-templates-main">
           <div class="dinkster-templates-bar">
@@ -312,49 +346,21 @@ export function ProductTemplatesPage(props: {
             </span>
             {props.leave}
           </div>
-          <Show
-            when={props.templates}
-            fallback={
-              <div class="dinkster-template-tiles" role="status">
-                <span class="dinkster-visually-hidden">
-                  {props.loadingLabel}
-                </span>
-                <Index each={[0, 1, 2, 3, 4, 5]}>
-                  {() => (
-                    <div class="dinkster-template-tile" aria-hidden="true">
-                      <span class="dinkster-template-picture" />
-                      <span class="dinkster-template-caption">
-                        <span class="dinkster-skeleton" data-shape="line" />
-                      </span>
-                    </div>
-                  )}
-                </Index>
-              </div>
-            }
-          >
-            {(templates) => (
-              <Show
-                when={templates().length > 0}
-                fallback={
-                  props.error ?? (
-                    <p class="dinkster-templates-empty">{props.empty}</p>
-                  )
-                }
+          <Show when={props.load} fallback={tiles()}>
+            {(load) => (
+              <ProductPageLoad
+                page={load().page}
+                read={load().read}
+                loadingLabel={props.loadingLabel}
               >
-                <ProductTemplateTiles
-                  label={props.title}
-                  templates={templates()}
-                  selected={props.selected}
-                  onSelect={select}
-                  onOpen={props.onOpen}
-                  drawing={props.drawing}
-                />
-              </Show>
+                {tiles()}
+              </ProductPageLoad>
             )}
           </Show>
         </div>
         <Show
           when={
+            (!props.load || props.load.page.value() !== undefined) &&
             props.templates !== undefined &&
             props.templates.length > 0 &&
             props.children
@@ -368,7 +374,13 @@ export function ProductTemplatesPage(props: {
                 onClick={showList}
               />
             </div>
-            {props.children}
+            <Show when={props.load} fallback={props.children}>
+              {(load) => (
+                <ProductPageAnswer page={load().page}>
+                  {props.children}
+                </ProductPageAnswer>
+              )}
+            </Show>
           </aside>
         </Show>
       </div>

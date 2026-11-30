@@ -1293,7 +1293,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
     }
   }
-  await expect(gallery.getByText('Loading starter templates...', { exact: true })).toBeVisible()
+  await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
   await capture('loading')
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
@@ -1302,16 +1302,16 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
-  await expect(gallery.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+  await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   await capture('error')
   mode = 'settings-error'
-  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
   await expect(gallery).not.toContainText('GET /api/models/settings')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
   mode = 'empty'
-  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toBeVisible()
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await capture('empty')
