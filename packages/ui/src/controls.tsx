@@ -498,11 +498,14 @@ export function ProductTextArea(
   props: Omit<
     JSX.TextareaHTMLAttributes<HTMLTextAreaElement>,
     'class' | 'style'
-  >,
+  > & { density?: 'canvas' },
 ) {
   useFieldFocus()
   const spellcheck = useProductSpellcheck()
-  return <textarea {...props} spellcheck={spellcheck() && (props.spellcheck ?? true)} class="dinkster-input dinkster-textarea" />
+  const [local, input] = splitProps(props, ['density'])
+  return (
+    <textarea {...input} spellcheck={spellcheck() && (input.spellcheck ?? true)} data-density={local.density} class="dinkster-input dinkster-textarea" />
+  )
 }
 
 export function ProductCheckbox(

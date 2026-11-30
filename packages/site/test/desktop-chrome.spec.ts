@@ -208,7 +208,13 @@ test('portable Desktop chrome shows reactive host service metadata without optio
         ).toHaveCount(0)
         if (width === 390 || kind === 'custom') {
           await page.mouse.move(0, 150)
-          await (width === 390 ? marking : marking.locator('span')).hover()
+          // The right edge stays fixed when Custom shrinks to QA; its center
+          // does not, and a pointer outside the label should dismiss the tip.
+          if (width === 390)
+            await marking.hover({
+              position: { x: bounds.width - 1, y: bounds.height / 2 },
+            })
+          else await marking.locator('span').hover()
           await page.clock.fastForward(1000)
           await expect(page.getByRole('tooltip')).toHaveText(
             kind === 'qa' ? 'QA services' : 'Custom services',

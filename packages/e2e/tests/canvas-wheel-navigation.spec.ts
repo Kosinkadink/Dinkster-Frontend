@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseOption } from '../choices.js'
 
 const proofDir = process.env['DINKSTER_CANVAS_WHEEL_PROOF_DIR']
 if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
@@ -158,9 +159,13 @@ test('canvas wheel policy preserves default zoom and adds persisted two-axis pan
   await dialog.getByRole('link', { name: 'Canvas', exact: true }).click()
   const row = dialog.locator('[data-setting-id="canvas.scrollBehavior"]')
   const control = row.getByRole('combobox')
-  await expect(control).toHaveValue('zoom')
+  await expect(control).toHaveText('Zoom')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('canvas.scrollBehavior'))).toBe('zoom')
   if (proofDir !== undefined) await page.screenshot({ path: `${proofDir}/01-default-zoom-setting.png`, animations: 'disabled' })
-  await control.selectOption('pan')
+  await chooseOption(control, 'Pan')
+  await expect(control).toHaveText('Pan')
+  await expect(control).toBeFocused()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('canvas.scrollBehavior'))).toBe('pan')
   if (proofDir !== undefined) await page.screenshot({ path: `${proofDir}/02-selected-pan-setting.png`, animations: 'disabled' })
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
 
@@ -177,7 +182,8 @@ test('canvas wheel policy preserves default zoom and adds persisted two-axis pan
   await page.getByTestId('settings-button').click()
   const reloadedDialog = page.getByRole('region', { name: 'Settings', exact: true })
   await reloadedDialog.getByRole('link', { name: 'Canvas', exact: true }).click()
-  await expect(reloadedDialog.locator('[data-setting-id="canvas.scrollBehavior"]').getByRole('combobox')).toHaveValue('pan')
+  await expect(reloadedDialog.locator('[data-setting-id="canvas.scrollBehavior"]').getByRole('combobox')).toHaveText('Pan')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('canvas.scrollBehavior'))).toBe('pan')
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
   const reloadedRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const reloadedDocument = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))

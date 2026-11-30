@@ -56,6 +56,7 @@ export function ModalSurface(props: {
         if (props.dismissBlocked) event.preventDefault()
       }}
       onPointerDown={(event) => {
+        if (event.target !== dialogEl) return
         const rect = dialogEl.getBoundingClientRect()
         if (
           event.clientX < rect.left || event.clientX > rect.right ||
