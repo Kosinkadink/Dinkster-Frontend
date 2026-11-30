@@ -2,7 +2,7 @@
 
 import { render } from 'solid-js/web'
 import { createSignal, onCleanup } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   asPromptId,
   coreMenuContributions,
@@ -28,11 +28,19 @@ import { canvasMenuContext, resolveNodeMenuGroups } from '../src/menu-target.js'
 import { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController } from '../src/tooltips.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
+beforeEach(() => {
+  // Immediate-dismiss checks exercise the reduced-motion path.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+  }))
+})
+
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
   setLocale('en')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -68,6 +76,48 @@ function menuFixture(saveDisabled = false) {
   ), root)
   return { root, save, keybindings, dispose }
 }
+
+it('dismisses menus immediately while retaining inert exit paint, and cancels that paint on reopen or reduced motion', async () => {
+  vi.useFakeTimers()
+  let reduced = false
+  const changes = new EventTarget()
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return reduced },
+    addEventListener: changes.addEventListener.bind(changes),
+    removeEventListener: changes.removeEventListener.bind(changes),
+  }))
+  const view = menuFixture()
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-testid="dinkster-menu-button"]')!
+    click(trigger)
+    await Promise.resolve()
+    const menu = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await Promise.resolve()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(menu.hasAttribute('inert')).toBe(true)
+    expect(menu.getAttribute('aria-hidden')).toBe('true')
+    expect(view.root.contains(menu)).toBe(true)
+    click(trigger)
+    await Promise.resolve()
+    vi.advanceTimersByTime(80)
+    const reopened = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    expect(reopened.hasAttribute('inert')).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+    click(trigger)
+    await Promise.resolve()
+    view.root.querySelector<HTMLElement>('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    reduced = true
+    changes.dispatchEvent(new Event('change'))
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
 
 function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard', label: 'Standard' }) {
   const root = document.createElement('div')

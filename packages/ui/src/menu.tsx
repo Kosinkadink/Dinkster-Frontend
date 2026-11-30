@@ -25,6 +25,7 @@ import {
 import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
+import { createProductMenuPresence } from './motion.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -103,9 +104,7 @@ function Menu(props: {
 }) {
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
-  const [present, setPresent] = createSignal(false)
-  let exitTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(exitTimer))
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [query, setQuery] = createSignal('')
   const [activeItem, setActiveItem] = createSignal<HTMLButtonElement>()
   const entries = createMemo(() => {
@@ -129,9 +128,6 @@ function Menu(props: {
   const close = (restoreFocus = false) => {
     if (!open()) return
     setOpen(false)
-    clearTimeout(exitTimer)
-    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) setPresent(false)
-    else exitTimer = setTimeout(() => setPresent(false), tokens.motion.menuClose)
     if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
@@ -172,9 +168,7 @@ function Menu(props: {
     ;(item ?? menu).focus({ preventScroll: true })
   }
   const show = (last = false) => {
-    clearTimeout(exitTimer)
     setQuery('')
-    setPresent(true)
     setOpen(true)
     props.onOpen?.()
     queueMicrotask(() => {
@@ -344,7 +338,7 @@ function Menu(props: {
           {(attention) => <Attention attention={attention()} />}
         </Show>
       </button></Show>
-      <Show when={present()}>
+      <Show when={presence.value()}>
         <div
           ref={menu}
           id={props.filter ? `${id}-surface` : id}

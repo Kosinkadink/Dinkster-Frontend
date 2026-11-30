@@ -148,6 +148,7 @@ export function ContextMenu(props: {
   onClose: (reason?: 'escape' | 'focusout') => void
   /** The root panel's height cap; submenus keep the shared cap. The window still bounds it. */
   maxHeight?: number
+  closing?: boolean
 }) {
   const rootEntries = createMemo(() => menuFlat(props.menu.groups))
   const [openPath, setOpenPath] = createSignal<readonly MenuSubmenuItem[]>([])
@@ -303,7 +304,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => focusRoot.focus())
+    queueMicrotask(() => { if (!props.closing) focusRoot.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -348,12 +349,16 @@ export function ContextMenu(props: {
   return (
     <div
       class="context-menu-cascade"
+      data-closing={props.closing ? '' : undefined}
+      inert={props.closing === true}
+      aria-hidden={props.closing ? true : undefined}
       role="menu"
       tabindex="-1"
       aria-activedescendant={activeItemId()}
       ref={focusRoot}
       onKeyDown={onMenuKeyDown}
       onFocusOut={(event) => {
+        if (props.closing) return
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           props.onClose('focusout')
         }

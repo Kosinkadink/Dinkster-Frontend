@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
-import { animateProductNumber } from '@dinkster/ui'
+import { animateProductNumber, createProductMenuPresence } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -253,6 +253,7 @@ export function DinksterAppMenu(props: {
   const message = useAppMessage()
   const [open, setOpen] = createSolidSignal(false)
   const [anchor, setAnchor] = createSolidSignal({ x: 0, y: 0 })
+  const menuPresence = createProductMenuPresence(() => open() ? anchor() : undefined)
   let root!: HTMLDivElement
   let button!: HTMLButtonElement
   let stopInvalidation = (): void => {}
@@ -341,15 +342,16 @@ export function DinksterAppMenu(props: {
           }
         }}
       />
-      <Show when={open()}>
+      <Show when={menuPresence.value()} keyed>{(position) => (
         <ContextMenu
-          menu={{ ...anchor(), worldX: 0, worldY: 0, groups: groups() }}
+          menu={{ ...position, worldX: 0, worldY: 0, groups: groups() }}
+          closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
           // Settings sits last; the window, not the shared 400 px cap, bounds this menu.
           maxHeight={Number.POSITIVE_INFINITY}
         />
-      </Show>
+      )}</Show>
     </div>
   )
 }

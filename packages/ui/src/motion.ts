@@ -1,4 +1,30 @@
-import { productMotionProgress } from '@dinkster/core'
+import { productMotion, productMotionProgress } from '@dinkster/core'
+import { createRenderEffect, createSignal, on, onCleanup } from 'solid-js'
+
+/** Retain dismissed menu paint without delaying its action or focus restoration. */
+export function createProductMenuPresence<T>(value: () => T | undefined) {
+  const [present, setPresent] = createSignal<T>()
+  const media = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const settle = () => {
+    if (media?.matches && value() === undefined) {
+      clearTimeout(timer)
+      setPresent(undefined)
+    }
+  }
+  createRenderEffect(on(value, (current) => {
+    clearTimeout(timer)
+    if (current !== undefined) setPresent(() => current)
+    else if (media?.matches || present() === undefined) setPresent(undefined)
+    else timer = setTimeout(() => setPresent(undefined), productMotion.menuClose)
+  }))
+  media?.addEventListener('change', settle)
+  onCleanup(() => {
+    clearTimeout(timer)
+    media?.removeEventListener('change', settle)
+  })
+  return { value: present, closing: () => value() === undefined && present() !== undefined }
+}
 
 /** Retarget from the last painted value; a preference change settles immediately. */
 export function animateProductNumber(
