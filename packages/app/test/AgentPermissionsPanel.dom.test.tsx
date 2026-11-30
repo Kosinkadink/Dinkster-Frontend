@@ -2,7 +2,7 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, registerCatalog, setLocale } from '@dinkster/core'
+import { asConnectionId, createSignal, registerCatalog, setLocale } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
 import { AgentPermissionsPanel } from '../src/AgentPermissionsPanel.js'
 
@@ -16,6 +16,7 @@ const agent = (overrides: Partial<PrincipalSummary> = {}): PrincipalSummary => (
 
 function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, updatePrincipalPermissions = vi.fn()) {
   const connection = {
+    principalGeneration: createSignal(0),
     fetchPrincipals: vi.fn(fetchPrincipals), updatePrincipalPermissions,
     mintDelegation: vi.fn(async () => ({ token: 'test-delegation', id: 'd1', expiresAt: 123 })),
     fetchDelegations: vi.fn(async (): Promise<readonly Delegation[]> => []),
@@ -34,6 +35,56 @@ afterEach(() => {
 })
 
 describe('AgentPermissionsPanel', () => {
+  it('waits for delegations before the first answer and retains drafts through failed rereads without publishing an old principal', async () => {
+    let answer!: (value: readonly Delegation[]) => void
+    let fail!: (error: Error) => void
+    const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
+    const { root, connection, unmount } = mount(async () => [self])
+    connection.fetchDelegations.mockImplementation(() => new Promise((resolve, reject) => { answer = resolve; fail = reject }))
+    const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
+    try {
+      await flush()
+      expect(root.querySelector('[data-testid="connect-agent"]')).toBeNull()
+      const delegation: Delegation = { id: 'first', displayName: 'Known delegation', kind: 'agent', scope: 'shared', sessionId: null }
+      answer([delegation])
+      await vi.waitFor(() => expect(root.textContent).toContain('Known delegation'))
+      const initial = root.querySelector('section')!.textContent
+      await flush()
+      expect(root.querySelector('section')!.textContent).toBe(initial)
+      const name = root.querySelector<HTMLInputElement>('#delegate-name')!
+      name.value = 'Keep my draft'
+      name.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      name.focus()
+      button('Create delegation').click()
+      await flush()
+      connection.updatePrincipalPermissions.mockResolvedValue({ edit: true, execute: true })
+      root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+      await flush()
+      answer([delegation])
+      await flush()
+      expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('true')
+      button('Create delegation').click()
+      await flush()
+      fail(new Error('unreachable'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions.'))
+      expect(root.textContent).toContain('Known delegation')
+      expect(root.querySelector('#delegate-name')).toBe(name)
+      expect(name.value).toBe('Keep my draft')
+      expect(document.activeElement).toBe(name)
+      button('Try again').click()
+      await flush()
+      const oldAnswer = answer
+      connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: true } })])
+      connection.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('new-agent'))
+      oldAnswer([{ ...delegation, displayName: 'Old private delegation' }])
+      await flush()
+      expect(root.textContent).not.toContain('Old private delegation')
+      expect(root.textContent).not.toContain('Known delegation')
+      expect(root.querySelector('#delegate-name')).toBeNull()
+    } finally { unmount() }
+  })
+
   it('updates mounted labels without translating principal data or changing the mint request', async () => {
     registerCatalog('de-DE', {
       'agentPermissions.aria.panel': '[Rechte: {backend}]',

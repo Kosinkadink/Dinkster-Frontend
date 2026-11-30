@@ -1,12 +1,13 @@
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { ProductSelect } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
+import { useSignal } from './solid-adapter.js'
 
-type PermissionsConnection = Pick<DinksterConnection, 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
+type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
 
 const KNOWN_CATEGORIES = ['edit', 'execute', 'read', 'assets', 'settings', 'queue'] as const
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
@@ -35,63 +36,109 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const [token, setToken] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal('')
+  let generation = 0
+  let permissionRevision = 0
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const load = createMemo(() => {
+    principal()()
+    const connection = props.connection
+    const page = createPageLoad<{ principals: readonly PrincipalSummary[]; delegations: readonly Delegation[]; permissionRevision: number }>()
+    const read = async () => {
+      const revision = permissionRevision
+      try {
+        const principals = (await connection.fetchPrincipals()).filter((principal) => principal.kind !== 'human' || principal.self)
+        const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
+        return { principals, delegations, permissionRevision: revision }
+      } catch (cause) {
+        throw new Error(failureMessage(cause, message('agentPermissions.loadFailed')))
+      }
+    }
+    return { connection, page, read }
+  })
+  createEffect(() => {
+    const answer = load()
+    generation++
+    setPrincipals(undefined)
+    setDelegations([])
+    setScope('')
+    setSessionId('')
+    setToken('')
+    setNotice('')
+    setErrors({})
+    setSaving(new Set<string>())
+    setBusy(false)
+    onCleanup(() => { generation++ })
+    void answer.page.load(answer.read)
+  })
+  createEffect(() => {
+    const answer = load().page.value()
+    if (!answer) return
+    if (answer.permissionRevision === permissionRevision) setPrincipals(answer.principals)
+    setDelegations(answer.delegations)
+    setScope((current) => answer.principals.some((principal) => principal.self && principal.scopes?.includes(current))
+      ? current : answer.principals.find((principal) => principal.self && !principal.local)?.scopes?.[0] ?? '')
+  })
   const self = () => principals()?.find((principal) => principal.self && !principal.local)
-  const refreshDelegations = async (): Promise<void> => { setDelegations(await props.connection.fetchDelegations()) }
   const categoryLabel = (category: string): string => {
     const key = CATEGORY_LABELS[category]
     return key === undefined ? category : message(key)
   }
 
-  onMount(() => {
-    void props.connection.fetchPrincipals()
-      .then(async (result) => {
-        setPrincipals(result.filter((principal) => principal.kind !== 'human' || principal.self))
-        if (self()) {
-          setScope(self()?.scopes?.[0] ?? '')
-          await refreshDelegations()
-        }
-      })
-      .catch(() => setPrincipals(undefined))
-  })
-
   const connectAgent = async (): Promise<void> => {
+    const owner = load()
+    const current = generation
     setBusy(true)
     setNotice('')
     setToken('')
     try {
-      const result = await props.connection.mintDelegation({
+      const result = await owner.connection.mintDelegation({
         scope: scope(), displayName: name(),
         ...(sessionId().trim() ? { sessionId: sessionId().trim() } : {}),
       })
+      if (current !== generation) return
       setToken(result.token)
-      await refreshDelegations()
-    } catch (error) { setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
-    finally { setBusy(false) }
+      await owner.page.load(owner.read)
+    } catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
+    finally { if (current === generation) setBusy(false) }
   }
 
   const revoke = async (id: string): Promise<void> => {
+    const owner = load()
+    const current = generation
     setBusy(true)
     setToken('')
-    try { await props.connection.revokeDelegation(id); await refreshDelegations() }
-    catch (error) { setNotice(failureMessage(error, message('request.revokeFailed'))) }
-    finally { setBusy(false) }
+    try {
+      await owner.connection.revokeDelegation(id)
+      if (current === generation) await owner.page.load(owner.read)
+    }
+    catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
+    finally { if (current === generation) setBusy(false) }
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
     if (saving().has(principal.principalId)) return
+    const current = generation
+    const connection = props.connection
+    permissionRevision++
     setSaving((current) => new Set([...current, principal.principalId]))
     setErrors((current) => ({ ...current, [principal.principalId]: '' }))
     try {
-      const categories = await props.connection.updatePrincipalPermissions(principal.principalId, { [category]: value })
+      const categories = await connection.updatePrincipalPermissions(principal.principalId, { [category]: value })
+      if (current !== generation) return
       setPrincipals((current) => current?.map((item) => item.principalId === principal.principalId ? { ...item, categories } : item))
     } catch (cause) {
+      if (current !== generation) return
       setErrors((current) => ({ ...current, [principal.principalId]: failureMessage(cause, message('request.permissionsSaveFailed')) }))
     } finally {
-      setSaving((current) => new Set([...current].filter((id) => id !== principal.principalId)))
+      if (current === generation) {
+        permissionRevision++
+        setSaving((current) => new Set([...current].filter((id) => id !== principal.principalId)))
+      }
     }
   }
 
   return (
+    <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('agentPermissions.loading')}>
     <Show when={(principals()?.length ?? 0) > 0}>
       <section class="agent-permissions" data-testid="agent-permissions" aria-label={message('agentPermissions.aria.panel', { backend: props.backendLabel })}>
         <h3>{message('agentPermissions.title')}</h3>
@@ -157,5 +204,6 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         </div>
       </section>
     </Show>
+    </ProductPageLoad>
   )
 }
