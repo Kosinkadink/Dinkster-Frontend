@@ -103,6 +103,50 @@ nativeTest.beforeEach(async ({ page, request }, testInfo) => {
   await prepareTest(page)
 })
 
+test('record type refusals use display words and preserve the existing wire in both drag directions', async ({ page }) => {
+  for (const displayName of [undefined, 'Generation settings']) {
+    await page.evaluate(async (displayName) => {
+      const app = window.__dinksterTest!.app
+      app.registerSchemas([
+        { type: 'RecordSource', displayName: 'Settings', category: 'test', source: 'v3', isOutputNode: false,
+          body: [{ kind: 'output', id: 'out', type: { kind: 'record', name: 'pack.bundle', fields: [],
+            ...(displayName === undefined ? {} : { displayName }) } }] },
+        { type: 'NumberSink', displayName: 'Use seed', category: 'test', source: 'v3', isOutputNode: false,
+          body: [{ kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false }] },
+      ])
+      await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'record-refusal', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Record refusal', nextOrdinal: 3, nodes: {
+          source: { id: 'source', type: 'RecordSource', values: {} },
+          sink: { id: 'sink', type: 'NumberSink', values: {} },
+        }, links: { saved: { id: 'saved', from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'seed' } } },
+        nets: {}, reroutes: {} } },
+        view: { graphs: { g0: { nodes: {
+          source: { position: { x: 60, y: 170 } }, sink: { position: { x: 390, y: 170 } },
+        } } } },
+      }, 'Record refusal')
+    }, displayName)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toEqual(['source', 'sink'])
+    await identityViewport(page)
+    const source = await pinPoint(page, 'source', 'out', 'out')
+    const sink = await pinPoint(page, 'sink', 'in', 'seed')
+    const before = await activeDoc(page)
+    for (const reverse of [false, true]) {
+      if (reverse) await page.keyboard.down('Shift')
+      await drag(page, reverse ? sink : source, reverse ? source : sink)
+      if (reverse) await page.keyboard.up('Shift')
+      const refusal = page.locator('.dinkster-toast-message').filter({
+        hasText: `Expected a whole number; got a ${displayName === undefined ? '' : `${displayName} `}record.`,
+      })
+      await expect(refusal).toBeVisible()
+      await expect(refusal).not.toContainText('pack.bundle')
+      expect(await activeDoc(page)).toEqual(before)
+      await refusal.getByRole('button').click()
+      await expect(refusal).toBeHidden()
+    }
+  }
+})
+
 test('node-body hover snaps the noodle and release connects the ranked input', async ({ page }) => {
   // First free the fixture input, then make a fresh output drag to its body.
   await drag(page, await pinPoint(page, 'n1', 'in', 'images'), EMPTY)
