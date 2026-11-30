@@ -4,7 +4,6 @@ import {
   createPageLoad,
   PageLoadError,
   ProductButton,
-  ProductEmptyState,
   ProductErrorBanner,
   ProductList,
   ProductListRow,
@@ -324,6 +323,9 @@ export function InstallationsView(props: {
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
           newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
+          <Show when={page.value()?.all.length === 0}>
+            <ProductPanelMessage message={message('installations.empty')} />
+          </Show>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
             projects={page.value()?.all.map((row) => {
               const job = jobFor(row.root)
@@ -357,7 +359,7 @@ export function InstallationsView(props: {
             void refresh()
           }} />
         }>
-          <Show when={developing()} keyed fallback={<Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
+          <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
