@@ -210,7 +210,11 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     if (label === null || label.textContent?.trim() !== element.dataset['tooltipLabel']) return false
     // Compact window actions clip their label to a 1px box.
     const rect = label.getBoundingClientRect()
-    return rect.width > 1 && rect.height > 1 && label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight
+    const lineHeight = parseFloat(getComputedStyle(label).lineHeight)
+    // Font ink can extend one pixel beyond a complete single line box.
+    const singleLineFits = label.clientHeight >= lineHeight && label.scrollHeight <= Math.ceil(lineHeight) + 1
+    return rect.width > 1 && rect.height > 1 && label.scrollWidth <= label.clientWidth &&
+      (label.scrollHeight <= label.clientHeight || singleLineFits)
   }
   const sessionOf = (element: Element | null | undefined) => element?.closest<HTMLElement>('[data-tooltip-session]') ?? undefined
   const domTargetOf = (element: HTMLElement) => {
