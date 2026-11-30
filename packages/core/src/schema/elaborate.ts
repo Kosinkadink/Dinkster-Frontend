@@ -350,6 +350,8 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** The declared scope of this output's presentation formula. */
+  readonly mirrorContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -1802,6 +1804,7 @@ function elaboratePass(
         ...(scope.typeMember !== undefined ? { type: scopeType(row.type, scope.typeMember) } : {}),
       },
       ...common(scope),
+      ...(row.mirror !== undefined ? { mirrorContext: contextOf(scope) } : {}),
       ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),

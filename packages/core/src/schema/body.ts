@@ -483,8 +483,31 @@ function checkUse(use: UseSpec, row: BodyRow, where: string): void {
 export function checkBody(
   body: readonly BodyRow[],
   formulas: Pick<FormulaScope, 'tables' | 'derived'> = {},
-  node: Pick<NodeSchema, 'validate' | 'titleSuffix' | 'menu'> = {},
+  node: Pick<NodeSchema, 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> = {},
 ): void {
+  const bindings = Object.entries(node.mirrorBindings ?? {})
+  const mirrorNames = new Map(bindings.map(([alias, binding]) => [alias, binding.shape]))
+  const paths = new Map<string, number>()
+  const inputPaths = (rows: readonly OptionRow[], prefix: string, groups: number): void => {
+    for (const row of scopeRowsOf(rows)) {
+      if (row.kind === 'input') paths.set(`${prefix}${row.id}`, groups)
+      else if (row.kind === 'group') {
+        if (row.value?.kind === 'input') paths.set(`${prefix}${row.id}`, groups + 1)
+        else if (row.member !== undefined) inputPaths(row.member, `${prefix}${row.id}.`, groups + 1)
+      } else if (row.kind === 'choice') inputPaths(choiceScopeRows(row), `${prefix}${row.id}.`, groups)
+      else if (row.kind === 'typeChoice') {
+        inputPaths(row.rows, `${prefix}${row.id}.`, groups)
+        for (const variant of row.variants ?? []) inputPaths(variant.rows, `${prefix}${row.id}.`, groups)
+      }
+    }
+  }
+  inputPaths(body, '', 0)
+  for (const [alias, binding] of bindings) {
+    const groups = paths.get(binding.input)
+    if (!isRowId(alias)) throw new Error(`invalid mirror alias '${alias}'`)
+    if (groups === undefined) throw new Error(`mirror alias '${alias}' names no declared input path`)
+    if (binding.members && groups !== 1) throw new Error(`mirror alias '${alias}' must collect exactly one group`)
+  }
   let boxes = 0
   const box = (depth: number, what: string): void => {
     boxes += 1
@@ -505,7 +528,7 @@ export function checkBody(
     return next
   }
   const counted = (value: unknown, frames: Frames, skip?: ReadonlySet<string>): void =>
-    refuseCountedReads(value, namesOf(frames), { ...formulas, inMember: memberFrames.has(frames) }, skip)
+    refuseCountedReads(value, namesOf(frames), { ...formulas, inMember: memberFrames.has(frames) }, skip, bindings.length > 0)
   const scope = (rows: readonly OptionRow[], depth: number, where: string, frames: Frames, member = false): void => {
     visit(rows, depth, where, newIds(), new Map(), within(frames, rows, member))
   }
@@ -517,6 +540,12 @@ export function checkBody(
     shared: ReadonlyMap<string, BodyRow>,
     frames: Frames,
   ): void => {
+    const names = namesOf(frames)
+    for (const [alias] of bindings) {
+      if (names.names.has(alias) || formulas.tables?.has(alias) || formulas.derived?.has(alias)) {
+        throw new Error(`mirror alias '${alias}' collides with a row, table or formula`)
+      }
+    }
     for (const row of rows) {
       if (row.kind === 'use') {
         const target = shared.get(row.id)
@@ -531,6 +560,15 @@ export function checkBody(
         counted(row, frames)
         if (row.kind === 'choice') for (const option of row.options) counted(option, frames)
         if (row.kind === 'described') for (const kind of row.kinds) counted(kind, frames)
+      }
+      if (row.kind === 'output' && row.mirror !== undefined) {
+        Formula.parse(row.mirror.formula, {
+          ...formulas, names: names.names, inputs: names.inputs, assets: names.assets,
+          inMember: memberFrames.has(frames), mirrorNames,
+        })
+      }
+      if (row.kind === 'described' && row.kinds.some((kind) => kind.kind === 'output' && kind.mirror !== undefined)) {
+        throw new Error(`described ${row.id}: output kinds cannot carry estimates`)
       }
       switch (row.kind) {
         case 'output':
@@ -639,8 +677,9 @@ function refuseCountedReads(
   names: ScopeNames,
   formulas: Pick<FormulaScope, 'tables' | 'derived' | 'inMember'>,
   skip: ReadonlySet<string> = CHILD_FIELDS,
+  checkOrdinaryScope = false,
 ): void {
-  if (names.counted.size === 0) return
+  if (names.counted.size === 0 && !checkOrdinaryScope) return
   const formula = (text: string, locals: ReadonlyMap<string, FormulaNameKind>): void => {
     const scope: FormulaScope = { ...formulas, names: new Map([...names.names, ...locals]), inputs: names.inputs, assets: names.assets }
     for (const name of Formula.parse(text, scope).uses().names) {
@@ -680,6 +719,7 @@ function refuseCountedReads(
     }
     for (const [key, entry] of Object.entries(fields)) {
       if (top && skip.has(key)) continue
+      if (top && fields['kind'] === 'output' && key === 'mirror') continue
       if (top && key === 'leader' && typeof entry === 'string') formula(entry, locals)
       else if (top && key === 'grows' && typeof entry === 'object' && entry !== null && 'count' in entry) formula(String(entry.count), locals)
       else walk(entry, false, locals)
