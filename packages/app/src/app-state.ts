@@ -2693,7 +2693,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(globalThis.localStorage, scopedStorageKey(SETTINGS_STORAGE_KEY))
   readonly commands = new CommandRegistry()
-  readonly keybindings = new KeybindingRegistry(this.settings)
+  readonly keybindings = new KeybindingRegistry(this.settings, this.commands)
   readonly hostUiContributions = new HostUiContributionRegistry()
   /**
    * The open modal panel id ('' = none). Session-only view state,
@@ -3437,6 +3437,7 @@ export class AppState {
     ;(this.workspaceEvents as WorkspaceEventChannel & { unref?: () => void } | undefined)?.unref?.()
     this.workspaceEvents?.addEventListener('message', this.receiveWorkspaceEvent)
     this.settings.register({ id: 'canvas.grid.visible', get name() { return t('settings.canvas.grid.visible') }, type: 'boolean', defaultValue: true })
+    this.settings.register({ id: 'canvas.textSpellcheck', get name() { return t('settings.canvas.textSpellcheck') }, type: 'boolean', defaultValue: true })
     this.settings.register({
       id: 'canvas.detailMode',
       get name() { return t('settings.canvas.detailMinPercent.name') },
@@ -3574,9 +3575,9 @@ export class AppState {
       if (id !== '' && this.panels.placementOf(id) !== 'modal') this.modalPanel.set('')
     })
     const activeTabNow = () => this.activeTab()
-    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean) => {
+    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean, additionalCombos?: readonly string[]) => {
       this.frontendDoors.command(id, { get label() { return t(labelKey) }, run, ...(enabled ? { enabled } : {}) })
-      this.keybindings.register({ command: id, combo })
+      this.keybindings.register({ command: id, combo, ...(additionalCombos ? { additionalCombos } : {}) })
     }
     register('workflow.queue', 'command.workflow.queue', 'Ctrl+Enter', () => { const tab = activeTabNow(); if (tab) void this.queue(tab) })
     this.frontendDoors.command('workflow.cancel', {
@@ -3621,14 +3622,12 @@ export class AppState {
       },
     })
     register('edit.selectAll', 'command.edit.selectAll', 'Ctrl+A', () => this.canvasBridge.get()?.selectAll(), () => this.canvasBridge.get() !== undefined)
-    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
-    register('edit.deleteBackspace', 'command.edit.deleteBackspace', 'Backspace', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
+    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined, ['Backspace'])
     register('edit.undo', 'command.edit.undo', 'Ctrl+Z', () => {
       const tab = activeTabNow()
       if (tab?.store.undo()) reconcileGraphNavigation(tab)
     }, () => activeTabNow()?.store.canUndo === true)
-    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
-    register('edit.redoLegacy', 'command.edit.redoLegacy', 'Ctrl+Y', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
+    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true, ['Ctrl+Y'])
     register('node.bypass', 'command.node.bypass', 'Ctrl+B', () => this.canvasBridge.get()?.setSelectedMode('bypassed'), () => this.canvasBridge.get() !== undefined)
     register('node.mute', 'command.node.mute', 'Ctrl+M', () => this.canvasBridge.get()?.setSelectedMode('muted'), () => this.canvasBridge.get() !== undefined)
     register('node.minimize', 'command.node.minimize', 'Alt+C', () => this.canvasBridge.get()?.toggleSelectedCollapsed(), () => this.canvasBridge.get() !== undefined)

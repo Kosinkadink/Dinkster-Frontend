@@ -3,7 +3,7 @@ import {
   MIN_INTEGER_WIDGET_VALUE,
   effectiveWidgetDefault,
   formatReadOnlyValue,
-  formatReadOnlyWidgetValue,
+  formatWidgetValue,
   isCanonicalUnsafeInteger,
   numericStepConstraints,
   type LookedState,
@@ -45,7 +45,7 @@ function lookupWords(state: LookedState | undefined): { readonly text: string; r
  */
 const TYPE_LIMITS: readonly bigint[] = [MIN_INTEGER_WIDGET_VALUE, 2n ** 63n - 1n, MAX_INTEGER_WIDGET_VALUE]
 
-const declaredLimit = (value: unknown, integer: boolean): { exact: number | bigint; text: string } | undefined => {
+const declaredLimit = (value: unknown, integer: boolean, spec: WidgetSpec): { exact: number | bigint; text: string } | undefined => {
   if (isCanonicalUnsafeInteger(value)) {
     const exact = BigInt(value)
     return integer && TYPE_LIMITS.includes(exact) ? undefined : { exact, text: value }
@@ -53,7 +53,7 @@ const declaredLimit = (value: unknown, integer: boolean): { exact: number | bigi
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   // A type limit parsed from JSON arrives rounded to the nearest number.
   if (integer && TYPE_LIMITS.some((limit) => Number(limit) === value)) return undefined
-  return { exact: value, text: formatReadOnlyValue(value) }
+  return { exact: value, text: integer ? formatReadOnlyValue(value) : formatWidgetValue(value, spec) }
 }
 
 /**
@@ -68,8 +68,8 @@ export function numberFieldFacts(
 ): readonly RowFieldFact[] {
   const constraints = numericStepConstraints(spec)
   const facts: RowFieldFact[] = []
-  const min = declaredLimit(spec.options['min'], constraints.integer)
-  const max = declaredLimit(spec.options['max'], constraints.integer)
+  const min = declaredLimit(spec.options['min'], constraints.integer, spec)
+  const max = declaredLimit(spec.options['max'], constraints.integer, spec)
   // An inverted range is ignored when stepping, so it is not shown either.
   const inverted = min !== undefined && max !== undefined && min.exact > max.exact
   const range = inverted
@@ -87,8 +87,8 @@ export function numberFieldFacts(
   if (rangeWords !== undefined) facts.push({ key: 'range', ...rangeWords })
   else if (range !== undefined) facts.push({ key: 'range', text: range, ...stale(['min', 'max']) })
   const stepWords = lookupWords(looked.step)
-  facts.push(stepWords !== undefined ? { key: 'step', ...stepWords } : { key: 'step', text: typeof constraints.step === 'bigint' ? String(constraints.step) : formatReadOnlyValue(constraints.step), ...stale(['step']) })
+  facts.push(stepWords !== undefined ? { key: 'step', ...stepWords } : { key: 'step', text: formatWidgetValue(constraints.step, spec), ...stale(['step']) })
   const fallback = effectiveWidgetDefault(spec)
-  if (fallback !== undefined) facts.push({ key: 'default', text: formatReadOnlyWidgetValue(fallback, spec) })
+  if (fallback !== undefined) facts.push({ key: 'default', text: formatWidgetValue(fallback, spec) })
   return facts
 }

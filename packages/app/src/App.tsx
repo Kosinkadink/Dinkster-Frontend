@@ -12,7 +12,7 @@ import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
-import { BlueprintIcon } from '@dinkster/ui'
+import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
@@ -29,7 +29,7 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductImageUnavailable } from '@dinkster/ui'
+import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
@@ -366,7 +366,7 @@ export function dispatchAppCommandKey(
   if (
     hasActiveTab &&
     save?.enabled?.() === false &&
-    app.keybindings.combo('workflow.save') === comboFromEvent(event)
+    app.keybindings.combos('workflow.save').includes(comboFromEvent(event))
   ) {
     // An unavailable Save is the one shortcut that must cross input/modal
     // suppression: otherwise the browser handles Ctrl+S as "save page" and
@@ -414,6 +414,7 @@ export function App(props: {
     props.desktopWindow?.layout ?? { windows: [browserWindowContext] },
   )
   onMount(() => {
+    reportProductEvent({ type: 'page-viewed', route: 'app' })
     const desktop = desktopBridge()
     if (desktop) {
       onCleanup(desktop.onWindowLayout(setManagedLayout))
@@ -525,6 +526,10 @@ export function App(props: {
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
   const settingsTick = useSignal(app.settings.changed)
+  const textSpellcheck = (): boolean => {
+    settingsTick()
+    return app.settings.get<boolean>('canvas.textSpellcheck')
+  }
   const defaultRegistry = useSignal(app.registry)
   const searchShortcut = (): string | undefined => {
     settingsTick()
@@ -3416,7 +3421,7 @@ export function App(props: {
   )
 
   return (
-    <>
+    <ProductSpellcheckProvider enabled={textSpellcheck()}>
       <Show
         when={nativePanelDescriptor()}
         keyed
@@ -3826,7 +3831,7 @@ export function App(props: {
         />
       )}</For>
       </Show>
-    </>
+    </ProductSpellcheckProvider>
   )
 }
 

@@ -19,13 +19,13 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
-export interface PackSettingsClient {
+export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
   fetchPackSettings(packId: string): Promise<PackSettings>
   updatePackSettings(
     packId: string,
@@ -33,9 +33,51 @@ export interface PackSettingsClient {
   ): Promise<PackSettings>
 }
 
-function PackSettingsPanel(props: {
+interface PackSettingsLoad {
   readonly packId: string
   readonly client: PackSettingsClient
+  readonly page: ReturnType<typeof createPageLoad<PackSettings>>
+  readonly read: () => Promise<PackSettings>
+}
+
+function PackSettingsPage(props: {
+  readonly client: PackSettingsClient
+  readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
+  readonly onCopyId: (id: string) => void
+}) {
+  const message = useAppMessage()
+  const principal = createMemo(() => useSignal(props.client.principalGeneration))
+  const load = createMemo(() => {
+    principal()()
+    const client = props.client
+    const packs = props.packs().map((pack) => ({
+      ...pack, client, packId: pack.id, page: createPageLoad<PackSettings>(),
+      read: async () => {
+        try { return await client.fetchPackSettings(pack.id) }
+        catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
+      },
+    }))
+    const page = createPageLoad<typeof packs>()
+    const read = async () => {
+      await Promise.all(packs.map((pack) => pack.page.load(pack.read)))
+      if (packs.length > 0 && packs.every((pack) => {
+        const error = pack.page.error()
+        return error instanceof PageLoadError && !error.retryable
+      })) throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
+      return packs
+    }
+    return { page, read }
+  })
+  createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
+  return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
+    {(packs) => <div class="dinkster-stack"><For each={packs}>{(pack) => <ProductSettingsSection title={pack.displayName}>
+      <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
+    </ProductSettingsSection>}</For></div>}
+  </ProductPageLoad>
+}
+
+function PackSettingsPanel(props: {
+  readonly load: PackSettingsLoad
   readonly onCopyId: (id: string) => void
 }) {
   const message = useAppMessage()
@@ -44,45 +86,59 @@ function PackSettingsPanel(props: {
   const [saving, setSaving] = createSignal(false)
   let writes = Promise.resolve()
   let revision = 0
+  let generation = 0
   let stored: PackSettings | undefined
-  onMount(() => {
-    void props.client.fetchPackSettings(props.packId).then((result) => { stored = result; setSettings(result) }).catch((cause: unknown) => {
-      setError(failureMessage(cause))
-    })
+  const load = () => props.load
+  createEffect(() => {
+    load()
+    generation++
+    writes = Promise.resolve()
+    stored = undefined
+    setSettings(undefined)
+    setSaving(false)
+    setError(undefined)
+    onCleanup(() => { generation++ })
+  })
+  createEffect(() => {
+    const answer = load().page.value()
+    if (answer) { stored = answer; setSettings(answer) }
   })
   const update = async (name: string, value: string | number | boolean): Promise<void> => {
     const current = settings()
     if (current === undefined) return
+    const owner = load()
+    const active = generation
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })
     setSaving(true)
     setError(undefined)
     writes = writes.then(async () => {
+      if (active !== generation) return
       try {
-        stored = await props.client.updatePackSettings(props.packId, next)
+        const saved = await owner.client.updatePackSettings(owner.packId, next)
+        if (active !== generation) return
+        stored = saved
         if (submitted === revision) setSettings(stored)
       } catch (cause) {
-        if (submitted === revision) {
+        if (active === generation && submitted === revision) {
           setSettings(stored)
           setError(failureMessage(cause))
         }
       } finally {
-        if (submitted === revision) setSaving(false)
+        if (active === generation && submitted === revision) setSaving(false)
       }
     })
     await writes
   }
-  return <Show when={settings()} fallback={
-    <p class="pack-settings-status" role="status">
-      {error() ?? message('settingsDialog.pack.loading')}
-    </p>
-  }>{(loaded) => <div class="pack-settings" data-pack-id={props.packId}>
+  return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
+    <Show when={settings()}>{(loaded) => <div class="pack-settings" data-pack-id={load().packId}>
+    <Show when={loaded().schema.required.length === 0}><p class="pack-settings-status">{message('settingsDialog.pack.empty')}</p></Show>
     <p class="pack-settings-status" aria-live="polite">{saving() ? message('settingsDialog.pack.saving') : ''}</p>
     <Show when={error()}>{(text) => <p class="pack-settings-error" role="alert">{text()}</p>}</Show>
     <For each={loaded().schema.required}>{(name) => {
       const field = loaded().schema.properties[name]!
-      const controlId = `pack-setting-${props.packId}-${name}`
+      const controlId = `pack-setting-${load().packId}-${name}`
       const ids = productFieldIds(controlId)
       const value = () => settings()?.values[name] ?? field.default
       const describedBy = field.description === undefined ? undefined : ids.description
@@ -111,7 +167,7 @@ function PackSettingsPanel(props: {
         </Show>
       </ProductSettingRow></div>
     }}</For>
-  </div>}</Show>
+  </div>}</Show></ProductPageLoad>
 }
 
 export const automaticFixGroups = [
@@ -314,7 +370,7 @@ export function SettingsDialog(props: {
   createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
   const [focusMachine, setFocusMachine] = createSignal<string>()
-  const [capture, setCapture] = createSignal<{ readonly command: string; readonly pending: string }>()
+  const [capture, setCapture] = createSignal<{ readonly command: string; readonly index: number; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
   const copyId = async (id: string) => {
@@ -398,32 +454,40 @@ export function SettingsDialog(props: {
   const keybindingRow = (command: AppCommand, markQuery?: string) => {
     const controlId = `keybinding-${command.id}`
     const commandLabel = () => { locale(); return command.label }
-    const combo = () => { changed(); return props.keybindings.combo(command.id) }
-    const conflict = () => combo() ? conflicts().get(combo()!) : undefined
+    const combos = () => { changed(); return props.keybindings.combos(command.id) }
     const conflictMessage = () => {
-      const ids = conflict()
-      return ids === undefined ? undefined : message('settingsDialog.keybinding.conflict', { commands: ids.filter((id) => id !== command.id).map((id) => props.commands.list().find((other) => other.id === id)?.label ?? id).join(', ') })
+      const warnings = combos().flatMap((combo) => {
+        const ids = (conflicts().get(combo) ?? []).filter((id) => id !== command.id)
+        return ids.length === 0 ? [] : [message(combos().length === 1 ? 'settingsDialog.keybinding.conflict' : 'settingsDialog.keybinding.comboConflict', {
+          shortcut: productShortcutKeys(combo).join('+'), commands: ids.map((id) => props.commands.get(id)?.label ?? id).join(', '),
+        })]
+      })
+      return warnings.length ? warnings.join(' ') : undefined
     }
-    const captureText = () => capture()?.command === command.id ? capture()?.pending || message('settingsDialog.keybinding.pressKeys') : combo() ?? message('settingsDialog.keybinding.unbound')
-    const modified = () => combo() !== props.keybindings.defaultCombo(command.id)
-    const control = () => <ProductShortcutCapture
+    const modified = () => JSON.stringify(combos()) !== JSON.stringify(props.keybindings.defaultCombos(command.id))
+    const control = () => <ProductShortcutBindings
         id={controlId}
-        type="button"
-        aria-label={message('settingsDialog.keybinding.shortcutAria', { name: commandLabel(), shortcut: captureText() })}
-        aria-describedby={conflict() ? `${controlId}-warning` : undefined}
-        keys={combo()} recording={capture()?.command === command.id} pendingKeys={capture()?.pending}
+        commandId={command.id}
+        shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: commandLabel(), shortcut })}
+        describedBy={conflictMessage() ? `${controlId}-warning` : undefined}
+        combos={combos()} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={capture()?.pending}
         noneLabel={message('settingsPage.noneShortcut')} recordingLabel={message('settingsPage.pressKeys')} cancelLabel={message('settingsPage.escapeCancels')}
-        onClick={() => setCapture({ command: command.id, pending: '' })}
+        addLabel={message('settingsPage.addShortcut')} removeLabel={message('settingsPage.removeShortcut')}
+        copyIdLabel={message('settingsPage.copyCommandId')} onCopyId={() => { void copyId(command.id) }}
+        onRecord={(index) => setCapture({ command: command.id, index, pending: '' })}
+        onRemove={(index) => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) }}
       />
     const menuItems = () => [
-      ...(combo() ? [{ label: message('settingsPage.removeShortcut'), onSelect: () => props.keybindings.set(command.id, null) }] : []),
+      { label: message('settingsPage.addShortcut'), onSelect: () => setCapture({ command: command.id, index: combos().length, pending: '' }) },
+      ...combos().map((combo, index) => ({ label: combos().length === 1 ? message('settingsPage.removeShortcut') : message('settingsPage.removeKeys', { shortcut: productShortcutKeys(combo).join('+') }), intent: 'remove' as const,
+        onSelect: () => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) } })),
       { label: message('settingsPage.copyCommandId'), description: command.id, onSelect: () => { void copyId(command.id) } },
     ]
     return <div data-command-id={command.id}>
       <ProductSettingRow id={command.id} controlId={controlId} label={commandLabel()} markQuery={markQuery} modified={modified()} warning={conflictMessage()}
         resetLabel={message('settingsDialog.action.reset')} menuLabel={message('settingsPage.actions', { name: commandLabel() })} copyIdLabel={message('settingsPage.copyCommandId')}
         menuItems={menuItems()}
-        onReset={() => props.keybindings.reset(command.id)} onCopyId={() => { void copyId(command.id) }}>{control()}</ProductSettingRow>
+        onReset={() => { setCapture(undefined); props.keybindings.reset(command.id) }} onCopyId={() => { void copyId(command.id) }}>{control()}</ProductSettingRow>
     </div>
   }
   const searchGroups = createMemo<readonly ProductSearchGroup[]>(() => {
@@ -461,7 +525,14 @@ export function SettingsDialog(props: {
         const result = captureKeydown(e)
         if (result.kind === 'pending') setCapture({ ...activeCapture, pending: result.combo })
         else if (result.kind === 'cancel') setCapture(undefined)
-        else { props.keybindings.set(activeCapture.command, result.combo); setCapture(undefined); props.settings.changed.get() }
+        else {
+          const next = [...props.keybindings.combos(activeCapture.command)]
+          setCapture(undefined)
+          if (!next.some((combo, index) => combo === result.combo && index !== activeCapture.index)) {
+            next[activeCapture.index] = result.combo
+            props.keybindings.set(activeCapture.command, next)
+          }
+        }
         return
       }
     }
@@ -484,7 +555,7 @@ export function SettingsDialog(props: {
           <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
-        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <For each={packSettings().packs()}>{(pack) => <ProductSettingsSection title={pack.displayName}><PackSettingsPanel packId={pack.id} client={packSettings().client} onCopyId={(id) => { void copyId(id) }} /></ProductSettingsSection>}</For>}</Show>
+        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
         <Show when={group() === 'engine'}><For each={(props.backends ?? []).filter((backend): backend is Extract<Backend, { protocol: 'dinkster' }> => backend.protocol === 'dinkster')}>{(backend) => <>
           <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
           <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />

@@ -95,6 +95,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ status: 502, body: 'no v1 backend' }))
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)
   // Ownership admission cannot cross a connection lifetime change.
@@ -192,6 +193,10 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   const compactEditor = page.getByTestId('widget-editor')
   await expect(compactEditor).toHaveAttribute('data-editor-surface', 'in-row')
   await expect(compactEditor.locator('input')).toBeVisible()
+  await expect(compactEditor.locator('input')).toHaveAttribute('spellcheck', 'false')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
+  await expect(compactEditor.locator('input')).toHaveJSProperty('spellcheck', false)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
   await expect(compactEditor.locator('textarea')).toHaveCount(0)
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-in-row.png`,
@@ -224,6 +229,14 @@ test('ordinary Text uses a compact editor and switches views only from its conte
       view: tab.store.doc.view.graphs.g0!.nodes.clip!.views?.text,
     }
   })).toEqual({ value: '', view: 'multiline' })
+
+  const fullBox = await openEditor(page)
+  await expect(fullBox).toHaveAttribute('spellcheck', 'true')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
+  await expect(fullBox).toHaveJSProperty('spellcheck', false)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
+  await expect(fullBox).toHaveJSProperty('spellcheck', true)
+  await page.keyboard.press('Escape')
 
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() => {
@@ -299,6 +312,7 @@ test('Math Expression saves invalid text and reports the error in its accessible
   const textarea = editor.locator('textarea')
   const suggestions = page.getByTestId('suggestion-surface')
 
+  await expect(textarea).toHaveAttribute('spellcheck', 'false')
   await textarea.fill('s')
   await expect(suggestions.getByRole('option')).toContainText('sin()')
   await expect(suggestions.getByRole('option')).toContainText('Function')

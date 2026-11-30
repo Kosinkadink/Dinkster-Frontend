@@ -3,7 +3,7 @@ name: Versioned frontend release
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*", "node-declaration-preview-*"]
+    tags: ['v*.*.*', 'node-declaration-preview-*']
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -41,10 +41,10 @@ jobs:
           cache: pnpm
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
       - run: node --test scripts/test-release-provenance.mjs
       - run: python -m unittest scripts/test_build_release.py
-      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/site build
       - name: Build the versioned wheel and release manifest

@@ -351,6 +351,7 @@ export type RuntimeSettingMutability = 'live' | 'on-worker-restart'
 
 export interface RuntimeSettingSection {
   readonly value: unknown
+  readonly default?: unknown
   readonly source: RuntimeSettingSource
   readonly mutability: RuntimeSettingMutability
   readonly writable: boolean
@@ -1035,7 +1036,7 @@ export interface MountDescriptor {
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
   readonly folderSize?:
-    | { readonly status: 'available'; readonly bytes: number; readonly folder: string }
+    | { readonly status: 'available'; readonly bytes: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
     | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
@@ -2728,6 +2729,19 @@ export class DinksterConnection {
     return await res.json() as RuntimeSettingSection
   }
 
+  /** Remove a category or field override; defaults and permissions belong to the engine. */
+  async clearRuntimeSetting(category: string, field?: string): Promise<RuntimeSettingSection> {
+    const query = field === undefined ? '' : `?field=${encodeURIComponent(field)}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/settings/${encodeURIComponent(category)}${query}`, {
+      method: 'DELETE',
+    })
+    if (!res.ok) {
+      const raw: unknown = await res.json().catch(() => undefined)
+      throw new RuntimeSettingsError(res.status, decodeRuntimeSettingsError(res.status, raw))
+    }
+    return await res.json() as RuntimeSettingSection
+  }
+
   async fetchPrincipals(): Promise<readonly PrincipalSummary[]> {
     const res = await this.fetchFn(`${this.baseUrl}/api/principals`)
     if (!res.ok) throw new PrincipalsError(res.status)
@@ -4035,7 +4049,10 @@ export class DinksterConnection {
       const validSize = folderSize === undefined || (size !== undefined && (
         size['status'] === 'available'
           ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
-            typeof size['folder'] === 'string' && size['folder'] !== ''
+            typeof size['folder'] === 'string' && size['folder'] !== '' &&
+            (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
+              !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
+                file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
           : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
@@ -4573,6 +4590,8 @@ export class DinksterConnection {
   private acceptAccountStatus(payload: unknown, generation: number): AccountStatus {
     if (generation !== this.accountRequestGeneration) throw new DOMException('Account request superseded', 'AbortError')
     const status = decodeAccountStatus(payload)
+    // The first status identifies the current account; it does not change it.
+    if (this.principalRevision === undefined) this.principalRevision = status.principalRevision
     if (status.principalRevision !== undefined && status.principalRevision !== this.principalRevision) {
       const reconnect = this.status.get() !== 'disconnected'
       this.principalRevision = status.principalRevision

@@ -205,7 +205,7 @@ export function BoundaryTree(props: {
     props.selected === undefined ? firstStop() === id : props.selected === id
 
   const Grip = () => (
-    <span class="boundary-tree-grip" title={strings.move}>
+    <span class="boundary-tree-grip" data-tooltip-label={strings.move}>
       <ProductIcon icon={GripVertical} />
     </span>
   )
@@ -219,7 +219,7 @@ export function BoundaryTree(props: {
         <span
           class="boundary-tree-mark"
           data-mark="condition"
-          title={strings.condition}
+          data-tooltip-label={strings.condition}
         >
           <ProductIcon icon={Eye} />
         </span>
@@ -228,7 +228,7 @@ export function BoundaryTree(props: {
         <span
           class="boundary-tree-mark"
           data-mark="problem"
-          title={markProps.problem}
+          data-tooltip-label={markProps.problem}
         >
           <ProductIcon icon={TriangleAlert} />
         </span>
@@ -344,7 +344,7 @@ export function BoundaryTree(props: {
                 }}
               >
                 <Dot color={row.color} />
-                <span class="boundary-tree-label" title={row.label}>
+                <span class="boundary-tree-label" data-tooltip-label={row.label} data-tooltip-visible-label>
                   {row.label}
                 </span>
                 <Marks condition={row.condition} problem={row.problem} />

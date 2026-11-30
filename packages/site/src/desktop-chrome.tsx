@@ -1,6 +1,13 @@
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
-import { ProductWindowChrome, ProductWindowIdentity } from '@dinkster/ui'
+import {
+  attachDomTooltips,
+  ProductTooltip,
+  ProductWindowChrome,
+  ProductWindowIdentity,
+  TooltipController,
+  type DomTooltipTarget,
+} from '@dinkster/ui'
 
 export interface DesktopChromeOptions {
   readonly title: string
@@ -36,27 +43,49 @@ export function install(options: DesktopChromeOptions): void {
     clear?.()
     const mount = document.createElement('div')
     mounted = mount
-    let unmount: () => void
     if (existing) {
-      bar = existing
       mount.className = 'dinkster-window-identity-host'
-      ;(bar.querySelector('.dinkster-window-toolbar') ?? bar).append(mount)
-      unmount = render(
-        () => (
-          <ProductWindowIdentity
-            qa={options.qa ?? false}
-            development={options.development ?? false}
-            service={service()}
-          />
-        ),
+      ;(existing.querySelector('.dinkster-window-toolbar') ?? existing).append(
         mount,
       )
     } else {
-      document.body.prepend(mount)
-      unmount = render(() => <ProductWindowChrome {...options} />, mount)
-      bar = mount.querySelector('header')!
       mount.className = 'dinkster-window-fallback'
+      mount.dataset.theme = options.theme
+      document.body.prepend(mount)
     }
+    const tooltips = new TooltipController()
+    const [tooltip, setTooltip] = createSignal(tooltips.visible)
+    tooltips.register({
+      id: 'desktop.identity',
+      resolve(target) {
+        const dom = target as Partial<DomTooltipTarget>
+        return dom.kind === 'dom' && dom.label
+          ? { lines: [dom.label] }
+          : undefined
+      },
+    })
+    const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
+    const unmount = render(
+      () => (
+        <>
+          {existing ? (
+            <ProductWindowIdentity
+              qa={options.qa ?? false}
+              development={options.development ?? false}
+              service={service()}
+            />
+          ) : (
+            <ProductWindowChrome {...options} />
+          )}
+          <Show when={tooltip()}>
+            {(tip) => <ProductTooltip tip={tip()} label="Context help" />}
+          </Show>
+        </>
+      ),
+      mount,
+    )
+    bar = existing ?? mount.querySelector('header')!
+    const detach = attachDomTooltips(mount, tooltips)
     const current = bar
     const previous = {
       desktopChrome: current.getAttribute('data-desktop-chrome'),
@@ -70,6 +99,9 @@ export function install(options: DesktopChromeOptions): void {
     if (options.fullScreen) current.dataset.fullScreen = ''
     else delete current.dataset.fullScreen
     clear = () => {
+      detach()
+      unsubscribe()
+      tooltips.hide()
       unmount()
       mount.remove()
       for (const [name, value] of Object.entries(previous)) {

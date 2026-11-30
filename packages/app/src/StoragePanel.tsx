@@ -93,6 +93,7 @@ export function StorageFolders(props: {
   const [replacement, setReplacement] = createSignal('')
   const [notification, setNotification] = createSignal<{ readonly message: string }>()
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
+  const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
   const childObservations = new Map<string, ModelLocationChildren>()
   let generation = 0
   let read = 0
@@ -138,6 +139,7 @@ export function StorageFolders(props: {
     setOperatorNotice(false)
     setNotification(undefined)
     setOpenedModels([])
+    setOpenedOtherChildren([])
     childObservations.clear()
     setBusy(false)
     setRestartPending(false)
@@ -254,24 +256,42 @@ export function StorageFolders(props: {
       <span class="dinkster-metadata">{message('storagePanel.bytesRead', { done: bytes.received, total: bytes.total })}</span>
     </div></Show>
   }
+  const folderBytes = (mounts: readonly MountDescriptor[]) => {
+    const folders = new Set<string>()
+    const files = new Set<string>()
+    let total = 0
+    for (const mount of mounts) {
+      const size = mount.folderSize
+      if (mount.state !== 'ready' || size?.status !== 'available') return undefined
+      if (folders.has(size.folder)) continue
+      folders.add(size.folder)
+      total += size.bytes
+      for (const [file, bytes] of Object.entries(size.hardlinks ?? {})) {
+        if (files.has(file)) total -= bytes
+        else files.add(file)
+      }
+    }
+    return total
+  }
   const kinds = (ids: readonly string[]) => {
-    const result = new Map<string, { count: number | undefined; bytes: number | undefined; folders: Set<string> }>()
+    const result = new Map<string, { count: number | undefined; mounts: MountDescriptor[]; folders: Set<string> }>()
     for (const row of counts(ids)) {
       const size = row.state === 'ready' && row.folderSize?.status === 'available' ? row.folderSize : undefined
       if (row.entryCount === 0 && !size?.bytes) continue
       const kind = row.kind === 'model/upscale' ? 'model/upscaler'
         : row.kind && Object.hasOwn(modelKindColorMap, row.kind) ? row.kind : 'other'
-      const value = result.get(kind) ?? { count: 0, bytes: 0, folders: new Set<string>() }
+      const value = result.get(kind) ?? { count: 0, mounts: [], folders: new Set<string>() }
       result.set(kind, value)
       if (size && value.folders.has(size.folder)) continue
       if (size) value.folders.add(size.folder)
       value.count = row.entryCount === undefined || value.count === undefined ? undefined : value.count + row.entryCount
-      value.bytes = size === undefined || value.bytes === undefined ? undefined : value.bytes + size.bytes
+      value.mounts.push(row)
     }
-    const sized = [...result.values()].some((value) => value.bytes !== undefined)
+    const groups = [...result].map(([kind, value]) => ({ kind, count: value.count, bytes: folderBytes(value.mounts) }))
+    const sized = groups.some((value) => value.bytes !== undefined)
     const theme = props.theme ?? 'dark'
     const colors = canvasTypePaintForTheme(theme).typeColors
-    return [...result].flatMap(([kind, { count, bytes }]) => count === undefined && bytes === undefined ? [] : [{
+    return groups.flatMap(({ kind, count, bytes }) => count === undefined && bytes === undefined ? [] : [{
       kind, label: message(`storagePanel.kind.${kind.split('/').at(-1)}`), count: count ?? 0,
       ...(sized ? { weight: bytes ?? 0, value: bytes === undefined
         ? message('storagePanel.modelCount', { count: count! }) : formatByteSize(bytes) } : {}),
@@ -337,8 +357,7 @@ export function StorageFolders(props: {
       return count === undefined ? undefined : message('storagePanel.modelCount', { count })
     }
     if (mounts.length !== ids.length || mounts.some((mount) => mount.state !== 'ready' || mount.folderSize?.status !== 'available')) return undefined
-    const sizes = new Map(mounts.flatMap((mount) => mount.folderSize?.status === 'available' ? [[mount.folderSize.folder, mount.folderSize.bytes] as const] : []))
-    return formatByteSize([...sizes.values()].reduce((sum, bytes) => sum + bytes, 0))
+    return formatByteSize(folderBytes(mounts)!)
   }
   const removalQuestion = (id: string, model: boolean) => <ProductConfirmation
     title={message(leaving()?.saving ? 'storagePanel.stopSavingTitle' : 'projectFolders.removeTitle', { folder: id })}
@@ -400,7 +419,7 @@ export function StorageFolders(props: {
     const assign = (name: string, kind: string) => {
       const state = models()
       if (busy() || !state?.changesAllowed || children()?.revision !== state.revision || name === '.' || name === '..' || /[/\\]/.test(name)) return
-      let id = `${location.id}-${name.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+      let id = `${location.id}-${name.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`
       const base = id
       for (let suffix = 2; state.settings.locations.some((row) => row.id === id); suffix++) id = `${base}-${suffix}`
       void perform(() => props.connection.updateModelSettings({ ...state.settings, locations: [...state.settings.locations,
@@ -434,11 +453,12 @@ export function StorageFolders(props: {
     const disclosure = createMemo(() => modelCount(modelMounts()) !== 0 || (!location.kind &&
       (!children() || childrenError() || children()?.children.status === 'unavailable' || otherChildren().length > 0))
       ? { get expanded() { return opened() }, onToggle: setOpened } : {})
+    const showModels = () => <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
     return <Show when={leaving()?.model === true && leaving()?.id === location.id} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id }}
       title={<strong>{location.id}</strong>}
       description={<span class="storage-folder-description"><FolderPath value={location.path} />
         <Show when={location.mode === 'read'}><span class="storage-folder-role"><ProductIcon icon={Lock} />{message('storagePanel.readOnly')}</span></Show>
-        <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show>
+        <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={location.space?.status === 'available' ? location.space : undefined}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
       </span>}
       trailing={<Show when={reading(counts(modelMounts()))} fallback={modelTotal(modelMounts())}>
         {(progress) => readingLabel(progress())}
@@ -468,24 +488,30 @@ export function StorageFolders(props: {
           </Show>
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
-              <p class="dinkster-metadata">{message('storagePanel.otherChildren')}</p>
-              <For each={otherChildren().map((entry) => entry.name)}>{(name) => {
-                const entry = () => otherChildren().find((row) => row.name === name)!
-                return <div class="storage-child-row" data-model-child={name}>
-                  <span class="dinkster-mono">{name}</span>
-                  <Show when={entry().state === 'available'} fallback={<span class="dinkster-metadata">{message('storagePanel.childUnavailable')}</span>}>
-                    <Show when={assigned(name)} fallback={<ProductMenu label={message('storagePanel.setKind')}
-                      items={(children()?.knownKinds ?? []).filter((kind) => kind !== 'model/upscale').map((kind) => ({ label: kindLabel(kind), disabled: busy() || models()?.changesAllowed !== true || children()?.revision !== models()?.revision, onSelect: () => assign(name, kind) }))} />}>
-                      {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductTextButton label={message('storagePanel.notThisKind')}
-                        disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)} /></span>}
-                    </Show>
-                  </Show>
-                </div>
-              }}</For>
+              <ProductList label={message('storagePanel.otherChildren')} variant="plain">
+                <ProductListRow title={message('storagePanel.otherChildren')} trailing={otherChildren().length}
+                  expanded={openedOtherChildren().includes(observationKey)}
+                  onToggle={(expanded) => setOpenedOtherChildren((keys) => expanded ? [...keys, observationKey] : keys.filter((key) => key !== observationKey))}>
+                  <For each={otherChildren().map((entry) => entry.name)}>{(name) => {
+                    const entry = () => otherChildren().find((row) => row.name === name)!
+                    return <div class="storage-child-row" data-model-child={name}>
+                      <span class="dinkster-mono">{name}</span>
+                      <Show when={entry().state === 'available'} fallback={<span class="dinkster-metadata">{message('storagePanel.childUnavailable')}</span>}>
+                        <Show when={assigned(name)} fallback={<ProductMenu label={message('storagePanel.setKind')}
+                          items={(children()?.knownKinds ?? []).filter((kind) => kind !== 'model/upscale').map((kind) => ({ label: kindLabel(kind), disabled: busy() || models()?.changesAllowed !== true || children()?.revision !== models()?.revision, onSelect: () => assign(name, kind) }))} />}>
+                          {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductTextButton label={message('storagePanel.notThisKind')}
+                            disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)} /></span>}
+                        </Show>
+                      </Show>
+                    </div>
+                  }}</For>
+                  {showModels()}
+                </ProductListRow>
+              </ProductList>
             </section>
           </Show>
         </Show>
-        <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
+        <Show when={otherChildren().length === 0 || childrenError() || location.readError !== undefined}>{showModels()}</Show>
     </ProductListRow>}>
       <li class="dinkster-row" data-model-location={location.id}>{removalQuestion(location.id, true)}</li>
     </Show>
@@ -502,10 +528,10 @@ export function StorageFolders(props: {
     trailing={<Show when={reading([mount])} fallback={<Show when={mount.entryCount !== undefined}>{message('storagePanel.files', { count: mount.entryCount! })}</Show>}>
       {(progress) => readingLabel(progress())}
     </Show>}
-    status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning"><span class="storage-save-warning">
-      <span>{folderWriteFailureMessage(reason())}</span><ProductTextButton label={message('common.tryAgain')} disabled={disabled() || mount.state === 'scanning'}
+    status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning" action={
+      <ProductTextButton label={message('common.tryAgain')} disabled={disabled() || mount.state === 'scanning'}
         onClick={() => { void perform(() => props.connection.retryMount(mount.id)) }} />
-    </span></ProductNotice>}</Show><Show when={reading([mount])}>{(progress) => scan(progress())}</Show></> : undefined}
+    }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show><Show when={reading([mount])}>{(progress) => scan(progress())}</Show></> : undefined}
     action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: mount.id })} items={used ? [
         { label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) },
         ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
