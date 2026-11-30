@@ -2,9 +2,9 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { expect, it, vi } from 'vitest'
 import * as viewer from '../src/model3d-viewer.js'
+import { Model3dPosterImage } from '../src/Model3dPosterImage.js'
 
 it('does not start obsolete selection reads after the viewer loads', async () => {
-  const { Model3dPosterImage } = await import('../src/Model3dPosterImage.js')
   const reads: string[] = []
   const renderer = vi.spyOn(viewer, 'renderModel3dPosterUrl').mockImplementation(async (src) => {
     reads.push(src)
