@@ -7140,21 +7140,21 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+    if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
   }
 
   /** A person's edit and its newly caused numeric corrections share one undo step. */
-  dispatchEditTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation)
+  dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
-    if (prepared === undefined) return this.dispatchTo(tab, invocation)
+    if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
-      this.reportProblems(tab.id, prepared.diagnostics)
+      reportFailure(prepared.diagnostics)
       return prepared
     }
     if (prepared.forward.length === 0) return prepared.commit()
@@ -7165,7 +7165,7 @@ export class AppState {
       JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
     if (fixes.length === 0) {
       const outcome = prepared.commit()
-      if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
       return outcome
     }
     let stored: Extract<CommandOutcome, { ok: true }> | undefined
@@ -7177,7 +7177,7 @@ export class AppState {
     }).then((outcome): CommandOutcome => {
       if (stored !== undefined) return stored
       const diagnostics = [diag('error', 'command', 'problemFix.editRefused', outcome.message ?? t('problemFix.workflowChanged'))]
-      this.reportProblems(tab.id, diagnostics)
+      reportFailure(diagnostics)
       return { ok: false, diagnostics }
     })
   }

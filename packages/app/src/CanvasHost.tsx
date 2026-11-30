@@ -1434,7 +1434,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (diagnostic === undefined) return
     if (diagnostic.code !== 'Frozen') {
       props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
-        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'error' })
+        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
     }
     const canvas = canvasEl?.getBoundingClientRect()
@@ -1472,8 +1472,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     return true
   }
 
-  const reportGestureRefusal = (owner: string, diagnostics: readonly Diagnostic[]): void => {
-    props.app.reportProblems(owner, diagnostics)
+  const logGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+    for (const diagnostic of diagnostics) {
+      props.app.recordHostLog(diagnostic.severity === 'warning' ? 'warn' : diagnostic.severity,
+        'canvas', `${diagnostic.code}: ${diagnostic.message}`)
+    }
+  }
+
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+    logGestureRefusal(diagnostics)
     showGestureRefusal(diagnostics)
   }
 
@@ -3023,7 +3030,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, invocation)
+        const outcome = await props.app.dispatchEditTo(tab, invocation, logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
@@ -3041,7 +3048,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         instancePath: viewInstancePath(tab) ?? [],
         selection: lifecycleSelection(),
         resolveSchema: reg.resolve,
-        report: (diagnostic) => reportGestureRefusal(tab.id, [diagnostic]),
+        report: (diagnostic) => reportGestureRefusal([diagnostic]),
       })
       if (invocation === undefined) return false
       const target = captureLifecycleTarget(tab, graphId)
@@ -3051,7 +3058,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           beforeNodeIds: new Set(Object.keys(tab.store.doc.graphs[graphId]?.nodes ?? {})),
           graphId,
           dispatch: async (command) => {
-            const outcome = await props.app.dispatchTo(tab, command)
+            const outcome = await props.app.dispatchTo(tab, command, logGestureRefusal)
             if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
             return outcome
           },
@@ -3083,8 +3090,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
           measure,
           widgetMeasure,
-          report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal(tab.id, [diagnostic]) },
-          dispatch: (invocation) => props.app.dispatchTo(tab, invocation),
+          report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
+          dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
           selectNodes: target.selectNodes,
         })
       } finally {
@@ -3425,12 +3432,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           intention,
           planner: occurrencePlanner(),
           dispatch: (invocation) => dispatchGesture(tab, invocation),
-          report: (diagnostics) => reportGestureRefusal(tab.id, diagnostics),
+          report: reportGestureRefusal,
         })
       },
       onOccurrenceMutationRefused: (code, message) => {
         const tab = activeTab()
-        if (tab && !refuseFrozenEdit()) reportGestureRefusal(tab.id, [diag('warning', 'command', code, message)])
+        if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
       },
       resolveWidgetDefault: effectiveWidgetDefault,
       onBoundaryExposureRefused: (_code, source, side) => {
@@ -3438,7 +3445,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (refuseFrozenEdit()) return
         reportBoundaryExposureRefusal({
           tabId: tab?.id,
-          reportProblems: (tabId, diagnostics) => reportGestureRefusal(tabId, diagnostics),
+          reportProblems: (_tabId, diagnostics) => reportGestureRefusal(diagnostics),
           source,
           side,
         })
@@ -4129,14 +4136,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           drilled: scene.occurrence !== undefined,
         })
         if (decision.kind === 'mixed' || scene.occurrence === undefined) {
-          reportGestureRefusal(tab.id, [diag(
+          reportGestureRefusal([diag(
             'warning', 'command', 'occurrence.link.mixedSelectionUnsupported',
             'Delete effective occurrence links separately from definition items.',
           )])
           return
         }
         if (decision.kind === 'multi') {
-          reportGestureRefusal(tab.id, [diag(
+          reportGestureRefusal([diag(
             'warning', 'command', 'occurrence.link.multiSelectionUnsupported',
             'Delete one effective occurrence delivery at a time.',
           )])
@@ -4154,7 +4161,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             },
             planner: occurrencePlanner(),
             dispatch: (invocation) => dispatchGesture(tab, invocation),
-            report: (diagnostics) => reportGestureRefusal(tab.id, diagnostics),
+            report: reportGestureRefusal,
           })
           if (outcome.ok && selVersion() === selectionVersion) target.selectNodes(preservedBoundarySelection)
         } finally {
@@ -4512,6 +4519,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           connect.length === 0
             ? addInvocation
             : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
+          logGestureRefusal,
         )
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
           target.selectNodes([expectedId])
@@ -5081,7 +5089,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   props.app.diagnosticFocus.get() !== undefined) return
               if (row?.kind !== 'widget' || !isAssetWidgetInput({ widget: row.spec }) || tab.execution ||
                   (row.selector === undefined && companionInputs.get(node.id)?.has(row.address.port))) {
-                reportGestureRefusal(tab.id, [diag('warning', 'validation', 'asset.replacement.unavailable',
+                reportGestureRefusal([diag('warning', 'validation', 'asset.replacement.unavailable',
                   message('problems.assetReplacementUnavailable'))])
                 return
               }

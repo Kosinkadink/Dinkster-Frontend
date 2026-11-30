@@ -2356,6 +2356,6 @@
   "canvas.record.wholeRecord": "Whole record",
   "canvas.record.noFields": "No fields",
   "canvas.record.fieldOf": "Field of {record}",
-  "canvas.members.cannotReorder": "These items cannot be reordered.",
-  "canvas.editRefused": "That change could not be made."
+  "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
+  "canvas.editRefused": "Cannot make that change: it is not supported here."
 }
