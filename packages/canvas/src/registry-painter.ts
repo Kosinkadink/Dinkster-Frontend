@@ -269,8 +269,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // has in use, after the word "auto". A kept row shows its own word before
     // its value instead, and then no "auto".
     const automatic = value === undefined ? row.automatic : undefined
-    const unsetNumber = row.optional === true && row.spec.default === undefined
-      && (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT')
+    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
     // The same word as the open field's mark, in the current language.
@@ -287,7 +287,6 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     }
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
-    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     const inRow = tokens.widgetEditing === 'in-row'
     // In-row editing draws a number's after-run mode as an icon before its value instead of the chip.
     const modeIcon = inRow && numeric && row.controllerMode !== undefined ? row.controllerMode : undefined
