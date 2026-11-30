@@ -914,7 +914,7 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const packs = [{ id: 'broken', displayName: 'Broken Pack' }]
+    const [packs, setPacks] = createSignal([{ id: 'broken', displayName: 'Broken Pack' }])
     const answer: PackSettings = {
       packId: 'broken', displayName: 'Broken Pack',
       schema: { type: 'object', additionalProperties: false, properties: {
@@ -932,7 +932,7 @@ describe('SettingsDialog search', () => {
     }
     const [currentClient, replaceClient] = createSignal(client)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{
-      get client() { return currentClient() }, packs: () => packs,
+      get client() { return currentClient() }, packs,
     }} />, root)
     try {
       root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
@@ -976,6 +976,30 @@ describe('SettingsDialog search', () => {
       previousPrincipalRead({ ...answer, values: { enabled: false } })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(toggle().getAttribute('aria-checked')).toBe('true')
+      let releaseMiddle!: (value: PackSettings) => void
+      const together = {
+        principalGeneration: coreSignal(0),
+        fetchPackSettings: vi.fn((id: string) => id === 'middle'
+          ? new Promise<PackSettings>((resolve) => { releaseMiddle = resolve })
+          : Promise.resolve({ ...answer, packId: id })),
+        updatePackSettings: vi.fn(async () => answer),
+      }
+      setPacks(['first', 'middle', 'last'].map((id) => ({ id, displayName: `${id} pack` })))
+      replaceClient(together as typeof client)
+      await vi.waitFor(() => expect(together.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await Promise.resolve(); await Promise.resolve()
+      expect(root.querySelector('[data-pack-id]')).toBeNull()
+      expect(root.textContent).not.toContain('first pack')
+      releaseMiddle({ ...answer, packId: 'middle', schema: { ...answer.schema, properties: {}, required: [] }, values: {} })
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(3))
+      expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
+      expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
+      together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
+      together.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))
+      expect(root.textContent?.match(/You do not have access to pack settings/g)).toHaveLength(1)
+      expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(0)
+      expect(retry()).toBeUndefined()
     } finally { unmount() }
   })
 })

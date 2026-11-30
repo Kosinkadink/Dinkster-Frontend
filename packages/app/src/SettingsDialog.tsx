@@ -18,7 +18,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
-import { createPageLoad, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -32,9 +32,51 @@ export interface PackSettingsClient extends Pick<DinksterConnection, 'principalG
   ): Promise<PackSettings>
 }
 
-function PackSettingsPanel(props: {
+interface PackSettingsLoad {
   readonly packId: string
   readonly client: PackSettingsClient
+  readonly page: ReturnType<typeof createPageLoad<PackSettings>>
+  readonly read: () => Promise<PackSettings>
+}
+
+function PackSettingsPage(props: {
+  readonly client: PackSettingsClient
+  readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
+  readonly onCopyId: (id: string) => void
+}) {
+  const message = useAppMessage()
+  const principal = createMemo(() => useSignal(props.client.principalGeneration))
+  const load = createMemo(() => {
+    principal()()
+    const client = props.client
+    const packs = props.packs().map((pack) => ({
+      ...pack, client, packId: pack.id, page: createPageLoad<PackSettings>(),
+      read: async () => {
+        try { return await client.fetchPackSettings(pack.id) }
+        catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
+      },
+    }))
+    const page = createPageLoad<typeof packs>()
+    const read = async () => {
+      await Promise.all(packs.map((pack) => pack.page.load(pack.read)))
+      if (packs.length > 0 && packs.every((pack) => {
+        const error = pack.page.error()
+        return error instanceof PageLoadError && !error.retryable
+      })) throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
+      return packs
+    }
+    return { page, read }
+  })
+  createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
+  return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
+    {(packs) => <div class="dinkster-stack"><For each={packs}>{(pack) => <ProductSettingsSection title={pack.displayName}>
+      <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
+    </ProductSettingsSection>}</For></div>}
+  </ProductPageLoad>
+}
+
+function PackSettingsPanel(props: {
+  readonly load: PackSettingsLoad
   readonly onCopyId: (id: string) => void
 }) {
   const message = useAppMessage()
@@ -45,20 +87,9 @@ function PackSettingsPanel(props: {
   let revision = 0
   let generation = 0
   let stored: PackSettings | undefined
-  const principal = createMemo(() => useSignal(props.client.principalGeneration))
-  const load = createMemo(() => {
-    principal()()
-    const client = props.client
-    const packId = props.packId
-    const page = createPageLoad<PackSettings>()
-    const read = async () => {
-      try { return await client.fetchPackSettings(packId) }
-      catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed')) }
-    }
-    return { client, packId, page, read }
-  })
+  const load = () => props.load
   createEffect(() => {
-    const owner = load()
+    load()
     generation++
     writes = Promise.resolve()
     stored = undefined
@@ -66,7 +97,6 @@ function PackSettingsPanel(props: {
     setSaving(false)
     setError(undefined)
     onCleanup(() => { generation++ })
-    void owner.page.load(owner.read)
   })
   createEffect(() => {
     const answer = load().page.value()
@@ -101,12 +131,13 @@ function PackSettingsPanel(props: {
     await writes
   }
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    <Show when={settings()}>{(loaded) => <div class="pack-settings" data-pack-id={props.packId}>
+    <Show when={settings()}>{(loaded) => <div class="pack-settings" data-pack-id={load().packId}>
+    <Show when={loaded().schema.required.length === 0}><p class="pack-settings-status">{message('settingsDialog.pack.empty')}</p></Show>
     <p class="pack-settings-status" aria-live="polite">{saving() ? message('settingsDialog.pack.saving') : ''}</p>
     <Show when={error()}>{(text) => <p class="pack-settings-error" role="alert">{text()}</p>}</Show>
     <For each={loaded().schema.required}>{(name) => {
       const field = loaded().schema.properties[name]!
-      const controlId = `pack-setting-${props.packId}-${name}`
+      const controlId = `pack-setting-${load().packId}-${name}`
       const ids = productFieldIds(controlId)
       const value = () => settings()?.values[name] ?? field.default
       const describedBy = field.description === undefined ? undefined : ids.description
@@ -502,7 +533,7 @@ export function SettingsDialog(props: {
           <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
-        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <For each={packSettings().packs()}>{(pack) => <ProductSettingsSection title={pack.displayName}><PackSettingsPanel packId={pack.id} client={packSettings().client} onCopyId={(id) => { void copyId(id) }} /></ProductSettingsSection>}</For>}</Show>
+        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
         <Show when={group() === 'engine'}><For each={(props.backends ?? []).filter((backend): backend is Extract<Backend, { protocol: 'dinkster' }> => backend.protocol === 'dinkster')}>{(backend) => <>
           <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
           <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
