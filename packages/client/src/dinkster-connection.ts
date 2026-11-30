@@ -1578,6 +1578,10 @@ export interface AccountStatus {
   readonly principalRevision?: string
   readonly profile: { readonly displayName: string | null; readonly email: string | null } | null
   readonly signIn: 'idle' | 'pending' | 'failed'
+  /** A pending sign-in that will trust this engine's computer with the account's secrets. */
+  readonly machineSignIn?: { readonly computerName: string }
+  /** Why the last attempt failed, such as `account-sign-in-denied` or `account-sign-in-expired`. */
+  readonly signInError?: string
 }
 
 function decodeAccountStatus(value: unknown): AccountStatus {
@@ -1608,6 +1612,9 @@ function decodeAccountStatus(value: unknown): AccountStatus {
     ...(row['principalRevision'] === undefined ? {} : { principalRevision: row['principalRevision'] as string }),
     profile: person === null ? null : { displayName: text(person['displayName']), email: text(person['email']) },
     signIn: signIn['state'],
+    ...(signIn['state'] === 'pending' && signIn['machineSignIn'] === true && typeof signIn['computerName'] === 'string'
+      ? { machineSignIn: { computerName: signIn['computerName'] } } : {}),
+    ...(signIn['state'] === 'failed' && typeof signIn['error'] === 'string' ? { signInError: signIn['error'] } : {}),
   }
 }
 
@@ -4571,6 +4578,17 @@ export class DinksterConnection {
   async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountRequestGeneration
     return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
+  }
+
+  /**
+   * The single-use code a machine sign-in's browser page may ask for. Read
+   * only when the person says the page asks for it; status never carries it.
+   */
+  async accountSignInCode(signal?: AbortSignal): Promise<string> {
+    const payload = await this.accountRequest('POST', '/api/account/sign-in/code', signal) as Record<string, unknown> | null
+    const code = payload?.['code']
+    if (typeof code !== 'string' || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) throw new Error('Malformed account sign-in code')
+    return code
   }
 
   async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {

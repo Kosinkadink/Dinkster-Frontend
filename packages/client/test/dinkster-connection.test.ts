@@ -174,6 +174,26 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.disconnect()
 })
 
+it('reads a machine sign-in and its code only through the code route', async () => {
+  const base = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let status: Record<string, unknown> = { ...base, signIn: { state: 'pending', machineSignIn: true, computerName: 'studio-pc' } }
+  const requests: string[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      requests.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+      return url.endsWith('/api/account/sign-in/code') ? jsonResponse(200, { code: 'KQ7M-2XPD' }) : jsonResponse(200, status)
+    },
+  })
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'pending', machineSignIn: { computerName: 'studio-pc' } })
+  expect(requests).toEqual(['GET /api/account'])
+  expect(await connection.accountSignInCode()).toBe('KQ7M-2XPD')
+  expect(requests.at(-1)).toBe('POST /api/account/sign-in/code')
+  status = { ...base, signIn: { state: 'pending' } }
+  expect(await connection.accountStatus()).not.toHaveProperty('machineSignIn')
+  status = { ...base, signIn: { state: 'failed', error: 'account-sign-in-expired' } }
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'failed', signInError: 'account-sign-in-expired' })
+})
+
 it('decodes and revalidates static registry import metadata without backend credentials or installed schemas', async () => {
   const row = { pack: 'dinkster-text', version: '0.0.1',
     rule: { from: 'StringLength', cases: [{ to: 'dinkster.text.string_length',

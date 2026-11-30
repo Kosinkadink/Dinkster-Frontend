@@ -1,9 +1,13 @@
-import { Show, createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { AccountStatus, DinksterConnection } from '@dinkster/client'
-import { ProductAccountMenu, ProductSignInControl } from '@dinkster/ui'
+import { ProductAccountMenu, ProductButton, ProductDialog, ProductNotice, ProductPanel, ProductSignInControl, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { failureMessage } from './request-failure.js'
 
-type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount'>
+type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'>
+
+/** What the "Sign in" dialog of a machine sign-in shows; undefined while it is closed. */
+export type MachineSignInState = 'waiting' | 'denied' | 'expired'
 
 const ACCOUNT_POLL_MS = 2000
 
@@ -14,15 +18,22 @@ export interface AccountSession {
   readonly pending: Accessor<boolean>
   /** The sign-in page of a pending sign-in this window started. */
   readonly authorizationUrl: Accessor<string | undefined>
+  /** The "Sign in" dialog of a machine sign-in this window started. */
+  readonly machineSignIn: Accessor<MachineSignInState | undefined>
+  /** The code the browser page may ask for, read only after the person asks for it. */
+  readonly signInCode: Accessor<{ readonly code?: string; readonly error?: string } | undefined>
   signIn(): void
   cancelSignIn(): void
   signOut(): void
   openSignInPage(): void
+  requestSignInCode(): void
 }
 
 export function createAccountSession(connection: Accessor<AccountConnection>, baseUrl: string): AccountSession {
   const [status, setStatus] = createSignal<AccountStatus>()
   const [authorizationUrl, setAuthorizationUrl] = createSignal<string>()
+  const [dialogOpen, setDialogOpen] = createSignal(false)
+  const [signInCode, setSignInCode] = createSignal<{ readonly code?: string; readonly error?: string }>()
   let generation = 0
   let refreshing: object | undefined
   let changing = false
@@ -72,6 +83,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     refreshNotified = false
     setStatus(undefined)
     setAuthorizationUrl(undefined)
+    setDialogOpen(false)
     const channel = typeof globalThis.BroadcastChannel === 'function'
       ? new BroadcastChannel(`dinkster-account:${baseUrl}`) : undefined
     notifications = channel
@@ -99,6 +111,17 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
       window.removeEventListener('focus', refresh)
     })
   })
+  const machineSignIn = createMemo((): MachineSignInState | undefined => {
+    const current = status()
+    if (!dialogOpen() || current === undefined) return undefined
+    if (current.signIn === 'pending' && current.machineSignIn !== undefined) return 'waiting'
+    if (current.signIn !== 'failed') return undefined
+    return current.signInError === 'account-sign-in-denied' ? 'denied'
+      : current.signInError === 'account-sign-in-expired' ? 'expired' : undefined
+  })
+  // Success, a generic failure, or a cancel elsewhere ends the dialog.
+  createEffect(() => { if (dialogOpen() && status() !== undefined && machineSignIn() === undefined) setDialogOpen(false) })
+  createEffect(() => { if (machineSignIn() !== 'waiting') setSignInCode(undefined) })
   const open = (url: string): void => {
     window.open(url, '_blank', 'noopener')
   }
@@ -106,20 +129,84 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     status,
     pending,
     authorizationUrl,
+    machineSignIn,
+    signInCode,
     signIn() {
       request(() => connection().startAccountSignIn(), (started) => {
         accept(started)
         setAuthorizationUrl(started.authorizationUrl)
+        setSignInCode(undefined)
+        setDialogOpen(started.machineSignIn !== undefined)
         open(started.authorizationUrl)
       })
     },
-    cancelSignIn() { request(() => connection().cancelAccountSignIn(), accept) },
+    cancelSignIn() {
+      setDialogOpen(false)
+      request(() => connection().cancelAccountSignIn(), accept)
+    },
     signOut() { request(() => connection().signOutAccount(), accept) },
     openSignInPage() {
       const url = authorizationUrl()
       if (url !== undefined) open(url)
     },
+    requestSignInCode() {
+      const selected = connection()
+      selected.accountSignInCode().then((code) => {
+        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ code })
+      }, (error: unknown) => {
+        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ error: failureMessage(error) })
+      })
+    },
   }
+}
+
+/** A machine sign-in code in groups of four, however the engine grouped it. */
+const groupedCode = (code: string): string => code.replaceAll('-', '').match(/.{1,4}/g)!.join('-')
+
+/**
+ * The "Sign in" dialog while a machine sign-in waits for the browser. The
+ * code is shown only after the person says the page asks for it, and goes to
+ * the clipboard only through Copy. Closing or Cancel ends the sign-in.
+ */
+export function MachineSignInDialog(props: { readonly session: AccountSession }) {
+  const message = useAppMessage()
+  return (
+    <Show when={props.session.machineSignIn()}>{(state) => (
+      <ProductDialog title={message('shell.account.signInTitle')} testId="machine-sign-in" onDismiss={() => props.session.cancelSignIn()}>
+        <Show when={state() === 'waiting'} fallback={
+          <ProductPanel fill="quiet"><p class="machine-sign-in-text">{message(state() === 'denied' ? 'shell.account.signInDenied' : 'shell.account.signInExpired')}</p></ProductPanel>
+        }>
+          <ProductPanel fill="quiet">
+            <Show when={props.session.signInCode()?.code} fallback={<>
+              <p class="machine-sign-in-text">{message('shell.account.finishInBrowser')}</p>
+              <span><ProductTextButton label={message('shell.account.pageAsksForCode')} onClick={() => props.session.requestSignInCode()} /></span>
+            </>}>{(code) => <>
+              <p class="machine-sign-in-text">{message('shell.account.typeCode')}</p>
+              <span class="machine-sign-in-code">
+                <output class="dinkster-mono">{groupedCode(code())}</output>
+                <ProductTextButton label={message('shell.account.copyCode')} onClick={() => { void navigator.clipboard.writeText(code()) }} />
+              </span>
+            </>}</Show>
+          </ProductPanel>
+          <Show when={props.session.signInCode()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
+          <ProductPanel fill="quiet"><p class="machine-sign-in-text" data-quiet>{message('shell.account.trustsComputer', { name: props.session.status()?.machineSignIn?.computerName ?? '' })}</p></ProductPanel>
+        </Show>
+        <footer class="dinkster-dialog-actions">
+          <Show when={state() === 'waiting' && props.session.authorizationUrl() !== undefined}>
+            <div class="dinkster-dialog-secondary-action">
+              <ProductTextButton label={message('shell.account.openPageAgain')} onClick={() => props.session.openSignInPage()} />
+            </div>
+          </Show>
+          <div class="dinkster-dialog-primary-actions">
+            <ProductButton onClick={() => props.session.cancelSignIn()}>{message('common.cancel')}</ProductButton>
+            <Show when={state() !== 'waiting'}>
+              <ProductButton fill="solid" onClick={() => props.session.signIn()}>{message('shell.account.signInAgain')}</ProductButton>
+            </Show>
+          </div>
+        </footer>
+      </ProductDialog>
+    )}</Show>
+  )
 }
 
 /**

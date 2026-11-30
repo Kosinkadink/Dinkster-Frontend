@@ -114,3 +114,25 @@
   min-width: 0;
   gap: var(--dinkster-space-8);
 }
+
+.machine-sign-in-text {
+  margin: 0;
+}
+
+.machine-sign-in-text[data-quiet] {
+  color: var(--dinkster-text-secondary);
+}
+
+.machine-sign-in-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--dinkster-space-16);
+}
+
+.machine-sign-in-code > output {
+  font-size: var(--dinkster-type-title-size);
+  line-height: var(--dinkster-type-title-line);
+  letter-spacing: 0.08em;
+  user-select: all;
+}

@@ -277,3 +277,87 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
   await expect(submenu.locator('[data-item-id="account.identity"]')).toContainText('Alex Rivers')
   await expect(submenu.locator('[data-item-id="account.signOut"]')).toBeVisible()
 })
+
+nativeTest('a machine sign-in shows its code only on request and ends when the dialog closes', async ({ page, context }, testInfo) => {
+  const signedOut = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let signIn: Record<string, unknown> = { state: 'idle' }
+  const opened: string[] = []
+  const calls: string[] = []
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.exposeFunction('recordOpen', (url: string) => { opened.push(url) })
+  await page.addInitScript(() => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } }))
+    window.open = ((url: string) => {
+      void (window as unknown as { recordOpen(value: string): void }).recordOpen(String(url))
+      return null
+    }) as typeof window.open
+  })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/account', (route) => route.fulfill({ json: { ...signedOut, signIn } }))
+  await page.route('/api/account/sign-in', (route) => {
+    calls.push(route.request().method())
+    if (route.request().method() === 'DELETE') {
+      signIn = { state: 'idle' }
+      return route.fulfill({ json: { ...signedOut, signIn } })
+    }
+    signIn = { state: 'pending', machineSignIn: true, computerName: 'studio-pc' }
+    return route.fulfill({ status: 202, json: { ...signedOut, signIn, authorizationUrl: 'http://127.0.0.1:43123/start' } })
+  })
+  await page.route('/api/account/sign-in/code', (route) => {
+    calls.push('CODE')
+    return route.fulfill({ json: { code: 'KQ7M-2XPD' } })
+  })
+  await page.goto('/')
+  const rail = page.getByRole('navigation', { name: 'Primary navigation' })
+  await expect(rail.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await page.evaluate(() => navigator.clipboard.writeText('unchanged'))
+  const dialog = page.getByRole('dialog', { name: 'Sign in', exact: true })
+  const start = async () => {
+    await rail.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(dialog).toContainText('Finish signing in on the Dinkster page that opened in your browser.')
+  }
+
+  await start()
+  await expect(dialog).toContainText('Signing in trusts this computer, studio-pc, with the secrets in your account.')
+  await expect(dialog.getByRole('button', { name: 'The page asks for a code', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Open the page again', exact: true })).toBeVisible()
+  await page.waitForTimeout(2500)
+  expect(calls).toEqual(['POST'])
+  expect(opened).toEqual(['http://127.0.0.1:43123/start'])
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-waiting.png'), animations: 'disabled' })
+
+  await dialog.getByRole('button', { name: 'The page asks for a code', exact: true }).click()
+  await expect(dialog.locator('output')).toHaveText('KQ7M-2XPD')
+  await expect(dialog).toContainText('Type this code on the Dinkster page that opened in your browser.')
+  await expect(dialog.getByRole('button', { name: 'The page asks for a code', exact: true })).toHaveCount(0)
+  expect(calls).toEqual(['POST', 'CODE'])
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('unchanged')
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-code.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('KQ7M-2XPD')
+  await dialog.getByRole('button', { name: 'Open the page again', exact: true }).click()
+  await expect.poll(() => opened).toEqual(['http://127.0.0.1:43123/start', 'http://127.0.0.1:43123/start'])
+
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'DELETE'])
+  await start()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'DELETE', 'POST', 'DELETE'])
+
+  for (const [error, text, picture] of [
+    ['account-sign-in-expired', 'Sign-in was not finished in time.', 'machine-sign-in-expired.png'],
+    ['account-sign-in-denied', 'Sign-in was not allowed in the browser.', 'machine-sign-in-denied.png'],
+  ] as const) {
+    await start()
+    signIn = { state: 'failed', error }
+    await expect(dialog).toContainText(text)
+    await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Cancel', 'Sign in again'])
+    await page.screenshot({ path: testInfo.outputPath(picture), animations: 'disabled' })
+    await dialog.getByRole('button', { name: 'Sign in again', exact: true }).click()
+    await expect(dialog).toContainText('Finish signing in on the Dinkster page that opened in your browser.')
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+})
