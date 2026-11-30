@@ -71,6 +71,105 @@ async function open(
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+test('administration waits for answers and retains controls while refreshing', async ({ page }, testInfo) => {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date())
+  await page.route('**/admin-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Administration test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.reads = []; window.frames = [];
+      function frame() {
+        const answer = document.querySelector('.dinkster-page-load-answer');
+        if (answer) window.frames.push(answer.textContent);
+        requestAnimationFrame(frame);
+      } requestAnimationFrame(frame);
+      window.dispose = adminView({root:document.getElementById('root'), request:path => new Promise((resolve,reject) => window.reads.push({path,resolve,reject}))});
+    </script></body></html>`,
+  }))
+  await page.goto('/admin-fixture')
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible()
+  await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
+  await expect(page.getByText('No accounts found.')).toHaveCount(0)
+  await page.clock.runFor(199)
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.clock.runFor(1)
+  await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
+  const account = {
+    id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
+    admin: false, real_partner_access: true, daily_limit_mode: 'default', daily_limit_usd: null,
+  }
+  await page.evaluate((account) => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[0]!.resolve([account])
+  }, account)
+  await page.clock.runFor(300)
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  await page.clock.runFor(32)
+  const frames = await page.evaluate(() => (window as unknown as { frames: string[] }).frames)
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toHaveLength(1)
+  expect(frames[0]).toContain('Alice')
+  expect(frames[0]).not.toContain('No accounts found.')
+  await page.screenshot({ path: testInfo.outputPath('administration-ready.png') })
+
+  const search = page.getByRole('searchbox', { name: 'Search accounts' })
+  const input = await search.elementHandle()
+  await search.fill('Bob')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.clock.runFor(1000)
+  await expect(search).toHaveValue('Bob')
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { path: string; resolve(value: unknown): void }[] }
+    if (!state.reads[1]!.path.includes('search=Bob')) throw new Error('Search query was not sent')
+    state.reads[1]!.resolve([])
+  })
+  await expect(page.getByText('No accounts found.')).toBeVisible()
+  await expect(page.getByText('Alice', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-empty.png') })
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click()
+  await expect(page.getByText('No invitations yet.')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void; reject(reason: unknown): void }[] }
+    state.reads[3]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+    state.reads[2]!.resolve([{ email: 'stale@example.test', real_partner_access: true }])
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByText('stale@example.test')).toHaveCount(0)
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[4]!.resolve({ default_daily_limit_usd: '3.25', daily_total_limit_usd: '81.50', monthly_total_limit_usd: null })
+  })
+  await expect(page.getByRole('textbox', { name: 'Default daily limit per account (USD)' })).toHaveValue('3.25')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toBeEnabled()
+  await page.clock.runFor(1000)
+  await page.screenshot({ path: testInfo.outputPath('administration-settings.png') })
+  await page.getByRole('textbox', { name: 'QA-wide daily total (USD)' }).fill('91.75')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Undo changes', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
+  })
+  await expect(page.getByRole('alert')).toContainText('You do not have access.')
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(page.getByText('No changes yet.')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
+})
+
 test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
   await open(page)
   const fail = async (status = 503) => page.evaluate(async (status) => {
