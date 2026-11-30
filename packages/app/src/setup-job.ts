@@ -1,7 +1,8 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { createPageLoad } from '@dinkster/ui'
 import { RequestFailure, requestFetch, requestFailure } from '@dinkster/client'
-import { failureMessage } from './request-failure.js'
+import { t } from '@dinkster/core'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -143,9 +144,13 @@ export function createSetupController(options: {
     if (next.root !== undefined) params.set('root', next.root)
     if (next.channel !== undefined) params.set('channel', next.channel)
     if (next.variant !== undefined) params.set('variant', next.variant)
-    const result = await request<{ plan: SetupPlan; activeJob: SetupJob | null }>(`?${params}`)
-    if (!disposed && current === generation) setJob(result.activeJob)
-    return result.plan
+    try {
+      const result = await request<{ plan: SetupPlan; activeJob: SetupJob | null }>(`?${params}`)
+      if (!disposed && current === generation) setJob(result.activeJob)
+      return result.plan
+    } catch (cause) {
+      throw pageLoadFailure(cause, t('setup.loadFailed'))
+    }
   }
 
   const refresh = (next: SetupQuery = query) => page.load(() => readPlan(next))

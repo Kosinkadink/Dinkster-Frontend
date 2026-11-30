@@ -2291,6 +2291,7 @@
   "projects.restore.failed": "{project} could not be restored.",
   "setup.editorTitle": "Set up Dinkster on this computer",
   "setup.loading": "Checking this computer",
+  "setup.loadFailed": "Could not check this computer",
   "setup.folder": "Install to",
   "setup.chooseFolder": "Choose another folder",
   "setup.build": "Build",

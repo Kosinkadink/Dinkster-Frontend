@@ -12,9 +12,11 @@ import {
   ProductListRow,
   ProductLoading,
   ProductNotice,
+  ProductPanelMessage,
   ProductPage,
   ProductSection,
   ProductShell,
+  ProductTextButton,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 
@@ -97,9 +99,6 @@ declare global {
   }
 }
 
-const unavailable =
-  'By the way, these projects and files cannot be shown with the installed tools.'
-
 function Library() {
   const bridge = window.dinksterLibrary
   const [installation, setInstallation] = createSignal<LibraryEntry>()
@@ -136,9 +135,10 @@ function Library() {
       if (active) setOpening(false)
     }
   }
-  const [installations] = createResource(async () => {
+  const [installations, { refetch: refetchInstallations }] = createResource(async () => {
     try {
       if (!bridge) throw new Error('Desktop library bridge is unavailable')
+      setNotice(false)
       return await bridge.installations()
     } catch {
       setNotice(true)
@@ -168,7 +168,8 @@ function Library() {
           onDismiss={() => setNotification(undefined)}
         />
         <Show when={notice()}>
-          <ProductNotice>{unavailable}</ProductNotice>
+          <ProductPanelMessage tone="error" message="Could not load installations"
+            action={<ProductTextButton label="Try again" onClick={() => void refetchInstallations()} />} />
         </Show>
         <Show
           when={installation()}
@@ -257,7 +258,6 @@ function Library() {
                     load={(cursor) =>
                       bridge!.projects(selectedInstallation.id, cursor)
                     }
-                    onError={() => setNotice(true)}
                     onSelect={(entry) => {
                       setNotice(false)
                       setProject(entry)
@@ -296,11 +296,6 @@ function Library() {
                             message: 'Software restored and project opened.',
                           })
                         }
-                        onError={() =>
-                          setError(
-                            'Software history could not be read. Select the project again to retry.',
-                          )
-                        }
                       />
                     </Show>
                     <Entries
@@ -313,7 +308,6 @@ function Library() {
                           cursor,
                         )
                       }
-                      onError={() => setNotice(true)}
                     />
                     <Entries
                       title="Files"
@@ -325,7 +319,6 @@ function Library() {
                           cursor,
                         )
                       }
-                      onError={() => setNotice(true)}
                     />
                   </>
                 )}
@@ -345,20 +338,21 @@ function SoftwareHistory(props: {
     | undefined
   apply: (token: string, alternative: number) => Promise<void>
   onSuccess: () => void
-  onError: () => void
 }) {
   const [restoring, setRestoring] =
     createSignal<LibraryHistory['entries'][number]>()
+  const [failed, setFailed] = createSignal(false)
   let active = true
   onCleanup(() => {
     active = false
   })
   const [history, { refetch }] = createResource(async () => {
     try {
+      setFailed(false)
       const result = await props.load()
       return active ? result : undefined
     } catch {
-      if (active) props.onError()
+      if (active) setFailed(true)
       return undefined
     }
   })
@@ -367,6 +361,8 @@ function SoftwareHistory(props: {
       title="Environment software history"
       description="Recorded software snapshots, not finished workflow runs. Reading history does not start an engine or restore software."
     >
+      <Show when={failed()}><ProductPanelMessage tone="error" message="Could not load software history"
+        action={<ProductTextButton label="Try again" onClick={() => void refetch()} />} /></Show>
       <Show when={history.loading}>
         <ProductLoading label="Loading software history" />
       </Show>
@@ -630,7 +626,6 @@ function Entries(props: {
   title: string
   empty: string
   load: (cursor: string | null) => Promise<LibraryPage>
-  onError: () => void
   onSelect?: (entry: LibraryEntry) => void
 }) {
   const [entries, setEntries] = createSignal<readonly LibraryEntry[]>([])
@@ -651,12 +646,13 @@ function Entries(props: {
     } catch {
       if (!active) return undefined
       setFailed(true)
-      props.onError()
       return undefined
     }
   })
   return (
     <ProductSection title={props.title}>
+      <Show when={failed()}><ProductPanelMessage tone="error" message={`Could not load ${props.title.toLowerCase()}`}
+        action={<ProductTextButton label="Try again" disabled={page.loading} onClick={() => void refetch()} />} /></Show>
       <Show when={entries().length}>
         <ProductList label={props.title}>
           <For each={entries()}>

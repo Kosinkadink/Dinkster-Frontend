@@ -2287,6 +2287,7 @@
   "projects.restore.failed": "无法恢复 {project}。",
   "setup.editorTitle": "在此计算机上设置 Dinkster",
   "setup.loading": "正在检查此计算机",
+  "setup.loadFailed": "无法检查此计算机",
   "setup.folder": "安装到",
   "setup.chooseFolder": "选择其他文件夹",
   "setup.build": "版本",

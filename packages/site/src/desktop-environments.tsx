@@ -13,12 +13,14 @@ import {
   ProductListRow,
   ProductLoading,
   ProductNotice,
+  ProductPanelMessage,
   ProductPage,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextArea,
   ProductTextInput,
+  ProductTextButton,
   ProductToast,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
@@ -97,6 +99,7 @@ function Environments() {
   })
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
   const [bindingBaseline, setBindingBaseline] = createSignal('')
@@ -202,7 +205,8 @@ function Environments() {
       await action(bridge)
       setError(undefined)
     } catch (cause) {
-      setError(
+      if (action === refresh) setLoadFailed(true)
+      else setError(
         cause instanceof Error
           ? cause.message
           : 'The environment operation failed. Review the environment before retrying.',
@@ -211,8 +215,10 @@ function Environments() {
       setBusy(false)
     }
   }
-  const refresh = async (host: EnvironmentBridge) =>
+  const refresh = async (host: EnvironmentBridge) => {
     setEnvironments((await host.list()).projects)
+    setLoadFailed(false)
+  }
   onMount(() => {
     void perform(refresh)
   })
@@ -566,6 +572,8 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
+        <Show when={loadFailed()}><ProductPanelMessage tone="error" message="Could not load environments"
+          action={<ProductTextButton label="Try again" disabled={busy()} onClick={() => void perform(refresh)} />} /></Show>
         <Show when={error()}>
           {(message) => (
             <ProductErrorBanner onDismiss={() => setError(undefined)}>
