@@ -30,6 +30,7 @@ import {
   elabOutputsOf,
   elaborateInterface,
   EMPTY_CONNECTIVITY,
+  formatReadOnlyValue,
   type ElaborateOptions,
   hasPreviewSurface,
   inputsOf,
@@ -2146,9 +2147,9 @@ function missingConnections(
   return { inputs: [...ins.values()], outputs: [...outs.values()], taps: [...taps] }
 }
 
-/** Safe single-line preview of a stored JSON value for fallback rows. */
+/** Bounded read-only text for stored values whose schema is missing. */
 function fallbackValueText(value: Json | undefined): string {
-  const s = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
+  const s = value === undefined ? '' : formatReadOnlyValue(value)
   const limit = canvasPaintTokens.scene.fallbackValueMaxCharacters
   return s.length > limit ? `${s.slice(0, limit - 1)}...` : s
 }
@@ -2233,14 +2234,16 @@ function missingLayout(
   for (const [key, value] of Object.entries(node.values ?? {})) {
     const text = fallbackValueText(value)
     const label = labels[key]!
-    rows.push({ kind: 'fallback', y, height: tokens.rowHeight, valueKey: key, label, text })
+    const lines = text.split('\n')
+    const height = tokens.rowHeight * lines.length
+    rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
     contentWidth = Math.max(
       contentWidth,
       tokens.padX * 2 + canvasPaintTokens.widget.fallback.textInset * 2 +
         measure(label, 'label') + canvasPaintTokens.widget.labelWidthPadding +
-        measure(text, 'value') + canvasPaintTokens.widget.fallbackValueWidthPadding,
+        Math.max(...lines.map((line) => measure(line, 'value'))) + canvasPaintTokens.widget.fallbackValueWidthPadding,
     )
-    y += tokens.rowHeight
+    y += height
   }
 
   // Rows never compress: manual sizes clamp to the natural row stack.

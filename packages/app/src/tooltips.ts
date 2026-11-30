@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatWidgetValue, isIntegerWidgetValue, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
@@ -281,10 +281,14 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
               : 'Value: '
     const storedPrefix = 'Stored: '
     const incomingValue = t.companion?.value ?? value
+    const readout = (value: Json): readonly string[] =>
+      isNumberWidget(row.spec)
+        ? [formatReadOnlyWidgetValue(value, row.spec)]
+        : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
     const incomingReadout = absence === undefined
-      ? context.widgetReadout?.(row, incomingValue) ?? [formatWidgetValue(incomingValue, row.spec)] : [absence]
+      ? readout(incomingValue) : [absence]
     const storedReadout = t.companion && t.connected
-      ? (context.widgetReadout?.(row, value) ?? [formatWidgetValue(value, row.spec)])
+      ? readout(value)
         .map((text, index) => index === 0 ? `${text}. Used again when the wire is removed.` : text) : []
     const storedMinimum = storedReadout.length === 0 ? 0 : measure(`${storedPrefix}${storedReadout[0]}`) +
       (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
