@@ -999,6 +999,9 @@ button.dinkster-row-main { cursor: pointer; }
 [data-density='site'] .dinkster-consent-copy { display: grid; gap: var(--dinkster-space-12); }
 [data-density='site'] .dinkster-consent-permissions { display: grid; gap: var(--dinkster-space-8); color: var(--dinkster-text-primary); }
 [data-density='site'] .dinkster-consent-permissions > p { margin: 0; }
+[data-density='site'] .dinkster-consent-code { display: grid; gap: var(--dinkster-space-12); padding: var(--dinkster-space-16); border-radius: var(--dinkster-site-panel-radius); background: var(--dinkster-surface-raised); }
+[data-density='site'] .dinkster-consent-code > p { margin: 0; }
+[data-density='site'] .dinkster-consent-code .dinkster-input { font-family: var(--dinkster-font-mono); }
 [data-density='site'] .dinkster-auth-separator { margin: 0; text-align: center; color: var(--dinkster-text-secondary); }
 [data-density='site'] .dinkster-auth-card .dinkster-field { gap: var(--dinkster-site-auth-label-gap); }
 [data-density='site'] .dinkster-auth-card .dinkster-button { width: 100%; }
