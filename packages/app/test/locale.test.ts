@@ -1,4 +1,5 @@
 import { activeLocale, setLocale } from '@dinkster/core'
+import { logWarningBadge, problemBadge, PROBLEM_WARNING_BADGE } from '@dinkster/canvas'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bindLocale, bindPersistedLocale, LOCALE_SETTING_ID, registerLocaleSetting } from '../src/locale.js'
 import { SETTINGS_STORAGE_KEY, SettingsRegistry } from '../src/settings.js'
@@ -31,6 +32,17 @@ describe('app locale', () => {
     const dispose = bindLocale(settings, root, 'zh-CN')
     expect(activeLocale.get().tag).toBe('en')
     expect(root).toEqual({ lang: 'en', dir: 'ltr' })
+    for (const [locale, single, multiple] of [
+      ['zh-CN', '\u8b66\u544a', '\u8b66\u544a 3'],
+      ['fr-FR', 'Warning', 'Warning 3'],
+      ['en', 'Warning', 'Warning 3'],
+    ]) {
+      setLocale(locale!)
+      expect(logWarningBadge(1).glyph).toBe(single)
+      expect(logWarningBadge(3).glyph).toBe(multiple)
+      expect(problemBadge(PROBLEM_WARNING_BADGE, 1).glyph).toBe(single)
+      expect(problemBadge(PROBLEM_WARNING_BADGE, 3).glyph).toBe(multiple)
+    }
     dispose()
   })
 

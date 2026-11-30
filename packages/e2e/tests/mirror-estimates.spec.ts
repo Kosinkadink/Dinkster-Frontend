@@ -213,7 +213,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   // No execution has run: the mirror estimate is the only companion source.
   await expect.poll(() => sinkCompanion(page)).toEqual({ value: 3.5, state: 'estimate' })
   await expect.poll(() => mathResult(page)).toEqual({
-    text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true',
+    text: 'Before running\nfloat: 3.5\nint: 3\nboolean: true',
     estimate: true,
   })
   await expect.poll(() => page.evaluate(() => {
@@ -248,7 +248,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   const navigator = page.getByRole('listbox', { name: 'Canvas scene navigator' })
   await navigator.focus()
   await expect(navigator.getByRole('option', { name: /^Node: Math Expression/ }))
-    .toContainText('live result estimated locally: float: 3.5, int: 3, boolean: true')
+    .toContainText('result before running: float: 3.5, int: 3, boolean: true')
   await page.keyboard.press('Escape')
 
   const sinkWidget = page.getByTestId('canvas-widget-a11y')
@@ -260,7 +260,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   await expect(async () => {
     await sinkWidget.focus()
     await expect(page.getByTestId('app-tooltip'))
-      .toContainText('Mirrored estimate (computed locally, not executed): 3.5', { timeout: 1000 })
+      .toContainText('Before running (computed on this computer): 3.5', { timeout: 1000 })
   }).toPass()
 
   // BOOLEAN known values participate in the same scalar mirror and update live.
@@ -272,7 +272,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   })
   await expect.poll(() => sinkCompanion(page)).toEqual({ value: 0, state: 'estimate' })
   await expect.poll(() => mathResult(page)).toEqual({
-    text: 'Estimated locally\nfloat: 0\nint: 0\nboolean: false',
+    text: 'Before running\nfloat: 0\nint: 0\nboolean: false',
     estimate: true,
   })
 
@@ -307,7 +307,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   })
   await expect.poll(() => sinkCompanion(page)).toEqual({ value: 1.5, state: 'estimate' })
   await expect.poll(() => mathResult(page)).toEqual({
-    text: 'Estimated locally\nfloat: 1.5\nint: 1\nboolean: true',
+    text: 'Before running\nfloat: 1.5\nint: 1\nboolean: true',
     estimate: true,
   })
 
@@ -327,7 +327,7 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
   })
   await expect.poll(() => sinkCompanion(page)).toEqual({ value: 1.5, state: 'estimate' })
   await expect.poll(() => mathResult(page)).toEqual({
-    text: 'Estimated locally\nfloat: 1.5\nint: 1\nboolean: true',
+    text: 'Before running\nfloat: 1.5\nint: 1\nboolean: true',
     estimate: true,
   })
 
@@ -476,13 +476,13 @@ test('scalar estimates propagate through calculated outputs with truthful proven
   })
 
   await expect.poll(() => nodeResult(page, 'first')).toEqual({
-    text: 'Estimated locally\nfloat: 2.5\nint: 2\nboolean: true', estimate: true,
+    text: 'Before running\nfloat: 2.5\nint: 2\nboolean: true', estimate: true,
   })
   await expect.poll(() => nodeResult(page, 'second')).toEqual({
-    text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true', estimate: true,
+    text: 'Before running\nfloat: 3.5\nint: 3\nboolean: true', estimate: true,
   })
   await expect.poll(() => nodeResult(page, 'third')).toEqual({
-    text: 'Estimated locally\nfloat: 0\nint: 0\nboolean: false', estimate: true,
+    text: 'Before running\nfloat: 0\nint: 0\nboolean: false', estimate: true,
   })
   await expect.poll(() => companion(page, 'first', 'values.a')).toEqual({ value: 2 })
   await expect.poll(() => companion(page, 'second', 'values.a'))
@@ -499,7 +499,7 @@ test('scalar estimates propagate through calculated outputs with truthful proven
   const navigator = page.getByRole('listbox', { name: 'Canvas scene navigator' })
   await navigator.focus()
   await expect(navigator.locator('[data-active="true"]'))
-    .toContainText('live result estimated locally: float: 0, int: 0, boolean: false')
+    .toContainText('result before running: float: 0, int: 0, boolean: false')
   await page.keyboard.press('Escape')
 
   // A middle-node failure keeps its error and clears only its downstream suffix.
@@ -554,7 +554,7 @@ test('scalar estimates propagate through calculated outputs with truthful proven
   await expect.poll(() => companion(page, 'second', 'values.a')).toEqual({ value: 9 })
   await expect.poll(() => nodeResult(page, 'first')).toBeNull()
   await expect.poll(() => nodeResult(page, 'second')).toEqual({
-    text: 'Estimated locally\nfloat: 10\nint: 10\nboolean: true', estimate: true,
+    text: 'Before running\nfloat: 10\nint: 10\nboolean: true', estimate: true,
   })
 
   // Editing the source makes the recorded value stale; the local estimate
@@ -569,7 +569,7 @@ test('scalar estimates propagate through calculated outputs with truthful proven
   await expect.poll(() => companion(page, 'second', 'values.a'))
     .toEqual({ value: 4.5, state: 'estimate' })
   await expect.poll(() => nodeResult(page, 'second')).toEqual({
-    text: 'Estimated locally\nfloat: 5.5\nint: 5\nboolean: true', estimate: true,
+    text: 'Before running\nfloat: 5.5\nint: 5\nboolean: true', estimate: true,
   })
   await page.evaluate(() => {
     (window.__dinksterTest!.app as unknown as {

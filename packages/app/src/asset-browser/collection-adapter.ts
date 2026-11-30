@@ -37,7 +37,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     return {
       id: item.id,
       title: item.name,
-      badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} items`] : [])],
+      badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} ${item.childCount === 1 ? 'item' : 'items'}`] : [])],
       folder: { path: item.virtualPath ?? '' },
     }
   }

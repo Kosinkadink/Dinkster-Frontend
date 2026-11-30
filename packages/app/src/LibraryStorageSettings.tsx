@@ -34,7 +34,7 @@ export function LibraryStorageSettings(props: {
         ])
         return { modelSettings, status, readingRequest: request, storageRequest: storage }
       } catch (cause) {
-        throw pageLoadFailure(cause, message('storageSettings.loadFailed'))
+        throw pageLoadFailure(cause, message('storageSettings.loadFailed'), message('request.access.storage'))
       }
     }
     return { page, read }

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal as createSolidSignal, For, onCle
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type JsonObject } from '@dinkster/core'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
-import { ProductPanelMessage } from '@dinkster/ui'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { Check, RotateCw, Upload, X } from 'lucide-solid'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, committableAssetRef, mediaAcceptsFile, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
@@ -183,7 +183,8 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   // undefined = discovery not settled; [] = settled with nothing browsable.
   const [assetSources, setAssetSources] = createSolidSignal<readonly AssetSourceAdapter[] | undefined>(undefined)
   const [assetSourcesError, setAssetSourcesError] = createSolidSignal<string | undefined>(undefined)
-  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<string | undefined>(undefined)
+  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<PageLoadError>()
+  const [mountDiscoveryLoading, setMountDiscoveryLoading] = createSolidSignal(false)
   const [logicalModels, setLogicalModels] = createSolidSignal<readonly LogicalModel[] | undefined>(undefined)
   const [logicalModelsError, setLogicalModelsError] = createSolidSignal<string | undefined>(undefined)
   const [logicalModelsLoading, setLogicalModelsLoading] = createSolidSignal(false)
@@ -383,6 +384,28 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     }
   }
 
+  const loadAssetSources = async (): Promise<void> => {
+    if (mountDiscoveryLoading()) return
+    const backend = props.app.backendForTab(ed.tab)
+    if (backend.protocol !== 'dinkster') return
+    setMountDiscoveryLoading(true)
+    try {
+      const sources = await mountAssetSources(backend.connection, assetBrowseKind())
+      if (!live) return
+      const combined = [localAssetSource(backend.connection), ...sources]
+      setAssetSources(combined)
+      setMountDiscoveryError(undefined)
+      void loadLogicalModels(combined)
+    } catch (reason) {
+      if (live) {
+        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders'))
+        void loadLogicalModels([localAssetSource(backend.connection)])
+      }
+    } finally {
+      if (live) setMountDiscoveryLoading(false)
+    }
+  }
+
   if (ed.spec?.widgetType === 'ASSET') {
     const backend = props.app.backendForTab(ed.tab)
     const asset = isAssetRef(ed.initial) ? ed.initial : isAssetRefArray(ed.initial) ? ed.initial[0] : undefined
@@ -396,16 +419,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     } else {
       const local = localAssetSource(backend.connection)
       setAssetSources([local])
-      void mountAssetSources(backend.connection, assetBrowseKind()).then((sources) => {
-        if (!live) return
-        const combined = [local, ...sources]
-        setAssetSources(combined)
-        void loadLogicalModels(combined)
-      }).catch((reason: unknown) => {
-        if (!live) return
-        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders').message)
-        void loadLogicalModels([local])
-      })
+      void loadAssetSources()
     }
   }
 
@@ -797,11 +811,12 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                 </Show>
               </header>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+              <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
+                action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
+              <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
                 <SearchState
                   kind="empty"
                   title={`No browsable ${assetVocabulary().singular} sources`}
@@ -837,7 +852,8 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                     searchPriority="primary"
                     searchLabel={`Search ${assetVocabulary().plural}`}
                     searchPlaceholder={`Search ${assetVocabulary().plural}`}
-                    renderState={(state) => assetPickerState(state, assetVocabulary())}
+                    renderState={(state) => mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')
+                      ? <></> : assetPickerState(state, assetVocabulary())}
                     entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
                   />
                 </Show>

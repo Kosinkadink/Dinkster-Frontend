@@ -1075,38 +1075,6 @@ const nodeSetPreviews: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// node.setMirrorPreviews {graphId, nodeIds, mirrorPreviews: boolean | null}
-// ---------------------------------------------------------------------------
-
-const nodeSetMirrorPreviews: CommandDefinition = {
-  id: 'node.setMirrorPreviews',
-  run(doc, params, tx) {
-    if (!isObj(params) || !Array.isArray(params.nodeIds))
-      return [err('params.invalid', 'node.setMirrorPreviews: params must be {graphId, nodeIds[], mirrorPreviews: boolean|null}')]
-    if (params.mirrorPreviews !== null && typeof params.mirrorPreviews !== 'boolean')
-      return [err('params.invalid', 'node.setMirrorPreviews: mirrorPreviews must be null or a boolean')]
-    const mirrorPreviews = params.mirrorPreviews as boolean | null
-    const def = graphOf(doc, params.graphId)
-    if (!def) return [err('graph.missing', `node.setMirrorPreviews: unknown graph '${String(params.graphId)}'`)]
-    const graphId = params.graphId as string
-    const nodeIds = new Set<string>()
-    for (const nodeId of params.nodeIds) {
-      if (typeof nodeId !== 'string' || !def.nodes[nodeId])
-        return [err('node.missing', `node.setMirrorPreviews: unknown node '${String(nodeId)}'`)]
-      nodeIds.add(nodeId)
-    }
-    for (const nodeId of nodeIds) {
-      const path = ['graphs', graphId, 'nodes', nodeId, 'mirrorPreviews']
-      if (mirrorPreviews === null) {
-        if (def.nodes[nodeId]!.mirrorPreviews !== undefined) tx.remove(path)
-      }
-      else if (def.nodes[nodeId]!.mirrorPreviews !== mirrorPreviews) tx.set(path, mirrorPreviews)
-    }
-    return []
-  },
-}
-
-// ---------------------------------------------------------------------------
 // workflow.setPreviews {previews: PreviewMode | null}
 // ---------------------------------------------------------------------------
 
@@ -2754,7 +2722,6 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
-  nodeSetMirrorPreviews,
   nodeSetTitle,
   workflowSetPreviews,
   linkConnect,

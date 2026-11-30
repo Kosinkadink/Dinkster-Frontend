@@ -10,6 +10,7 @@ import { Check, ChevronLeft, Download, Search } from 'lucide-solid'
 import { ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
+import { ProductPanelMessage } from './messages.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -259,7 +260,7 @@ export function ProductTemplatesPage<T>(props: {
           when={templates().length > 0}
           fallback={
             props.error ?? <Show when={!props.load?.page.error()}>
-              <p class="dinkster-templates-empty">{props.empty}</p>
+              <ProductPanelMessage message={props.empty} />
             </Show>
           }
         >

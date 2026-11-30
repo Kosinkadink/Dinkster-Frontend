@@ -300,8 +300,6 @@ export function LibraryModels(props: {
   const folderCount = () => new Set(visible().flatMap((model) => model.variants.flatMap((variant) => providersFor(variant).map((location) => location.id)))).size
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
-    <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
     <Show when={!loadFailed()} fallback={<ProductPanelMessage tone="error" message={loadFailed()!.message} action={
       loadFailed()!.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined
     } />}>
@@ -339,7 +337,9 @@ export function LibraryModels(props: {
           </div>}
         </Show>
         <div class="library-model-items">
-          <Show when={rows().length > 0} fallback={<Show when={!reading()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
+          <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
+          <Show when={rows().length > 0} fallback={<Show when={!reading() && !partialError()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
             <ProductModelList label={message('library.models.title')} models={rows()}
               onDownload={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)
@@ -368,10 +368,10 @@ export function LibraryModels(props: {
               }} />
           </Show>
         </div>
-        <footer class="library-model-footer">{message('library.models.count', {
+        <Show when={!partialError()}><footer class="library-model-footer">{message('library.models.count', {
           models: message(visible().length === 1 ? 'library.models.oneModel' : 'library.models.manyModels', { count: visible().length }),
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
-        })}</footer>
+        })}</footer></Show>
       </Show>
     </Show>
     </Show>

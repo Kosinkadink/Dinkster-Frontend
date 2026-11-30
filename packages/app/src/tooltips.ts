@@ -275,7 +275,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
         : state === 'stale'
           ? 'Stale/unproven value: '
           : state === 'estimate'
-            ? 'Mirrored estimate (computed locally, not executed): '
+            ? 'Before running (computed on this computer): '
             : t.connected
               ? 'Stored: '
               : 'Value: '
