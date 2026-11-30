@@ -146,6 +146,12 @@ describe('deriveMirrorEstimates', () => {
 
     expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
     expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('sum(1e16, 1, -1e16)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('sum(1e16, 3, -1e16)')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('sum(1e16, -1e16, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('int()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('float()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('round(2.5, None)')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
     expect(preview('int("12")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
     expect(preview("float(' -3.5e1 ')")).toEqual({ outputs: { FLOAT: -35, INT: -35, BOOL: true } })
     expect(preview('float("3.5")')).toEqual({ outputs: { FLOAT: 3.5, INT: 3, BOOL: true } })

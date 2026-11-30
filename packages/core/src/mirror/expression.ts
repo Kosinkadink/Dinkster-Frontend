@@ -482,10 +482,23 @@ function unwrapVariadic(args: readonly EvalValue[]): readonly EvalValue[] {
   return args
 }
 
-function variadicSum(args: readonly EvalValue[]): ExpressionScalar {
+function variadicSum(args: readonly EvalValue[], compensated = false): ExpressionScalar {
   let total: ExpressionScalar = 0n
-  for (const value of unwrapVariadic(args)) total = pyAdd(total, requireScalar(value))
-  return total
+  let correction = 0
+  for (const value of unwrapVariadic(args)) {
+    const scalar = requireScalar(value)
+    if (compensated && typeof total === 'number') {
+      // CPython 3.12+ sum uses Neumaier compensation after its first float.
+      const next = toFloat(scalar)
+      const sum = total + next
+      correction += Math.abs(total) >= Math.abs(next) ? (total - sum) + next : (next - sum) + total
+      total = sum
+    } else {
+      total = pyAdd(total, scalar)
+    }
+  }
+  return requireScalar(typeof total === 'number' && correction !== 0 && Number.isFinite(correction)
+    ? total + correction : total)
 }
 
 function variadicExtreme(args: readonly EvalValue[], keepNew: -1 | 1): ExpressionScalar {
@@ -1125,10 +1138,18 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       // 'constructor' or 'toString' are not expression functions.
       const spec = Object.hasOwn(FUNCTIONS, node.func) ? FUNCTIONS[node.func] : undefined
       if (spec === undefined) fail(`unknown expression function '${node.func}'`)
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.args.length === 0) {
+        if (node.func === 'int') return 0n
+        if (node.func === 'float') return 0
+      }
       if (node.args.length < spec.minArgs || node.args.length > spec.maxArgs) {
         fail(`function ${node.func} received ${node.args.length} arguments`)
       }
       const args = node.args.map(evaluate)
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION) {
+        if (node.func === 'sum') return variadicSum(args, true)
+        if (node.func === 'round' && args[1] === null) return pyRound([args[0]!])
+      }
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
         (node.func === 'int' || node.func === 'float') && typeof args[0] === 'string') {
         const text = args[0].trim()
