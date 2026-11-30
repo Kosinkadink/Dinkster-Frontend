@@ -445,11 +445,13 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
     { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
     { name: 'TravelLaptop', status: 'connected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+    { name: 'OfficePC', status: 'disconnected', machineId: 'machine-office-93d0', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
     { name: 'OldLaptop', status: 'disconnected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
     { name: 'dinkster-cloud', status: 'connected', machineId: 'service-cloud-02', trusted: true, trustSource: 'service', canChangeTrust: false, canStopTrust: false },
     { name: 'Studio', status: 'connected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
   ]
   const stopWrites: unknown[] = []
+  const trustWrites: unknown[] = []
   await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } })))
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
@@ -457,6 +459,15 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     schemaVersion: 1, epoch: 1, dinkster: { version: 'machine-stop-trust-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  await page.route('/api/machines/*/trust', (route) => {
+    expect(route.request().method()).toBe('PUT')
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/OfficePC/trust')
+    trustWrites.push(route.request().postDataJSON())
+    // The engine answers an unmarked machine that is not connected as one without an identity.
+    const office = machines.find((machine) => machine.name === 'OfficePC')!
+    Object.assign(office, { machineId: null, trusted: false, trustSource: null, canChangeTrust: false })
+    return route.fulfill({ json: office })
+  })
   await page.route('/api/machines/*/stop-trust', (route) => {
     expect(route.request().method()).toBe('POST')
     expect(new URL(route.request().url()).pathname).toBe('/api/machines/TravelLaptop/stop-trust')
@@ -490,9 +501,20 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(studio.getByRole('button')).toHaveCount(0)
   await expect(settings.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(1)
   await expect(stopButton).toHaveAttribute('data-role', 'remove')
-  await expect(settings.getByRole('switch')).toHaveCount(1)
+  const office = settings.locator('[data-machine="OfficePC"]')
+  const officeSwitch = office.getByRole('switch', { name: 'Trust OfficePC', exact: true })
+  await expect(office).toContainText('Not connected')
+  await expect(officeSwitch).toHaveAttribute('aria-checked', 'true')
+  await expect(settings.getByRole('switch')).toHaveCount(2)
   await expect(settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })).toHaveAttribute('aria-checked', 'true')
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-list.png'), animations: 'disabled' })
+  await officeSwitch.click()
+  await expect(officeSwitch).toHaveCount(0)
+  await expect(office.locator('.dinkster-setting-control')).toHaveText('')
+  await expect(office.locator('output, button, .dinkster-confirmation')).toHaveCount(0)
+  await expect(office).toContainText('Not connected')
+  expect(trustWrites).toEqual([{ machineId: 'machine-office-93d0', trusted: false }])
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-office-off.png'), animations: 'disabled' })
   await laptop.screenshot({ path: testInfo.outputPath('stop-trust-signed-in-row.png'), animations: 'disabled' })
   await studio.screenshot({ path: testInfo.outputPath('stop-trust-not-secure-row.png'), animations: 'disabled' })
 
