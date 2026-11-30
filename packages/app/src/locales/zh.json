@@ -2476,7 +2476,7 @@
   "wsl.folderDescription": "WSL2 无法使用 Windows 驱动器上的模型和包。设置完成后，可用“复制 Windows 模型文件夹”将其复制过来。",
   "wsl.readFailed": "无法读取 WSL2 操作状态。开始其他操作前请重新检查。",
   "wsl.copyReadFailed": "无法读取复制进度。",
-  "wsl.unknownStart": "WSL2 操作已启动，但结果尚不明确。",
+  "wsl.unknownStart": "WSL2 操作可能已启动。其结果尚不明确。",
   "wsl.hostDescription": "WSL2 - 专用 Linux 磁盘",
   "wsl.copyModels": "复制 Windows 模型文件夹",
   "wsl.copyCompleted": "模型文件夹已复制到 Linux 磁盘。",

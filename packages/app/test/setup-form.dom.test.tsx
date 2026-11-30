@@ -151,7 +151,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   button('Copy Windows model folder').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
-  expect(document.body.textContent).not.toContain('A WSL2 operation was started and its outcome is not known.')
+  expect(document.body.textContent).not.toContain('A WSL2 operation may have started. Its outcome is not known.')
   expect(button('Copy Windows model folder').disabled).toBe(false)
   copy = { id: 'copy-job', operation: 'copy-models', state: 'running', progress: { stage: 'copying-models', completed: 3072, total: 8192 } }
   button('Copy Windows model folder').click()
@@ -230,7 +230,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   remount()
   await vi.advanceTimersByTimeAsync(0)
   expect(button(action)).toBeUndefined()
-  expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
+  expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
@@ -250,7 +250,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(750)
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button(operation === 'prepare' ? 'Set up' : action)).toBeUndefined()
-  expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
+  expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   if (operation === 'copy-models') {
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
     await vi.advanceTimersByTimeAsync(0)
@@ -277,7 +277,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     }) }} />, document.body)
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Copy Windows model folder')).toBeUndefined()
-    expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
+    expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   } else {
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
@@ -285,7 +285,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button('Prepare Linux environment')).toBeUndefined()
     expect(document.querySelector('.setup-actions button')).toBeNull()
-    expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
+    expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   }
   await vi.advanceTimersByTimeAsync(0)
   expect(starts).toBe(1)
