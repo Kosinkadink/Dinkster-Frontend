@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
 import { ProductSegmented } from '@dinkster/ui'
@@ -6,11 +6,12 @@ import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js
 import { initialsOf } from './collections.js'
 import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
+import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
 import { Ellipsis } from 'lucide-solid'
 
-const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'boards', 'models'])
+const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
 type LibraryMessage = (key: string, params?: MessageParams) => string
 
@@ -24,12 +25,14 @@ export interface LibraryPanelProps {
   readonly sources: readonly CollectionSource[]
   readonly models?: (() => JSX.Element) | undefined
   readonly modelsFocus?: object | undefined
+  readonly blueprintsFocus?: object | undefined
   readonly onSourceChange?: (id: string) => void
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
   readonly catalogRecovery?: JSX.Element
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
-  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
+  /** Entry actions; a blueprint's rename carries the new name as `value`. */
+  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string, value?: string) => void | boolean | Promise<boolean | void>
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
   readonly onSourceAction?: (sourceId: string, actionId: string, owner?: string) => void
 }
@@ -147,7 +150,11 @@ function LibraryDetailRail(props: {
         {(entry) => (
           <>
             <header class="library-detail-header">
-              <span class="library-detail-initials" aria-hidden="true">{initialsOf(entry.title)}</span>
+              <span class="library-detail-initials" aria-hidden="true">
+                <Show when={props.sourceId === 'blueprints'} fallback={initialsOf(entry.title)}>
+                  <ProductIcon icon={BlueprintIcon} />
+                </Show>
+              </span>
               <span>
                 <strong>{entry.title}</strong>
                 <Show when={entry.subtitle}>{(subtitle) => <small>{subtitle()}</small>}</Show>
@@ -173,7 +180,16 @@ function LibraryDetailRail(props: {
             <Show when={(entry.actions ?? []).length > 0}>
               <div class="library-detail-actions">
                 <For each={entry.actions}>
-                  {(action) => (
+                  {(action) => props.sourceId === 'blueprints'
+                    ? <ProductButton
+                        data-testid="library-detail-action"
+                        data-action={action.id}
+                        {...(action.id === 'remove' ? { intent: 'remove' as const } : {})}
+                        onClick={() => runAction(entry, action.id)}
+                      >
+                        {action.label}
+                      </ProductButton>
+                    : (
                     <button
                       type="button"
                       data-testid="library-detail-action"
@@ -211,6 +227,9 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   }
   if (props.state.sourceLabel === 'Templates') {
     return <ProductEmptyState title={props.message('library.state.noTemplates.title')} />
+  }
+  if (props.state.sourceLabel === 'Blueprints') {
+    return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
@@ -281,6 +300,61 @@ export function LibraryPanel(props: LibraryPanelProps) {
       if (transitionSourceId() === settledSourceId) setTransitionSourceId(undefined)
     })
   }
+  // A saved blueprint is renamed in its own row and removed through a
+  // confirmation; both reach the host as ordinary entry actions.
+  const [renamingId, setRenamingId] = createSignal<string>()
+  const [removing, setRemoving] = createSignal<CollectionEntry>()
+  const [removalPending, setRemovalPending] = createSignal(false)
+  const [removalError, setRemovalError] = createSignal<string>()
+  const cancelRemoval = (): void => {
+    if (!removalPending()) setRemoving(undefined)
+  }
+  const confirmRemoval = async (): Promise<void> => {
+    const entry = removing()
+    if (entry === undefined || removalPending()) return
+    setRemovalPending(true)
+    setRemovalError(undefined)
+    try {
+      const removed = await props.onAction?.('blueprints', entry, 'remove')
+      if (removed === false) setRemovalError(message('library.blueprint.remove.failed', { name: entry.title }))
+      else setRemoving(undefined)
+    } catch {
+      setRemovalError(message('library.blueprint.remove.failed', { name: entry.title }))
+    } finally {
+      setRemovalPending(false)
+    }
+  }
+  const entryAction = (actionSourceId: string, entry: CollectionEntry, actionId: string): void => {
+    if (actionSourceId === 'blueprints' && actionId === 'rename') return void setRenamingId(entry.id)
+    if (actionSourceId === 'blueprints' && actionId === 'remove') {
+      if (removalPending()) return
+      setRemovalError(undefined)
+      setRemoving(entry)
+      return
+    }
+    props.onAction?.(actionSourceId, entry, actionId)
+  }
+  const titleEditor = (entry: CollectionEntry) => {
+    if (sourceId() !== 'blueprints' || renamingId() !== entry.id) return undefined
+    const finish = (input: HTMLInputElement, keep: boolean): void => {
+      setRenamingId(undefined)
+      const name = input.value.trim()
+      if (keep && name !== '' && name !== entry.title) props.onAction?.('blueprints', entry, 'rename', name)
+    }
+    return <ProductTextInput
+      data-testid="library-rename-input"
+      value={entry.title}
+      aria-label={message('library.blueprint.rename', { name: entry.title })}
+      ref={(input) => queueMicrotask(() => { input.focus(); input.select() })}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation()
+        if (event.key === 'Enter') finish(event.currentTarget, true)
+        if (event.key === 'Escape') finish(event.currentTarget, false)
+      }}
+      onBlur={(event) => { if (renamingId() === entry.id) finish(event.currentTarget, false) }}
+    />
+  }
   const panelSources = createMemo(() => props.sources.map((source): CollectionSource => ({
     ...source,
     page: async (request) => {
@@ -306,6 +380,10 @@ export function LibraryPanel(props: LibraryPanelProps) {
     if (props.modelsFocus === undefined || !props.models) return
     setSourceId('models')
     setTransitionSourceId(undefined)
+  })
+  createEffect(() => {
+    if (props.blueprintsFocus === undefined) return
+    untrack(() => selectSource('blueprints', selectCollection))
   })
   const sourceLabel = () => sourceId() === 'models' ? message('library.models.title') : props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
   const directSource = () => DIRECT_LIBRARY_SOURCES.has(sourceId())
@@ -430,17 +508,37 @@ export function LibraryPanel(props: LibraryPanelProps) {
                 entry={entry}
                 sourceId={sourceId()}
                 message={message}
-                {...(props.onAction ? { onAction: props.onAction } : {})}
+                onAction={entryAction}
               />
             : undefined}
         {...(props.refreshTick ? { refreshTick: props.refreshTick } : {})}
         {...(props.onActivate ? { onActivate: props.onActivate } : {})}
-        {...(props.onAction ? { onAction: props.onAction } : {})}
+        onAction={entryAction}
+        titleEditor={titleEditor}
+        entryFallback={() => sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} /> : undefined}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
       />
       </div>
       <Show when={sourceId() === 'models'}>{props.models?.()}</Show>
+      <Show when={removing()}>
+        {(entry) => (
+          <ProductConfirmationDialog
+            title={message('library.blueprint.remove.title', { name: entry().title })}
+            consequence={message('library.blueprint.remove.consequence')}
+            actionLabel={message('library.blueprint.remove.confirm')}
+            intent="remove"
+            pending={removalPending()}
+            error={removalError()}
+            onCancel={cancelRemoval}
+            onConfirm={() => { void confirmRemoval() }}
+          >
+            <ProductList label={entry().title} variant="grouped">
+              <ProductListRow title={entry().title} description={entry().subtitle} leading={<ProductIcon icon={BlueprintIcon} />} />
+            </ProductList>
+          </ProductConfirmationDialog>
+        )}
+      </Show>
     </div>
   )
 }
