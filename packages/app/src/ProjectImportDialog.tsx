@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
-import { Check, Folder, type LucideIcon } from 'lucide-solid'
+import { Check, Folder, Search, type LucideIcon } from 'lucide-solid'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
 import { ProductButton, ProductErrorBanner, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
@@ -126,8 +126,11 @@ export function ProjectImportDialog(props: {
         selectedId={selected()} ariaLabel={message('projectImport.project')}
         selectedLabel={<span class="project-import-project"><ProductIcon icon={Folder} /><span>{projects().find((project) => project.id === selected())?.name}</span></span>}
         onSelect={(option) => { setSelected(option.value); setQuery('') }} />
-      <ProductTextInput type="search" aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
-        onInput={(event) => setQuery(event.currentTarget.value)} />
+      <div class="project-import-search">
+        <ProductIcon icon={Search} />
+        <ProductTextInput type="search" aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
+          onInput={(event) => setQuery(event.currentTarget.value)} />
+      </div>
     </div>
     <div class="project-import-results" aria-busy={loading()}>
       <Show when={!error()} fallback={<ProductErrorBanner onDismiss={() => setError(false)}>{message('projectImport.readFailed')}{' '}
@@ -136,7 +139,7 @@ export function ProjectImportDialog(props: {
         <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('projectImport.loading')} />}>
           <Show when={records().length > 0} fallback={<ProductEmptyState title={props.kind.emptyLabel(projects().find((project) => project.id === selected())?.name ?? '')} />}>
             <ProductList label={props.kind.title} variant="grouped">
-              <For each={records()}>{(record) => <ProductListRow title={record.name} leading={<ProductIcon icon={props.kind.icon} />}
+              <For each={records()}>{(record) => <ProductListRow title={<strong>{record.name}</strong>} leading={<ProductIcon icon={props.kind.icon} />}
                 description={<>{message('projectImport.saved', { date: formatCollectionDate(record.created * 1000) })}
                   <Show when={refused().has(record.id)}><span class="project-import-error" role="alert">{message('projectImport.copyFailed')}</span></Show>
                 </>}

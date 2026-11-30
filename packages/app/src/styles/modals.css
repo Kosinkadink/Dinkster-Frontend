@@ -20,6 +20,10 @@
 .project-import { display: flex; flex-direction: column; min-height: 0; gap: var(--dinkster-space-16); padding: var(--dinkster-space-16); }
 .project-import-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dinkster-space-8); }
 .project-import-controls > * { min-width: 0; }
+.project-import-search { position: relative; display: flex; align-items: center; }
+.project-import-search > svg { position: absolute; left: var(--dinkster-space-8); color: var(--dinkster-text-muted); pointer-events: none; }
+.project-import-search > .dinkster-input { min-width: 0; width: 100%; padding-inline-start: var(--dinkster-space-32); }
+.project-import .dinkster-row-copy strong { font-weight: var(--dinkster-weight-bold); }
 .project-import-project { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; }
 .project-import-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-import-results { min-height: 0; max-height: 50vh; overflow: auto; }
