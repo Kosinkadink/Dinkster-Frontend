@@ -132,8 +132,19 @@ async function selectSource(page: Page, id: string): Promise<void> {
   await page.locator(`[data-testid="collection-source"][data-source="${id}"]`).click()
 }
 
-test('Library direct content preserves provenance, states, overflow, and responsive access', async ({ page }) => {
+async function copyDetails(page: Page, expected: Record<string, unknown>): Promise<void> {
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await page.getByTestId('library-detail-rail').getByRole('button', { name: 'Item actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect.poll(async () => {
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    return text === '' ? null : JSON.parse(text)
+  }).toMatchObject(expected)
+}
+
+test('Library content keeps diagnostics copyable, states, overflow, and responsive access', async ({ page }) => {
   const fixture = await installFixture(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
@@ -146,6 +157,9 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await expect(library.getByTestId('collection-entry')).toHaveCount(24)
   await library.getByTestId('collection-more').click()
   await expect(library.getByTestId('collection-entry')).toHaveCount(32)
+  const lastPack = library.getByRole('option', { name: 'Fixture Pack 32', exact: true })
+  await lastPack.scrollIntoViewIfNeeded()
+  await expect(lastPack).toBeInViewport()
 
   const pack = library.getByRole('option', { name: /deliberately long identity/ })
   await pack.scrollIntoViewIfNeeded()
@@ -153,10 +167,15 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await pack.focus()
   await expect(pack).toHaveAttribute('aria-selected', 'true')
   await pack.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect(library.getByTestId('library-detail-rail')).toContainText('registry:fixture')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(/long-identity-.*tail/)
-  const panelScroll = page.getByTestId('dock-zone-left').locator('.product-tabpanel:not([hidden])')
-  expect(await panelScroll.evaluate((element) => element.scrollTop > 0)).toBe(true)
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('registry:fixture')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText(/long-identity-.*tail/)
+  await copyDetails(page, {
+    packId: Object.keys(packs)[15],
+    source: 'registry:fixture',
+    version: '1.15.0',
+    artifactDigest: `blake3:${'10'.padStart(64, '0')}`,
+  })
+  await expect(pack).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-packs-selected-overflow-1600x950')
@@ -193,11 +212,16 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await template.focus()
   await template.evaluate((element) => element.scrollIntoView({ block: 'start' }))
   await expect(library.getByTestId('library-detail-action')).toHaveText('Open template')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(`blake3:${(95).toString(16).padStart(64, '0')}`)
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('blake3:')
+  await copyDetails(page, {
+    id: templates[15]!.id,
+    pack: Object.keys(packs)[15],
+    digest: `blake3:${(95).toString(16).padStart(64, '0')}`,
+  })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-templates-selected-1366x768')
-  await panelScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await library.getByTestId('library-detail-rail').evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(library.getByTestId('library-detail-action')).toBeInViewport()
   await library.getByTestId('library-detail-action').focus()
   await capture(page, 'after-library-templates-detail-tail-1366x768')
@@ -208,8 +232,14 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await workflow.focus()
   await workflow.press('Home')
   await expect(workflow).toHaveAttribute('aria-selected', 'true')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('application/vnd.dinkster.workflow+json')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('rev 7')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('application/vnd.dinkster.workflow+json')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('rev 7')
+  await copyDetails(page, {
+    id: `workflow/${'long-identity-'.repeat(4)}tail`,
+    digest: `blake3:${'d'.repeat(64)}`,
+    mediaType: 'application/vnd.dinkster.workflow+json',
+    revision: 7,
+  })
   await capture(page, 'after-library-workflow-provenance-1366x768')
 
   await selectSource(page, 'templates')
@@ -232,12 +262,12 @@ test('Library direct content preserves provenance, states, overflow, and respons
   fixture.setTemplateMode('error')
   await selectSource(page, 'packs')
   await selectSource(page, 'templates')
-  await expect(library.locator('[data-collection-state="error"]')).toContainText('The engine reported an error.')
+  await expect(library.locator('[data-collection-state="error"]')).toContainText('Could not load templates')
+  await expect(library.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   await capture(page, 'after-library-error-1366x768')
 
   fixture.setTemplateMode('empty')
-  await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
+  await library.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(library.locator('[data-collection-state="empty"]')).toContainText('No templates available')
   await capture(page, 'after-library-empty-1366x768')
   fixture.setTemplateMode('ready')
@@ -245,14 +275,6 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await selectSource(page, 'packs')
   await selectSource(page, 'templates')
   await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
-    app.connection.disconnect()
-  })
-  await expect(library.locator('.library-backend-context')).toContainText('disconnected')
-  await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.locator('[data-testid="collection-source"][data-source="templates"]')).toHaveCount(0)
-  await expect(library.locator('[data-testid="collection-source"][data-source="packs"]')).toHaveAttribute('aria-pressed', 'true')
   await page.setViewportSize({ width: 390, height: 844 })
   const compactSource = library.locator('.library-source-segmented')
   await expect(compactSource).toBeVisible()
@@ -261,9 +283,9 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await expect(library).toHaveAttribute('data-source', 'models')
   await compactSource.locator('label').filter({ hasText: /^Packs$/ }).click()
   await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.locator('.library-backend-context')).toContainText('Dinkster - disconnected')
+  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await capture(page, 'after-library-disconnected-narrow-390x844')
+  await capture(page, 'after-library-connected-narrow-390x844')
 
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.getByTestId('dock-resize').focus()
@@ -272,4 +294,18 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await expect(compactSource).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await capture(page, 'after-library-zoom-200-1366x768')
+
+  await page.evaluate(() => { document.documentElement.style.zoom = '' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
+    app.connection.disconnect()
+  })
+  const libraryPanel = page.getByRole('tabpanel', { name: 'Library', exact: true })
+  await expect(libraryPanel.getByRole('status')).toContainText('Engine not connected')
+  await expect(libraryPanel.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  await expect(library).toBeHidden()
+  await expect(page.getByRole('contentinfo', { name: 'Application status' }).getByRole('button', { name: 'Local: disconnected', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  await capture(page, 'after-library-disconnected-narrow-390x844')
 })
