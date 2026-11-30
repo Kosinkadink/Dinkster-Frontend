@@ -49,6 +49,7 @@ import {
   elabInputsOf,
   elaborateInterface,
   isDeprecated,
+  isMathExpressionGrammar,
   outputsOf,
   parseOccurrenceKey,
   primitiveOf,
@@ -989,7 +990,7 @@ export function deriveSceneOverlays(args: {
   for (const [nodeId, estimate] of estimates ?? []) {
     const node = args.def?.nodes[nodeId]
     const schema = node === undefined ? undefined : args.resolveSchema?.(node.type)
-    if (estimate.error === undefined || schema?.mirror?.grammarVersion !== 2 || args.draftNodes?.has(nodeId)) continue
+    if (estimate.error === undefined || !isMathExpressionGrammar(schema?.mirror?.grammarVersion) || args.draftNodes?.has(nodeId)) continue
     const diagnostic = diag('error', 'schema', 'expression.invalid', estimate.error, {
       refs: [{ graphId: args.graphId, nodeId, portId: 'expression', valueKey: 'expression', direction: 'input' }],
     })
@@ -1102,7 +1103,7 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
-    if (schema?.mirror?.kind === 'expression' && schema.mirror.grammarVersion === 2) {
+    if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
       const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
       const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])

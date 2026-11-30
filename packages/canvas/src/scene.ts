@@ -43,6 +43,7 @@ import {
   occurrenceDynamicView,
   portAddressKey,
   portRefKey,
+  projectedParentTypes,
   regionBoundaryLabels,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
@@ -64,7 +65,6 @@ import {
   type DynamicPortState,
   type ElaboratedInterface,
   type EffectiveLinkIdentity,
-  type EffectiveOccurrenceTopology,
   type GraphDef,
   type GraphDefId,
   type Json,
@@ -77,7 +77,6 @@ import {
   type PortRef,
   type RerouteTrace,
   type SchemaResolver,
-  type SolveResult,
   type TypeExpr,
   type VirtualNodeRenderModel,
   type WidgetSpec,
@@ -541,6 +540,8 @@ export const GROUP_HEADER_HEIGHT = canvasPaintTokens.group.headerHeight
 
 export interface Scene {
   readonly graphId: string
+  /** The same pinned catalog authority used to validate this graph's wires. */
+  readonly typeAcceptance?: import('@dinkster/core').TypeAcceptance
   readonly nodes: readonly SceneNode[]
   readonly links: readonly SceneLink[]
   readonly reroutes: readonly SceneReroute[]
@@ -596,150 +597,6 @@ export function boundaryNodesInGroup(scene: Scene, group: SceneGroup): Array<'in
   return scene.boundaryNodes
     .filter((node) => belongsToGroup(membership, 'boundary', node.side, group.id))
     .map((node) => node.side)
-}
-
-type ProjectedTypeConstraint = NonNullable<NonNullable<Parameters<typeof solveGraphTypes>[2]>['projectedInputs']>[number]
-
-function projectTypeThroughRegionInputs(
-  document: WorkflowDocument,
-  link: import('@dinkster/core').EffectiveLink,
-  type: TypeExpr,
-): TypeExpr {
-  if (link.identity.kind !== 'parentLeg') return type
-  let graph = document.graphs[document.root]
-  let routeIndex = 0
-  let projected = type
-  for (const nodeId of link.to.instancePath) {
-    const node = graph?.nodes[nodeId]
-    const bodyId = subgraphDefIdOf(node?.type ?? '')
-    if (node === undefined || bodyId === undefined) break
-    const index = link.identity.route.findIndex((leg, candidate) =>
-      candidate >= routeIndex && leg.graph === bodyId)
-    if (index >= 0) {
-      const leg = link.identity.route[index]!
-      if (node.region?.elementPorts?.includes(leg.boundaryId) && projected.kind === 'list') {
-        projected = projected.element
-      }
-      routeIndex = index + 1
-    }
-    graph = document.graphs[bodyId]
-  }
-  return projected
-}
-
-/** Resolve parent producers outward for occurrence-local solving and boundary display. */
-function projectedParentTypes(
-  document: WorkflowDocument,
-  resolve: SchemaResolver,
-  topology: EffectiveOccurrenceTopology,
-  graphId: string,
-): { readonly constraints: readonly ProjectedTypeConstraint[]; readonly types: ReadonlyMap<EffectiveLinkIdentity, TypeExpr> } {
-  const resolveDocumentNode = documentNodeResolver(document, resolve)
-  const types = new Map<EffectiveLinkIdentity, TypeExpr>()
-  type ProjectionSolve = {
-    readonly graph: GraphDef
-    readonly result: SolveResult
-    readonly variableSources: ReadonlyMap<import('@dinkster/core').NodeId, symbol>
-  }
-  const cache = new Map<string, ProjectionSolve>()
-  const constraintsOf = (
-    effective: EffectiveOccurrenceTopology | undefined,
-    targetGraphId: string,
-  ): readonly ProjectedTypeConstraint[] => (effective?.projectedParentLinks ?? []).flatMap((link) => {
-    if (link.to.graphId !== targetGraphId) return []
-    const solved = solveProjectionGraph(link.from.graphId, link.from.instancePath)
-    if (solved === undefined) return []
-    return traceEndpointAll(solved.graph, link.from.endpoint, buildRerouteIndex(solved.graph)).flatMap((trace) => {
-      if (trace.kind !== 'output') return []
-      const type = solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
-      if (type === undefined) return []
-      const projected = projectTypeThroughRegionInputs(document, link, type)
-      types.set(link.identity, projected)
-      return !isPortEndpoint(link.to.endpoint) ? [] : [{
-        type: projected,
-        to: link.to.endpoint,
-        label: `projected ${JSON.stringify(link.identity)}`,
-        variableSource: solved.variableSources.get(trace.ref.node)!,
-      }]
-    })
-  })
-  const solveProjectionGraph = (
-    sourceGraphId: string,
-    instancePath: readonly import('@dinkster/core').NodeId[],
-  ): ProjectionSolve | undefined => {
-    const key = JSON.stringify([sourceGraphId, instancePath])
-    const cached = cache.get(key)
-    if (cached !== undefined) return cached
-    const graph = document.graphs[sourceGraphId]
-    if (graph === undefined) return undefined
-    const owner = instancePath.length === 0 ? undefined : {
-      instancePath: instancePath.slice(0, -1),
-      node: instancePath[instancePath.length - 1]!,
-    }
-    const effective = owner === undefined ? undefined : effectiveOccurrenceTopology(document, resolve, owner)
-    const occurrenceView = occurrenceDynamicView(document, resolve, instancePath)
-    const solveGraph: GraphDef = {
-      ...graph,
-      nodes: Object.fromEntries(Object.entries(graph.nodes).map(([id, node]) => {
-        const dynamic = occurrenceView?.dynamic.get(id)
-        const values = occurrenceView?.values.get(id)
-        return [id, dynamic === undefined && values === undefined
-          ? node
-          : { ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}) }]
-      })),
-      links: effective === undefined ? graph.links : Object.fromEntries(effective.links.map((link, index) => [
-        `__projection_solve_${index}`,
-        {
-          id: `__projection_solve_${index}` as import('@dinkster/core').LinkId,
-          from: link.from.endpoint,
-          to: link.to.endpoint,
-        },
-      ])) as GraphDef['links'],
-      nets: effective === undefined ? graph.nets : {},
-    }
-    const baseConnectivity = buildGraphConnectivity(solveGraph)
-    const projectedInputKeys = new Map<string, Set<string>>()
-    const projectedOutputKeys = new Map<string, Set<string>>()
-    const projectedInputPortKeys = new Map<string, Set<string>>()
-    for (const link of effective?.projectedParentLinks ?? []) {
-      if (link.from.graphId === graph.id && isPortEndpoint(link.from.endpoint)) {
-        const keys = projectedOutputKeys.get(link.from.endpoint.node) ?? new Set<string>()
-        keys.add(link.from.endpoint.port)
-        projectedOutputKeys.set(link.from.endpoint.node, keys)
-      }
-      if (link.to.graphId === graph.id && isPortEndpoint(link.to.endpoint)) {
-        const keys = projectedInputKeys.get(link.to.endpoint.node) ?? new Set<string>()
-        keys.add(link.to.endpoint.port)
-        projectedInputKeys.set(link.to.endpoint.node, keys)
-        const ports = projectedInputPortKeys.get(link.to.endpoint.node) ?? new Set<string>()
-        ports.add(link.to.endpoint.port)
-        projectedInputPortKeys.set(link.to.endpoint.node, ports)
-      }
-    }
-    const connectivityOf = (nodeId: import('@dinkster/core').NodeId) => {
-      const base = baseConnectivity(nodeId)
-      return {
-        isInputConnected: (port: string) =>
-          projectedInputKeys.get(nodeId)?.has(port) || base.isInputConnected(port),
-        isOutputConnected: (port: string) =>
-          projectedOutputKeys.get(nodeId)?.has(port) || base.isOutputConnected(port),
-        inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPortKeys.get(nodeId) ?? [])])],
-        outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputKeys.get(nodeId) ?? [])])],
-      }
-    }
-    const result = solveGraphTypes(solveGraph, resolve, {
-      resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
-      connectivityOf,
-      projectedInputs: constraintsOf(effective, graph.id),
-    })
-    const variableSources = new Map(
-      Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]),
-    )
-    const solved = { graph: solveGraph, result, variableSources }
-    cache.set(key, solved)
-    return solved
-  }
-  return { constraints: constraintsOf(topology, graphId), types }
 }
 
 /** A field row whose stored value the host checks. */
@@ -966,6 +823,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 
 export function buildScene(input: BuildSceneInput): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
+  const typeAcceptance = input.resolve.typeAcceptance?.()
   /**
    * A node's interface as drawn. A row hidden by its `visible` shows while it
    * has a problem: a solver problem on its port, a stored value its
@@ -1028,6 +886,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
       positioned?.graph === def && graphMatchesSnapshot(positioned.graphSnapshot, def) &&
       positioned.graphs === input.document.graphs && positioned.documentExt === input.document.ext &&
+      positioned.scene.typeAcceptance === typeAcceptance &&
       positioned.seedControllerEnabled === input.seedControllerEnabled &&
       positioned.buttonNoticeHeights === input.buttonNoticeHeights &&
       positioned.tokens === input.tokens && positioned.measure === input.measure && positioned.widgetMeasure === input.widgetMeasure &&
@@ -2210,6 +2069,7 @@ export function buildScene(input: BuildSceneInput): Scene {
 
   const result: Scene = {
     graphId: input.graphId, nodes, links, reroutes, netStubs, groups, boundaryNodes,
+    ...(typeAcceptance === undefined ? {} : { typeAcceptance }),
     ...(graphView?.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }),
     diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),

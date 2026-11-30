@@ -26,11 +26,12 @@ import { outputsOf, type NodeSchema } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import {
   EXPRESSION_GRAMMAR_VERSION,
-  MATH_EXPRESSION_GRAMMAR_VERSION,
+  PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION,
   ExpressionInputUnknown,
   ExpressionMirrorError,
   evaluateExpression,
   expressionMirrorErrorMessage,
+  isMathExpressionGrammar,
   validateExpressionText,
   type ExpressionScalar,
 } from './expression.js'
@@ -59,7 +60,7 @@ export interface MirrorEstimateOptions {
 export const supportsExpressionMirror = (schema: NodeSchema): boolean =>
   schema.mirror?.kind === 'expression' &&
   (schema.mirror.grammarVersion === EXPRESSION_GRAMMAR_VERSION ||
-    schema.mirror.grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION)
+    isMathExpressionGrammar(schema.mirror.grammarVersion))
 
 /** The widget port an expression mirror reads its expression text from. */
 const EXPRESSION_MIRROR_INPUT_ID = 'expression'
@@ -184,6 +185,7 @@ export function deriveMirrorEstimates(
       })
       const driver = index.inputDriverOf.get(key)
       let value: Json | undefined
+      let preserveFloat = false
       const from = driver?.from ?? index.netSourceOf.get(key)
       if (from) {
         const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
@@ -192,6 +194,17 @@ export function deriveMirrorEstimates(
         } else if (source?.kind === 'producer') {
           value = options.producerValue?.(source.node, source.output)
             ?? estimateNode(source.node)?.outputs[source.output]
+          if (schema.mirror?.grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
+            typeof value === 'number' && Number.isInteger(value)) {
+            const producer = def.nodes[source.node]
+            const producerSchema = producer && resolveSchema(producer.type)
+            const output = producerSchema && outputsOf(producerSchema).find((output) => output.id === source.output)
+            // Integral FLOAT results are still floats. An unresolved output type
+            // cannot promise either numeric kind on an unknown runtime.
+            const type = output?.type.kind === 'concrete' ? output.type.name : undefined
+            preserveFloat = type === 'FLOAT'
+            if (type !== 'FLOAT' && type !== 'INT') value = undefined
+          }
         }
         // Selectors, cycles, and undriven chains fall through with no value.
       } else {
@@ -202,7 +215,7 @@ export function deriveMirrorEstimates(
       if (scalar === undefined) {
         resolvable = false
       }
-      variables.set(name, scalar)
+      variables.set(name, preserveFloat && typeof scalar === 'bigint' ? Number(scalar) : scalar)
     }
     if (!supportedInputShape || expression === undefined) return finish()
     if (!resolvable) {
