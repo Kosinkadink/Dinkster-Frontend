@@ -31,7 +31,8 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
-import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
+import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { ModalSurface } from './ModalSurface.js'

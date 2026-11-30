@@ -1,6 +1,6 @@
 import { jsonSameValue, type CommandInvocation, type Json } from '@dinkster/core'
 import { onCleanup, type Component } from 'solid-js'
-import { isReadOnlyTab } from '../app-state.js'
+import { isReadOnlyTab } from '../editors.js'
 import { videoEditContext } from '../video-edit-context.js'
 import { VideoEditEditor } from '../VideoEditEditor.js'
 import {

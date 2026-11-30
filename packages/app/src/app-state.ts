@@ -267,7 +267,7 @@ import {
   type ImportAssetDigestHint,
 } from './import-asset-autoresolve.js'
 import { createCoreLensRegistry } from './lenses.js'
-import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
+import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
 import { validFile3dAsset } from './file3d-preview.js'
 import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, type AssetLocationHint, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
 import { DockLayout } from './dock-layout.js'
@@ -1379,9 +1379,7 @@ export interface Tab {
   readonly replacesFrozenTabId?: string
 }
 
-export function isReadOnlyTab(tab: Tab | undefined): boolean {
-  return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
-}
+export { isReadOnlyTab } from './editors.js'
 
 export interface GlslEditorTarget {
   readonly tabId: string
