@@ -333,10 +333,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const abort = new AbortController()
     assetPreviewAbort = abort
     try {
-      const bytes = await backend.connection.fetchAssetBytes(ref.digest, abort.signal)
-      if (!live || request !== assetPreviewRequest || abort.signal.aborted || bytes === undefined ||
+      const blob = await backend.connection.fetchAssetBlob(ref.digest, abort.signal)
+      if (!live || request !== assetPreviewRequest || abort.signal.aborted || blob === undefined ||
         props.backend() !== backend || activeProjectId() !== project) return
-      const url = URL.createObjectURL(new Blob([bytes], { type: ref.mediaType }))
+      const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       replaceAssetPreview({ kind, src: url, name: ref.name,
         ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
       }, url)
