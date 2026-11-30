@@ -399,7 +399,7 @@ it('places new nodes and draws attached wires from output to input, but never an
     const output = scene.nodes.find((node) => node.id === 'lat')!
     const center = { x: output.x + output.layout.width / 2, y: output.y + output.layout.height / 2 }
     const curveIndex = calls.findIndex((call) => call.method === 'bezierCurveTo')
-    const start = calls.slice(0, curveIndex).findLast((call) => call.method === 'moveTo')!
+    const start = calls.slice(0, curveIndex).reverse().find((call) => call.method === 'moveTo')!
     expect(Number(start.args[0])).toBeCloseTo(center.x + (scene.links[0]!.x1 - center.x) * scale)
     expect(Number(start.args[1])).toBeCloseTo(center.y + (scene.links[0]!.y1 - center.y) * scale)
     calls.length = 0
