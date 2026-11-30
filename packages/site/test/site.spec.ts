@@ -703,7 +703,7 @@ for (const width of [1280, 1440, 1920, 390])
       await page.route('**/fixture', (route) =>
         route.fulfill({
           contentType: 'text/html',
-          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
+          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','machines:manage','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
         }),
       )
       await page.goto('/fixture')
@@ -718,6 +718,7 @@ for (const width of [1280, 1440, 1920, 390])
       for (const sentence of [
         'See your name, picture and email address.',
         'Stay signed in between visits.',
+        'Register machines as signed in to your account and revoke your registered machines. Registered machines can receive your secrets.',
         "See your projects and use Dinkster's online services with the access you have in each project.",
         'Use the permission api:read.',
       ])
@@ -728,6 +729,7 @@ for (const width of [1280, 1440, 1920, 390])
         'openid',
         'profile',
         'projects:gateway',
+        'machines:manage',
       ])
         await expect(page.getByText(scope, { exact: true })).toHaveCount(0)
       await expect(page.locator('pre')).toHaveCount(0)

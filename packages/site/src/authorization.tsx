@@ -19,6 +19,10 @@ const permissionDescriptions = new Map([
   ['email', 'See your email address.'],
   ['offline_access', 'Stay signed in between visits.'],
   [
+    'machines:manage',
+    'Register machines as signed in to your account and revoke your registered machines. Registered machines can receive your secrets.',
+  ],
+  [
     'projects:gateway',
     "See your projects and use Dinkster's online services with the access you have in each project.",
   ],
