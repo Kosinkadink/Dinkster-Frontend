@@ -121,14 +121,14 @@ export type EngineState = 'stopped' | 'starting' | 'ready' | 'failed'
 /** The part of the shell's navigation the page uses. */
 export interface ProjectsPageShell {
   readonly view: () =>
-    | { readonly kind: 'projects'; readonly newProject: boolean }
+    | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
     | { readonly kind: 'editor'; readonly projectId: string }
   readonly opening: () =>
     | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
-  showProjects(options?: { readonly newProject?: boolean }): void
+  showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   cancelOpening(): void
 }
 
@@ -294,6 +294,13 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const source = processSource(connection)
   const account = createAccountSession(() => connection, '')
   const [place, setPlace] = createSignal<Place>('projects')
+  const installationRoot = () => {
+    const view = props.shell.view()
+    return view.kind === 'projects' ? view.installationRoot : undefined
+  }
+  createEffect(() => {
+    if (installationRoot()) setPlace('installations')
+  })
   const [count, setCount] = createSignal<number>()
   const [setupStatus, setSetupStatus] = createSignal<SetupStatus>()
   const [engine, setEngine] = createSignal<{ state?: EngineState; open?: PageInstallation; notSetUp: boolean }>({ notSetUp: false })
@@ -379,7 +386,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
             </Match>
             <Match when={place() === 'installations'}>
-              <InstallationsView source={source} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
+              <InstallationsView source={source} installationRoot={installationRoot()} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
             </Match>
             <Match when={true}>
               <ProductProjectsView>
