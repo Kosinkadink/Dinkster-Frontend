@@ -1367,7 +1367,7 @@ export function layoutNode(
     const spec = constructs.get(construct)
     const members = node.dynamic?.[construct]?.members ?? []
     if (spec?.kind !== 'group' || typeof spec.grows !== 'string' || !members.includes(member)) return undefined
-    return { construct, member, ...(members.length <= spec.minMembers ? { disabledReason: 'The group already has its fewest members.' } : {}) }
+    return { construct, member, ...(members.length <= spec.minMembers ? { disabledReason: translate('canvas.hover.minimumMembers') } : {}) }
   }
   const rowRemoval = (item: ElaboratedInput | ElaboratedOutput, chain: readonly string[]): { remove?: MemberRemoval } => {
     if (item.kept !== undefined || item.origin.kind !== 'member' || item.origin.ghost === true || chain.at(-1) !== groupBoxKey(item.origin.construct)) return {}

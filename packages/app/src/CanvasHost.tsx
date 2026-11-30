@@ -77,6 +77,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
 import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
+  activeLocale,
   defaultValuesOf,
   formatByteProgress,
   formatByteSize,
@@ -1391,6 +1392,7 @@ function occurrenceValuesDef(def: GraphDef | undefined, scene: Scene): GraphDef 
 
 export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner }) {
   const message = useAppMessage()
+  const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
@@ -3895,19 +3897,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tooltip = {
             summary: badgeId === 'core.error.lastRun'
               ? message('problems.lastRun.changedSince')
-              : `${errors.length} execution error${errors.length === 1 ? '' : 's'}`,
+              : message('canvas.hover.badge.executionErrors', { count: errors.length, amount: String(errors.length) }),
             detail: errors.map((d) => `${d.runtime ? `${d.runtime.exceptionType}: ` : `${d.code}: `}${d.message}`),
           }
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
-          if (info) tooltip = { summary: `Subgraph: ${info.name}. Double-click to open.`, detail: [`definition ${info.defId}`, `${info.nodeCount} nodes (shared)`] }
+          if (info) tooltip = { summary: message('canvas.hover.badge.subgraph', { name: info.name }), detail: [message('canvas.hover.badge.definition', { id: info.defId }), message('canvas.hover.badge.nodes', { count: String(info.nodeCount) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
-            summary: info.deprecation?.message ?? `Deprecated: ${info.type}`,
+            summary: info.deprecation?.message ?? message('canvas.hover.badge.deprecated', { type: info.type }),
             detail: [
-              ...(info.deprecation?.since ? [`since ${info.deprecation.since}`] : []),
-              ...(info.pointer ? [`Successor: '${info.pointer.terminal}'`] : []),
+              ...(info.deprecation?.since ? [message('canvas.hover.badge.since', { version: info.deprecation.since })] : []),
+              ...(info.pointer ? [message('canvas.hover.badge.successor', { type: info.pointer.terminal })] : []),
             ],
           }
         } else if (badgeId.startsWith('core.problem.')) {
@@ -3915,8 +3917,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const details = problemMessages(nodeId, kind)
           tooltip = {
             summary: kind === 'error'
-              ? `${details.length} error${details.length === 1 ? '' : 's'}`
-              : `${details.length} warning${details.length === 1 ? '' : 's'}`,
+              ? message('canvas.hover.badge.errors', { count: details.length, amount: String(details.length) })
+              : message('canvas.hover.badge.warnings', { count: details.length, amount: String(details.length) }),
             detail: details,
           }
         }
@@ -4940,6 +4942,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly graphNodes: ReadonlyMap<string, NonNullable<WorkflowDocument['graphs'][string]>['nodes'][string]>
       readonly key: string
       readonly pathKey: string
+      readonly locale: string
       readonly registry: ReturnType<AppState['registryForTab']>
       readonly extensionsGeneration: number
       readonly extensionRevision: number
@@ -5005,6 +5008,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
       docTick() // track document + graph-stack changes
+      const currentLocale = locale().tag
       const focusRequest = diagnosticFocus()
       const reg = registry()
       const shown = reg ?? keptRegistry()
@@ -5052,6 +5056,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const canReuseScene = previousBuild !== undefined &&
         previousBuild.key === key &&
         previousBuild.pathKey === pathKey &&
+        previousBuild.locale === currentLocale &&
         previousBuild.registry === shown &&
         previousBuild.extensionsGeneration === extensionsGeneration &&
         previousBuild.extensionRevision === currentExtensionRevision &&
@@ -5128,6 +5133,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphNodes,
         key,
         pathKey,
+        locale: currentLocale,
         registry: shown,
         extensionsGeneration,
         extensionRevision: currentExtensionRevision,
@@ -5990,7 +5996,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         toolboxButton({
           id: 'core.mode',
           icon: 'sliders-horizontal',
-          label: 'Choose mode',
+          label: message('canvas.hover.toolbox.mode'),
         }),
       ]
       const rows: ToolboxRow[] = []
@@ -6015,7 +6021,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (sel.length === 1) {
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type)
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
-          modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph' }))
+          modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
         }
       }
       // One selected node gets no create button, so a subgraph node's
@@ -6025,7 +6031,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
-          label: 'Create subgraph',
+          label: message('canvas.hover.toolbox.create'),
           disabled: !canExtractSubgraph(),
         }))
       }
@@ -6034,23 +6040,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         modifications.push(toolboxButton({
           id: 'core.flattenSubgraph',
           icon: 'ungroup',
-          label: 'Flatten subgraph',
+          label: message('canvas.hover.toolbox.flatten'),
           ...(flattenRefusal !== undefined ? { disabled: true, reason: flattenRefusal.message } : {}),
         }))
       }
       rows.push([
-        toolboxButton({ id: 'core.delete', icon: 'trash-2', label: 'Delete' }),
+        toolboxButton({ id: 'core.delete', icon: 'trash-2', label: message('canvas.hover.toolbox.delete') }),
         toolboxSeparator(),
         ...modifications,
         toolboxSeparator(),
         toolboxButton({
           id: 'core.color',
           icon: 'circle',
-          label: 'Choose color',
+          label: message('canvas.hover.toolbox.color'),
           ...(typeof sharedColor === 'string' ? { iconColor: sharedColor } : {}),
         }),
         toolboxSeparator(),
-        toolboxButton({ id: 'core.more', icon: 'ellipsis-vertical', label: 'More actions' }),
+        toolboxButton({ id: 'core.more', icon: 'ellipsis-vertical', label: message('canvas.hover.toolbox.more') }),
       ])
       renderer.setToolbox(rows)
       refreshToolboxScopeHighlight()

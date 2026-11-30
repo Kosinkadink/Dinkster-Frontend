@@ -5,8 +5,7 @@ import { chromium, expect } from "@playwright/test";
 
 const frontend = process.env.DINKSTER_MODEL3D_POLICY_FRONTEND;
 const artifacts = process.env.DINKSTER_MODEL3D_POLICY_ARTIFACTS;
-const expectedLabel =
-  process.env.DINKSTER_MODEL3D_POLICY_LABEL ?? "1 GiB per file";
+const expectedLabel = process.env.DINKSTER_MODEL3D_POLICY_LABEL ?? "1 GB";
 assert.ok(frontend && artifacts);
 assert.equal(new URL(frontend).hostname, "127.0.0.1");
 assert.ok(!["3639", "5199", "8765"].includes(new URL(frontend).port));
@@ -174,38 +173,56 @@ try {
       });
       const { x, y } = await point.jsonValue();
       await page.mouse.click(x, y);
-      const quick = page.locator('[data-editor-surface="asset-quick-list"]');
-      if (await quick.isVisible())
-        await quick
-          .getByRole("button", { name: "Browse folders", exact: true })
-          .click();
-      const editor = page.getByTestId("asset-editor");
-      await expect(editor).toBeVisible();
-      await expect(editor.getByTestId("asset-upload-trigger")).toBeVisible();
-      await expect(editor).toContainText(expectedLabel);
-      const label = editor.getByText(expectedLabel, { exact: false }).last();
-      const box = await label.boundingBox();
-      assert.ok(
-        box &&
-          box.x >= 0 &&
-          box.y >= 0 &&
-          box.x + box.width <= viewport.width &&
-          box.y + box.height <= viewport.height,
+      const quick = page.locator(
+        '[data-editor-surface="asset-quick-list"] .asset-quick-list',
       );
-      await page.evaluate(() => document.fonts.ready);
-      const name = `model3d-upload-policy-${viewport.width}.png`;
-      await page.screenshot({
-        path: join(artifacts, name),
-        animations: "disabled",
-      });
-      result.captures.push({
-        name,
-        viewport,
-        label: await label.innerText(),
-        bounds: box,
-      });
+      await expect(quick).toBeVisible();
+      const editor = page.getByTestId("asset-editor");
+      for (const surface of ["quick-list", "folders"]) {
+        if (surface === "folders") {
+          await quick
+            .getByRole("button", { name: "Browse folders", exact: true })
+            .click();
+          await expect(editor).toBeVisible();
+          await expect(
+            editor.getByTestId("asset-upload-trigger"),
+          ).toBeVisible();
+        }
+        const label = (surface === "quick-list" ? quick : editor).getByText(
+          surface === "quick-list"
+            ? `Up to ${expectedLabel}`
+            : `Uploads up to ${expectedLabel} per file`,
+          { exact: true },
+        );
+        await expect(label).toBeVisible();
+        const box = await label.boundingBox();
+        assert.ok(
+          box &&
+            box.x >= 0 &&
+            box.y >= 0 &&
+            box.x + box.width <= viewport.width &&
+            box.y + box.height <= viewport.height,
+        );
+        await page.evaluate(() => document.fonts.ready);
+        const name = `model3d-upload-policy-${surface}-${viewport.width}.png`;
+        await page.screenshot({
+          path: join(artifacts, name),
+          animations: "disabled",
+        });
+        result.captures.push({
+          name,
+          viewport,
+          label: await label.innerText(),
+          bounds: box,
+        });
+      }
       await editor.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editor).toBeHidden();
+    } catch (error) {
+      await page.screenshot({
+        path: join(artifacts, `failure-${viewport.width}.png`),
+      });
+      throw error;
     } finally {
       await page.close();
     }
