@@ -77,6 +77,13 @@ export function problemBoxRows(node: SceneNode): readonly ProblemBoxRow[] {
   return rows
 }
 
+/** Rule identity keeps distinct rules with the same sentence independently actionable. */
+export function problemBoxLineKey(problem: NodeProblemLine): string {
+  const diagnostic = problem.diagnostic
+  const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+  return JSON.stringify([problem.row ?? null, diagnostic.code, rule ?? diagnostic.message])
+}
+
 /**
  * Order a node's problem lines for its box: lines about the node as a whole
  * first, then rows top to bottom, the strongest cause first on each row.
@@ -112,7 +119,7 @@ export function problemBoxLines(
           ]
         : row?.field === true ? ['edit-field'] : []
       return {
-        key: JSON.stringify([problem.row ?? null, diagnostic.code, diagnostic.message]),
+        key: problemBoxLineKey(problem),
         kind: problem.kind,
         ...(problem.row === undefined ? {} : {
           row: problem.row,
