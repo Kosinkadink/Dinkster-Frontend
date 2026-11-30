@@ -8,6 +8,7 @@ const artifacts = process.env.DINKSTER_ASSETS_ARTIFACTS
 const remaining = process.env.DINKSTER_ASSETS_REMAINING
 const errorsOnly = remaining === 'errors'
 const designOnly = remaining === 'design'
+const scopeOnly = remaining === 'scope'
 const unconfiguredProject = process.env.DINKSTER_ASSETS_UNCONFIGURED_PROJECT
 assert.ok(origin && artifacts)
 assert.ok(unconfiguredProject)
@@ -48,6 +49,48 @@ const capture = async (page, name) => {
   result.captures.push(name)
 }
 try {
+  if (scopeOnly) {
+    const { page, panel } = await open()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(60)
+    await panel.getByTestId('asset-source-select').click()
+    await page.locator('[data-option-id="mount:renders"]').click()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(60)
+    const shallowUrl = new URL(
+      '/api/mounts/renders/entries?project=default&recursive=false&limit=60',
+      origin,
+    )
+    const shallow = await (await fetch(shallowUrl)).json()
+    assert.ok(shallow.entries.length > 0 && shallow.entries.length < 60)
+    const refuse = (route) => route.fulfill({ status: 503, body: '{}' })
+    await capture(page, 'recursive-before-refusal')
+    await page.route(/\/api\/mounts\/renders\/entries\?/, refuse)
+    await panel.getByText('This folder', { exact: true }).click()
+    await expect(panel.locator('[data-collection-state="error"]')).toBeVisible()
+    await expect(panel.getByTestId('asset-scope')).toHaveText(
+      'renders, this folder only',
+    )
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(0)
+    await capture(page, 'depth-refusal')
+    await page.unrouteAll({ behavior: 'wait' })
+    await panel.getByTestId('collection-retry').click()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(
+      shallow.entries.length,
+    )
+    await capture(page, 'shallow-recovered')
+    await page.route(/\/api\/mounts\/renders\/entries\?/, refuse)
+    await panel.getByTestId('asset-sort-select').click()
+    await page.locator('[data-option-id="name"]').click()
+    await expect(panel.locator('[data-collection-state="error"]')).toBeVisible()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(0)
+    await capture(page, 'order-refusal')
+    await page.unrouteAll({ behavior: 'wait' })
+    await panel.getByTestId('collection-retry').click()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(
+      shallow.entries.length,
+    )
+    result.shallowRows = shallow.entries.length
+    await page.close()
+  }
   if (designOnly) {
     const { page, panel } = await open()
     await expect(panel.getByTestId('collection-entry')).toHaveCount(60)
@@ -224,7 +267,7 @@ try {
     await capture(single.page, 'single-mount')
     await single.page.close()
   }
-  if (!errorsOnly && !designOnly && remaining !== 'loading') {
+  if (!scopeOnly && !errorsOnly && !designOnly && remaining !== 'loading') {
     await settings(['empty-output'], 'empty-output')
     const empty = await open()
     await expect(
@@ -254,7 +297,7 @@ try {
       original.outputMount,
     )
   }
-  if (!errorsOnly && !designOnly) {
+  if (!scopeOnly && !errorsOnly && !designOnly) {
     let release
     const gate = new Promise((resolve) => {
       release = resolve
@@ -273,7 +316,7 @@ try {
     await expect(loading.panel.getByTestId('collection-entry')).toHaveCount(60)
     await loading.page.close()
   }
-  if (remaining !== 'loading') {
+  if (!scopeOnly && remaining !== 'loading') {
     const failed = await open(async (page) =>
       page.route(/\/api\/mounts(?:\/[^/]+)?\/entries\?/, (route) =>
         route.abort('failed'),

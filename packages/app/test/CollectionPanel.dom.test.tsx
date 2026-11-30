@@ -166,6 +166,8 @@ describe('CollectionPanel folder navigation', () => {
     let failed = true
     let complete = false
     const [tick, refresh] = createSignal(0)
+    const [recursive, setRecursive] = createSignal(true)
+    const [sort, setSort] = createSignal<CollectionPageRequest['sort']>('newest')
     const source: CollectionSource = {
       id: 'runs', label: 'Runs',
       page: async () => {
@@ -176,7 +178,7 @@ describe('CollectionPanel folder navigation', () => {
     }
     const root = document.createElement('div')
     document.body.append(root)
-    const unmount = render(() => <CollectionPanel sources={[source]} refreshTick={tick}
+    const unmount = render(() => <CollectionPanel sources={[source]} refreshTick={tick} recursive={recursive()} sort={sort()}
       sourceActions={[{ sourceId: 'runs', id: 'clear', label: 'Clear finished' }]}
       renderState={() => <p>Custom empty state</p>} />, root)
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
@@ -204,6 +206,15 @@ describe('CollectionPanel folder navigation', () => {
     expect(root.querySelector('[data-entry="first"]')).not.toBeNull()
     refresh(2)
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+    for (const changeScope of [() => setRecursive(false), () => setSort('name')]) {
+      changeScope()
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+      expect(root.querySelector('[data-entry="first"]')).toBeNull()
+      failed = false
+      root.querySelector<HTMLButtonElement>('[data-testid="collection-retry"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="first"]')).not.toBeNull())
+      failed = true
+    }
     const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
     search.value = 'different list'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))

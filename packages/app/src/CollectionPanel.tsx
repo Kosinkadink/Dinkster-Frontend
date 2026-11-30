@@ -355,7 +355,7 @@ export function CollectionPanel(props: {
       ...(src.folders === true && folder() !== '' ? { folder: folder() } : {}),
       ...(cur !== undefined ? { cursor: cur } : {}),
     }
-    const scope = JSON.stringify([src.id, req.query, req.filters, req.folder])
+    const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
