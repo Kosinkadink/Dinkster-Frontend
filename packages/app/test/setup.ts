@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { sharedClasses, watchSharedClasses } from '../../e2e/shared-classes.js'
 
+export let classes: ReturnType<typeof watchSharedClasses>
 if (typeof document !== 'undefined') {
-  let classes: ReturnType<typeof watchSharedClasses>
   beforeEach(() => {
     classes = watchSharedClasses(sharedClasses)
   })

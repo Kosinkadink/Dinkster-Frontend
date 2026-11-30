@@ -46,8 +46,7 @@ export function watchSharedClasses(
     if (node.nodeType === 1) elements.unshift(node as Element)
     for (const element of elements) {
       check(element.getAttribute('class'))
-      if (element.localName === 'template')
-        observe((element as HTMLTemplateElement).content)
+      if (element instanceof HTMLTemplateElement) observe(element.content)
       if (element.shadowRoot) observe(element.shadowRoot)
     }
   }
@@ -64,29 +63,80 @@ export function watchSharedClasses(
   const observer = new MutationObserver(receive)
   const observed = new WeakSet<Node>()
   const observe = (node: Node) => {
-    if (observed.has(node)) return
-    observed.add(node)
-    observer.observe(node, {
-      attributes: true,
-      attributeFilter: ['class'],
-      attributeOldValue: true,
-      childList: true,
-      subtree: true,
-    })
+    if (!observed.has(node)) {
+      observed.add(node)
+      observer.observe(node, {
+        attributes: true,
+        attributeFilter: ['class'],
+        attributeOldValue: true,
+        childList: true,
+        subtree: true,
+      })
+    }
     scan(node)
   }
   observe(doc)
   const restore: (() => void)[] = []
+  // Native constructors and custom elements need not use Document factories.
+  // Attribute access must enroll those elements before an indirect mutation.
+  for (const property of ['className', 'classList', 'attributes'] as const) {
+    for (const prototype of [Element.prototype, SVGElement.prototype]) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, property)
+      if (!descriptor) continue
+      Object.defineProperty(prototype, property, {
+        ...descriptor,
+        ...(descriptor.get && {
+          get(this: Element) {
+            observe(this)
+            return descriptor.get!.call(this)
+          },
+        }),
+        ...(descriptor.set && {
+          set(this: Element, value: unknown) {
+            observe(this)
+            descriptor.set!.call(this, value)
+          },
+        }),
+      })
+      restore.push(() => Object.defineProperty(prototype, property, descriptor))
+    }
+  }
+  for (const method of [
+    'setAttribute',
+    'setAttributeNS',
+    'setAttributeNode',
+    'setAttributeNodeNS',
+    'getAttributeNode',
+    'getAttributeNodeNS',
+  ] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      method,
+    )!
+    Object.defineProperty(Element.prototype, method, {
+      ...descriptor,
+      value: function (this: Element, ...args: unknown[]) {
+        observe(this)
+        return Reflect.apply(descriptor.value, this, args)
+      },
+    })
+    restore.push(() =>
+      Object.defineProperty(Element.prototype, method, descriptor),
+    )
+  }
   for (const method of [
     'createElement',
     'createElementNS',
     'createDocumentFragment',
     'importNode',
   ] as const) {
-    const own = Object.getOwnPropertyDescriptor(doc, method)
-    const original = doc[method]
-    Object.defineProperty(doc, method, {
-      configurable: true,
+    let prototype = Object.getPrototypeOf(doc)
+    while (!Object.hasOwn(prototype, method))
+      prototype = Object.getPrototypeOf(prototype)
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, method)!
+    const original = descriptor.value
+    Object.defineProperty(prototype, method, {
+      ...descriptor,
       value: function (this: Document, ...args: unknown[]) {
         const node = Reflect.apply(original, this, args) as Node
         observe(node)
@@ -94,14 +144,13 @@ export function watchSharedClasses(
       },
     })
     restore.push(() => {
-      if (own) Object.defineProperty(doc, method, own)
-      else delete (doc as unknown as Record<string, unknown>)[method]
+      Object.defineProperty(prototype, method, descriptor)
     })
   }
   const cloneNode = Node.prototype.cloneNode
   Node.prototype.cloneNode = function (deep?: boolean) {
     const node = cloneNode.call(this, deep)
-    if (this.ownerDocument === doc) observe(node)
+    observe(node)
     return node
   }
   restore.push(() => {
@@ -110,11 +159,84 @@ export function watchSharedClasses(
   const attachShadow = Element.prototype.attachShadow
   Element.prototype.attachShadow = function (options: ShadowRootInit) {
     const root = attachShadow.call(this, options)
-    if (this.ownerDocument === doc) observe(root)
+    observe(root)
     return root
   }
   restore.push(() => {
     Element.prototype.attachShadow = attachShadow
+  })
+  // Template contents are not descendants of their host for mutation observation.
+  // Observe parser results before callers can mutate and clear detached children.
+  for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'innerHTML')!
+    Object.defineProperty(prototype, 'innerHTML', {
+      ...descriptor,
+      set(this: Element | ShadowRoot, value: string) {
+        descriptor.set!.call(this, value)
+        scan(this)
+      },
+    })
+    restore.push(() =>
+      Object.defineProperty(prototype, 'innerHTML', descriptor),
+    )
+  }
+  const outerHTML = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'outerHTML',
+  )!
+  Object.defineProperty(Element.prototype, 'outerHTML', {
+    ...outerHTML,
+    set(this: Element, value: string) {
+      const parent = this.parentNode
+      outerHTML.set!.call(this, value)
+      if (parent) scan(parent)
+    },
+  })
+  restore.push(() =>
+    Object.defineProperty(Element.prototype, 'outerHTML', outerHTML),
+  )
+  const insertAdjacentHTML = Element.prototype.insertAdjacentHTML
+  Element.prototype.insertAdjacentHTML = function (
+    ...args: Parameters<typeof insertAdjacentHTML>
+  ) {
+    insertAdjacentHTML.apply(this, args)
+    scan(this.parentNode ?? this)
+  }
+  restore.push(() => {
+    Element.prototype.insertAdjacentHTML = insertAdjacentHTML
+  })
+  for (const method of [
+    'createContextualFragment',
+    'cloneContents',
+    'extractContents',
+  ] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, method)
+    const original = Range.prototype[method]
+    Object.defineProperty(Range.prototype, method, {
+      configurable: true,
+      writable: true,
+      value: function (this: Range, ...args: unknown[]) {
+        const fragment = Reflect.apply(original, this, args) as DocumentFragment
+        observe(fragment)
+        return fragment
+      },
+    })
+    restore.push(() => {
+      if (descriptor) Object.defineProperty(Range.prototype, method, descriptor)
+      else
+        delete (Range.prototype as unknown as Record<string, unknown>)[method]
+    })
+  }
+  const parseFromString = DOMParser.prototype.parseFromString
+  DOMParser.prototype.parseFromString = function (
+    ...args: Parameters<typeof parseFromString>
+  ) {
+    const parsed = parseFromString.apply(this, args)
+    observe(parsed)
+    return parsed
+  }
+  restore.push(() => {
+    DOMParser.prototype.parseFromString = parseFromString
   })
   return {
     flush() {
