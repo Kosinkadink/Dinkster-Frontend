@@ -320,7 +320,8 @@ export function randomNumericValue(
 }
 
 /** Read-only numeric rows do not inherit an editor's step precision. */
-export function formatReadOnlyWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
+export function formatReadOnlyWidgetValue(value: unknown, spec: WidgetSpec): string {
+  if (spec.element !== undefined && Array.isArray(value)) return formatReadOnlyValue(value)
   return specialValueLabel(value, spec)
     ?? (typeof value === 'number' && isNumberWidget(spec)
       ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))

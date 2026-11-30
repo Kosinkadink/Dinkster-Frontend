@@ -161,10 +161,11 @@ const endpointConnectionKey = (end: SceneLinkEnd, direction: 'in' | 'out'): stri
 
 const WIDGET_VALUE_TEXT_LIMIT = 80
 
-/** A row's value on one line, cut short when long. */
+/** A bounded row value; primitive lists retain their item lines. */
 const widgetValueText = (value: unknown, spec: Parameters<typeof formatReadOnlyWidgetValue>[1]): string => {
   if (value === undefined || value === null) return 'no value'
-  const text = formatReadOnlyWidgetValue(value, spec).replace(/\s+/g, ' ').trim()
+  const formatted = formatReadOnlyWidgetValue(value, spec)
+  const text = (spec.element !== undefined && Array.isArray(value) ? formatted : formatted.replace(/\s+/g, ' ')).trim()
   if (text === '') return 'empty'
   return text.length > WIDGET_VALUE_TEXT_LIMIT ? `${text.slice(0, WIDGET_VALUE_TEXT_LIMIT)}...` : text
 }
