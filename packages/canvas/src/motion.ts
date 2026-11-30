@@ -9,7 +9,7 @@ export function rowMotionKey(row: LayoutRow): string {
     case 'section': return `section:${row.sectionId}`
     case 'member': return `member:${row.memberId}`
     case 'ports': return `ports:${row.input?.portId ?? ''}:${row.output?.portId ?? ''}`
-    case 'widget': case 'editorSpace': case 'fallback': return `${row.kind}:${row.valueKey}`
+    case 'widget': case 'editorSpace': case 'fallback': case 'fieldStatus': return `${row.kind}:${row.valueKey}`
     case 'button': return `button:${row.buttonId}`
     case 'note': return `note:${row.noteId}`
     case 'growth': return `growth:${row.construct}`
