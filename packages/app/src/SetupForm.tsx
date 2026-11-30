@@ -14,6 +14,7 @@ export type SetupStatus = 'not-set-up' | 'setting-up'
 /** The projects page and empty editor use the same process-owned setup job. */
 export function SetupForm(props: {
   readonly surface: 'projects' | 'editor'
+  readonly initialHost?: 'wsl' | undefined
   readonly onInstallation?: (installation: NonNullable<SetupJob['installation']>) => void
   readonly onStatusChange?: ((status: SetupStatus | undefined) => void) | undefined
 }) {
@@ -60,6 +61,14 @@ export function SetupForm(props: {
     setHost('wsl')
     void checkWsl()
   }
+  let initialHostChosen = false
+  createEffect(() => {
+    if (!initialHostChosen && props.initialHost === 'wsl' && wslSupported()) {
+      initialHostChosen = true
+      setHost('wsl')
+      void checkWsl()
+    }
+  })
   const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
   const isWsl = () => host() === 'wsl' || wslSetupJob()
   const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)

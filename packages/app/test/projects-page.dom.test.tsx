@@ -541,6 +541,63 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   dispose()
 })
 
+it.each([
+  ['windows', 'windows-process-container', 'ok', true, true, true, 'limits'],
+  ['windows', 'windows-process-container', 'ok', false, false, true, 'wsl'],
+  ['windows', 'windows-process-container', 'ok', false, true, true, 'wsl'],
+  ['windows', 'windows-process-container', 'ok', false, false, false, 'unavailable'],
+  ['windows', 'windows-process-container', 'ok', true, false, true, 'generic'],
+  ['linux-wsl', 'bubblewrap', 'ok', false, true, true, 'generic'],
+  ['linux', 'bubblewrap', 'ok', true, true, true, 'generic'],
+  ['macos', 'seatbelt', 'ok', true, true, true, 'generic'],
+  ['unknown', 'unknown', 'failed', false, true, true, 'generic'],
+  ['windows', 'windows-process-container', 'failed', false, true, true, 'generic'],
+  ['windows', 'bubblewrap', 'ok', false, true, true, 'generic'],
+  [undefined, undefined, undefined, false, true, true, 'generic'],
+] as const)('uses selected-worker sandbox facts, not Desktop or diagnostic identity (%s/%s/%s/%s/%s/%s)', async (platform, mechanism, status, available, sandboxPacks, capable, expected) => {
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = 'win32'
+  document.body.append(toolbar)
+  let nativeStarts = 0
+  vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}),
+    ...(capable ? {
+      wslStatus: async () => ({ available: true, ready: false }),
+      prepareWsl: async () => { nativeStarts++ },
+      wslProjectRoot: async () => '/guest/project',
+      wslJob: async () => null,
+      cancelWslJob: async () => null,
+    } : {}),
+  })
+  const setupPlan = { id: 'default', root: '/install/default', channel: 'nightly', variant: 'windows-cpu',
+    buildLabel: 'CPU only', buildReason: '', engineRelease: 'r1', baseId: 'b1', detectedCards: [], choices: [], gpus: [],
+    downloadBytes: 0, runtimeDownloadBytes: 0, freeBytes: 9000, refusal: null }
+  vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+    expect(init?.method ?? 'GET').toBe('GET')
+    const url = new URL(String(input), location.href)
+    if (url.pathname === '/supervisor/setup') return Response.json({ plan: setupPlan, activeJob: null })
+    return installationFactsReply(input) ?? Response.json(url.pathname.endsWith('/readiness')
+      ? { sandboxPacks, available, detail: 'Windows sandbox is missing; Repair Windows.', platform, mechanism, status }
+      : { available: true, packs: [] })
+  }))
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  await settle()
+  expect(document.body.textContent?.includes('On Windows the sandbox limits files and internet.')).toBe(expected === 'limits')
+  expect(document.body.textContent?.includes('This Windows cannot sandbox packs. An installation in WSL2 can.')).toBe(expected === 'wsl' || expected === 'unavailable')
+  const action = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Set up in WSL2')
+  expect(Boolean(action)).toBe(expected === 'wsl')
+  if (action) {
+    action.click()
+    await settle()
+    expect(document.querySelector<HTMLInputElement>('[role="radiogroup"] input[value="wsl"]')?.checked).toBe(true)
+    expect(document.body.textContent).toContain("WSL2 is available. Dinkster's own private Linux environment there is not prepared yet.")
+    expect([...document.querySelectorAll('.setup-form button')].some((button) => button.textContent === 'Set up')).toBe(false)
+  }
+  expect(nativeStarts).toBe(0)
+  dispose()
+})
+
 it('shows pack requests and edits all internet addresses with provenance and field-specific refusals', async () => {
   let addresses = [{ address: 'https://models.example', source: 'pack' }, { address: 'https://mirror.example', source: 'user' }]
   let packRead: Promise<void> | undefined

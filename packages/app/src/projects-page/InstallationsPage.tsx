@@ -35,6 +35,7 @@ import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { desktopBridge } from '../desktop-bridge.js'
+import { windowBarPlatform } from '../ShellChrome.js'
 import { WslModelCopy } from '../wsl-job.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -247,6 +248,10 @@ export function InstallationsView(props: {
   const refresh = () => page.load(read)
   const [chosen, setChosen] = createSignal<string>()
   const [settingUp, setSettingUp] = createSignal(false)
+  const [setupHost, setSetupHost] = createSignal<'wsl'>()
+  const bridge = desktopBridge()
+  const platform = windowBarPlatform(() => document.documentElement)
+  const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
   const [restoring, setRestoring] = createSignal<{ root: string; entry: number }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
@@ -351,7 +356,7 @@ export function InstallationsView(props: {
       back={{ label: message('projects.place.installations'), disabled: Boolean(developing()) && jobs.changing(), onSelect: () => { setDeveloping(undefined); setSettingUp(false); setNarrowDetail(false) } }}
       list={<>
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
-          newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSettingUp(true); setNarrowDetail(true) }} />
+          newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSetupHost(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
           <Show when={!page.error() && page.value()?.all.length === 0}>
             <ProductPanelMessage message={message('installations.empty')} />
@@ -381,7 +386,7 @@ export function InstallationsView(props: {
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
             ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
         <Show when={!showSetup()} fallback={
-          <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
+          <SetupForm surface="projects" initialHost={setupHost()} onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
             setChosen(installation.root)
             setSettingUp(false)
             void refresh()
@@ -413,6 +418,7 @@ export function InstallationsView(props: {
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
                 <InstallationSandbox root={root} engine={installation().engine}
+                  onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => { void changeEngine(installation(), 'restart') } : undefined} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}

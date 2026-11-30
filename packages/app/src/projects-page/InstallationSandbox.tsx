@@ -25,12 +25,16 @@ interface Readiness {
   readonly sandboxPacks: boolean
   readonly available: boolean
   readonly detail: string
+  readonly platform?: 'windows' | 'linux' | 'macos' | 'linux-wsl' | 'unknown'
+  readonly mechanism?: 'windows-process-container' | 'bubblewrap' | 'seatbelt' | 'unknown'
+  readonly status?: 'ok' | 'unknown' | 'failed'
 }
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
 export function InstallationSandbox(props: {
   readonly root: string; readonly engine: string
   readonly onRestart?: (() => void) | undefined; readonly restartDisabled?: boolean
+  readonly onSetupWsl?: (() => void) | undefined
 }) {
   const message = useAppMessage()
   const readiness = createPageLoad<Readiness>()
@@ -101,6 +105,7 @@ export function InstallationSandbox(props: {
             const boundary = /;\s+|\r?\n/.exec(detail)
             const reason = (boundary ? detail.slice(0, boundary.index) : detail).replace(/[.\u3002]+$/u, '')
             const explanation = boundary ? detail.slice(boundary.index + boundary[0].length).trim() : ''
+            const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
             return <div class="dinkster-stack">
             <div class="dinkster-actions">
               <Show when={(status.available || status.sandboxPacks) && !changing() && !readiness.pending() && !readiness.error()}>
@@ -110,6 +115,13 @@ export function InstallationSandbox(props: {
               <span>{message('installations.sandbox.switch')}</span>
             </div>
             <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
+            <Show when={windows && status.available && status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.windowsLimits')}</p></Show>
+            <Show when={windows && !status.available}>
+              <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
+              <Show when={props.onSetupWsl && !changing() && !readiness.pending()}><div class="dinkster-actions">
+                <ProductButton onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
+              </div></Show>
+            </Show>
             <Show when={!status.available}>
               <ProductNotice tone="warning" inline>{reason
                 ? message('installations.sandbox.unavailableReason', { reason })

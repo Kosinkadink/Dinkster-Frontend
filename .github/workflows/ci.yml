@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DINKSTER_REF: 6f5e1032938ad99271d758160090c5ab18d3c979
+  DINKSTER_REF: 22d61c13734c13bdd2ab77d3ea0540921f7eeea8
 
 jobs:
   fast:
