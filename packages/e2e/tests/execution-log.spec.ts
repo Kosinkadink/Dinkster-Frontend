@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath } from './evidence-output.js'
 
 const proofDir = process.env['DINKSTER_EXECUTION_LOG_PROOF_DIR']
@@ -18,33 +18,34 @@ interface Seed {
 }
 
 /** Open a workflow, register a run, and feed it log events plus one error report. */
-async function seedRun(page: Page): Promise<Seed> {
-  await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
-  await page.route('/object_info', (route) => route.fulfill({ json: {} }))
+async function seedRun(page: Page, workflowName = 'Execution log proof'): Promise<Seed> {
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'execution-log-fixture', schemaWire: 2 }, nodes: {},
+  } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  const seed = await page.evaluate(async () => {
+  const seed = await page.evaluate(async (workflowName) => {
     const bridge = window.__dinksterTest!
     bridge.app.registerSchemas([
       {
-        type: 'EmptyImage', displayName: 'Empty Image', category: 'e2e', source: 'e2e', isOutputNode: false,
+        type: 'dinkster.image.empty_image', displayName: 'Empty Image', category: 'e2e', source: 'e2e', isOutputNode: false,
         body: [{ kind: 'output', id: 'IMAGE', type: { kind: 'concrete', name: 'IMAGE' } }],
       },
       {
-        type: 'ImageScaleBy', displayName: 'Scale Image', category: 'e2e', source: 'e2e', isOutputNode: false,
+        type: 'dinkster.image.image_scale_by', displayName: 'Scale Image', category: 'e2e', source: 'e2e', isOutputNode: false,
         body: [
           { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
           { kind: 'output', id: 'IMAGE', type: { kind: 'concrete', name: 'IMAGE' } },
         ],
       },
       {
-        type: 'PreviewImage', displayName: 'Preview Image', category: 'e2e', source: 'e2e', isOutputNode: true,
+        type: 'dinkster.image.preview_image', displayName: 'Preview Image', category: 'e2e', source: 'e2e', isOutputNode: true,
         body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
       },
     ])
     const diagnostics = (await bridge.app.openDocument(
       bridge.syntheticWorkflow({ chains: 1, chainLength: 4, reroutes: false }),
-      'Execution log proof',
+      workflowName,
     ))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     const tab = bridge.app.activeTab()!
@@ -57,7 +58,7 @@ async function seedRun(page: Page): Promise<Seed> {
     }
     const compiled = app.compileTabCached(tab)
     if (compiled === undefined || !compiled.ok) throw new Error(`compile failed: ${JSON.stringify(compiled)}`)
-    app.store.register(execution as never, compiled.artifact, Date.now())
+    app.store.register(execution as never, compiled.artifact, Date.now(), { workflowName })
     const base = Date.now()
     const apply = (event: Record<string, unknown>): void => bridge.app.store.apply(event as never)
     apply({ kind: 'started', execution, timestamp: base })
@@ -79,18 +80,38 @@ async function seedRun(page: Page): Promise<Seed> {
       kind: 'error', execution, timestamp: base + 4, runtimeNodeId: nodeIds[2]!,
       detail: {
         exceptionType: 'RuntimeError',
-        exceptionMessage: 'CUDA out of memory while decoding latents',
+        exceptionMessage: "execution: input 'image': CUDA out of memory while decoding latents",
         traceback: ['Traceback (most recent call last):', 'RuntimeError: CUDA out of memory'],
+        currentInputs: { image: ['latent-image'] },
       },
     })
     return { execution, firstNode: nodeIds[0]!, lastNode: nodeIds[2]! }
-  })
+  }, workflowName)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab !== undefined && 'status' in tab.store
   })
   return seed
 }
+
+test('run name returns in full when the Log has room again', async ({ page }) => {
+  const name = 'Northern observatory calibration and photogrammetry expedition - final copper-wing panorama'
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await seedRun(page, name)
+  await page.getByTestId('bottom-panel-toggle').click()
+  await page.getByTestId('log-scope').click()
+  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  const label = page.locator('.execution-log-run-label .dinkster-middle-text')
+  await expect(label).toHaveText(name)
+  const suffix = await page.locator('.execution-log-run-label > span:last-child').innerText()
+  await page.setViewportSize({ width: 760, height: 1000 })
+  await expect(label).toHaveText(/^Northern.*\.\.\..*panorama$/)
+  await expect(label).toHaveAttribute('data-tooltip-label', name)
+  await expect(page.locator('.execution-log-run-label > span:last-child')).toHaveText(suffix)
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await expect(label).toHaveText(name)
+  await expect(label).not.toHaveAttribute('data-tooltip-label')
+})
 
 test('execution log panel shows live records and changes mounted chrome locale', async ({ page, request }) => {
   let objectInfoRequests = 0
@@ -124,17 +145,19 @@ test('execution log panel shows live records and changes mounted chrome locale',
     await page.screenshot({ path: join(proofDir, '01-execution-log-panel.png'), animations: 'disabled', fullPage: true })
   }
 
-  // Hiding info keeps the warning and the diagnostic-backed error row.
-  await page.getByTestId('execution-log-level-info').click()
-  await expect(rows).toHaveCount(2)
+  // Warnings and errors each select their own records, including diagnostics.
+  await page.getByTestId('execution-log-level-warning').click()
+  await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toHaveAttribute('data-level', 'warning')
-  await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
+  await page.getByTestId('execution-log-level-error').click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.nth(0)).toHaveAttribute('data-level', 'error')
   if (proofDir) {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.mouse.move(1000, 80)
     await page.screenshot({ path: join(proofDir, '02-level-filter.png'), animations: 'disabled', fullPage: true })
   }
-  await page.getByTestId('execution-log-level-info').click()
+  await page.getByTestId('execution-log-level-all').click()
   await expect(rows).toHaveCount(4)
 
   // Node filter narrows to one node's records, log and error alike.
@@ -175,10 +198,10 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toContainText('CUDA out of memory while decoding latents')
   await expect(rows.nth(0)).toHaveAttribute('data-origin', 'stdout')
   await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
-  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', `[Knoten ${seed.lastNode} auf Leinwand zeigen]`)
+  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', /auf Leinwand zeigen\]/)
   await page.getByTestId('execution-log-run-select').click()
-  await expect(page.getByRole('option').filter({ hasText: seed.execution.prompt }))
-    .toHaveText(`[${seed.execution.prompt} :: [STATUS-FEHLER]]`)
+  await expect(page.getByRole('option').first()).toContainText('[STATUS-FEHLER]')
+  await expect(page.getByRole('listbox', { name: '[Lauf]', exact: true })).not.toContainText(seed.execution.prompt)
   await page.keyboard.press('Escape')
   await settlePaint(page)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)
@@ -233,24 +256,24 @@ test('tail follow pauses on scroll-up and resumes from the jump button', async (
   expect(await atTail()).toBe(true)
 })
 
-/** Page coordinates inside the FIRST below-lane badge on a scene node. */
-async function bottomBadgePoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((nodeId) => {
+/** Page coordinates inside a named badge, or the first below-lane badge. */
+async function bottomBadgePoint(page: Page, nodeId: string, badgeId?: string): Promise<{ x: number; y: number }> {
+  return page.evaluate(({ nodeId, badgeId }) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
     const node = r.getScene().nodes.find((n) => n.id === nodeId)
     if (!node) throw new Error(`no scene node '${nodeId}'`)
-    const tab = r.getNodeBadgeLayout(node).find((entry) => entry.badge.placement === 'below')
+    const tab = r.getNodeBadgeLayout(node).find((entry) => badgeId === undefined ? entry.badge.placement === 'below' : entry.badge.id === badgeId)
     if (!tab) throw new Error(`no bottom tab on '${nodeId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
       x: rect.left + (tab.x + 8) * vp.scale + vp.x,
       y: rect.top + (tab.y + tab.height / 2) * vp.scale + vp.y,
     }
-  }, nodeId)
+  }, { nodeId, badgeId })
 }
 
-test('bottom badges expose the run error report and log records per node', async ({ page }) => {
+test('bottom badges expose the run error report and log records per node', async ({ page }, testInfo) => {
   const seed = await seedRun(page)
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
@@ -260,46 +283,82 @@ test('bottom badges expose the run error report and log records per node', async
   // The errored node carries its error tab on the bottom edge.
   const errorPoint = await bottomBadgePoint(page, seed.lastNode)
   await page.mouse.click(errorPoint.x, errorPoint.y)
-  const popover = page.getByTestId('badge-popover')
-  await expect(popover).toBeVisible()
-  await expect(popover).toHaveAttribute('data-badge', 'core.error')
-  await expect(popover.getByTestId('badge-error-detail')).toContainText('CUDA out of memory while decoding latents')
+  const box = page.getByTestId('problem-box')
+  await expect(box).toBeVisible()
+  await expect(box.getByTestId('problem-box-line')).toContainText('CUDA out of memory while decoding latents')
+  await expect(box).not.toContainText('RuntimeError')
+  await expect(box).not.toContainText("input 'image':")
+  await expect(box).not.toContainText('latent-image')
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getRowMarks()[nodeId]?.['image'], seed.lastNode)).toBe('error')
+  await expect(box.locator('.traceback')).toHaveCount(0)
+  await expect(box.locator('.badge-popover-title')).toHaveCount(0)
+  await box.screenshot({ path: testInfo.outputPath('run-error-box-dark.png') })
 
   // Open in Execution log pre-filters the panel to the node's rows.
-  await popover.getByTestId('badge-open-execution-log').hover()
-  await page.mouse.down()
-  await page.mouse.up()
-  await expect(popover).not.toBeVisible()
+  await box.getByRole('button', { name: 'Show in Log', exact: true }).click()
+  await expect(box).not.toBeVisible()
   await expect(page.getByTestId('execution-log-panel')).toBeVisible()
   await expect(page.getByTestId('execution-log-node-select')).toHaveAttribute('data-selected-id', seed.lastNode)
   const rows = page.getByTestId('execution-log-row')
   await expect(rows).toHaveCount(2)
+  await expect(rows.locator('.traceback').first()).toContainText('RuntimeError: CUDA out of memory')
+  await expect(rows.locator('.traceback').last()).toContainText('latent-image')
+  await page.getByTestId('execution-log-panel').screenshot({ path: testInfo.outputPath('run-error-log-dark.png') })
 
   // The info-logging node carries the compact info dot; its popover lists
   // the run's records for that node.
   const infoPoint = await bottomBadgePoint(page, seed.firstNode)
   await page.mouse.click(infoPoint.x, infoPoint.y)
-  await expect(popover).toBeVisible()
-  await expect(popover).toHaveAttribute('data-badge', 'core.log.info')
-  await expect(popover.getByTestId('badge-log-entry')).toContainText('loading checkpoint shards')
+  await expect(box).toBeVisible()
+  await expect(box).toHaveAttribute('data-kind', 'info')
+  await expect(box.getByTestId('problem-box-line')).toContainText('loading checkpoint shards')
+
+  // Different tabs on the same node switch the box in a single click.
+  await page.mouse.click(errorPoint.x, errorPoint.y)
+  await expect(box).toHaveAttribute('data-kind', 'error')
+  const sameNodeInfoPoint = await bottomBadgePoint(page, seed.lastNode, 'core.log.info')
+  await page.mouse.click(sameNodeInfoPoint.x, sameNodeInfoPoint.y)
+  await expect(box).toBeVisible()
+  await expect(box).toHaveAttribute('data-kind', 'info')
 
   // Dismissing the error badge hides it; the error report is untouched.
   await page.mouse.click(errorPoint.x, errorPoint.y)
-  await expect(popover).toHaveAttribute('data-badge', 'core.error')
-  await popover.getByTestId('badge-dismiss-error').hover()
-  await page.mouse.down()
-  await page.mouse.up()
-  await expect(popover).not.toBeVisible()
+  await expect(box).toHaveAttribute('data-kind', 'error')
+  await box.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(box).not.toBeVisible()
   await settlePaint(page)
   // The lane is left-aligned, so the node's info dot takes the freed slot:
   // clicking the same point now opens the info popover, not the error one.
   await page.mouse.click(errorPoint.x, errorPoint.y)
-  await expect(popover).toBeVisible()
-  await expect(popover).toHaveAttribute('data-badge', 'core.log.info')
+  await expect(box).toBeVisible()
+  await expect(box).toHaveAttribute('data-kind', 'info')
+  await box.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(box).not.toBeVisible()
+  await expect.poll(() => page.evaluate((nodeId) =>
+    (window.__dinksterTest!.renderer!.getBadges()[nodeId] ?? []).map((badge) => badge.id), seed.lastNode))
+    .not.toContain('core.log.info')
   const errorCount = await page.evaluate(({ execution }) => {
     const state = [...window.__dinksterTest!.app.store.executions.get().values()]
       .find((entry) => entry.ref.prompt === execution.prompt)
     return state?.errors.length ?? 0
   }, seed)
   expect(errorCount).toBe(1)
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getRowMarks()[nodeId]?.['image'], seed.lastNode)).toBeUndefined()
+
+  await page.evaluate(({ execution, firstNode }) => {
+    window.__dinksterTest!.app.store.apply({ kind: 'log', execution, timestamp: Date.now(), level: 'warning',
+      message: 'The image has no color profile.', runtimeNodeId: firstNode, seq: 4 } as never)
+  }, seed)
+  await settlePaint(page)
+  const warningPoint = await bottomBadgePoint(page, seed.firstNode, 'core.log.warning')
+  await page.mouse.click(warningPoint.x, warningPoint.y)
+  await expect(box).toHaveAttribute('data-kind', 'warning')
+  await expect(box).toContainText('The image has no color profile.')
+  await box.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(box).not.toBeVisible()
+  await expect.poll(() => page.evaluate((nodeId) =>
+    (window.__dinksterTest!.renderer!.getBadges()[nodeId] ?? []).map((badge) => badge.id), seed.firstNode))
+    .not.toContain('core.log.warning')
 })

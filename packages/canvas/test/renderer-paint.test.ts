@@ -11,6 +11,7 @@ import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET,
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
 import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-node-editors.js'
+import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
 import { BYPASSED_BADGE, ERROR_BADGE, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
 import { hitTest } from '../src/hit.js'
@@ -161,6 +162,25 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+
+it('dims a mapped Save header only when both real inputs are wired, open or folded', () => {
+  for (const unfolded of [false, true]) {
+    for (const wiredParts of [[], ['mount'], ['name'], ['mount', 'name']] as const) {
+      const scene = createSaveTargetScene(defaultTokens, measure, () => ({ viewId: 'core.saveTarget', rows: 1 }),
+        { x: 0, y: 0 }, { prefix: 'renders/portrait' }, { mapped: true, unfolded, wiredParts })
+      const { ctx, calls } = recordingCtx()
+      const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens, (args) => {
+        if (args.row.editor) args.ctx.fillText('Save header', args.x, args.y)
+      })
+      try {
+        renderer.setScene(scene)
+        renderer.renderNow()
+        expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Save header')?.globalAlpha)
+          .toBe(wiredParts.length === 2 ? canvasPaintTokens.widget.connectedOpacity : 1)
+      } finally { renderer.dispose() }
+    }
+  }
+})
 
 // Two producers and two LATENT sinks: link 'bad' (IMAGE -> LATENT) is a
 // proven mismatch, link 'good' (LATENT -> LATENT) is healthy.
@@ -485,8 +505,11 @@ describe('typed overview detail', () => {
     const scene = fixtureScene('clean')
     const node = scene.nodes[0]!
     const link = scene.links[0]!
-    for (const [scale, contentDetail] of [[0.49, false], [0.5, true]] as const) {
-      const calls = paintWith(scene, (renderer) => renderer.setViewport({ x: 0, y: 0, scale }))
+    for (const [scale, threshold, contentDetail] of [[0.29, undefined, false], [0.3, undefined, true], [0.5, 0.6, false], [0.6, 0.6, true]] as const) {
+      const calls = paintWith(scene, (renderer) => {
+        renderer.setViewport({ x: 0, y: 0, scale })
+        if (threshold !== undefined) renderer.setDetailMinScale(threshold)
+      })
       expect(calls.some((call) => call.method === 'fillText' && call.args[0] === node.layout.title)).toBe(true)
       expect(calls.some((call) =>
         call.method === 'arc' &&
@@ -497,16 +520,16 @@ describe('typed overview detail', () => {
     }
   })
 
-  it('only paints overview titles that fit their node width', () => {
+  it('keeps short overview titles whole and cuts long titles with three dots', () => {
     const base = fixtureScene('clean')
     const node = base.nodes[0]!
     const fittingTitle = 'ImgSrc'
-    const oversizedTitle = 'This title is wider than its node'
+    const oversizedTitle = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     const scene = {
       ...base,
       nodes: [
-        { ...node, layout: { ...node.layout, title: fittingTitle } },
-        { ...node, id: 'oversized-title', x: node.x + node.layout.width + 20, layout: { ...node.layout, title: oversizedTitle } },
+        { ...node, layout: { ...node.layout, width: 140, title: fittingTitle } },
+        { ...node, id: 'oversized-title', x: node.x + 160, layout: { ...node.layout, width: 140, title: oversizedTitle } },
       ],
       links: [],
     }
@@ -514,7 +537,7 @@ describe('typed overview detail', () => {
       renderer.setViewport({ x: 0, y: 0, scale: CANVAS_DETAIL_MIN_SCALE - 0.01 }))
 
     expect(calls.some((call) => call.method === 'fillText' && call.args[0] === fittingTitle)).toBe(true)
-    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === oversizedTitle)).toBe(false)
+    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'ABCDEFGHIJKLMN...')).toBe(true)
   })
 
 })
@@ -559,6 +582,19 @@ describe('canvas hover affordance paint', () => {
     } as unknown as SceneNode],
   })
 
+  it.each([false, true])('keeps supplied note text readable and ellipsizes without changing the original, unknown=%s', (unknown) => {
+    const scene = hoverScene()
+    const node = scene.nodes[0]!
+    const text = 'First\nsecond\r\nthird'
+    const note = { kind: 'note' as const, noteId: 'result', y: 20, height: 24, inset: 10, width: 80, text, ...(unknown ? { unknown: true as const } : {}) }
+    const calls = paint({ ...scene, nodes: [{ ...node, layout: { ...node.layout, rows: [note] } }] })
+    const rendered = calls.find((call) => call.method === 'fillText' && call.args[0] === 'First se...')
+    expect(rendered?.args).toEqual(['First se...', 116, 132])
+    expect(rendered?.globalAlpha).toBe(1)
+    expect(rendered?.fillStyle).toBe(defaultTokens.colors.label)
+    expect(note.text).toBe(text)
+  })
+
   it('leaves only the row whose field is open unpainted', () => {
     const scene = hoverScene()
     const node = scene.nodes[0]!
@@ -582,6 +618,17 @@ describe('canvas hover affordance paint', () => {
     expect(inBand(closed, 120).length).toBeGreaterThan(0)
     expect(inBand(open, 120)).toEqual([])
     expect(inBand(open, 144)).toEqual(inBand(closed, 144))
+    for (const active of [false, true]) {
+      const exposed = paintWith(twoRows, (renderer) => {
+        renderer.setLensCapabilities({ widgetRowAffordance: () => ({ active, label: 'Expose' }) })
+        renderer.setOpenRow({ nodeId: 'hover-node', valueKey: 'amount' })
+      })
+      const tick = inBand(exposed, 120).filter((call) => call.method === 'roundRect')
+      expect(tick).toHaveLength(1)
+      expect(tick[0]!.args.slice(2, 4)).toEqual([14, 14])
+      expect(tick[0]!.fillStyle).toBe(active ? defaultTokens.colors.widgetAffordanceActive : defaultTokens.colors.widgetBackground)
+      expect(inBand(exposed, 120).some((call) => call.method === 'fillText')).toBe(false)
+    }
   })
 
   it('grows only the hovered node pin, from 11 px to 13 px across', () => {
@@ -601,7 +648,7 @@ describe('canvas hover affordance paint', () => {
     expect(ordinary).toBeDefined()
   })
 
-  it('enlarges every shared match pin when one is hovered or keyboard-focused', () => {
+  it('enlarges every shared match pin when one is hovered', () => {
     const scene = hoverScene()
     const node = scene.nodes[0]!
     const matchScene: Scene = {
@@ -624,9 +671,6 @@ describe('canvas hover affordance paint', () => {
     }
     assertAssociated(paintWith(matchScene, (renderer) => renderer.setOverlay({
       hoveredPin: { nodeId: 'hover-node', portId: 'in', direction: 'in' },
-    })))
-    assertAssociated(paintWith(matchScene, (renderer) => renderer.setOverlay({
-      focusedPin: { nodeId: 'hover-node', portId: 'out', direction: 'out' },
     })))
   })
 
@@ -1066,11 +1110,12 @@ describe('scene visual bounds and fitting', () => {
     const { ctx } = recordingCtx()
     const tracked = mutableCanvas(ctx, 800, 600)
     const renderer = new CanvasRenderer(tracked.canvas, defaultTokens)
+    renderer.setDetailMinScale(0.5)
     renderer.setScene(emptyScene({ groups: [{ id: 'g', title: 'g', x: 100, y: 200, width: 1576, height: 1000 }] }))
 
     renderer.fitToScene(50)
 
-    expect(renderer.getViewport()).toEqual({ x: -44, y: -50, scale: CANVAS_DETAIL_MIN_SCALE })
+    expect(renderer.getViewport()).toEqual({ x: -44, y: -50, scale: 0.5 })
     renderer.dispose()
   })
 
@@ -1078,12 +1123,13 @@ describe('scene visual bounds and fitting', () => {
     const { ctx } = recordingCtx()
     const tracked = mutableCanvas(ctx, 800, 600)
     const renderer = new CanvasRenderer(tracked.canvas, defaultTokens)
+    renderer.setDetailMinScale(0.5)
     renderer.setScene(emptyScene({ groups: [{ id: 'g', title: 'g', x: 100, y: 200, width: 1577, height: 1000 }] }))
 
     renderer.fitToScene(50)
 
     expect(renderer.getViewport().scale).toBeCloseTo(700 / 1577)
-    expect(renderer.getViewport().scale).toBeLessThan(CANVAS_DETAIL_MIN_SCALE)
+    expect(renderer.getViewport().scale).toBeLessThan(0.5)
     renderer.dispose()
   })
 
@@ -1094,6 +1140,91 @@ describe('scene visual bounds and fitting', () => {
     renderer.fitToScene()
     expect(Object.values(renderer.getViewport()).every(Number.isFinite)).toBe(true)
     expect(renderer.getViewport().scale).toBe(2)
+    renderer.dispose()
+  })
+})
+
+describe('automatic node details', () => {
+  it.each([
+    [40, 0.15], [41, 0.22], [150, 0.22], [151, 0.3],
+  ])('uses the visible-node cutoff for %i nodes', (count, cutoff) => {
+    vi.useFakeTimers()
+    const { ctx } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      const template = fixtureScene('clean').nodes[0]!
+      const visible = Array.from({ length: count }, (_, i) => ({ ...template, id: `visible-${i}`, x: i % 10 * 30, y: Math.floor(i / 10) * 30 }))
+      // The last visible node only intersects the left edge; offscreen nodes do not count.
+      visible[count - 1] = { ...visible[count - 1]!, x: -template.layout.width + 1 }
+      const outside = Array.from({ length: 200 }, (_, i) => ({ ...template, id: `outside-${i}`, x: 100000, y: 100000 }))
+      renderer.setScene(emptyScene({ nodes: [...visible, ...outside] }))
+      renderer.setDetailMode('automatic')
+      renderer.setViewport({ x: 0, y: 0, scale: cutoff - 0.001 })
+      vi.advanceTimersByTime(150)
+      expect(renderer.getDetailLevel()).toBe('overview')
+      renderer.setViewport({ x: 0, y: 0, scale: cutoff })
+      vi.advanceTimersByTime(150)
+      expect(renderer.getDetailLevel()).toBe('controls')
+    } finally {
+      renderer.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('recounts additions and removals but holds the cutoff throughout navigation', () => {
+    vi.useFakeTimers()
+    const { ctx } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      const template = fixtureScene('clean').nodes[0]!
+      const nodes = Array.from({ length: 41 }, (_, i) => ({ ...template, id: `n${i}`, x: 10, y: 10 }))
+      renderer.setViewport({ x: 0, y: 0, scale: 0.2 })
+      renderer.setScene(emptyScene({ nodes: nodes.slice(0, 40) }))
+      renderer.setDetailMode('automatic')
+      expect(renderer.getDetailLevel()).toBe('controls')
+      renderer.setScene(emptyScene({ nodes }))
+      expect(renderer.getDetailLevel()).toBe('overview')
+      renderer.setViewportGesture(true)
+      renderer.setViewport({ x: 100000, y: 0, scale: 0.2 })
+      vi.advanceTimersByTime(1000)
+      expect(renderer.getDetailLevel()).toBe('overview')
+      renderer.setViewportGesture(false)
+      expect(renderer.getDetailLevel()).toBe('controls')
+      renderer.setViewport({ x: 0, y: 0, scale: 0.2 })
+      vi.advanceTimersByTime(149)
+      expect(renderer.getDetailLevel()).toBe('controls')
+      vi.advanceTimersByTime(1)
+      expect(renderer.getDetailLevel()).toBe('overview')
+      renderer.setScene(emptyScene({ nodes: nodes.slice(0, 40) }))
+      expect(renderer.getDetailLevel()).toBe('controls')
+    } finally {
+      renderer.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('switches back to the saved fixed threshold without replacing it with an automatic cutoff', () => {
+    const { ctx } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setViewport({ x: 0, y: 0, scale: 0.2 })
+    renderer.setScene(fixtureScene('clean'))
+    renderer.setDetailMode('automatic')
+    expect(renderer.getDetailLevel()).toBe('controls')
+    renderer.setDetailMode('fixed')
+    expect(renderer.getDetailLevel()).toBe('overview')
+    renderer.setDetailMinScale(0.1)
+    expect(renderer.getDetailLevel()).toBe('controls')
+    renderer.setDetailMode('automatic')
+    renderer.setDetailMinScale(0.75)
+    expect(renderer.getDetailLevel()).toBe('controls')
+    renderer.setDetailMode('fixed')
+    expect(renderer.getDetailLevel()).toBe('overview')
+    renderer.setDetailMode('automatic')
+    renderer.setViewport({ x: 1, y: 0, scale: 0.2 })
+    renderer.setDetailMode('fixed')
+    renderer.setViewport({ x: 2, y: 0, scale: 0.2 })
+    renderer.setDetailMode('automatic')
+    expect(renderer.getDetailLevel()).toBe('controls')
     renderer.dispose()
   })
 })
@@ -1193,6 +1324,13 @@ describe('lens capability paint', () => {
 
     const inactive = paintWith(scene, (renderer) => renderer.setLensCapabilities({}))
     expect(inactive.some((call) => call.method === 'fillText' && call.args[0] === 'FLOAT')).toBe(false)
+
+    const named = paintWith(emptyScene({ links: [typedLensLink('custom', 'list<seg-pack.SEGS>')] }), (renderer) => {
+      renderer.setLensCapabilities({ typeAdornments: true })
+      renderer.setTypeDisplayNames(new Map([['seg-pack.SEGS', 'SEGS']]))
+    })
+    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<SEGS>')).toBe(true)
+    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
   })
 
 })
@@ -1224,6 +1362,27 @@ const nodeBorder = (calls: PaintCall[], node: SceneNode): PaintCall | undefined 
 const ERR = defaultTokens.colors.error
 
 describe('diagnostic paint on the live renderer', () => {
+  it.each([false, true])('dims a disabled field once with its problem outline at full strength (read-only %s)', (readOnly) => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const node: SceneNode = { ...base, node: { ...base.node, values: { radius: 12 } }, layout: {
+      ...base.layout, width: 280, pins: [], rows: [{
+        kind: 'widget', y: base.layout.headerHeight, height: 24, inset: 10, inputId: 'radius', valueKey: 'radius',
+        address: { port: 'radius' }, label: 'Radius', type: typed('INT'), viewId: 'core.number', rows: 1,
+        spec: { widgetType: 'INT', options: {}, default: 12 }, disabled: true, inactive: true, ghost: true,
+        ...(readOnly ? { readOnly: true } : {}),
+      }],
+    } }
+    const calls = paintWith(emptyScene({ nodes: [node] }), (renderer) => {
+      renderer.setCompanions({ [node.id]: { radius: { value: 24 } } })
+      renderer.setRowMarks({ [node.id]: { radius: 'error' } })
+    })
+    expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Radius')?.globalAlpha)
+      .toBe(canvasPaintTokens.widget.inactiveOpacity)
+    expect(calls.find((call) => call.method === 'fillText' && call.args[0] === '24')?.globalAlpha)
+      .toBe(canvasPaintTokens.widget.inactiveOpacity)
+    expect(calls.some((call) => call.method === 'stroke' && call.strokeStyle === defaultTokens.colors.error && call.globalAlpha === 1)).toBe(true)
+  })
+
   it.each([
     ['warning', PROBLEM_WARNING_BADGE.color],
     ['error', ERR],
@@ -1658,6 +1817,29 @@ describe('node chrome paint on the live renderer', () => {
       call.args[2] === defaultTokens.pinRadius)
     // One circular proxy contributes one fill path and one outline path.
     expect(proxyArcs).toHaveLength(2)
+    // Without a wire only a required wire-only input contributes a proxy.
+    // Its hollow center distinguishes the missing required connection.
+    for (const annotations of [{}, { optional: true as const }, { widgetBacked: true as const }]) {
+      renderer.setScene(emptyScene({ nodes: [{
+        ...minimizedSource,
+        layout: { ...minimizedSource.layout, pins: [
+          ...minimizedSource.layout.pins,
+          { ...output, ...annotations, portId: 'required', direction: 'in', address: { port: 'required' }, y: source.layout.headerHeight / 2 },
+        ] },
+      }] }))
+      calls.length = 0
+      renderer.renderNow()
+      const inputArcs = calls.filter((call) => call.method === 'arc' &&
+        call.args[0] === source.x + PIN_INSET &&
+        call.args[1] === source.y + source.layout.headerHeight / 2 + PIN_DROP)
+      expect(inputArcs.map((call) => call.args[2])).toEqual('optional' in annotations || 'widgetBacked' in annotations
+        ? []
+        : [defaultTokens.pinRadius, defaultTokens.pinRadius,
+            Math.max(canvasPaintTokens.pin.optionalMinRadius, defaultTokens.pinRadius * canvasPaintTokens.pin.optionalRadiusRatio)])
+      expect(calls.some((call) => call.method === 'arc' &&
+        call.args[0] === source.x + minimizedSource.layout.width - PIN_INSET &&
+        call.args[1] === source.y + source.layout.headerHeight / 2 + PIN_DROP)).toBe(false)
+    }
     renderer.dispose()
   })
 
@@ -1999,14 +2181,15 @@ describe('node chrome paint on the live renderer', () => {
     expect(single.some((c) => c.method === 'roundRect' && c.args[0] === node.x - 3 && c.args[1] === node.y - 3)).toBe(false)
   })
 
-  it('dims connected widget rows and strikes only stored values without companions', () => {
+  it('keeps an unknown wired value in its own widget look with the stored value struck through', () => {
     const scene = constructsScene((json) => {
       json.graphs.g0.nodes.fs.values = { f: 3.5 }
     })
     const fs = nodeOf(scene, 'fs')
     const row = fs.layout.rows.find((candidate) => candidate.kind === 'widget')!
     const calls = paint(scene)
-    const connectedText = calls.find((c) => c.method === 'fillText' && c.args[0] === row.label && c.args[1] === fs.x + row.inset + 6)
+    const connectedText = calls.find((c) => c.method === 'fillText' && c.args[0] === row.label &&
+      (c.args[2] as number) >= fs.y + row.y && (c.args[2] as number) <= fs.y + row.y + row.height)
     expect(connectedText?.globalAlpha).toBeCloseTo(0.45)
     const valueText = calls.find((c) => c.method === 'fillText' && c.args[0] === '3.5')!
     const strike = calls.slice(calls.indexOf(valueText) + 1).find((c) => c.method === 'stroke')!
@@ -2018,11 +2201,11 @@ describe('node chrome paint on the live renderer', () => {
     })
     expect(calls[strikeIndex - 2]).toMatchObject({
       method: 'moveTo',
-      args: [(valueText.args[1] as number) - 18, valueText.args[2]],
+      args: [(valueText.args[1] as number) - 18, fs.y + row.y + defaultTokens.rowHeight / 2],
     })
     expect(calls[strikeIndex - 1]).toMatchObject({
       method: 'lineTo',
-      args: [valueText.args[1], valueText.args[2]],
+      args: [valueText.args[1], fs.y + row.y + defaultTokens.rowHeight / 2],
     })
 
     const companionCalls = paintWith(scene, (renderer) => {
@@ -2217,7 +2400,7 @@ describe('node chrome paint on the live renderer', () => {
               missingSchema: true,
               layout: {
                 ...n.layout,
-                rows: [{ kind: 'fallback' as const, y: n.layout.headerHeight, height: 24, label: 'steps', text: '20' }],
+                rows: [{ kind: 'fallback' as const, y: n.layout.headerHeight, height: 24, valueKey: 'steps', label: 'steps', text: '20' }],
                 pins: [],
               },
             }
@@ -2227,6 +2410,34 @@ describe('node chrome paint on the live renderer', () => {
     const texts = paint(scene).filter((c) => c.method === 'fillText').map((c) => c.args[0])
     expect(texts).toContain('steps')
     expect(texts).toContain('20')
+  })
+
+  it('fits missing-type row text without squeezing it at natural and manual widths', () => {
+    const label = 'previously_saved_sample_count'
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'missing-text', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Missing', nextOrdinal: 1, nodes: {
+        missing: { id: 'missing', type: 'Unavailable', values: { [label]: 73 } },
+      }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { missing: { position: { x: 40, y: 40 } } } } } },
+    }).document!
+    const scene = buildScene({ document, graphId: 'g0', resolve: () => undefined,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const node = scene.nodes[0]!
+    for (const width of [node.layout.width, 140]) {
+      const calls = paint({ ...scene, nodes: [{ ...node, layout: { ...node.layout, width } }] })
+      const texts = calls.filter((call) => call.method === 'fillText')
+      const key = texts.find((call) => fitted(call.args[0], label))!
+      const value = texts.find((call) => call.args[0] === '73')!
+      expect(key).toBeDefined()
+      expect(value).toBeDefined()
+      expect(key.args).toHaveLength(3)
+      expect(value.args).toHaveLength(3)
+      expect(Number(key.args[1]) + String(key.args[0]).length * 6)
+        .toBeLessThan(Number(value.args[1]) - 2 * 6)
+      if (width === node.layout.width) expect(key.args[0]).toBe(label)
+      else expect(String(key.args[0])).toMatch(/\.\.\.$/)
+    }
   })
 
   it('a field with an error paints a red outline; undiagnosed rows never do', () => {
@@ -3248,6 +3459,66 @@ describe('construct paint on the live renderer', () => {
     )
     expect(dotIdx).toBeGreaterThanOrEqual(0)
     expect(paintedAfter(calls, dotIdx, 'fill')?.fillStyle).toBe(LATENT)
+  })
+
+  it('dims kept and muted wires through chained reroutes without changing ordinary wires or type colors', () => {
+    const int = { kind: 'concrete', name: 'INT' } as const
+    const source: NodeSchema = {
+      type: 'Choice', displayName: 'Choice', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [], options: [
+        { key: 'fast', label: 'Fast', rows: [] },
+        { key: 'fine', label: 'Fine', rows: [
+          { kind: 'input', id: 'passes', type: int, optional: false, widget: { widgetType: 'INT', options: {}, default: 7 } },
+        ] },
+      ] }, { kind: 'output', id: 'out', type: int }],
+    }
+    const sink: NodeSchema = { ...source, type: 'Sink', body: [
+      { kind: 'input', id: 'in', type: int, optional: false },
+    ] }
+    for (const state of ['kept', 'ordinary', 'muted']) {
+      const selected = state === 'kept' ? 'fast' : 'fine'
+      const document = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'kept-route', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Kept', nextOrdinal: 2, nodes: {
+          source: { id: 'source', type: 'Choice', values: {}, dynamic: { mode: { selected } },
+            ...(state === 'muted' ? { mode: 'muted' } : {}) },
+          sink: { id: 'sink', type: 'Sink', values: {} },
+        }, links: {
+          first: { id: 'first', from: state === 'muted' ? { node: 'source', port: 'out' } : { node: 'source', tap: 'mode.passes' }, to: { reroute: 'a' } },
+          middle: { id: 'middle', from: { reroute: 'a' }, to: { reroute: 'b' } },
+          last: { id: 'last', from: { reroute: 'b' }, to: { node: 'sink', port: 'in' } },
+        }, nets: {}, reroutes: { a: { id: 'a' }, b: { id: 'b' } } } },
+        view: { graphs: { g0: { nodes: {
+          source: { position: { x: 20, y: 20 } }, sink: { position: { x: 900, y: 20 } },
+        }, reroutes: { a: { position: { x: 450, y: 120 } }, b: { position: { x: 600, y: 120 } } } } } },
+      }).document!
+      const scene = buildScene({ document, graphId: 'g0', resolve: (type) => type === 'Choice' ? source : sink,
+        tokens: defaultTokens, measure, widgetMeasure })
+      for (const scale of [1, 0.25]) {
+        const reroutes = [...scene.reroutes, ...Array.from({ length: 256 }, (_, i) => ({ id: `extra${i}`, x: 5000 + i * 30, y: 5000 }))]
+        const links = [...scene.links, ...Array.from({ length: 256 }, (_, i) => ({
+          ...scene.links[0]!, id: `extraLink${i}`, x1: 5000 + i * 30, y1: 5000, x2: 5020 + i * 30, y2: 5000,
+        }))]
+        const calls = paintWith({ ...scene, reroutes, links }, (renderer) => {
+          renderer.setDetailMode('fixed')
+          renderer.setDetailMinScale(0.3)
+          renderer.setViewport({ x: 0, y: 0, scale })
+        })
+        const alpha = state === 'kept' ? canvasPaintTokens.widget.inactiveOpacity : state === 'muted' ? canvasPaintTokens.node.modeOpacity : 1
+        for (const dot of scene.reroutes) {
+          const arc = calls.findIndex((call) => call.method === 'arc' && call.args[0] === dot.x && call.args[1] === dot.y)
+          expect(arc).toBeGreaterThanOrEqual(0)
+          const fill = paintedAfter(calls, arc, 'fill')!
+          expect(fill.globalAlpha).toBeCloseTo(alpha)
+          expect(fill.fillStyle).toBe(typeColor(defaultTokens, 'INT'))
+        }
+        for (const link of scene.links) {
+          const move = calls.findIndex((call) => call.method === 'moveTo' && call.args[0] === link.x1 && call.args[1] === link.y1)
+          expect(move).toBeGreaterThanOrEqual(0)
+          expect(paintedAfter(calls, move, 'stroke')?.globalAlpha).toBeCloseTo(alpha)
+        }
+      }
+    }
   })
 
   it('a hovered reroute reveals ghost sockets left and right; unhovered paints none', () => {

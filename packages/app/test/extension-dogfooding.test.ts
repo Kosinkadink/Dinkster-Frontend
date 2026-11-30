@@ -23,7 +23,7 @@ describe('core extension door dogfooding', () => {
     app.settingsOpenRequest.set({ category: 'canvas', id: 'old' })
     app.commands.get('settings.open')!.run()
     expect(app.settingsOpenRequest.get()).toBeUndefined()
-    expect(app.modalPanel.get()).toBe('settings')
+    expect(app.modalPanel.get()).toBe('')
     app.commands.get('layout.customize')!.run()
     expect(app.layoutMenuRequests.get()).toBe(1)
   })
@@ -44,7 +44,7 @@ describe('core extension door dogfooding', () => {
     command.run()
     await vi.waitFor(() => expect(app.store.get(ref)?.status).toBe('cancelled'))
     expect(command.enabled?.()).toBe(false)
-    expect(app.transientStatus.get()).toBe('Cancelled')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Cancelled')
   })
 
   it('preserves live command properties through the public command door', () => {

@@ -28,13 +28,19 @@
  * `packages/core/test/widget-defaults.test.ts` pins the agreement with the
  * widgets package for the kinds that must match.
  */
-import type { Json } from '../format/document.js'
+import type { AssetRef, Json } from '../format/document.js'
 import { EMPTY_COMPOSITOR_RECIPE, isCompositorRecipe } from '../compositor.js'
 import { isComboValue, normalizeComboOption } from './combo-options.js'
 import { isIntegerWidgetValue } from './numeric-step.js'
-import type { InputSpec, WidgetSpec } from './model.js'
+import type { InputSpec, TypeExpr, WidgetSpec } from './model.js'
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** The same primitive editor for declared and document-resolved input types. */
+export function primitiveWidgetFor(type: TypeExpr, dflt?: unknown): WidgetSpec | undefined {
+  if (type.kind !== 'concrete' || !['INT', 'FLOAT', 'STRING', 'BOOLEAN'].includes(type.name)) return undefined
+  return { widgetType: type.name, options: {}, ...(dflt !== undefined ? { default: dflt } : {}) }
+}
 
 export function isPrimitiveListWidgetValue(value: unknown, widget: WidgetSpec): value is Json[] {
   if (!Array.isArray(value)) return false
@@ -69,7 +75,7 @@ function curveValue(v: unknown): boolean {
 }
 
 /** Mirrors widgets kinds.ts isAssetRef: a complete, executable asset reference. */
-export function isAssetRefValue(v: unknown): boolean {
+export function isAssetRefValue(v: unknown): v is AssetRef {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
   const asset = v as Record<string, unknown>
   return typeof asset['digest'] === 'string' && /^blake3:[0-9a-f]{64}$/.test(asset['digest']) &&

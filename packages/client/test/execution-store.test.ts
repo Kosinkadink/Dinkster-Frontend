@@ -32,6 +32,43 @@ function replay(name: string): { store: ExecutionStore; fixture: StreamFixture }
 const promptIdOf = (f: StreamFixture, i = 0): string =>
   f.submits[i]!.body['prompt_id'] as string
 
+describe('reported progress lines', () => {
+  it('retains actual reports and their first arrival across later output and node exit', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('reports') }
+    let now = 1000
+    const normalizer = new DinksterNormalizer(connection, () => now)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'run_started', jobId: 'reports' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'log', seq: 7, data: { level: 'info', message: 'Before progress' } })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 2, total: 17, text: 'Sampling' } })
+    now = 2600
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'decoder', event: 'progress', data: { step: 3, text: 'Decoding' } })
+    now = 4000
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 8, total: 17, text: 'Refining' } })
+    store.apply({ kind: 'nodeStates', execution, timestamp: 5000, snapshot: true, nodes: { sampler: { state: 'running', value: 0.1 } } })
+    expect(store.get(execution)?.progressReports).toEqual({
+      sampler: { step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7 },
+      decoder: { step: 3, text: 'Decoding', startedAt: 2600, updatedAt: 2600, initialStep: 3, afterLogSeq: 7 },
+    })
+    now = 7000
+    receive({ type: 'node_finished', jobId: 'reports', nodeId: 'sampler' })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7, endedAt: 7000,
+    })
+    expect(store.get(execution)?.logs.map((log) => log.message)).toEqual(['Before progress'])
+    now = 8000
+    receive({ type: 'node_started', jobId: 'reports', nodeId: 'sampler' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 1, total: 3 } })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 1, total: 3, startedAt: 8000, updatedAt: 8000, initialStep: 1, afterLogSeq: 7,
+    })
+  })
+})
+
 describe('connection queue status', () => {
   it('keeps cancellation distinct from failure and stops late node progress', () => {
     const store = new ExecutionStore()
@@ -695,7 +732,7 @@ describe('recorded stream replay', () => {
     expect(after.artifact).toBeDefined()
   })
 
-  it.each(['absent', 'unregistered'] as const)('restores a revalidated completed result without volatile stream state: %s', (mode) => {
+  it.each(['absent', 'unregistered'] as const)('restores a revalidated completed result while retaining received warning logs: %s', (mode) => {
     const store = new ExecutionStore()
     const ref = { connection: asConnectionId('c0'), prompt: asPromptId('restored') }
     const artifact = { prompt: { producer: { class_type: 'Float', inputs: {} } } } as never
@@ -708,6 +745,9 @@ describe('recorded stream replay', () => {
       virtualPath: 'output/value.json',
     }]
     if (mode === 'unregistered') {
+      store.apply({ kind: 'log', execution: ref, timestamp: 15, seq: 1,
+        runtimeNodeId: 'producer', level: 'warning', code: 'unpack_count_mismatch',
+        message: 'Expected 3 items; received 1' })
       store.apply({ kind: 'completed', execution: ref, timestamp: 20 })
     }
     store.restoreCompleted({
@@ -737,7 +777,12 @@ describe('recorded stream replay', () => {
     expect(restored.artifactsHydrated).toBe(true)
     expect(restored.previews).toEqual({})
     expect(restored.activities).toEqual([])
-    expect(restored.logs).toEqual([])
+    expect(restored.logs.map((entry) => entry.message)).toEqual(
+      mode === 'unregistered' ? ['Expected 3 items; received 1'] : [],
+    )
+    expect(restored.warnings?.map((warning) => warning.message) ?? []).toEqual(
+      mode === 'unregistered' ? ['Expected 3 items; received 1'] : [],
+    )
   })
 
   it('hydrateOutputs merges history outputs without overwriting live ones', () => {

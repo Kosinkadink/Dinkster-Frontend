@@ -26,10 +26,12 @@
  */
 
 import {
+  constructsOf,
   elaborateInterface,
   groupBoxKey,
   lineKeyOf,
   materializeFramesOf,
+  normalizedComboOptions,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
   selectorBranchDisplay,
@@ -54,6 +56,7 @@ import {
   type PortAddress,
   type SourceFilenameSpec,
   type TypeExpr,
+  type WidgetKind,
   type WidgetParts,
   type WidgetSpec,
 } from '@dinkster/core'
@@ -103,14 +106,17 @@ export const noteLookupRows = (line: NoteLookupLine): number =>
 /** Injected text measurement (canvas measureText in the app; approximate in tests). */
 export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'label' | 'value') => number
 
-/** Resolves the widget view for a spec: view id + compact row count. */
 /**
  * How the host draws a widget: its view and rows. `editorControls`, for an
  * editor shown in the node, is the height its own controls take when the
  * host knows they differ from the editor's fixed rows, such as a recorder on
  * a backend that cannot take uploads, which shows one sentence instead.
  */
-export type WidgetMeasure = (spec: WidgetSpec) => { viewId: string; rows: number; editorControls?: number } | undefined
+export interface WidgetMeasure {
+  (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
+  /** Kind-owned alternatives, resolved through the same registry as measurement. */
+  representations?: WidgetKind['representations']
+}
 
 export interface DynamicEditOwner {
   readonly graphId: string
@@ -146,7 +152,7 @@ export interface DynamicAnnotations {
   readonly inactive?: true
   /**
    * A row no longer part of the node, kept only for the wire on its output
-   * (ElaboratedInput.kept): drawn inactive, not editable, no new wire starts
+   * (ElaboratedInput.kept or ElaboratedOutput.kept): drawn inactive, not editable, no new wire starts
    * or ends on it. The text says why.
    */
   readonly kept?: string
@@ -181,6 +187,13 @@ export interface MemberGrip {
   readonly alone?: true
 }
 
+/** Direct removal of a stored member; absent on offered and count-driven members. */
+export interface MemberRemoval {
+  readonly construct: string
+  readonly member: string
+  readonly disabledReason?: string
+}
+
 export type LayoutRow =
   | {
       readonly kind: 'ports'
@@ -195,6 +208,7 @@ export type LayoutRow =
        * cross ends it, its right edge this far from the node's right edge.
        */
       readonly crossInset?: number
+      readonly remove?: MemberRemoval
       /** The row is a whole member that can be moved: its grip. */
       readonly reorder?: MemberGrip
     }
@@ -213,6 +227,7 @@ export type LayoutRow =
        * cross ends it, its right edge this far from the node's right edge.
        */
       readonly crossInset?: number
+      readonly remove?: MemberRemoval
       /** The row is a whole member that can be moved: its grip. */
       readonly reorder?: MemberGrip
       readonly inputId: string
@@ -235,6 +250,11 @@ export type LayoutRow =
       readonly socketless?: true
       /** Declared `sent=False`: stored and edited, never sent, so no outgoing value tap. */
       readonly unsent?: true
+      /** Limits direct user value edits, not wires or action writes. */
+      readonly readOnly?: true
+      readonly disabled?: true
+      readonly inert?: true
+      readonly disabledReason?: string
       /** Wire-22 execution binding retained from the elaborated input. */
       readonly sourceFilename?: SourceFilenameSpec
       /** Effective named representation selected for this row (wire 17). */
@@ -254,6 +274,8 @@ export type LayoutRow =
        * option key). Renderers/editors read this instead of values.
        */
       readonly derivedValue?: Json
+      /** Distinct picker row editing one persisted record-field selector. */
+      readonly recordSelection?: { readonly inputId: string; readonly depth: number }
       /**
        * A field that declares `automatic` with nothing stored and no wire:
        * the value it has in use, drawn after the word "auto", dimmed.
@@ -276,7 +298,7 @@ export type LayoutRow =
       }
       /** A choice's dropdown: it reaches the outline of the box its option rows hang in, and has its own outline. */
       readonly lead?: true
-      /** Instance whose promoted boundary input owns this row's stored value. */
+      /** Node/input owning the value of this projected row or promoted boundary field. */
       readonly familyOwner?: {
         readonly graphId: string
         readonly nodeId: string
@@ -355,16 +377,23 @@ export type LayoutRow =
       readonly lookup?: NoteLookupLine
     }
   | {
-      /** A button (ElaboratedButton): drawn and inert; its steps never run here. */
+      /** A button (ElaboratedButton); the host runs its steps when it is clicked. */
       readonly kind: 'button'
       readonly y: number
       readonly height: number
       readonly inset: number
       readonly width?: number
+      /** The member line's remove cross ends after this last cell. */
+      readonly crossInset?: number
+      readonly remove?: MemberRemoval
       readonly buttonId: string
       readonly label: string
       /** The button's `enabled` worked out to false: drawn faded. */
       readonly enabled?: false
+      /** A Lucide name from the engine's list; drawn before the label, or alone when the label does not fit. */
+      readonly icon?: string
+      /** The declared tooltip, worked out when it is a formula. */
+      readonly tooltip?: string
     }
   | {
       /**
@@ -377,6 +406,8 @@ export type LayoutRow =
       readonly y: number
       readonly height: number
       /** The node.values key. */
+      readonly valueKey: string
+      /** Saved input name, or a neutral name when none was saved. */
       readonly label: string
       /** Safe single-line rendering of the stored JSON value. */
       readonly text: string
@@ -432,6 +463,8 @@ export type LayoutRow =
       readonly ghost?: true
       readonly inset: number
       readonly top: number
+      readonly remove?: MemberRemoval
+      readonly crossInset?: number
       /** The member can be moved: its grip in the header. */
       readonly reorder?: MemberGrip
     }
@@ -447,6 +480,16 @@ export interface CurveHistogramPin extends DynamicAnnotations {
 
 /** A port inside a closed box: a pin once a wire reaches it. */
 export type HiddenPort = Omit<PinLayout, 'y'>
+
+/** A shared field line and the rail beside its unfolded rows. */
+export interface LayoutLine {
+  readonly key: string
+  readonly folded: boolean
+  readonly first: number
+  readonly last: number
+  readonly railInset?: number
+  readonly fields: readonly { readonly portId: string; readonly label: string; readonly type: TypeExpr }[]
+}
 
 export interface PinLayout extends DynamicAnnotations {
   readonly portId: string
@@ -477,6 +520,8 @@ export interface PinLayout extends DynamicAnnotations {
   readonly collapsedSection?: string
   /** Pin in a shared field line's compact cluster. */
   readonly pressed?: true
+  /** Unwired folded-line pin: available to its field and list, not on the node edge. */
+  readonly lineHidden?: true
   /** A wire's end under the last drawn pin of a full closed-box cluster: not drawn and not grabbed. */
   readonly stacked?: true
   /** Pin belongs to a minimized node and is represented by an aggregate side proxy. */
@@ -523,12 +568,15 @@ export interface NodeLayout {
   readonly titleSuffix?: string
   readonly rows: readonly LayoutRow[]
   readonly pins: readonly PinLayout[]
+  /** Room after the last body line for its transient button results, before output surfaces. */
+  readonly trailingButtonNoticeHeight?: number
   /** Body rows are hidden while title, compact preview, and endpoint anchors remain visible. */
   readonly minimized?: true
   /** On a minimized node: the preview region's height on the open node, which a caption-opened preview takes. */
   readonly openPreviewHeight?: number
   /** Boxes drawn around rows, outer boxes before the boxes inside them. */
   readonly boxes?: readonly LayoutBox[]
+  readonly lines?: readonly LayoutLine[]
   /**
    * Optional imagery area appended inside the node body after all rows: the
    * "Preview" caption row on top, then the picture.
@@ -575,17 +623,19 @@ export function memberSpans(layout: NodeLayout, construct: string): MemberSpan[]
   for (const row of layout.rows) {
     if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports') || row.reorder?.construct !== construct) continue
     const own = row.kind === 'member' ? layout.boxes?.find((candidate) => candidate.id === row.memberId) : undefined
+    const line = layout.lines?.find((line) => !line.folded && layout.rows[line.first] === row)
+    const lastRow = line === undefined ? row : layout.rows[line.last]!
     const x = own?.x ?? (row.kind === 'widget' ? row.inset : (group?.x ?? 0) + box.stroke + box.fieldGap)
     // One span per member, however many rows it draws.
     const last = spans.at(-1)
     if (last?.member === row.reorder.member) {
-      spans[spans.length - 1] = { ...last, bottom: own === undefined ? row.y + row.height : own.y + own.height }
+      spans[spans.length - 1] = { ...last, bottom: own === undefined ? lastRow.y + lastRow.height : own.y + own.height }
       continue
     }
     spans.push({
       member: row.reorder.member,
       top: own?.y ?? row.y,
-      bottom: own === undefined ? row.y + row.height : own.y + own.height,
+      bottom: own === undefined ? lastRow.y + lastRow.height : own.y + own.height,
       x,
       width: own?.width ?? layout.width - x * 2,
     })
@@ -609,6 +659,28 @@ export function memberAt(layout: NodeLayout, y: number): { construct: string; me
   if (best === undefined) return undefined
   const { height: _height, ...found } = best
   return found
+}
+
+/** The innermost removable member under node-local `y`, including its whole box. */
+export function memberRemovalAt(layout: NodeLayout, y: number): MemberRemoval | undefined {
+  let best: { remove: MemberRemoval; height: number } | undefined
+  for (const row of layout.rows) {
+    if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports') || row.remove === undefined) continue
+    const box = row.kind === 'member' ? layout.boxes?.find((box) => box.id === row.memberId) : undefined
+    const top = box?.y ?? row.y
+    const height = box?.height ?? row.height
+    if (y >= top && y < top + height && (best === undefined || height < best.height)) best = { remove: row.remove, height }
+  }
+  return best?.remove
+}
+
+/** Ends of a field's horizontal line that have no neighboring cell to cross. */
+export function rowSideEdges(rows: readonly LayoutRow[], row: LayoutRow): { readonly left: boolean; readonly right: boolean } {
+  const peers = rows.filter((other) => other.y === row.y && 'inset' in other)
+  return {
+    left: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset < row.inset),
+    right: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset > row.inset),
+  }
 }
 
 /** Shared visible bounds for registry widget chrome and its overlay states. */
@@ -884,7 +956,7 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
     ? Math.max(minHeight, layout.height)
     : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
   const rows = ownHeightRows(layout, tokens)
-  const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), layout.headerHeight)
+  const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), layout.headerHeight) + (layout.trailingButtonNoticeHeight ?? 0)
   return {
     ...layout,
     height,
@@ -939,7 +1011,7 @@ export function withTextOutputRegion(
       : Math.max(minRows, Math.min(maxRows, Math.trunc(lineCount)))
   const regionHeight = tokens.previewCaptionHeight + tokens.rowHeight * rowCount
   const rows = ownHeightRows(open, tokens)
-  const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), open.headerHeight)
+  const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), open.headerHeight) + (open.trailingButtonNoticeHeight ?? 0)
   return {
     ...open,
     height: captionBottom + tokens.rowHeight * rowCount,
@@ -954,6 +1026,28 @@ export function withTextOutputRegion(
       height: regionHeight,
       ...(folded ? { folded: true as const } : {}),
     },
+  }
+}
+
+/** Project every explicit horizontal span to the live width, retaining fixed chrome and gaps. */
+export function projectNodeLayoutWidth(layout: NodeLayout, width: number): NodeLayout {
+  const delta = width - layout.width
+  if (delta === 0) return layout
+  const rows = layout.rows.map((row): LayoutRow => {
+    if (!('width' in row) || row.width === undefined || !('inset' in row)) return row
+    const peers = layout.rows.filter((other) => other.y === row.y && 'inset' in other && 'width' in other && other.width !== undefined)
+    const mixed = peers.some((other) => other.kind === 'widget')
+    const fixed = (other: LayoutRow): boolean => mixed && other.kind === 'button' && other.icon !== undefined
+    const flexible = peers.filter((other) => !fixed(other))
+    const share = delta / flexible.length
+    const preceding = flexible.filter((other) => 'inset' in other && other.inset < row.inset).length
+    return { ...row, inset: row.inset + preceding * share, width: row.width + (fixed(row) ? 0 : share) }
+  })
+  return {
+    ...layout, width, rows,
+    ...(layout.boxes === undefined ? {} : { boxes: layout.boxes.map((box) => ({ ...box, width: box.width + delta })) }),
+    ...(layout.preview === undefined ? {} : { preview: { ...layout.preview, width: layout.preview.width + delta } }),
+    ...(layout.textOutput === undefined ? {} : { textOutput: { ...layout.textOutput, width: layout.textOutput.width + delta } }),
   }
 }
 
@@ -988,7 +1082,7 @@ export function projectNodeLayoutHeight(
       height,
       preview: {
         ...layout.preview,
-        height: previewPanelMinHeight(tokens) + extra,
+        height: layout.preview.height + height - layout.height,
       },
     }
   }
@@ -1043,6 +1137,10 @@ export interface LayoutOptions {
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
   readonly sectionOverrides?: Readonly<Record<string, boolean>>
+  /** Fold state per line of fields, keyed by its first field's flattened id; absent lines are folded. */
+  readonly lineFolds?: Readonly<Record<string, boolean>>
+  /** Boundary-driven inputs whose wires and pins are not drawn. */
+  readonly wirelessInputs?: ReadonlySet<string>
   /** Client-owned named widget representation selections by value key. */
   readonly widgetRepresentations?: Readonly<Record<string, string>>
   /** Height in lines of each text box the user sized, by value key (view.setTextBoxLines). */
@@ -1055,6 +1153,10 @@ export interface LayoutOptions {
   readonly editorsStartFolded?: true
   /** Height of each unfolded editor's picture the user dragged, by value key (view.setPictureHeight). */
   readonly pictureHeights?: Readonly<Record<string, number>>
+  /** Measured result-box heights in world space, by elaborated button id; never stored. */
+  readonly buttonNoticeHeights?: Readonly<Record<string, number>>
+  /** Measured controls height, excluding the shared editor's padding, by value key. */
+  readonly editorControls?: Readonly<Record<string, number>>
   /**
    * Ports with a link/net attached, keyed by connectedPortKey over ELAB
    * KEYS. A CONNECTED port inside a collapsed section keeps a pin (anchored
@@ -1144,6 +1246,7 @@ export function layoutNode(
     input?: PortSlot
     output?: PortSlot & { index: number }
     removable?: true
+    remove?: MemberRemoval
     reorder?: PendingGrip
     /** The spare member of a group that can be reordered: room where a grip would stand, none drawn. */
     gripSpace?: true
@@ -1153,7 +1256,7 @@ export function layoutNode(
     header?: BoxDecl
     growth?: { construct: string; label: string; frames: readonly MaterializeFrame[] }
     note?: { noteId: string; text: string; unknown?: true; lookup?: NoteLookupLine }
-    button?: { buttonId: string; label: string; enabled?: false }
+    button?: { buttonId: string; label: string; enabled?: false; icon?: string; tooltip?: string }
     editorSpace?: Omit<Extract<LayoutRow, { kind: 'editorSpace' }>, 'kind' | 'y' | 'inset' | 'width' | 'rowAbove'>
   }
   /** A `Row` cell's text, which sets its share of the line's width. */
@@ -1164,6 +1267,8 @@ export function layoutNode(
   const outputs: {
     slot: PortSlot & { index: number }
     boxes: readonly string[]
+    remove?: MemberRemoval
+    removable?: true
   }[] = []
 
   const elaborated = options.elaborated ?? elaborateInterface(schema, node)
@@ -1244,10 +1349,24 @@ export function layoutNode(
   const closedAt = (chain: readonly string[]): string | undefined =>
     options.minimized === true ? undefined : chain.find((id) => decls.get(id)!.closed)
   const isHidden = (chain: readonly string[]): boolean => closedAt(chain) !== undefined
-  /** A row that is a whole member of a group growing by hand, with no member box of its own. */
-  const removable = (item: ElaboratedInput, chain: readonly string[]): boolean =>
-    tokens.memberRemoveCross && item.origin.kind === 'member' && chain.at(-1) === groupBoxKey(item.origin.construct) &&
-    decls.get(chain.at(-1)!)!.byHand === true
+  const constructs = constructsOf(schema, node.dynamic)
+  const removalOf = (construct: string, member: string): MemberRemoval | undefined => {
+    const spec = constructs.get(construct)
+    const members = node.dynamic?.[construct]?.members ?? []
+    if (spec?.kind !== 'group' || typeof spec.grows !== 'string' || !members.includes(member)) return undefined
+    return { construct, member, ...(members.length <= spec.minMembers ? { disabledReason: 'The group already has its fewest members.' } : {}) }
+  }
+  const rowRemoval = (item: ElaboratedInput | ElaboratedOutput, chain: readonly string[]): { remove?: MemberRemoval } => {
+    if (item.kept !== undefined || item.origin.kind !== 'member' || item.origin.ghost === true || chain.at(-1) !== groupBoxKey(item.origin.construct)) return {}
+    const remove = removalOf(item.origin.construct, item.origin.key)
+    return remove === undefined ? {} : { remove }
+  }
+  /** Reserve the cross's place on offered members too, so their fields align. */
+  const removable = (item: ElaboratedInput | ElaboratedOutput, chain: readonly string[]): boolean => {
+    if (!tokens.memberRemoveCross || item.kept !== undefined || item.origin.kind !== 'member' || chain.at(-1) !== groupBoxKey(item.origin.construct)) return false
+    const spec = constructs.get(item.origin.construct)
+    return spec?.kind === 'group' && typeof spec.grows === 'string'
+  }
   /** A stored member of a group that can be reordered, from its group's declaration. */
   const gripOf = (construct: string, member: string): PendingGrip | undefined => {
     const group = decls.get(groupBoxKey(construct))
@@ -1303,14 +1422,13 @@ export function layoutNode(
       ...(item.origin.kind === 'member' || (item.ancestry?.length ?? 0) > 0 ? { familyMember: true } : {}),
       ...(frames !== undefined ? { materialize: frames } : {}),
       ...(dynamicSlot !== undefined ? { dynamicSlot } : {}),
-      ...(selectorDisplay?.[item.address.port] === 'inactive' || (item.kind === 'input' && item.kept !== undefined) ? { inactive: true } : {}),
-      ...(item.kind === 'input' && item.kept !== undefined ? { kept: item.kept } : {}),
+      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.kept !== undefined ? { inactive: true } : {}),
+      ...(item.kept !== undefined ? { kept: item.kept } : {}),
       ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
     }
   }
 
-  // Ports hidden by a closed box whose pins the open box shows at rest:
-  // they gather on its closed row.
+  // Wired ports and required wire-only inputs gather on a closed box's row.
   const collapsedPins: ({ sectionId: string; portId: string; label: string; direction: 'in' | 'out'; type: TypeExpr; connected: boolean; optional?: true; maybeAbsent?: true; widgetTap?: true } & DynamicAnnotations)[] = []
   const hiddenPorts = new Map<string, HiddenPort[]>()
   const hidePort = (at: string, port: HiddenPort): void => {
@@ -1353,6 +1471,17 @@ export function layoutNode(
     connected: isConnected('in', item.spec.id), ...(item.spec.optional ? { optional: true as const } : {}),
   })
 
+  const saveTargetInputs = new Map<string, ElaboratedInput[]>()
+  const saveTargetParts = new Set<string>()
+  for (const item of items) {
+    if (item.kind !== 'editor' || widgetMeasure(item.widget)?.viewId !== 'core.saveTarget') continue
+    const inputs = ['mount', 'name'].map((part) => items.find((input): input is ElaboratedInput =>
+      input.kind === 'input' && input.spec.id === item.parts.writes[part]))
+    if (!inputs.every((input) => input !== undefined)) continue
+    saveTargetInputs.set(item.id, inputs)
+    for (const input of inputs) saveTargetParts.add(input.spec.id)
+  }
+
   let outputIndex = 0
   /** Top-level boxes that hold a row other than an output. */
   const holdsMoreThanOutputs = new Set<string>()
@@ -1387,7 +1516,11 @@ export function layoutNode(
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
       // The compact view shows the one row the editor writes, when it writes exactly one.
       const written = Object.values(item.parts.writes)
-      const shown = written.length === 1 ? node.values[written[0]!] : undefined
+      const mapped = saveTargetInputs.get(item.id)
+      const shown = mapped === undefined ? written.length === 1 ? node.values[written[0]!] : undefined
+        : { ...(node.values[mapped[0]!.spec.id] == null ? {} : { mount: node.values[mapped[0]!.spec.id]! }), prefix: node.values[mapped[1]!.spec.id] ?? '' }
+      if (measured.editorControls !== undefined && Number.isFinite(measured.editorControls))
+        editorControlHeights.set(item.id, Math.max(0, measured.editorControls))
       const ghost = (item.origin.kind === 'member' && item.origin.ghost === true) || item.ancestry?.some((a) => a.ghost) === true
       pending.push({
         kind: 'widget',
@@ -1429,7 +1562,13 @@ export function layoutNode(
                 return line === undefined ? {} : { lookup: line }
               })()),
             } }
-          : { button: { buttonId: item.id, label: item.label, ...(item.enabled === false ? { enabled: false as const } : {}) } }),
+          : { button: {
+              buttonId: item.id,
+              label: item.label,
+              ...(item.enabled === false ? { enabled: false as const } : {}),
+              ...(item.spec.icon !== undefined ? { icon: item.spec.icon } : {}),
+              ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
+            } }),
       })
       continue
     }
@@ -1442,9 +1581,9 @@ export function layoutNode(
           ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type,
           ...(spec.optional ? { maybeAbsent: true as const } : {}),
         })
-        collapsedPins.push({
+        if (isConnected('out', spec.id)) collapsedPins.push({
           sectionId: closedAt(chain)!, portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type,
-          connected: isConnected('out', spec.id), ...(spec.optional ? { maybeAbsent: true as const } : {}), ...annotate(item),
+          connected: true, ...(spec.optional ? { maybeAbsent: true as const } : {}), ...annotate(item),
         })
         continue
       }
@@ -1466,7 +1605,11 @@ export function layoutNode(
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
       }
-      outputs.push({ boxes: chain, slot })
+      outputs.push({
+        boxes: chain, slot,
+        ...rowRemoval(item, chain),
+        ...(removable(item, chain) ? { removable: true as const } : {}),
+      })
       continue
     }
     // input
@@ -1485,9 +1628,8 @@ export function layoutNode(
           ...(widget && !spec.forceInput ? { widgetBacked: true as const } : {}),
         })
       }
-      // A field's input pin shows at rest only while wired; a socket's always.
       const inputWired = isConnected('in', spec.id)
-      if (!spec.socketless && (asSocket || inputWired)) {
+      if (!spec.socketless && (inputWired || (asSocket && !spec.optional))) {
         collapsedPins.push({
           sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: spec.type, connected: inputWired,
           ...(spec.optional ? { optional: true as const } : {}), ...annotate(item),
@@ -1504,8 +1646,8 @@ export function layoutNode(
       }
       continue
     }
-    // Its curve draws its pin; it has no row of its own.
-    if (curveHistograms.has(spec.id)) continue
+    // Its editor draws the input's pin beside the corresponding control.
+    if (curveHistograms.has(spec.id) || saveTargetParts.has(spec.id)) continue
     if (asSocket) {
       pending.push({
         kind: 'ports',
@@ -1519,6 +1661,7 @@ export function layoutNode(
           ...annotate(item),
         },
         ...(removable(item, chain) ? { removable: true as const } : {}),
+        ...rowRemoval(item, chain),
         ...withGrip(rowGrip(item, chain)),
         ...spareGrip(item, chain),
       })
@@ -1528,6 +1671,7 @@ export function layoutNode(
     const representation = resolveWidgetRepresentation(
       widget,
       options.widgetRepresentations?.[valueKey],
+      widgetMeasure.representations?.(widget),
     )
     const { editorControls, ...measured } = widgetMeasure(representation.spec) ?? { viewId: 'core.unknown', rows: 1 }
     if (editorControls !== undefined && Number.isFinite(editorControls)) editorControlHeights.set(valueKey, Math.max(0, editorControls))
@@ -1547,6 +1691,7 @@ export function layoutNode(
       kind: 'widget',
       boxes: chain,
       ...(removable(item, chain) ? { removable: true as const } : {}),
+      ...rowRemoval(item, chain),
       ...withGrip(rowGrip(item, chain)),
       ...spareGrip(item, chain),
       widget: {
@@ -1568,6 +1713,10 @@ export function layoutNode(
         ...(item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
+        ...(item.readOnly ? { readOnly: true as const } : {}),
+        ...(item.disabled ? { disabled: true as const } : {}),
+        ...(item.inert ? { inert: true as const } : {}),
+        ...(item.disabledReason !== undefined ? { disabledReason: item.disabledReason } : {}),
         // A menu's state lives under its flattened id, members included.
         ...(representation.spec.editableOptions === true ? { optionsTarget: { construct: item.address.port } } : {}),
         ...(selector !== undefined ? { selector, lead: true as const } : {}),
@@ -1576,6 +1725,21 @@ export function layoutNode(
         ...annotate(item),
       },
     })
+    if (item.recordSelectionRows !== undefined) {
+      const first = pending.pop()!
+      for (const [depth, choice] of item.recordSelectionRows.entries()) {
+        const id = depth === 0 ? spec.id : `$record/${spec.id}/${depth}`
+        pending.push({ ...first, widget: {
+          ...first.widget!, inputId: id, valueKey: depth === 0 ? valueKey : id,
+          label: depth === 0 ? rowLabels(item).label : '',
+          name: translate('canvas.record.fieldOf', { record: choice.record }),
+          recordSelection: { inputId: spec.id, depth },
+          derivedValue: choice.value,
+          spec: { ...representation.spec, options: { ...representation.spec.options, options: choice.options } },
+          ...(depth === 0 ? {} : { socketless: true as const, unsent: true as const }),
+        } })
+      }
+    }
   }
   for (const [id, counts] of portsHeld) held.set(id, (held.get(id) ?? 0) + Math.max(counts.inputs, counts.outputs))
 
@@ -1596,7 +1760,10 @@ export function layoutNode(
     const rest = list.slice(next)
     if (rest.length === 0) continue
     const chain = rest[0]!.boxes
-    const extra = rest.map((output): PendingRow => ({ kind: 'ports', boxes: chain, output: output.slot }))
+    const extra = rest.map((output): PendingRow => ({ kind: 'ports', boxes: chain, output: output.slot,
+      ...(output.remove === undefined ? {} : { remove: output.remove }),
+      ...(output.removable ? { removable: true as const } : {}),
+    }))
     if (chain.length === 0) {
       // A node's own outputs beyond its pin rows get rows of their own after
       // every row, but before the boxes ending the node that hold only outputs.
@@ -1658,6 +1825,20 @@ export function layoutNode(
   for (const row of pending) emit(row)
   pending.splice(0, pending.length, ...positioned)
 
+  const foldable: { key: string; line: PendingRow[]; folded: boolean }[] = []
+  const unfolded = new Set<PendingRow>()
+  for (const line of new Set(lines.values())) {
+    const key = line.length > 1 ? line.find((row) => row.widget !== undefined)?.widget!.inputId : undefined
+    if (key === undefined) continue
+    const folded = options.lineFolds?.[key] ?? true
+    foldable.push({ key, line, folded })
+    if (folded) continue
+    for (const row of line) {
+      lines.set(row, [row])
+      unfolded.add(row)
+    }
+  }
+
   // An unfolded editor takes its space under the whole line of its row. A
   // declaration may start it unfolded; a growing group's members start folded.
   const space = canvasPaintTokens.node.editorSpace
@@ -1688,7 +1869,7 @@ export function layoutNode(
         (w.histogram?.connected === true || (options.histogramVisibility?.[w.valueKey] ?? w.spec.options['histogramVisible']) !== false)
         ? w.histogram : undefined
       const fixedCurve = w.viewId === 'core.curve' && Array.isArray(w.spec.options['interpolations']) && w.spec.options['interpolations'].length === 1
-      const controls = editorControlHeights.get(w.valueKey) ??
+      const controls = options.editorControls?.[w.valueKey] ?? editorControlHeights.get(w.valueKey) ??
         (editor.controlRows - (fixedCurve ? 1 : 0) + (histogram !== undefined ? 1 : 0) + openSections.reduce((sum, section) => sum + section.rows, 0)) * tokens.rowHeight
       const spaceRow: PendingRow = {
         kind: 'editorSpace',
@@ -1745,6 +1926,8 @@ export function layoutNode(
     const rowIndex = new Map<PendingRow, number>()
     const open: { decl: BoxDecl; top: number; first: number }[] = []
     let flexibleIndex = 0
+    let noticeHeight = 0
+    let trailingNoticeHeight = 0
     let y = tokens.headerHeight + stackInsets.top
     let slack = 0
     // Room under the last thing placed before the outline closing below it:
@@ -1813,6 +1996,7 @@ export function layoutNode(
       }
     }
     for (const row of pending) {
+      trailingNoticeHeight = 0
       if (row.header !== undefined) {
         const decl = row.header
         enter(row.boxes)
@@ -1822,9 +2006,12 @@ export function layoutNode(
           const top = headerTop()
           const height = top + box.stroke + headerHeight - y
           const grip = decl.member !== undefined && !decl.ghost ? gripOf(decl.construct!, decl.member) : undefined
+          const remove = decl.member === undefined || decl.ghost ? undefined : removalOf(decl.construct!, decl.member)
           push({
             kind: 'member', y, height, construct: decl.construct!, memberId: decl.id, label: decl.label,
             ordinal: decl.ordinal ?? 0, ...(decl.ghost ? { ghost: true as const } : {}), inset: outlineX(depth), top,
+            ...(remove === undefined ? {} : { remove }),
+            ...(tokens.memberRemoveCross && remove !== undefined ? { crossInset: outlineX(depth) + box.stroke + box.cross.fieldGap } : {}),
             ...(grip ? { reorder: { ...grip, gripX: outlineX(depth) + box.stroke + box.labelGap + box.gripWidth / 2 } } : {}),
           }, depth)
           open.push({ decl, top, first: index })
@@ -1887,6 +2074,13 @@ export function layoutNode(
           const controlsTop = space.pad + (editorSpace.picture === undefined ? 0 : editorSpace.picture.height + space.gap)
           pins.push(histogramPinAt(histogram.pin, y + controlsTop + (histogram.line + 0.5) * tokens.rowHeight))
         }
+        for (const [line, input] of (saveTargetInputs.get(editorSpace.inputId) ?? []).entries()) {
+          const center = y + space.pad + (line + 0.5) * tokens.rowHeight
+          pins.push(histogramPinAt(curveHistogramPin(input), center))
+          if (input.spec.widget !== undefined && input.spec.sent !== false) pins.push({
+            ...histogramPinAt(curveHistogramPin(input), center), direction: 'out', widgetTap: true,
+          })
+        }
         y += editorSpace.height
       } else if (row.kind === 'growth') {
         const g = row.growth!
@@ -1902,11 +2096,18 @@ export function layoutNode(
       } else if (row.kind === 'note' || row.kind === 'button') {
         const line = lines.get(row)!
         const height = rowBaseHeight(row)
-        const inset = fieldInset(depth)
+        const inset = fieldInset(depth) + (unfolded.has(row) ? canvasPaintTokens.node.line.railReserve : 0)
+        const member = row.kind === 'button' && line.at(-1) === row
+          ? line.find((cell) => cell.removable)
+          : undefined
         rowIndex.set(row, rows.length)
         push(row.note
           ? { kind: 'note', y, height, inset, ...row.note }
-          : { kind: 'button', y, height, inset, ...row.button! }, depth)
+          : {
+              kind: 'button', y, height, inset, ...row.button!,
+              ...(member === undefined ? {} : { crossInset: crossInset(depth) }),
+              ...(member?.remove === undefined ? {} : { remove: member.remove }),
+            }, depth)
         lineBottoms.set(line, Math.max(lineBottoms.get(line) ?? y, y + height))
         if (line.at(-1) === row) y = lineBottoms.get(line)!
       } else if (row.kind === 'ports') {
@@ -1919,7 +2120,8 @@ export function layoutNode(
           ...(depth > 0 ? { nameInset: nameInset(depth) } : {}),
           ...(row.input ? { input: row.input } : {}),
           ...(row.output ? { output: row.output } : {}),
-          ...(row.removable && !row.output ? { crossInset: crossInset(depth) } : {}),
+          ...(row.removable ? { crossInset: crossInset(depth) } : {}),
+          ...(row.remove === undefined ? {} : { remove: row.remove }),
           // The grip's place on the row is set once the node's width is known.
           ...(row.reorder && !row.output ? { reorder: { ...row.reorder, gripX: 0 } } : {}),
         }, depth)
@@ -1937,13 +2139,15 @@ export function layoutNode(
         // Keep the capsule and its edge controls clear of sockets on either
         // border. The symmetric side also reserves space for output widgets.
         // A choice's dropdown reaches the outline of its option box instead.
-        const inset = w.lead ? outlineX(depth + 1) : fieldInset(depth)
+        const inset = w.lead ? outlineX(depth + 1)
+          : fieldInset(depth) + (unfolded.has(row) ? canvasPaintTokens.node.line.railReserve : 0)
         rowIndex.set(row, rows.length)
         // A member drawn as one line of fields has its grip once, before the
         // line, and its cross once, after it.
         const line = lines.get(row)!
         push({
           kind: 'widget', y, height, inset, ...w, ...(row.removable && line.at(-1) === row ? { crossInset: crossInset(depth) } : {}),
+          ...(row.remove === undefined ? {} : { remove: row.remove }),
           ...(row.reorder && line[0] === row ? { reorder: { ...row.reorder, gripX: 0 } } : {}),
         }, depth)
         // Socketless controls keep their editor and outgoing value tap; an
@@ -1958,6 +2162,19 @@ export function layoutNode(
           widgetBacked: true as const,
         })
         if (pressed) pins.push({ ...histogramPinAt(w.histogram!, y + tokens.rowHeight / 2 + pitch), collapsedSection: w.valueKey })
+        if (w.unfolded !== true && saveTargetInputs.has(w.inputId)) {
+          for (const direction of ['in', 'out'] as const) {
+            const connected = saveTargetInputs.get(w.inputId)!.filter((input) =>
+              isConnected(direction, input.spec.id) && (direction === 'in' || input.spec.widget !== undefined && input.spec.sent !== false))
+            for (const [index, input] of connected.entries()) {
+              pins.push({
+                ...histogramPinAt(curveHistogramPin(input), y + tokens.rowHeight / 2 + (index - (connected.length - 1) / 2) * box.clusterPitch.two),
+                direction, collapsedSection: w.inputId,
+                ...(direction === 'out' ? { widgetTap: true as const } : {}),
+              })
+            }
+          }
+        }
         // A widget can also produce its effective value. The duplicate
         // right-edge anchor deliberately shares the input's flattened id.
         if (w.editor !== true && w.unsent !== true) pins.push({
@@ -1966,19 +2183,31 @@ export function layoutNode(
         lineBottoms.set(line, Math.max(lineBottoms.get(line) ?? y, y + height))
         if (line.at(-1) === row) y = lineBottoms.get(line)!
       }
+      const line = lines.get(row)
+      if (line?.at(-1) === row) {
+        for (const cell of line) {
+          const notice = cell.button === undefined ? undefined : options.buttonNoticeHeights?.[cell.button.buttonId]
+          if (notice !== undefined) {
+            const height = notice + verticalInset * 2
+            y += height
+            noticeHeight += height
+            trailingNoticeHeight += height
+          }
+        }
+      }
       slack = verticalInset
       under = row.kind === 'growth' ? box.step : box.bottomGap
     }
     const endsInBox = open.length > 0
     close(0)
-    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox }
+    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight }
   }
 
   const natural = place(0, 0)
   const naturalHeight = natural.bottom + (natural.endsInBox ? boxEndInset(tokens) : stackInsets.bottom)
   const requestedExtra = options.size === undefined
     ? 0
-    : Math.max(0, options.size.height - naturalHeight)
+    : Math.max(0, options.size.height + natural.noticeHeight - naturalHeight)
   const flexibleShare = flexibleRows.length === 0 ? 0 : Math.floor(requestedExtra / flexibleRows.length)
   const flexibleRemainder = flexibleRows.length === 0
     ? 0
@@ -2052,6 +2281,11 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && row.recordSelection !== undefined) {
+        const shown = normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label ?? ''
+        content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
+          canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.curve' && !row.unfolded && tokens.widgetRowLook === 'raised-editors') {
         // Reserve the picture beside the count as well as the header's icon
         // and name; the interpolation shares the name's column below it.
@@ -2072,7 +2306,7 @@ export function layoutNode(
   // on a node of the least width.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
   const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
-  const cellGap = canvasPaintTokens.node.widgetColumnGap
+  const cellGap = canvasPaintTokens.node.lineCellGap
   const minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
@@ -2085,22 +2319,31 @@ export function layoutNode(
   if (sizeOverride) {
     width = Math.max(minWidth, sizeOverride.width)
   }
-  const height = sizeOverride ? Math.max(minHeight, sizeOverride.height) : naturalHeight
+  const height = sizeOverride ? Math.max(minHeight, sizeOverride.height + natural.noticeHeight) : naturalHeight
 
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const gap = cellGap
-    const compactWidth = tokens.nodeMinWidth
-    // Cells share the width between the boxes around the line.
-    const boxInset = fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)
-    const lineWidth = width - boxInset * 2
-    let left = boxInset
+    // The line takes the field inset once. Grip and cross room is shared
+    // before division so the visible fields still have equal widths.
+    const inset = fieldInset(rowDepth[rowIndex.get(line[0]!)!]!)
+    const first = rows[rowIndex.get(line[0]!)!] as Extract<LayoutRow, { kind: 'widget' | 'note' | 'button' }>
+    const last = rows[rowIndex.get(line.at(-1)!)!] as typeof first
+    const gripRoom = first.kind === 'widget' && (first.reorder !== undefined || line[0]!.gripSpace)
+      ? box.cross.fieldGap * 2 + box.gripWidth - box.fieldGap : 0
+    const crossRoom = (last.kind === 'widget' || last.kind === 'button') && last.crossInset !== undefined
+      ? last.crossInset + box.cross.size + box.cross.fieldGap - inset : 0
+    const icons = new Set(line.some((row) => row.kind === 'widget') ? line.filter((row) => row.button?.icon !== undefined) : [])
+    const iconWidth = (row: PendingRow): number => rowBaseHeight(row) - tokens.rowGeometry.fieldInsetY * 2
+    const sharedWidth = (width - inset * 2 - gripRoom - crossRoom - (line.length - 1) * gap - [...icons].reduce((sum, row) => sum + iconWidth(row), 0)) /
+      (line.length - icons.size)
+    let left = inset
     for (const [column, pendingRow] of line.entries()) {
       const index = rowIndex.get(pendingRow)!
       const row = rows[index] as Extract<LayoutRow, { kind: 'widget' | 'note' | 'button' }>
-      const cellInset = row.inset - boxInset
-      const cellWidth = column === 0 ? lineWidth - (line.length - 1) * (compactWidth + gap) : compactWidth
-      rows[index] = { ...row, inset: left + cellInset, width: cellWidth - cellInset * 2 }
+      const cellWidth = (icons.has(pendingRow) ? iconWidth(pendingRow) : sharedWidth) +
+        (column === 0 ? gripRoom : 0) + (column === line.length - 1 ? crossRoom : 0)
+      rows[index] = { ...row, inset: left, width: cellWidth }
       left += cellWidth + gap
     }
     // Only wired fields keep pins on a shared line, clustered at its ends
@@ -2109,9 +2352,10 @@ export function layoutNode(
     const center = rows[rowIndex.get(line[0]!)!]!.y + tokens.rowHeight / 2
     for (const direction of ['in', 'out'] as const) {
       const own = (pin: PinLayout): boolean => fields.has(pin.portId) && pin.direction === direction &&
-        (direction === 'in' ? pin.widgetBacked === true : pin.widgetTap === true)
+        (direction === 'in' ? pin.widgetBacked === true && !options.wirelessInputs?.has(pin.portId) : pin.widgetTap === true)
       const wired = pins.filter((pin) => own(pin) && isConnected(direction, pin.portId))
-      pins.splice(0, pins.length, ...pins.filter((pin) => !own(pin)), ...wired.map((pin, index) => {
+      const unwired = pins.filter((pin) => own(pin) && !isConnected(direction, pin.portId))
+      pins.splice(0, pins.length, ...pins.filter((pin) => !own(pin)), ...unwired.map((pin) => ({ ...pin, y: center, lineHidden: true as const })), ...wired.map((pin, index) => {
         const { dy, stacked } = pressed(index, wired.length)
         return { ...pin, y: center + dy, pressed: true as const, ...(stacked ? { stacked: true as const } : {}) }
       }))
@@ -2125,12 +2369,13 @@ export function layoutNode(
     row.gripSpace && lines.get(row)![0] === row ? [rowIndex.get(row)] : []))
   const gap = box.cross.fieldGap
   for (const [index, row] of rows.entries()) {
-    if (row.kind !== 'widget' && row.kind !== 'ports') continue
-    const gripRoom = row.reorder === undefined && !gripSpaces.has(index) ? 0 : gap + box.gripWidth + gap - box.fieldGap
+    if (row.kind !== 'widget' && row.kind !== 'ports' && row.kind !== 'button') continue
+    const grip = row.kind === 'button' ? undefined : row.reorder
+    const gripRoom = grip === undefined && !gripSpaces.has(index) ? 0 : gap + box.gripWidth + gap - box.fieldGap
     if (row.crossInset === undefined && gripRoom === 0) continue
     // The inner side of the group's outline.
-    const outline = (row.kind === 'widget' ? row.inset : fieldInset(rowDepth[index]!)) - box.fieldGap
-    const reorder = row.reorder === undefined ? {} : { reorder: { ...row.reorder, gripX: outline + gap + box.gripWidth / 2 } }
+    const outline = (row.kind === 'ports' ? fieldInset(rowDepth[index]!) : row.inset) - box.fieldGap
+    const reorder = grip === undefined ? {} : { reorder: { ...grip, gripX: outline + gap + box.gripWidth / 2 } }
     if (row.kind === 'ports') {
       rows[index] = { ...row, nameInset: (row.nameInset ?? 0) + gripRoom, ...reorder }
       continue
@@ -2139,6 +2384,29 @@ export function layoutNode(
       ? row.inset + (row.width ?? width - row.inset * 2)
       : width - row.crossInset - box.cross.size - gap
     rows[index] = { ...row, inset: row.inset + gripRoom, width: right - row.inset - gripRoom, ...reorder }
+  }
+  for (const row of unfolded) {
+    const index = rowIndex.get(row)!
+    const placedRow = rows[index]!
+    if (placedRow.kind === 'widget' || placedRow.kind === 'note' || placedRow.kind === 'button') {
+      rows[index] = {
+        ...placedRow,
+        ...(placedRow.width === undefined ? { width: width - placedRow.inset * 2 + canvasPaintTokens.node.line.railReserve } : {}),
+        ...(placedRow.kind === 'widget' && placedRow.reorder !== undefined ? {
+          reorder: { ...placedRow.reorder, gripX: placedRow.reorder.gripX - canvasPaintTokens.node.line.railReserve },
+        } : {}),
+      }
+    }
+  }
+  for (const { line, folded } of foldable) {
+    if (folded) continue
+    for (const row of line.slice(1)) {
+      const index = rowIndex.get(row)!
+      const placedRow = rows[index]!
+      if (placedRow.kind !== 'widget') continue
+      const { reorder: _reorder, remove: _remove, ...field } = placedRow
+      rows[index] = field
+    }
   }
   // An unfolded editor and its row are one box: the space takes the row's
   // place and width, so a member's grip and cross stay beside both.
@@ -2181,6 +2449,19 @@ export function layoutNode(
     }
   }
 
+  const layoutLines: LayoutLine[] = foldable.map(({ key, line, folded }) => {
+    const indexes = line.map((row) => rowIndex.get(row)!)
+    const first = rows[indexes[0]!]!
+    return {
+      key, folded, first: Math.min(...indexes), last: Math.max(...indexes),
+      ...(!folded && 'inset' in first
+        ? { railInset: first.inset - canvasPaintTokens.node.line.railReserve - canvasPaintTokens.node.line.railOverhang }
+        : {}),
+      fields: line.flatMap((row) => row.widget
+        ? [{ portId: row.widget.inputId, label: row.widget.label, type: row.widget.type }]
+        : []),
+    }
+  })
   // Outer boxes first, so a box inside a box draws over it.
   const boxes = placed.boxes
     .map((b) => ({ ...b, width: width - b.x * 2 }))
@@ -2197,7 +2478,9 @@ export function layoutNode(
     ...(elaborated.titleSuffix !== undefined ? { titleSuffix: elaborated.titleSuffix } : {}),
     rows,
     pins,
+    ...(placed.trailingNoticeHeight > 0 ? { trailingButtonNoticeHeight: placed.trailingNoticeHeight } : {}),
     ...(boxes.length > 0 ? { boxes } : {}),
+    ...(layoutLines.length > 0 ? { lines: layoutLines } : {}),
   }
 }
 

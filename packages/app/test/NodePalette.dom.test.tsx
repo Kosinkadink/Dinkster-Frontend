@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { createSignal } from 'solid-js'
+import { createMemo, createSignal, type JSX } from 'solid-js'
+import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, type WidgetRegistry } from '@dinkster/core'
+import { registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
 import '../src/locale.js'
 
@@ -22,16 +23,22 @@ const entry = (type: string, name: string, category = 'Image', input = 'IMAGE', 
 })
 const mount = (entries: () => PaletteEntry[], options: {
   anchor?: PaletteAnchor; recent?: readonly string[]; onCommit?: (entry: PaletteEntry) => void; onHelp?: (entry: PaletteEntry) => void
-  onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }
+  onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }; catalogRecovery?: () => JSX.Element
+  typeDisplayNames?: TypeDisplayNames
 } = {}) => {
   const root = document.createElement('div')
   document.body.append(root)
-  const dispose = render(() => <NodePalette entries={entries}
+  const dispose = render(() => {
+    const catalogRecovery = createMemo(() => options.catalogRecovery?.())
+    return <NodePalette entries={entries}
     anchor={options.anchor ?? { x: 80, y: 60, worldX: 10, worldY: 20 }}
     recentTypes={() => options.recent ?? []} widgetRegistry={{ kind: () => undefined, viewsFor: () => [] } as unknown as WidgetRegistry}
     bounds={() => options.bounds ?? { width: 800, height: 600 }} onCommit={options.onCommit ?? (() => {})}
+    catalogRecovery={catalogRecovery()}
+    typeDisplayNames={options.typeDisplayNames}
     {...(options.onHelp === undefined ? {} : { onHelp: options.onHelp })}
-    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />, root)
+    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />
+  }, root)
   const input = root.querySelector<HTMLInputElement>('[role="combobox"]')!
   const search = (query: string) => { input.value = query; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
   return { root, input, search, dispose }
@@ -41,6 +48,31 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('orders pack types by shown names and finds both the shown name and canonical id', async () => {
+    const view = mount(() => [
+      entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),
+      entry('b', 'Mixed case', 'Naming', 'IMAGE', 'seg-pack.Mixed.Case'),
+      entry('c', 'Segments', 'Naming', 'IMAGE', 'seg-pack.SEGS'),
+    ], { typeDisplayNames: typeDisplayNamesForCatalog(new Map([
+      ['other-pack.SEGS', 'other-pack'], ['seg-pack.SEGS', 'seg-pack'], ['seg-pack.Mixed.Case', 'seg-pack'],
+    ]), new Set(['other-pack', 'seg-pack'])) })
+    try {
+      button(view.root, 'Gives').click()
+      await flush()
+      const labels = () => [...view.root.querySelectorAll('[role="menuitemcheckbox"]')].map(row => row.textContent)
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSother-pack', 'SEGSseg-pack'])
+      const field = view.root.querySelector<HTMLInputElement>('[placeholder="Find a type"]')!
+      const filter = (query: string) => {
+        field.value = query
+        field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      }
+      filter('seg-pack')
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSseg-pack'])
+      filter('Mixed.Case')
+      expect(labels()).toEqual(['Mixed.Case'])
+    } finally { view.dispose() }
+  })
+
   it('browses recent entries and categories, then owns keyboard selection without an incidental commit', async () => {
     const commit = vi.fn()
     const alpha = entry('alpha', 'Alpha', 'Image/Loaders')
@@ -85,6 +117,37 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
+  it('offers catalog recovery without treating Enter as consent or losing the search query', async () => {
+    const [enabled, setEnabled] = createSignal(false)
+    const late = entry('late', 'Late arrival')
+    const view = mount(() => enabled() ? [late] : [], {
+      catalogRecovery: () => enabled() ? undefined : <ProductRecoveryNotice
+        message="No packs are enabled in this project"
+        action={{ label: 'Enable all installed packs', onSelect: () => setEnabled(true) }}
+      />,
+    })
+    try {
+      await flush()
+      view.search('Late arrival')
+      expect(view.root.textContent).toContain('No packs are enabled in this project')
+      expect(view.root.textContent).not.toContain('No matching nodes')
+      expect(view.root.querySelector('[role="status"]')?.textContent ?? '').not.toContain('No matches')
+      key(view.input, 'Enter')
+      expect(rows(view.root)).toHaveLength(0)
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      view.input.dispatchEvent(tab)
+      expect(tab.defaultPrevented).toBe(false)
+      button(view.root, 'Enable all installed packs').click()
+      await flush()
+      expect(view.input.isConnected).toBe(true)
+      expect(view.input.value).toBe('Late arrival')
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:late'])
+      expect(view.root.textContent).not.toContain('No packs are enabled in this project')
+      view.search('Absent node')
+      expect(view.root.textContent).toContain('No matching nodes')
+    } finally { view.dispose() }
+  })
+
   it('keeps ordered requirement chips, all-of matching and independent query/removal behavior', async () => {
     const both = entry('both', 'Both node')
     const multiInput = { ...both, schema: { ...both.schema!, body: [...both.schema!.body,
@@ -96,7 +159,7 @@ describe('NodePalette shared search', () => {
       button(view.root, 'Takes').click()
       await flush()
       button(view.root, 'Takes IMAGE').click()
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:both'])
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:image'])
       button(view.root, 'Gives').click()
       await flush()
       button(view.root, 'Gives LATENT').click()
@@ -118,9 +181,9 @@ describe('NodePalette shared search', () => {
       expect(chips()).toEqual(['Gives LATENT'])
       expect(document.activeElement).toBe(view.input)
       expect(view.input.value).toBe('in:STRING node')
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:mixed', 'entry:both'])
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:mixed'])
       const trigger = button(view.root, 'Gives')
-      expect(trigger.title).toBe('Gives')
+      expect(trigger.hasAttribute('title')).toBe(false)
       expect(trigger.textContent).toContain('Gives')
     } finally { view.dispose() }
   })
@@ -147,6 +210,29 @@ describe('NodePalette shared search', () => {
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledExactlyOnceWith(image)
     } finally { view.dispose() }
+  })
+
+  it('names compatible grouped pins by their displayed labels in both wire directions', () => {
+    for (const seeking of ['in', 'out'] as const) {
+      const grouped = entry('grouped', 'Grouped node')
+      const candidate: PaletteEntry = { ...grouped, schema: { ...grouped.schema!, body: [{
+        kind: 'group', id: 'internal', grows: 'link', minMembers: 1,
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 },
+        memberLabel: 'Visible pin',
+        value: seeking === 'in'
+          ? { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false }
+          : { kind: 'output', id: 'value', type: { kind: 'wildcard' } },
+      }] } }
+      const view = mount(() => [candidate], {
+        anchor: { x: 10, y: 10, worldX: 0, worldY: 0,
+          linkDrop: { seeking, anchorType: { kind: 'wildcard' } } as PaletteAnchor['linkDrop'] & {} },
+      })
+      try {
+        expect(rows(view.root).map((row) => row.textContent)).toEqual([
+          `Grouped node${seeking === 'in' ? 'into' : 'from'} Visible pin`,
+        ])
+      } finally { view.dispose() }
+    }
   })
 
   it('keeps catalog-only activation distinct from ordinary placement', () => {

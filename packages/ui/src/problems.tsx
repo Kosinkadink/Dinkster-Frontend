@@ -1,0 +1,55 @@
+import { For, Show } from 'solid-js'
+import { ProductButton, ProductSegmented } from './controls.js'
+import { ProductContextMenu } from './menu.js'
+import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
+
+export interface ProductProblemBlock {
+  readonly key: string
+  readonly title: string
+  readonly context?: string
+  readonly lines: readonly ProblemBoxViewLine[]
+}
+
+/** Node-sized problem groups use exactly the lines drawn in the node's box. */
+export function ProductProblems(props: {
+  readonly label: string
+  readonly scope: 'workflow' | 'selection'
+  readonly workflowLabel: string
+  readonly selectionLabel: string
+  readonly emptyLabel: string
+  readonly showOnCanvasLabel: string
+  readonly copyDetailsLabel: string
+  readonly blocks: readonly ProductProblemBlock[]
+  readonly fixAll?: { readonly label: string; readonly run: () => void } | undefined
+  readonly onScopeChange: (scope: 'workflow' | 'selection') => void
+  readonly onActivate: (block: ProductProblemBlock) => void
+  readonly onCopyDetails: (block: ProductProblemBlock) => void
+  readonly onAction: (block: ProductProblemBlock, line: ProblemBoxViewLine, action: string) => void
+}) {
+  return <div class="dinkster-problems">
+    <div class="dinkster-problems-toolbar">
+      <ProductSegmented label={props.label} value={props.scope} options={[
+        { value: 'workflow', label: props.workflowLabel },
+        { value: 'selection', label: props.selectionLabel },
+      ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
+      <Show when={props.fixAll}>{(action) => <ProductButton fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
+    </div>
+    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><div class="dinkster-problems-empty"><strong>{props.emptyLabel}</strong></div></Show>}>
+      <For each={props.blocks.map((block) => block.key)}>{(key) => {
+        const block = () => props.blocks.find((candidate) => candidate.key === key)!
+        return <ProductContextMenu
+          label={block().title}
+          onActivate={() => props.onActivate(block())}
+          items={[
+            { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
+            { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
+          ]}>
+          <div class="dinkster-problem-block">
+            <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span>{context()}</span>}</Show></div>
+            <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+          </div>
+        </ProductContextMenu>
+      }}</For>
+    </Show>
+  </div>
+}

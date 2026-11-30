@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DINKSTER_REF: 6c5088b3c7941df33a47ea64b2fdf0bdb3340f59
+  DINKSTER_REF: 08023ae3b531e8261ebf0e75154b81b7218f2da8
 
 jobs:
   validation-plan:
@@ -167,6 +167,8 @@ jobs:
           NODE_OPTIONS: --max-semi-space-size=64
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Validate canvas retained-frame equivalence
+        run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts
       # Host interface changes must not invalidate Chromium's loopback requests.
       - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.audit-assets.config.ts
         env:

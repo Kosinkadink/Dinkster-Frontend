@@ -7,6 +7,7 @@ test('disabled templates have no entry points or background requests', async ({ 
       featureRequests.push(request.url())
     }
   })
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1,
     dinkster: { version: 'disabled-feature-test', schemaWire: 2 },
@@ -29,8 +30,8 @@ test('disabled templates have no entry points or background requests', async ({ 
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest?.app.backends.get()[0]?.registry.get() !== undefined,
   )).toBe(true)
-  await expect(page.getByRole('button', { name: 'Browse starter templates' })).toHaveCount(0)
-  await expect(page.getByTestId('template-gallery')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'start from a template', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('templates-page')).toHaveCount(0)
   expect(await page.evaluate(() => {
     const app = window.__dinksterTest!.app as unknown as {
       panels: { get(id: string): unknown }
@@ -46,8 +47,7 @@ test('disabled templates have no entry points or background requests', async ({ 
   await page.getByTestId('library-toggle').click()
   await expect(page.getByTestId('library-overlay')).toBeVisible()
   await expect(page.locator('[data-source="templates"]')).toHaveCount(0)
-  await page.getByTestId('library-source-select').click()
-  await expect(page.getByRole('option', { name: 'Templates', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('library-overlay').getByRole('radio', { name: 'Templates', exact: true })).toHaveCount(0)
   await page.mouse.move(800, 450)
   await page.screenshot({ path: testInfo.outputPath('disabled-library.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
@@ -58,7 +58,7 @@ test('disabled templates have no entry points or background requests', async ({ 
   await expect(page.locator('.dinkster-markdown-template')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('disabled-learn.png'), animations: 'disabled' })
   await page.getByTestId('topbar-search').click()
-  await page.getByTestId('universal-search-input').fill('> Open template gallery')
-  await expect(page.locator('[data-group="core.commands"]').getByRole('option', { name: 'Open template gallery' })).toHaveCount(0)
+  await page.getByTestId('universal-search-input').fill('> From a template')
+  await expect(page.locator('[data-group="core.commands"]').getByRole('option', { name: /From a template/ })).toHaveCount(0)
   expect(featureRequests).toEqual([])
 })

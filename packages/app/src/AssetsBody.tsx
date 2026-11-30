@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
 import { ProductErrorBanner, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
@@ -12,6 +12,9 @@ import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
+import { failureMessage } from './request-failure.js'
+import { activeProjectId } from './projects.js'
+import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
 
@@ -23,8 +26,9 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
   return <ProductEmptyState title={message('assets.state.empty.title')} hint={message('assets.state.empty.detail', { source: state.sourceLabel })} />
 }
 
-export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void }) {
+export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined }) {
   const message = useAppMessage()
+  const project = activeProjectId()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
   const [loading, setLoading] = createSignal(true)
   const [discoveryError, setDiscoveryError] = createSignal<string>()
@@ -63,7 +67,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         }
       } catch (reason: unknown) {
         if (!active || request !== generation) return
-        setDiscoveryError(reason instanceof Error ? reason.message : String(reason))
+        setDiscoveryError(failureMessage(reason, 'Files could not be loaded.'))
         setLoading(false)
         if (scanning) timer = setTimeout(() => { void discover() }, 1000)
       }
@@ -84,11 +88,19 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     mountAssetSource(props.connection, mounts().map((mount) => mount.id)),
     ...mounts().map((mount) => mountAssetSource(props.connection, mount.id)),
   ])
-  const sources = createMemo((): readonly CollectionSource[] => adapters().map((adapter) => ({
-    ...assetCollectionSource(adapter, { assetUrl: (digest) => props.connection.assetUrl(digest) }),
-    label: adapter.id === 'all-mounts' ? message('assets.mounts.all') : adapter.label,
-    filters: [],
-  })))
+  const sources = createMemo((): readonly CollectionSource[] => {
+    const connection = props.connection
+    const owner = props.baseUrl ?? ''
+    return adapters().map((adapter) => {
+      const source = assetCollectionSource(adapter, { assetUrl: (digest) => connection.assetUrl(digest) })
+      return {
+        ...source,
+        page: async (request) => ({ ...await source.page(request), owner }),
+        label: adapter.id === 'all-mounts' ? message('assets.mounts.all') : adapter.label,
+        filters: [],
+      }
+    })
+  })
 
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={outputUnconfigured()}>
@@ -114,12 +126,29 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
       </div>
     }}</For>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" recursive={recursive()} sort={sort()}
+        drag={{
+          enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
+          start: (entry, event, owner) => {
+            const asset = draggableMediaAsset(entry)
+            if (!asset || !event.dataTransfer || owner !== (props.baseUrl ?? '') || activeProjectId() !== project) { event.preventDefault(); return }
+            const data: AssetDrag = { project, baseUrl: owner, asset }
+            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data))
+            event.dataTransfer.effectAllowed = 'copy'
+          },
+        }}
         refreshTick={refreshTick} modeKey={VIEW_PREFERENCE_KEY} searchPriority="primary"
         searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
         toolbarActions={<ProductSelect testId="asset-sort-select" ariaLabel={message('assets.order.label')} selectedId={sort()}
           options={(['newest', 'name', 'path'] as const).map((value) => ({ id: value, label: message(`assets.order.${value}`), value }))}
           onSelect={(option) => setSort(option.value)} />}
         navigation={({ selectedId, select, folder, navigate, mode, setMode }) => {
+          let appliedFocus: { readonly mountId: string } | undefined
+          createEffect(() => {
+            const request = props.mountFocus
+            if (!request || request === appliedFocus || !sources().some((source) => source.id === `mount:${request.mountId}`)) return
+            appliedFocus = request
+            untrack(() => select(`mount:${request.mountId}`))
+          })
           createEffect(() => {
             setWidenSearch(() => selectedId() === 'all-mounts' ? undefined : !recursive()
               ? () => setRecursive(true) : () => { setRecursive(true); select('all-mounts') })

@@ -8,6 +8,7 @@ import { asConnectionId, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
+import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
 
@@ -35,6 +36,59 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 describe('Assets dock body', () => {
+  it('opens the requested mount after discovery without overriding later source choices', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const connection = stubConnection({
+      listMounts: async () => {
+        await pending
+        return [{ id: 'renders', mode: 'readwrite', state: 'ready' }, { id: 'plates', mode: 'read', state: 'ready' }]
+      },
+      listMountEntries: async (id: string) => ({ entries: id === 'renders' ? [{ virtualPath: 'mounts/renders/render.txt', name: 'render.txt', digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] : [] }),
+      assetUrl: () => '',
+    })
+    const [focus, setFocus] = createSignal({ mountId: 'plates' })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" mountFocus={focus()} />, root)
+    const source = () => root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!
+    try {
+      finish()
+      await vi.waitFor(() => expect(source().textContent).toContain('plates'))
+      expect(root.querySelector('[data-testid="collection-entry"]')).toBeNull()
+      setFocus({ mountId: 'renders' })
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('render.txt'))
+      source().click()
+      document.querySelector<HTMLButtonElement>('[data-option-id="all-mounts"]')!.click()
+      await vi.waitFor(() => expect(source().textContent).toContain('All mounts'))
+      setFocus({ mountId: 'renders' })
+      await vi.waitFor(() => expect(source().textContent).toContain('renders'))
+    } finally { dispose() }
+  })
+
+  it('offers mounted media as project/backend-tagged drags, but not non-media files', async () => {
+    const assets = [
+      { digest: `blake3:${'a'.repeat(64)}`, name: 'song.wav', mediaType: 'audio/wav', size: 42, virtualPath: 'mounts/input/song.wav' },
+      { digest: `blake3:${'c'.repeat(64)}`, name: 'notes.txt', mediaType: 'text/plain', size: 126, virtualPath: 'mounts/input/notes.txt' },
+    ]
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }], assetUrl: () => '',
+      listMountEntries: async () => ({ entries: assets }),
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" baseUrl="http://engine.test" />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
+      const row = (name: string) => [...root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((entry) => entry.textContent?.includes(name))!
+      expect(row('notes.txt').getAttribute('draggable')).toBe('false')
+      expect(row('song.wav').getAttribute('draggable')).toBe('true')
+      const transfer = new Map<string, string>()
+      const event = new Event('dragstart', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: { setData: (type: string, value: string) => transfer.set(type, value) } })
+      row('song.wav').dispatchEvent(event)
+      expect(readAssetDrag(transfer.get(ASSET_DRAG_TYPE)!)).toEqual({ project: 'default', baseUrl: 'http://engine.test', asset: assets[0] })
+    } finally { dispose() }
+  })
+
   it('shows file modification dates and decoded dimensions below unselected pictures', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
@@ -264,11 +318,12 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
       expect(root.textContent).toContain('input: Scanning 4 of 10 files')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(root.textContent).toContain('temporary mount listing failure')
+      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Files could not be loaded.')
+      expect(root.textContent).not.toContain('temporary mount listing failure')
       expect(root.textContent).toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)
       expect(root.textContent).not.toContain('Scanning 4 of 10 files')
-      expect(root.textContent).not.toContain('temporary mount listing failure')
+      expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
     } finally { dispose() }
   })
 
@@ -300,10 +355,11 @@ describe('Assets dock body', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('mount catalog offline'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Files could not be loaded.'))
+      expect(root.textContent).not.toContain('mount catalog offline')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
       await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
-      expect(root.textContent).not.toContain('mount catalog offline')
+      expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       expect(document.querySelector('[data-option-id="mount:input"]')).not.toBeNull()
     } finally { dispose() }
@@ -313,7 +369,11 @@ describe('Assets dock body', () => {
     const connection = stubConnection({ listMounts: async () => [{ id: 'broken', mode: 'read', state: 'ready' }], listMountEntries: async () => { throw new Error('index unavailable') }, assetUrl: () => '' })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
-    try { await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('index unavailable')) }
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load All mounts.'))
+      expect(root.textContent).not.toContain('index unavailable')
+      expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull()
+    }
     finally { dispose() }
   })
 })
@@ -331,9 +391,10 @@ describe('Shared asset selection', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetEntrySelection entry={entry()} adapters={[]} backendId="native" connection={connection()} visibilityConnection={connection()} backendUrl="" onVisibilityChanged={changed} />, root)
     try {
-      const button = () => root.querySelector<HTMLButtonElement>('[data-testid="model-visibility-action"] button:last-child')!
+      const button = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="model-visibility-action"] button')].find((row) => row.textContent === 'Hide in this project')!
       button().click(); button().click()
-      expect(button().disabled).toBe(true)
+      expect(button().getAttribute('aria-disabled')).toBe('true')
+      expect(button().getAttribute('aria-busy')).toBe('true')
       if (change === 'engine') setConnection(second)
       else setEntry(item('second.safetensors'))
       finish(); await Promise.resolve(); await Promise.resolve()
@@ -359,7 +420,7 @@ describe('Shared asset selection', () => {
       expect(root.querySelector('[data-testid="asset-rail-details"]')?.textContent).toContain('output-job')
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
       expect(copy).toHaveBeenCalledWith('/server/output/kept.bin')
-      const button = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')
+      const button = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')
       if (reveal) {
         expect(button).toBeDefined()
         await vi.waitFor(() => expect(button!.disabled).toBe(false))

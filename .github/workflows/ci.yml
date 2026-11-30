@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DINKSTER_REF: 6c5088b3c7941df33a47ea64b2fdf0bdb3340f59
+  DINKSTER_REF: 08023ae3b531e8261ebf0e75154b81b7218f2da8
 
 jobs:
   fast:
@@ -152,11 +152,14 @@ jobs:
       - name: Install Chromium
         timeout-minutes: 3
         run: pnpm --filter @dinkster/e2e exec playwright install chromium
-      - name: Run product screenshots
-        timeout-minutes: 15
-        run: pnpm test:visual
+      - name: Build and validate site screenshots
+        run: pnpm --filter @dinkster/site test:browser
+      - name: Validate production screenshots
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts
         env:
           DINKSTER_E2E_PORT: "15376"
+      - name: Validate UI screenshots and interactions
+        run: pnpm --filter @dinkster/ui test:browser
       - name: Retain browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

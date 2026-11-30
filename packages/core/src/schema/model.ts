@@ -12,6 +12,7 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
+import type { Json } from '../format/document.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -54,6 +55,16 @@ export type TypeExpr =
   | { readonly kind: 'stream'; readonly element: TypeExpr }
   | { readonly kind: 'tuple'; readonly elements: readonly TypeExpr[] }
   | { readonly kind: 'tuple_element'; readonly input?: string; readonly element?: TypeExpr; readonly index: string | number }
+  | { readonly kind: 'record'; readonly name: string; readonly fields: readonly RecordField[]; readonly templateId?: string }
+  | { readonly kind: 'record_field'; readonly input: string; readonly index: string }
+
+export type RecordField = {
+  readonly id: string
+  readonly name: string
+  readonly type: TypeExpr
+  readonly optional: boolean
+  readonly default?: Json
+}
 
 /** COMBO is a concrete type carrying a string, boolean, or finite number. */
 export const COMBO_TYPE = 'COMBO'
@@ -134,7 +145,7 @@ export const parseTupleTypeId = (typeId: string): readonly string[] | undefined 
  * structured-type identity.
  */
 export const canonicalTypeIdOf = (t: TypeExpr): string | undefined => {
-  if (t.kind === 'concrete') return t.name
+  if (t.kind === 'concrete' || t.kind === 'record') return t.name
   if (t.kind === 'tuple') {
     const elements = t.elements.map(canonicalTypeIdOf)
     return elements.some((element) => element === undefined) ? undefined : `tuple<${elements.join(',')}>`
@@ -252,6 +263,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
     case 'list':
       return 'list'
     case 'tuple':
+    case 'record':
     case 'stream':
       return 'scalar'
     case 'asset':
@@ -376,12 +388,17 @@ export interface ResolvedWidgetRepresentation {
  * explicit representation set takes authority, including a locked set with
  * userSwitchable false or only one representation.
  */
-export function widgetRepresentationsOf(spec: WidgetSpec): WidgetRepresentationsSpec | undefined {
+export function widgetRepresentationsOf(spec: WidgetSpec, registered?: WidgetRepresentationsSpec): WidgetRepresentationsSpec | undefined {
   if (spec.representations !== undefined) return spec.representations
+  if (registered !== undefined) return registered
   if (spec.widgetType === 'FLOAT') {
     const { min, max } = spec.options
-    if (typeof min !== 'number' || typeof max !== 'number' || !Number.isFinite(min)
-      || !Number.isFinite(max) || max <= min || !Number.isFinite(max - min)) return undefined
+    const finiteMin = typeof min === 'number' && Number.isFinite(min)
+    const finiteMax = typeof max === 'number' && Number.isFinite(max)
+    // Worked-out limits can disappear without removing the declared choice.
+    const workedRange = (spec.looked?.min !== undefined || spec.looked?.max !== undefined) &&
+      (finiteMin || spec.looked?.min !== undefined) && (finiteMax || spec.looked?.max !== undefined)
+    if (!workedRange && (!finiteMin || !finiteMax || max <= min || !Number.isFinite(max - min))) return undefined
     return {
       default: spec.options['display'] === 'slider' ? 'slider' : 'number',
       userSwitchable: true,
@@ -407,6 +424,34 @@ export function widgetRepresentationsOf(spec: WidgetSpec): WidgetRepresentations
 }
 
 /**
+ * A field's switchable looks for the side part's Representation control:
+ * the declared choices with their display names, the chosen one, and a note
+ * when the chosen look cannot be drawn yet. Undefined when the set is locked
+ * or has fewer than two choices.
+ */
+export function widgetRepresentationChoices(spec: WidgetSpec, selected: string | undefined): {
+  readonly choices: readonly { readonly id: string; readonly label: string }[]
+  readonly selected: string
+  readonly note?: string
+} | undefined {
+  const set = widgetRepresentationsOf(spec)
+  if (set === undefined || !set.userSwitchable || set.representations.length < 2) return undefined
+  const chosen = set.representations.find((representation) => representation.id === selected)
+    ?? set.representations.find((representation) => representation.id === set.default)
+    ?? set.representations[0]!
+  const { display, min, max } = chosen.widget.options
+  // A slider needs its range; until it is known the row draws a number field
+  // and the choice stays Slider.
+  const rangeUnknown = display === 'slider' && !(typeof min === 'number' && typeof max === 'number' &&
+    Number.isFinite(min) && Number.isFinite(max) && max > min && Number.isFinite(max - min))
+  return {
+    choices: set.representations.map((representation) => ({ id: representation.id, label: representation.displayName || representation.id })),
+    selected: chosen.id,
+    ...(rangeUnknown ? { note: 'Showing Number until the range is known.' } : {}),
+  }
+}
+
+/**
  * Resolve a client-owned representation selection without mutating schema or
  * document state. An absent or stale selection uses the schema default; the
  * stale id remains stored so a later schema refresh can restore it.
@@ -414,8 +459,9 @@ export function widgetRepresentationsOf(spec: WidgetSpec): WidgetRepresentations
 export function resolveWidgetRepresentation(
   spec: WidgetSpec,
   selected?: string,
+  registered?: WidgetRepresentationsSpec,
 ): ResolvedWidgetRepresentation {
-  const set = widgetRepresentationsOf(spec)
+  const set = widgetRepresentationsOf(spec, registered)
   if (set === undefined) return { spec }
   const representation = set.representations.find((candidate) => candidate.id === selected) ??
     set.representations.find((candidate) => candidate.id === set.default)
@@ -479,8 +525,8 @@ export const isLookupSpec = (value: unknown): value is LookupSpec =>
   typeof (value as { lookup?: unknown }).lookup === 'string'
 
 /**
- * One action step, kept as declared. Running steps is not built in the
- * editor; a button that holds them is drawn and does nothing.
+ * One action step, kept as declared; `actions/steps.ts` decodes the steps a
+ * press runs and refuses any other kind.
  */
 export interface StepSpec {
   readonly step: string
@@ -492,6 +538,7 @@ export interface RuleSpec {
   readonly check: FormulaSpec
   readonly message: string
   readonly fix: readonly StepSpec[]
+  readonly fixLabel?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -547,6 +594,8 @@ export interface InputSpec extends PortSpecBase {
   readonly optional: boolean
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
+  /** Declared record behind a promoted field selector, independent of its saved choice. */
+  readonly recordSelectionSource?: TypeExpr
   /** Declared absence policy; undefined = the required-ness default. */
   readonly onAbsent?: AbsentPolicy
   /** The execution accepts storage-backed values directly (wire 39); true or omitted. */
@@ -580,6 +629,17 @@ export interface InputSpec extends PortSpecBase {
   readonly hidden?: true
   /** Steps the host applies together with the user's own change of this field; kept as declared. */
   readonly onEdit?: readonly StepSpec[]
+  /**
+   * Shown at full contrast, but the user cannot type into it. With
+   * `disabled` (dimmed, cannot be typed into) and `disabledReason`, it limits
+   * the user's own edits only: the value is still sent, a wire still works,
+   * and a step or an after-run write may still change it. A formula is
+   * worked out by the editor; while it is unknown or fails the field is
+   * neither read-only nor disabled. Layout only, never identity.
+   */
+  readonly readOnly?: Formulated<boolean>
+  readonly disabled?: Formulated<boolean>
+  readonly disabledReason?: Formulated<string>
   /**
    * The value used while nothing is stored for this field: a formula the
    * editor works out, or a lookup. A field that declares it always has a
@@ -711,7 +771,7 @@ export interface NoteSpec {
   readonly visible?: Formulated<boolean>
 }
 
-/** Runs an action. The editor draws it and does not run its steps. */
+/** Runs its steps when pressed (`actions/runner.ts`). */
 export interface ButtonSpec {
   readonly kind: 'button'
   readonly id: string
@@ -986,6 +1046,10 @@ export interface PackInfo {
   readonly artifactDigest?: string
   readonly source?: string
   readonly publisher?: string
+  /** Borrowed type ids mapped to the packs selected to store their values. */
+  readonly typeStorage?: Readonly<Record<string, string>>
+  /** Types with competing installed storage providers and no installed owner. */
+  readonly typeStorageChoices?: readonly string[]
   /** Pack asset declarations, descriptors only; absent means none declared. */
   readonly assets?: readonly PackAssetDescriptor[]
   /**
@@ -1169,7 +1233,7 @@ export interface NodeSchema {
   readonly validate?: readonly RuleSpec[]
   /** Text or a formula after the node's title. */
   readonly titleSuffix?: Formulated<string>
-  /** Buttons in the node's menu; drawn and inert, as body buttons are. */
+  /** Buttons in the node's menu, run as body buttons are. */
   readonly menu?: readonly ButtonSpec[]
   /** Type authority for explicit occurrence-authored extra input names. Absent means closed. */
   readonly additionalInputs?: TypeExpr
@@ -1298,7 +1362,7 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
 }
 
 /** An input whose concrete COMBO value is edited by a combo dropdown. */
-export const isComboWidgetInput = (spec: InputSpec): boolean =>
+export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'COMBO'
 
 export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>

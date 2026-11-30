@@ -20,8 +20,10 @@ import type {
   WidgetSpec,
   WidgetView,
   IntegerWidgetValue,
+  SaveTarget,
+  ProjectDefaultTarget,
 } from '@dinkster/core'
-import { comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -110,6 +112,14 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
     : isIntegerWidgetValue(spec.options['min']) ? spec.options['min'] : 0,
   validate: (value, spec) => integerRangeDiags(value, spec),
   defaultView: (spec) => spec.options['display'] === 'color' ? 'core.integerColor' : 'core.number',
+  representations: (spec) => spec.options['display'] === 'color' ? {
+    default: 'color',
+    userSwitchable: true,
+    representations: [
+      { id: 'color', displayName: 'Color', widget: { ...spec } },
+      { id: 'number', displayName: 'Number', widget: { ...spec, options: { ...spec.options, display: 'number' } } },
+    ],
+  } : undefined,
 }
 
 /**
@@ -171,28 +181,7 @@ export const cameraAngleKind: WidgetKind<string> = {
   defaultView: () => 'core.cameraAngle',
 }
 
-type SaveTarget = { mount: string; prefix: string }
-/**
- * A target on Project default: it names no mount, so each project saves it
- * to its own default output mount. The mount key is left out; there is no
- * other way to write it.
- */
-type ProjectDefaultTarget = { prefix: string }
-
-const usablePrefix = (prefix: unknown): prefix is string =>
-  typeof prefix === 'string' && prefix !== '' && !prefix.includes('\\')
-  && prefix.split('/').every((segment) => !['', '.', '..'].includes(segment))
-
-export const isSaveTarget = (value: unknown): value is SaveTarget => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const target = value as Record<string, unknown>
-  return Object.keys(target).length === 2 && typeof target['mount'] === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(target['mount'])
-    && usablePrefix(target['prefix'])
-}
-
-export const isProjectDefaultTarget = (value: unknown): value is ProjectDefaultTarget =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && Object.keys(value).length === 1 && usablePrefix((value as Record<string, unknown>)['prefix'])
+export { isSaveTarget, isProjectDefaultTarget } from '@dinkster/core'
 
 export const saveTargetKind: WidgetKind<SaveTarget | ProjectDefaultTarget | null> = {
   type: 'SAVE_TARGET',
@@ -849,6 +838,10 @@ export const selectView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.select', 'COMBO'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
+    if (value === '' && typeof spec.options['placeholder'] === 'string') {
+      compactRow(ctx, label, spec.options['placeholder'], state, 'widget.edit', true)
+      return
+    }
     ctx.rect(1, 0, 0, 1, { role: 'comboChevron' })
     compactRow(ctx, label, formatWidgetValue(value, spec), state, 'widget.edit')
   },
@@ -937,6 +930,12 @@ export const curveView: WidgetView<Json> = {
   kind: 'CURVE',
   isCompatible: () => true,
   measure: () => ({ rows: 2 }),
+  readout(value, spec) {
+    if (!isCurveValue(value)) return []
+    const kinds = curveEditorInterpolations(spec.options)
+    const interpolation = kinds.length === 1 ? kinds[0] : value.interpolation ?? 'linear'
+    return [`${value.points.length} ${value.points.length === 1 ? 'point' : 'points'}, ${t(interpolation === 'step' ? 'inNodeCurve.step' : interpolation === 'linear' ? 'inNodeCurve.linear' : 'inNodeCurve.monotoneCubic')}`]
+  },
   drawCompact(ctx, value, spec, state) {
     ctx.rect(0, 0, 1, 2, { role: 'widgetBackground', focused: state.focused, connected: state.connected })
     // A wire decides a connected curve: what it brought is drawn, and nothing before a run.
@@ -1136,11 +1135,15 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
     const projectMount = facts?.projectMount ?? t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
+    const named = isSaveTarget(shown) ? shown : undefined
+    if (facts !== undefined && (named === undefined || !facts.ready.includes(named.mount))) {
+      const severity = facts.projectMount === undefined ? 'error' : named === undefined ? undefined : 'warning'
+      if (severity !== undefined) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity })
+    }
     if (shown === null) {
       compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true)
       return
     }
-    const named = isSaveTarget(shown) ? shown : undefined
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
       compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false,
         { shorter: named.prefix.includes('/') ? [`${named.mount}/.../${named.prefix.split('/').at(-1)}`] : [] })
@@ -1149,7 +1152,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
     compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
       parts: [
         ...(named !== undefined ? [{ text: named.mount, look: 'gone' }] : []),
-        ...(named !== undefined && facts?.projectMount === undefined ? [] : [{ text: projectMount, look: 'resolved' }]),
+        { text: projectMount, look: 'resolved' },
         { text: `/${shown.prefix}` },
       ],
     })
