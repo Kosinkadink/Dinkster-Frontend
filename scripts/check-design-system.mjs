@@ -27,6 +27,14 @@ const colorLiteral =
   /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/iu
 const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
+const sharedFontShorthand =
+  /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
+// #1026 excludes the node/widget inventory, not host selectors in these files.
+const nodeWidgetFonts = new Map([
+  ['packages/app/src/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
+  ['packages/app/src/styles/editors.css', /^\.(?:curve-|glsl-)/u],
+  ['packages/app/src/video-preview.css', /^\.video-preview\b/u],
+])
 const memberName = (node) =>
   ts.isPropertyAccessExpression(node)
     ? node.name.text
@@ -76,35 +84,50 @@ export async function checkDesignSystem(args = []) {
     for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
       classes.add(match[1])
   })
-  const checkDeclarations = (tree, path) => {
-    tree.walkAtRules('import', (rule) =>
-      report(
-        path,
-        rule.source.start.line,
-        'Stylesheet imports are outside the shared stylesheet',
-      ),
+  const checkDeclarations = (tree, path, fontsOnly = false) => {
+    const nodeWidget =
+      fontsOnly &&
+      nodeWidgetFonts.get(ts.normalizePath(relative(repository, path)))
+    tree.walkAtRules(
+      'import',
+      (rule) =>
+        !fontsOnly &&
+        report(
+          path,
+          rule.source.start.line,
+          'Stylesheet imports are outside the shared stylesheet',
+        ),
     )
     tree.walkDecls((declaration) => {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
-      if (property.startsWith('--'))
+      if (
+        nodeWidget &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selector
+          .split(',')
+          .every((selector) => nodeWidget.test(selector.trim()))
+      )
+        return
+      if (!fontsOnly && property.startsWith('--'))
         report(
           path,
           line,
           'Define tokens in branding/tokens, not the component stylesheet',
         )
-      if (colorLiteral.test(value))
+      if (!fontsOnly && colorLiteral.test(value))
         report(path, line, 'Literal color; use a shared token')
       if (property === 'font-size' || property === 'font') {
         if (
           !/^(?:var\(--dinkster-[\w-]+\)|inherit|initial|unset|revert)$/u.test(
             value,
-          )
+          ) &&
+          !(property === 'font' && sharedFontShorthand.test(value))
         )
           report(path, line, 'Literal font size; use a shared type token')
       }
-      if (colorProperty.test(property)) {
+      if (!fontsOnly && colorProperty.test(property)) {
         // After token references, only color-independent CSS grammar remains.
         const rest = value
           .replace(/var\(--dinkster-[\w-]+\)/gu, '')
@@ -153,6 +176,15 @@ export async function checkDesignSystem(args = []) {
             1,
             'Byte sizes must use formatByteSize from @dinkster/core',
           )
+      return
+    }
+    if (shortcutsOnly && path.endsWith('.css')) {
+      if (
+        ts
+          .normalizePath(relative(repository, path))
+          .startsWith('packages/app/src/')
+      )
+        checkDeclarations(postcss.parse(text, { from: path }), path, true)
       return
     }
     if (shortcutsOnly && !/\.[cm]?[jt]sx?$/u.test(path)) return

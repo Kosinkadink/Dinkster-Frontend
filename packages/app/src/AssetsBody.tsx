@@ -60,7 +60,7 @@ function AssetBreadcrumbs(props: { readonly folder: string; readonly navigate: (
           onSelect: () => props.navigate(parts().slice(0, index + 1).join('/')) })).reverse()} />
     </span></Show>
     <span ref={separator} aria-hidden="true">{parts().length > 0 ? '/' : ''}</span>
-    <span ref={current} class="asset-path-current" aria-current="page" title={parts().at(-1)}>{parts().at(-1)}</span>
+    <span ref={current} class="asset-path-current" aria-current="page" data-tooltip-label={parts().at(-1)} data-tooltip-visible-label>{parts().at(-1)}</span>
   </div>
 }
 

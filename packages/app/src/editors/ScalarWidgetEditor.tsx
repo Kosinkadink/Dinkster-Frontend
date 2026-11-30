@@ -14,7 +14,7 @@ import {
 } from '@dinkster/core'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
 import { Check, X } from 'lucide-solid'
-import { ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
+import { ProductFieldError, ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
 import { ProductSlider } from '../ProductSlider.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
@@ -26,7 +26,7 @@ import {
   type WidgetEditorProps,
   type WidgetEditorState,
 } from '../WidgetEditorController.js'
-import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
+import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline, editorScreenAnchor } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
@@ -247,7 +247,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <Show when={ed.rowInsetY !== undefined}><span class="widget-editor-in-node-edge" /></Show>
         <Suggestions />
       </div>
-      <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
+      <Show when={props.commitError()}>{(error) => <ProductFieldError testId="widget-commit-error">{error()}</ProductFieldError>}</Show>
     </div>
   }
 

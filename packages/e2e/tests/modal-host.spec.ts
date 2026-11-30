@@ -7,15 +7,21 @@
  * host provides everything around it. These specs pin the host's contract;
  * settings CONTENT behavior stays pinned by settings-keybindings.spec.ts.
  */
+import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures.js'
+
+async function openProjects(page: Page): Promise<void> {
+  await page.locator('.dinkster-project-name').click()
+  await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
+}
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('projects-button')).toBeVisible()
+  await expect(page.locator('.dinkster-project-name')).toBeVisible()
 })
 
 test('projects renders through the modal host and closes via button, backdrop, and Escape', async ({ page }) => {
-  await page.getByTestId('projects-button').click()
+  await openProjects(page)
   const surface = page.getByTestId('modal-surface')
   await expect(surface).toHaveAttribute('data-modal', 'projects')
   await expect(page.getByRole('dialog', { name: 'Projects' })).toBeVisible()
@@ -26,14 +32,14 @@ test('projects renders through the modal host and closes via button, backdrop, a
 
   // A press on ::backdrop closes (the native dialog receives it with
   // coordinates outside its box); a press INSIDE the dialog does not.
-  await page.getByTestId('projects-button').click()
+  await openProjects(page)
   await surface.click({ position: { x: 20, y: 60 } })
   await expect(surface).toBeVisible()
   await page.mouse.click(5, 5)
   await expect(surface).not.toBeVisible()
 
   // Escape closes: the native dialog handles it wherever focus sits.
-  await page.getByTestId('projects-button').click()
+  await openProjects(page)
   await expect(surface).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(surface).not.toBeVisible()
@@ -44,7 +50,7 @@ test('a native modal owns Escape while a Canvas view menu remains open behind it
   await lensSwitcher.click()
   await expect(lensSwitcher).toHaveAttribute('aria-expanded', 'true')
 
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-testid="projects-button"]')!.click())
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-testid="collab-button"]')!.click())
   const surface = page.getByTestId('modal-surface')
   await expect(surface).toBeVisible()
   await expect(lensSwitcher).toHaveAttribute('aria-expanded', 'true')
@@ -59,7 +65,7 @@ test('a native modal owns Escape while a Canvas view menu remains open behind it
 })
 
 test('a modal owns focus: initial focus moves inside, the background is inert, closing restores the opener', async ({ page }) => {
-  await page.getByTestId('projects-button').click()
+  await openProjects(page)
   const surface = page.getByTestId('modal-surface')
   await expect(surface).toBeVisible()
 
@@ -87,5 +93,5 @@ test('a modal owns focus: initial focus moves inside, the background is inert, c
   // Closing restores focus to the opener button.
   await page.keyboard.press('Escape')
   await expect(surface).not.toBeVisible()
-  await expect(page.getByTestId('projects-button')).toBeFocused()
+  await expect(page.getByRole('button').filter({ has: page.locator('.dinkster-project-name') })).toBeFocused()
 })

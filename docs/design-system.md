@@ -352,8 +352,10 @@ cases. A violation exits nonzero with its source path and line.
 `--source <directory>` replaces the default source roots and may be repeated
 when checking another adopter. Paths are relative to the command's working
 directory; the stylesheet and primitive identities remain repository-owned.
-The legacy app's existing `check:raw-controls` ratchet remains independent until
-its shared-system adoption. Site sources are checked where their frontend
+The legacy app's existing `check:raw-controls` ratchet remains independent;
+the shared check also rejects literal fonts in app CSS, excluding node-output,
+3D-output and editor-widget selectors in their inventory stylesheets, not host
+selectors in those same files. Site sources are checked where their frontend
 artifact is built; the Python service does not need Node to consume it.
 
 ## App semantic projection

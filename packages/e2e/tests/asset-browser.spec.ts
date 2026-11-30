@@ -316,7 +316,7 @@ test('native picker references stage exact identity and never copy on errors or 
     expect(await page.evaluate(() => (window as unknown as { pickerUploads: number }).pickerUploads)).toBe(0)
     expect(await preferences()).toEqual(before)
   }
-  await editor.locator('.asset-error').scrollIntoViewIfNeeded()
+  await editor.getByTestId('asset-error').scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('native-picker-error.png') })
   for (const mode of ['not-resolvable', 'not-native-file', 'unsupported-backend']) {
     await page.evaluate((mode) => { (window as unknown as { nativePickerMode: string }).nativePickerMode = mode }, mode)
@@ -667,19 +667,24 @@ test('details expose digest and metadata remains opt-in', async ({ page }) => {
   await page.getByRole('option', { name: /style\.safetensors/ }).click()
   const rail = page.getByTestId('asset-selection-summary')
   await expect(rail).toContainText('style.safetensors')
-  await expect(rail).toContainText('4.0 KiB')
+  await expect(rail).toContainText('4 KB')
   // Debug metadata stays demoted (hidden) until the Details disclosure opens.
   await expect(rail.locator('.asset-digest')).toBeHidden()
   await rail.getByTestId('asset-rail-details').locator('summary').click()
   await expect(rail.locator('.asset-digest')).toBeVisible()
   await expect(rail.locator('.asset-digest code')).toHaveText(`${MODEL_DIGEST.slice(0, 12)}...${MODEL_DIGEST.slice(-8)}`)
-  await expect(rail.locator('.asset-digest code')).toHaveAttribute('title', MODEL_DIGEST)
-  await expect(rail.getByRole('button', { name: 'Copy digest' })).toBeVisible()
+  await expect(rail.locator('.asset-digest code')).not.toHaveAttribute('title')
+  await expect(rail.getByRole('button', { name: 'Copy checksum' })).toBeVisible()
   expect(metadataRequests).toHaveLength(0)
   await rail.getByRole('button', { name: 'Inspect model metadata' }).click()
   await expect(rail).toContainText('"tensorCount": 17')
   await expect(rail).toContainText('"F16": 16')
   expect(metadataRequests).toHaveLength(1)
+  await rail.locator('.asset-digest code').hover()
+  await expect(page.getByTestId('app-tooltip')).toHaveText(MODEL_DIGEST)
+  expect(await page.getByRole('tooltip').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('app-tooltip')).toBeHidden()
 })
 
 test('view switch preserves selection and the preference survives editor reopen', async ({ page }) => {

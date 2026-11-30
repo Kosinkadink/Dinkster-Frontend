@@ -33,7 +33,6 @@ export function parseNumericCommit(raw: string, widgetType: 'INT', round?: unkno
 export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult
 export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult {
   const trimmed = raw.trim()
-  if (trimmed === '') return { ok: false, error: 'Enter a finite number.' }
   if (widgetType === 'INT') {
     if (/^(?:0|-?[1-9][0-9]*)$/.test(trimmed)) {
       try {
@@ -43,8 +42,9 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
         // Fall through to the exact-integer error.
       }
     }
-    return { ok: false, error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.' }
+    return { ok: false, error: 'Enter a whole number.' }
   }
+  if (trimmed === '') return { ok: false, error: 'Enter a finite number.' }
   const parsed = Number(trimmed)
   if (!Number.isFinite(parsed)) return { ok: false, error: 'Enter a finite number.' }
   if (typeof round !== 'number' || !Number.isFinite(round) || round <= 0) return { ok: true, value: parsed }
