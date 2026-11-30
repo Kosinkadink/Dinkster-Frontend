@@ -1735,6 +1735,7 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-measuring-action='true'] .problem-box-actions { width: max-content; max-width: none; }
 .problem-box-line[data-measuring-action='true'] .dinkster-text-button { white-space: nowrap; max-width: none; }
 .problem-box-row { color: var(--dinkster-text-primary); }
+.problem-box-quoted { display: inline-block; max-width: 100%; }
 .problem-box-line[data-kind='error'] .problem-box-message { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
 .problem-box-actions > .dinkster-text-button:disabled { color: var(--dinkster-text-disabled); text-decoration: none; cursor: default; }

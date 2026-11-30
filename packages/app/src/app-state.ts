@@ -784,6 +784,9 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
   }
 }
 
+const isMachineRefusal = (problem: Diagnostic, machine: string): boolean =>
+  problem.code === 'validation.machine-not-trusted' && problem.data?.['machine'] === machine
+
 const randomWorkspaceId = (prefix: string): string =>
   `${prefix}-${uuidv4()}`
 
@@ -2787,6 +2790,21 @@ export class AppState {
       this.modalPanel.set('')
       this.pages.open('settings')
     } else this.modalPanel.set('settings')
+  }
+
+  /** Settings / Machines with the keyboard on this machine's trust control; marking is left to the person. */
+  openMachineTrust(machine: string): void {
+    this.openSettings({ category: 'machines', id: machine })
+  }
+
+  /**
+   * The person trusted this engine's machine: the refusals that named it no
+   * longer hold, and the engine checks again on the next Run.
+   */
+  machineTrusted(backend: Backend, machine: string): void {
+    const refused = (problem: OwnedDiagnostic): boolean => isMachineRefusal(problem, machine) &&
+      this.tabs.get().some((tab) => tab.id === problem.owner && this.backendForTab(tab) === backend)
+    this.problems.update((problems) => problems.some(refused) ? problems.filter((problem) => !refused(problem)) : problems)
   }
 
   /**
