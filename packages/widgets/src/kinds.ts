@@ -23,7 +23,7 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -885,12 +885,11 @@ function multiSelectLabels(value: readonly Json[], spec: WidgetSpec): string[] {
 }
 
 /**
- * A number is written as stored, in the shortest text that reads back as
- * the same number, never rounded to the element's step; an empty string
- * shows as "" so it cannot pass for a missing item.
+ * List summaries use read-only number formatting, not the element's step.
+ * An empty string shows as "" so it cannot pass for a missing item.
  */
 const listItemText = (item: Json): string => typeof item === 'number'
-  ? String(item)
+  ? formatReadOnlyValue(item)
   : typeof item === 'string' ? (item === '' ? '""' : item) : JSON.stringify(item)
 
 export const listView: WidgetView<Json[]> = {
