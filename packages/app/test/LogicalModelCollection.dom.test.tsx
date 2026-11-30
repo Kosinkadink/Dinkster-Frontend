@@ -184,7 +184,8 @@ describe('logical model CollectionPanel adapter', () => {
     const text = root.textContent!
     expect(text).toContain('renamed.safetensors')
     expect(text).toContain(`${A.slice(0, 12)}...${A.slice(-8)}`)
-    expect(root.querySelector('.logical-model-digest code')?.getAttribute('title')).toBe(A)
+    expect(root.querySelector('.logical-model-digest code')?.getAttribute('data-tooltip-label')).toBe(A)
+    expect(root.querySelector('.logical-model-digest code[title]')).toBeNull()
     expect(root.querySelector('.logical-model-digest [aria-label="Copy checksum"]')).not.toBeNull()
     expect(text).toContain('fp16')
     expect(text).toContain('safetensors')
@@ -232,7 +233,7 @@ describe('logical model CollectionPanel adapter', () => {
     render(() => <LogicalModelVariantFacts
       detail={{ modelName: 'RAW Model', aliases: ['RAW alias'], variant: detailVariant }}
     />, root)
-    const details = root.querySelector<HTMLDetailsElement>('[data-testid="logical-model-variant-details"]')!
+    const details = root.querySelector<HTMLDetailsElement>('[data-testid="logical-model-variant-details"] details')!
     details.querySelector('summary')!.click()
 
     setLocale('de-DE')

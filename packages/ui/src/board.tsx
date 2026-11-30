@@ -130,7 +130,7 @@ export function ProductBoardCard(props: {
         <ProductIcon
           icon={props.kind === 'blueprint' ? BlueprintIcon : Workflow}
         />
-        <span class="dinkster-board-card-name" title={props.name}>
+        <span class="dinkster-board-card-name" data-tooltip-label={props.name} data-tooltip-visible-label>
           {props.name}
         </span>
         <Show when={props.kind === 'blueprint'}>

@@ -176,17 +176,17 @@ export function ProductProjectListHeader(props: {
   id: string
   title: string
   newLabel: string
-  onNew: () => void
+  onNew?: (() => void) | undefined
 }) {
   return (
     <header class="dinkster-projects-list-header">
       <h1 id={props.id} class="dinkster-title">
         {props.title}
       </h1>
-      <ProductButton onClick={() => props.onNew()}>
+      <Show when={props.onNew}><ProductButton onClick={() => props.onNew?.()}>
         <ProductIcon icon={Plus} />
         {props.newLabel}
-      </ProductButton>
+      </ProductButton></Show>
     </header>
   )
 }
@@ -336,7 +336,8 @@ export function ProductProjectRows(props: {
                     </span>
                     <span
                       class="dinkster-project-row-detail"
-                      title={project.reason}
+                      data-tooltip-label={project.reason}
+                      data-tooltip-visible-label
                     >
                       <Show when={project.state === 'failed'}>
                         <ProductIcon icon={TriangleAlert} />
@@ -478,6 +479,7 @@ export interface ProductProjectFact {
   value: JSX.Element
   detail?: string | undefined
   note?: JSX.Element
+  noteAlign?: 'row' | 'value'
   action?: JSX.Element
 }
 
@@ -495,28 +497,50 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
       setDisplayed(value)
       return
     }
-    const characters = Array.from(value)
-    const split = Math.max(
-      characters.lastIndexOf('/'),
-      characters.lastIndexOf('\\'),
-    )
-    const ending = split < 0 ? 0 : characters.length - split
-    // Keep the complete final folder when it fits; unusually long names retain their end.
-    let low = 0
-    let high = characters.length
-    let fitted = '...'
-    while (low < high) {
-      const keep = Math.ceil((low + high) / 2)
-      const tail = Math.min(keep - 1, Math.max(ending, Math.ceil(keep / 2)))
-      const head = keep - tail
-      text.textContent =
-        characters.slice(0, head).join('') +
-        '...' +
-        characters.slice(characters.length - tail).join('')
-      if (text.getBoundingClientRect().width <= path.clientWidth) {
-        fitted = text.textContent
-        low = keep
-      } else high = keep - 1
+    const fits = (candidate: string) => {
+      text.textContent = candidate
+      return text.getBoundingClientRect().width <= path.clientWidth
+    }
+    const folders = Array.from(value.matchAll(/[^/\\]+/g))
+    if (/^[a-z]:$/i.test(folders[0]?.[0] ?? '')) folders.shift()
+    const last = folders.at(-1)
+    const ending = last ? value.slice(last.index) : value
+    let fitted = ending
+    if (fits(ending)) {
+      let head = 0
+      let tail = folders.length - 1
+      const candidate = (start: number, end: number) =>
+        start >= end
+          ? value
+          : (start ? value.slice(0, folders[start]!.index) : '') +
+            '...' + value.slice(folders[end - 1]!.index + folders[end - 1]![0].length)
+      if (folders.length > 1 && fits(candidate(0, tail))) fitted = candidate(0, tail)
+      if (folders.length > 1 && fits(candidate(1, tail))) {
+        head = 1
+        fitted = candidate(head, tail)
+      }
+      while (tail > head && fits(candidate(head, tail - 1))) {
+        tail--
+        fitted = candidate(head, tail)
+      }
+      while (head < tail && fits(candidate(head + 1, tail))) {
+        head++
+        fitted = candidate(head, tail)
+      }
+    } else {
+      // Only a final folder that cannot fit on its own loses characters.
+      const characters = Array.from(ending)
+      let low = 0
+      let high = characters.length
+      fitted = '...'
+      while (low < high) {
+        const keep = Math.ceil((low + high) / 2)
+        const candidate = '...' + characters.slice(characters.length - keep).join('')
+        if (fits(candidate)) {
+          fitted = candidate
+          low = keep
+        } else high = keep - 1
+      }
     }
     setDisplayed(fitted)
   }
@@ -598,7 +622,7 @@ export function ProductProjectFacts(props: {
                       {item.action}
                     </dd>
                     <Show when={item.note}>
-                      <dd class="dinkster-project-fact-note">{item.note}</dd>
+                      <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
                     </Show>
                   </div>
                 )}

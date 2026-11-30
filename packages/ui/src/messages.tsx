@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCl
 import { Check, CircleAlert, Info, TriangleAlert, X, type LucideIcon } from 'lucide-solid'
 import {
   ProductButton,
+  ProductFieldError,
   ProductIcon,
   ProductIconButton,
   ProductTextButton,
@@ -29,12 +30,23 @@ export function ProductPanelMessage(props: {
 
 export function ProductNotice(props: {
   children: JSX.Element
-  tone?: 'info' | 'warning' | 'error'
+  tone?: 'info' | 'warning' | 'error' | 'status'
+  detail?: JSX.Element
+  action?: JSX.Element
+  testId?: string
+  onDismiss?: (() => void) | undefined
+  dismissLabel?: string
 }) {
+  const strings = useProductStrings()
   return (
-    <div class="dinkster-message" data-kind={props.tone ?? 'info'} role={props.tone === 'error' ? 'alert' : 'note'}>
-      <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
-      <span class="dinkster-message-copy">{props.children}</span>
+    <div class="dinkster-message" data-kind={props.tone ?? 'info'} data-action={props.action || props.onDismiss ? '' : undefined}
+      data-testid={props.testId} role={props.tone === 'error' ? 'alert' : props.tone === 'status' ? 'status' : 'note'}
+      aria-live={props.tone === 'status' ? 'polite' : undefined}>
+      <Show when={props.tone !== 'status'}>
+        <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
+      </Show>
+      <span class="dinkster-message-copy">{props.children}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show><Show when={props.action}><span class="dinkster-panel-message-gap">{' '}</span>{props.action}</Show></span>
+      <Show when={props.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={props.dismissLabel ?? strings.dismissError} onClick={dismiss()} />}</Show>
     </div>
   )
 }
@@ -49,9 +61,7 @@ export function ProductRecoveryNotice(props: {
     <Show when={props.action}>{(action) =>
       <ProductButton pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
     }</Show>
-    <Show when={props.error}>{(error) => <p class="dinkster-field-error" role="alert">
-      <ProductIcon icon={CircleAlert} />{error()}
-    </p>}</Show>
+    <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
   </div>
 }
 
@@ -79,20 +89,7 @@ export function ProductErrorBanner(props: {
   children: JSX.Element
   onDismiss?: (() => void) | undefined
 }) {
-  const strings = useProductStrings()
-  return (
-    <div class="dinkster-message" data-kind="error" role="alert">
-      <ProductIcon icon={CircleAlert} />
-      <span class="dinkster-message-copy">{props.children}</span>
-      <Show when={props.onDismiss}>{(dismiss) =>
-        <ProductIconButton
-          icon={X}
-          label={strings.dismissError}
-          onClick={dismiss()}
-        />
-      }</Show>
-    </div>
-  )
+  return <ProductNotice tone="error" onDismiss={props.onDismiss}>{props.children}</ProductNotice>
 }
 
 export interface ProductToastNotification {

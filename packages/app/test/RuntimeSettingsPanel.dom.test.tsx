@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RuntimeSettingsError, type RuntimeSettingSection, type RuntimeSettings } from '@dinkster/client'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import { createSignal, registerCatalog, setLocale } from '@dinkster/core'
 import { RuntimeSettingsPanel } from '../src/RuntimeSettingsPanel.js'
 
 const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {}): RuntimeSettingSection => ({
@@ -17,8 +17,8 @@ const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {})
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
-function mount(response: RuntimeSettings, update = vi.fn(), settingsPage = false) {
-  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update }
+function mount(response: RuntimeSettings, update = vi.fn(), settingsPage = false, clear = vi.fn()) {
+  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update, clearRuntimeSetting: clear }
   const root = document.createElement('div')
   document.body.append(root)
   const unmount = render(() => <RuntimeSettingsPanel connection={connection} settingsPage={settingsPage} alwaysOpen={settingsPage} />, root)
@@ -31,6 +31,112 @@ afterEach(() => {
 })
 
 describe('RuntimeSettingsPanel', () => {
+
+  it('waits for the deciding answer, retries failures, retains drafts on failed refresh and rejects old principal reads', async () => {
+    const initial: RuntimeSettings = { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: section({ maxRunningJobs: 3 }) } }
+    let resolve!: (value: RuntimeSettings) => void
+    let reject!: (cause: unknown) => void
+    const connection = {
+      principalGeneration: createSignal(0),
+      fetchRuntimeSettings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
+      updateRuntimeSetting: vi.fn(), clearRuntimeSetting: vi.fn(),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen />, root)
+    expect(root.querySelector('[role="status"]')).toBeNull()
+    expect(root.querySelector('.runtime-settings-toolbar')).toBeNull()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.textContent).toContain('Could not load settings')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    expect(root.textContent).toContain('Could not load settings')
+    expect(root.querySelector('[role="status"]')).toBeNull()
+    resolve(initial)
+    await flush()
+    const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
+    input.value = '7'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    root.querySelector<HTMLButtonElement>('[aria-label="Refresh backend runtime settings"]')!.click()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(input)
+    expect(input.value).toBe('7')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    const oldResolve = resolve
+    connection.principalGeneration.set(1)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    reject(new RuntimeSettingsError(403, undefined))
+    await flush()
+    oldResolve(initial)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    expect(root.textContent).toContain('You do not have access')
+    expect(root.textContent).not.toContain('Try again')
+    unmount()
+
+    vi.useFakeTimers()
+    const dispose = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen settingsPage />, root)
+    try {
+      reject(new RuntimeSettingsError(503, undefined))
+      await flush()
+      expect(root.textContent).toContain('Could not load engine settings')
+      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')?.textContent).toBe('Loading engine settings...')
+      resolve(initial)
+      await vi.advanceTimersByTimeAsync(299)
+      expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
+    } finally { dispose(); vi.useRealTimers() }
+  })
+
+  it('resets only the changed engine row to its reported default and restores refused resets', async () => {
+    const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
+    let stored = { diffusion: 'float16', textEncoder: 'bfloat16', vae: 'auto' }
+    let refuse = true
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const clear = vi.fn(async (_category: string, field?: string) => {
+      await pending
+      if (refuse) throw new RuntimeSettingsError(403, { error: 'settings-changes-disabled', category: 'dtype-policy', granted: [] })
+      stored = { ...stored, [field!]: defaults[field as keyof typeof defaults] }
+      return section(stored, { default: defaults, source: 'runtime' })
+    })
+    const { root } = mount({ categories: { granted: ['dtype-policy'], available: ['dtype-policy'] }, settings: {
+      'dtype-policy': section(stored, { default: defaults, source: 'persisted', mutability: 'on-worker-restart' }),
+    } }, undefined, true, clear)
+    await flush()
+    const row = (id: string) => root.querySelector<HTMLElement>(`[data-setting-id="dtype-policy.${id}"]`)!
+    expect(row('diffusion').dataset.modified).toBe('true')
+    expect(row('textEncoder').dataset.modified).toBe('true')
+    expect(row('vae').dataset.modified).toBe('false')
+    expect(row('vae').querySelector('button')?.textContent).not.toBe('Reset')
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').textContent).toContain('Auto')
+    for (const field of ['diffusion', 'textEncoder', 'vae']) {
+      expect(row(field).getAttribute('aria-disabled')).not.toBe('true')
+    }
+    expect(row('textEncoder').textContent).toContain('BF16')
+    release()
+    await flush()
+    expect(row('diffusion').textContent).toContain('FP16')
+    expect(row('diffusion').querySelector('[role="alert"]')).not.toBeNull()
+    refuse = false
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').dataset.modified).toBe('false')
+    expect(row('diffusion').textContent).not.toContain('Reset')
+    expect(row('diffusion').textContent).toContain('Auto')
+    expect(row('textEncoder').textContent).toContain('BF16')
+    expect(row('textEncoder').textContent).toContain('Reset')
+    expect(stored).toEqual({ diffusion: 'auto', textEncoder: 'bfloat16', vae: 'auto' })
+  })
 
   it.each([false, true])('says nothing when no engine settings are available (settings page: %s)', async (settingsPage) => {
     const { root, unmount } = mount({ categories: { granted: [], available: [] }, settings: {} }, undefined, settingsPage)
@@ -187,6 +293,7 @@ describe('RuntimeSettingsPanel', () => {
         .mockResolvedValueOnce(initial)
         .mockImplementationOnce(() => new Promise<RuntimeSettings>((resolve) => { resolveRefresh = resolve })),
       updateRuntimeSetting: vi.fn(async () => section({ maxRunningJobs: 4 }, { source: 'runtime' })),
+      clearRuntimeSetting: vi.fn(),
     }
     const root = document.createElement('div')
     document.body.append(root)

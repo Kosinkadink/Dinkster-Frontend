@@ -224,10 +224,11 @@ describe('LibraryPanel', () => {
       expect(row('archive').textContent).toContain('38%, 3 of 8 KB')
       installed.click()
       const facts = installed.closest('li')!.querySelector('dl')!
-      expect(facts.querySelector('code')?.title).toBe('alpha.safetensors')
+      expect(facts.querySelector('code')?.getAttribute('data-tooltip-label')).toBe('alpha.safetensors')
+      expect(facts.querySelector('code[title]')).toBeNull()
       expect([...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Model folder')?.querySelector('dd')?.textContent).toBe('studio')
       const aliases = [...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Other names')!
-      expect([...aliases.querySelectorAll('code')].map((code) => code.title)).toEqual(['zeta-alias.safetensors'])
+      expect([...aliases.querySelectorAll('code')].map((code) => code.getAttribute('data-tooltip-label'))).toEqual(['zeta-alias.safetensors'])
       expect(row('beta.safetensors').textContent).toContain('Not downloaded')
       root.querySelector<HTMLButtonElement>('[aria-label="Model kind"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All kinds')!.click()
@@ -265,7 +266,7 @@ describe('LibraryPanel', () => {
       jobs.set([{ ...downloading, status: 'completed' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
-      expect(failure.textContent).toBe('Could not load models Try again')
+      expect(failure.textContent).toBe('Could not load models from archive Try again')
       expect(root.textContent).not.toContain('Private folder diagnostic')
       expect(row('alpha.safetensors').textContent).toContain('1 KB')
       expect(row('alpha.safetensors').textContent).not.toContain('2 here')
@@ -339,7 +340,8 @@ describe('LibraryPanel', () => {
       await latePrevious
       expect(root.textContent).not.toContain('previous')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-      expect(root.querySelector('code')?.title).toBe('folder/current.safetensors')
+      expect(root.querySelector('code')?.getAttribute('data-tooltip-label')).toBe('folder/current.safetensors')
+      expect(root.querySelector('code[title]')).toBeNull()
       expect(root.textContent).toContain('Model foldercurrent')
       jobsUnavailable = false
       await app.modelDownloadsFor(backend).refresh()
@@ -460,7 +462,8 @@ describe('LibraryPanel', () => {
         expect(root.textContent).not.toContain('previous.safetensors')
         expect(root.querySelector('[role="alert"]')).toBeNull()
         root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-        expect(root.querySelector('code')?.title).toBe('current.safetensors')
+        expect(root.querySelector('code')?.getAttribute('data-tooltip-label')).toBe('current.safetensors')
+        expect(root.querySelector('code[title]')).toBeNull()
         expect(root.textContent).not.toContain('/previous')
       } finally { dispose(); root.remove() }
     }

@@ -370,9 +370,12 @@ test('failed new save surfaces a Problem, stays dirty, and retries successfully'
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.problems.get().some((problem) => problem.code === 'library.saveFailed'),
   )).toBe(true)
-  await expect(page.getByTestId('problems-panel')).toContainText('library.saveFailed')
-  await expect(page.getByTestId('problems-panel')).toContainText('POST /api/library failed: 500')
+  await expect(page.getByTestId('problems-panel')).toContainText('The workflow could not be saved. The engine reported an error.')
   await expect(page.locator('.tab.active .tab-dirty')).toBeVisible()
+
+  await page.getByTestId('bottom-panel-toggle').click()
+  await selectProductOption(page, page.getByTestId('log-scope'), 'app')
+  await expect(page.getByTestId('log-panel')).toContainText('POST /api/library failed: 500')
 
   await page.unroute(createRoute)
   await saveWorkflowUntilClean(page)

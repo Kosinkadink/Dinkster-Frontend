@@ -5,9 +5,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec } from '@dinkster/core'
-import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY } from '@dinkster/core'
+import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog } from '@dinkster/core'
 import { layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>

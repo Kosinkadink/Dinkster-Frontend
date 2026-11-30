@@ -29,6 +29,16 @@ describe('mediaScreenRect', () => {
     })
   })
 
+  it('keeps an off-center editor attached while its node scales around the body center', () => {
+    expect(mediaScreenRect(
+      { x: 100, y: 50, width: 200, height: 300 },
+      { x: 10, y: 20, width: 180, height: 100 },
+      { x: -20, y: 30, scale: 0.75 },
+      { left: 8, top: 12, width: 400, height: 300 },
+      0.5,
+    )).toEqual({ x: 104.25, y: 143.25, width: 67.5, height: 37.5 })
+  })
+
 })
 
 describe('overlayClipStyle', () => {
@@ -40,6 +50,16 @@ describe('overlayClipStyle', () => {
     expect(overlayClipStyle(rect, canvas, [{ x: 250, y: 80, width: 100, height: 100 }])['clip-path'])
       .toBe('path(evenodd, "M 0 0 H 200 V 100 H 0 Z M 150 0 H 200 V 80 H 150 Z")')
     expect(overlayClipStyle(rect, canvas)['clip-path']).toBe('inset(0px 0px 50px 0px)')
+  })
+
+  it('clips an editor to a shrinking body without exposing disjoint covers', () => {
+    const bounds = { x: 120, y: 130, width: 140, height: 40 }
+    expect(overlayClipStyle(rect, canvas, [], bounds)['clip-path']).toBe('inset(30px 40px 80px 20px)')
+    expect(overlayClipStyle(rect, canvas, [
+      { x: 140, y: 140, width: 30, height: 70 },
+      { x: 280, y: 140, width: 40, height: 30 },
+    ], bounds)['clip-path']).toBe('path(evenodd, "M 20 30 H 160 V 70 H 20 Z M 40 40 H 70 V 70 H 40 Z")')
+    expect(overlayClipStyle(rect, canvas, [], { ...bounds, height: 0 })['clip-path']).toBe('inset(150px 200px)')
   })
 })
 

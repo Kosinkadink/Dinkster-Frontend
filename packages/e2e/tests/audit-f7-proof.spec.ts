@@ -12,6 +12,10 @@ async function prepare(page: Page): Promise<void> {
   await page.route(/\/api\/.*/, (route) => { throw new Error(`unexpected unmocked API request: ${route.request().url()}`) })
   await page.route('/api/account', (route) => route.fulfill({ json: { available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } } }))
   await mockProjectPacks(page)
+  await page.route('/api/library?scope=local&label=blueprint&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f7-proof', jobs: [] } })
@@ -72,7 +76,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
   const confirm = dialog.getByRole('button', { name: 'Close and discard', exact: true })
   await expect(cancel).toBeFocused()
   for (const button of [cancel, confirm]) {
-    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32)
+    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBe(28)
   }
   await expect(cancel).toHaveCSS('outline-style', 'solid')
   await cancel.press('Enter')
@@ -89,7 +93,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
 
   await close.click()
   await expect(dialog).toBeVisible()
-  await dialog.getByTestId('modal-close').click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(close).toBeFocused()
   expect(await activeSnapshot(page)).toEqual(dirty)

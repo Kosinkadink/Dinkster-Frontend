@@ -64,6 +64,7 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
         if (summary !== undefined || style['role'] !== 'widgetValue') return
         summary = {
           ...summaryFitOf(run, style),
+          ...(view.id === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
           placeholder: style['placeholder'] === true,
           labelFirst: style['labelFirst'] === true || style['placeholder'] === true,
           ...(typeof style['swatch'] === 'string' ? { swatch: style['swatch'] } : {}),
@@ -258,11 +259,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         : undefined
       const summary = compact === undefined ? undefined : {
         ...compact,
-        ...(numeric ? { text: formatReadOnlyWidgetValue(args.companion.value, row.spec) } : {}),
         ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
+        ...(numeric ? { text: formatWidgetValue(args.companion.value, row.spec) } : {}),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
-      const formatted = words ?? summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec)
+      const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
+        : summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec))
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)
@@ -569,9 +571,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             const iconReserve = markReserve + (marked ? wordReserve : 0)
             const fitWidth = Math.max(0, availableWidth - iconReserve)
             const line = run.split('\n')[0] ?? ''
-            const fitted = fitSummary(ctx, summaryFitOf(run, style), fitWidth)
+            const fit = { ...summaryFitOf(run, style),
+              ...(row.viewId === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
+            }
+            const fitted = fitSummary(ctx, fit, fitWidth)
             const parts = alignRight && !row.unfolded && summary?.thumbnails !== undefined
-              ? fitSummaryParts(ctx, { ...summaryFitOf(run, style), thumbnails: summary.thumbnails }, fitWidth)
+              ? fitSummaryParts(ctx, { ...fit, thumbnails: summary.thumbnails }, fitWidth)
               : undefined
             // An empty text or opener cut to fewer than three letters
             // before its ellipsis is not drawn at all.

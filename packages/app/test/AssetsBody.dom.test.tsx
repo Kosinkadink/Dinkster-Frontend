@@ -27,7 +27,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
   fetchAssetBytes: async () => new Uint8Array([1, 7, 3]).buffer,
-  fetchAssetLocations: async () => [],
+  fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({
     mounts: await (members as { listMounts: DinksterConnection['listMounts'] }).listMounts(),
     outputMount: 'output', mountChangesAllowed: false,
@@ -36,6 +36,29 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 describe('Assets dock body', () => {
+  it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as CanvasRenderingContext2D)
+    const long = 'looks-renders-study-000074.png'
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'pictures', mode: 'read', state: 'ready' }],
+      listMountEntries: async () => ({ entries: [long, 'tiny.png'].map((name) => ({
+        name, virtualPath: `mounts/pictures/${name}`, digest: `blake3:${name}`, size: 7, mediaType: 'image/png',
+      })) }),
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.waitFor(() => expect([...root.querySelectorAll('.collection-title')].map((node) => node.textContent))
+        .toEqual(['looks...000074.png', 'tiny.png']))
+      expect(root.querySelector('.collection-title')?.getAttribute('data-tooltip-label')).toBe(long)
+      expect(root.querySelectorAll('.collection-title')[1]?.hasAttribute('data-tooltip-label')).toBe(false)
+    } finally { dispose() }
+  })
+
   it('waits for discovery and files before replacing delayed loading, and retains files during refresh', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     let discover!: () => void
@@ -529,7 +552,7 @@ describe('Shared asset selection', () => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocations: async () => [] }
+    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocationDetails: async () => [] }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
@@ -557,7 +580,7 @@ describe('Shared asset selection', () => {
     const revealFile = vi.fn().mockResolvedValue(undefined)
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: false, reveal }), revealFile } as unknown as DinksterDesktopBridge
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-    const connection = stubConnection({ fetchAssetLocations: async () => ['/server/output/kept.bin'] })
+    const connection = stubConnection({ fetchAssetLocationDetails: async () => [{ storage: 'mount', mount: 'output', virtualPath: 'mounts/output/kept.bin', path: '/server/output/kept.bin' }] })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetEntrySelection entry={assetEntryOf(item)} adapters={[]} backendId="remote" connection={connection} backendUrl="http://remote.test:3639" backendLabel="Render workstation" />, root)
     try {
@@ -571,7 +594,7 @@ describe('Shared asset selection', () => {
         expect(button).toBeDefined()
         await vi.waitFor(() => expect(button!.disabled).toBe(false))
         button!.click()
-        await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://remote.test:3639/', { digest, scope: 'local', project: 'default' }))
+        await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://remote.test:3639/', { digest, scope: 'local', project: 'default' }, { storage: 'mount', virtualPath: 'mounts/output/kept.bin' }))
       }
       else expect(button).toBeUndefined()
     } finally { dispose() }

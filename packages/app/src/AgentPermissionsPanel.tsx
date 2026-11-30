@@ -24,7 +24,13 @@ const orderedCategories = (categories: Readonly<Record<string, boolean>>): reado
   return [...KNOWN_CATEGORIES.filter((category) => keys.includes(category)), ...keys.filter((category) => !KNOWN_CATEGORIES.includes(category as typeof KNOWN_CATEGORIES[number]))]
 }
 
-export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string }) {
+export async function readAgentPermissions(connection: PermissionsConnection) {
+  const principals = (await connection.fetchPrincipals()).filter((principal) => principal.kind !== 'human' || principal.self)
+  const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
+  return { principals, delegations }
+}
+
+export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly initialRead?: () => ReturnType<typeof readAgentPermissions> }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
   const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
@@ -44,12 +50,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     principal()()
     const connection = props.connection
     const page = createPageLoad<{ principals: readonly PrincipalSummary[]; delegations: readonly Delegation[]; permissionRevision: number }>()
+    let initialRead = props.initialRead
     const read = async () => {
       const revision = permissionRevision
       try {
-        const principals = (await connection.fetchPrincipals()).filter((principal) => principal.kind !== 'human' || principal.self)
-        const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
-        return { principals, delegations, permissionRevision: revision }
+        const initial = initialRead
+        initialRead = undefined
+        const answer = await (initial ? initial() : readAgentPermissions(connection))
+        return { ...answer, permissionRevision: revision }
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
@@ -168,14 +176,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
             <ProductField controlId="delegate-name" label={message('agentPermissions.name')}>
-              <input id="delegate-name" value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
+              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
             </ProductField>
             <ProductField controlId="delegate-scope" label={message('agentPermissions.scope')}>
               <ProductSelect id="delegate-scope" value={scope()} onChange={setScope}
                 options={(self()?.scopes ?? []).map((value) => ({ value, label: value }))} />
             </ProductField>
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
-              <input id="delegate-session" value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
+              <input id="delegate-session" spellcheck={false} value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
             <Show when={!busy() && scope() && name().trim()}><button type="button" onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>

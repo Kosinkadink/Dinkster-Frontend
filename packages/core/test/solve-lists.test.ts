@@ -20,6 +20,10 @@ import { solveGraphTypes, type SolveOptions } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
 import { solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
+import { registerCatalog } from '../src/i18n/index.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 // ---------------------------------------------------------------------------
 // Builders (house style of solve.test.ts)

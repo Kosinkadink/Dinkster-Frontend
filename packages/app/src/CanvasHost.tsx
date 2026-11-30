@@ -74,10 +74,13 @@ import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
+  activeLocale,
   defaultValuesOf,
+  formatByteProgress,
+  formatByteSize,
   hasKnownLinkDropAnchorType,
   typeProblemWords,
   admittedInputType,
@@ -171,7 +174,8 @@ import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-proble
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
 import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type PreviewSource } from './node-previews.js'
-import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive } from './widget-editor-anchor.js'
+import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
+import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
@@ -201,14 +205,16 @@ import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
 import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
+import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
-import { classifyDroppedFile, insertDroppedImage, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
+import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
 import { ModalSurface } from './ModalSurface.js'
 import { UploadDestination } from './UploadDestination.js'
 import { AssetFileLocation } from './AssetFileLocation.js'
-import { resolveDroppedAsset } from './desktop-bridge.js'
+import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
+import { desktopFileBridge, importNativeAsset, nativeFileImportAvailable, resolveDroppedAsset } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
@@ -230,7 +236,6 @@ import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
-import { formatByteSize } from './collections.js'
 import { boundaryItems } from '@dinkster/core'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -1016,18 +1021,27 @@ export function reportBoundaryExposureRefusal(args: {
   )])
 }
 
+function NodeMediaWorld(props: { readonly rect: EditorWorldRect; readonly scale: number; readonly children: JSX.Element }) {
+  return <div class="node-media-world" style={{
+    width: `${props.rect.width / props.scale}px`,
+    height: `${props.rect.height / props.scale}px`,
+    transform: `scale(${props.scale})`,
+  }}>{props.children}</div>
+}
+
 export function NodeMediaOverlay(props: {
   readonly ownerId?: string
   readonly media: NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onMediaError?: () => void
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
 }) {
-  const style = () => overlayClipStyle(props.rect, props.canvas)
+  const style = () => ({ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 })
   const forwardWheel = (event: WheelEvent): void => {
     event.preventDefault()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {
@@ -1044,7 +1058,7 @@ export function NodeMediaOverlay(props: {
   }
   return (
     <div class="node-media-overlay" data-node-id={props.ownerId} data-media-kind={props.media.kind} style={style()} onWheel={forwardWheel}>
-      <div class="node-media-world" style={{ width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`, transform: `scale(${props.scale})` }}>
+      <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={props.media.kind !== 'video' && props.media.download}>
           {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
         </Show>
@@ -1054,7 +1068,7 @@ export function NodeMediaOverlay(props: {
           <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
             onActiveChange={props.onActiveChange} onMediaError={props.onMediaError} />
         </Show>
-      </div>
+      </NodeMediaWorld>
     </div>
   )
 }
@@ -1077,6 +1091,7 @@ export function NodeModel3dOverlay(props: {
   readonly media: NodePreview & { readonly kind: 'model3d'; readonly src: string }
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onActiveChange?: (active: boolean) => void
 }) {
@@ -1127,9 +1142,9 @@ export function NodeModel3dOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind="model3d"
-      style={overlayClipStyle(props.rect, props.canvas)}
+      style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}
     >
-      <div class="node-media-world" style={{ width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`, transform: `scale(${props.scale})` }}>
+      <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={active()} fallback={
           <div class="node-model3d-actions">
             <Show when={props.media.download}>
@@ -1158,7 +1173,7 @@ export function NodeModel3dOverlay(props: {
             </Show>
           </div>
         </Show>
-      </div>
+      </NodeMediaWorld>
     </div>
   )
 }
@@ -1192,6 +1207,7 @@ export function NodeOutputPager(props: {
   readonly height?: number
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onPrevious: () => void
   readonly onNext: () => void
@@ -1205,6 +1221,7 @@ export function NodeOutputPager(props: {
   const style = () => ({
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
@@ -1444,6 +1461,7 @@ function occurrenceValuesDef(def: GraphDef | undefined, scene: Scene): GraphDef 
 
 export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner }) {
   const message = useAppMessage()
+  const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
@@ -1706,16 +1724,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   let editorPictureHeights: Pick<InteractionController, 'previewPictureHeight' | 'commitPictureHeight'> | undefined
   const [resizingNode, setResizingNode] = createSolidSignal<SceneNode>()
-  const liveEditorSpaces = createMemo(() => editorSpaces().map((item) => {
-    const node = resizingNode()
-    if (node?.id !== item.nodeId) return item
+  const [presentationNodes, setPresentationNodes] = createSolidSignal<ReadonlyMap<string, SceneNode>>(new Map())
+  let nodePresentationForPaint: CanvasRenderer['nodePresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
+  let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
+  const liveEditorSpaces = createMemo(() => editorSpaces().flatMap((item) => {
+    const resized = resizingNode()
+    const node = resized?.id === item.nodeId ? resized : presentationNodes().get(item.nodeId)
+    if (node === undefined) return []
     const row = node.layout.rows.find((row) => row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)
-    if (row?.kind !== 'editorSpace') return item
-    return {
+    if (row?.kind !== 'editorSpace') return []
+    const presentation = rowPresentationForPaint(node.id, row)
+    const top = Math.max(node.layout.headerHeight, presentation.clip?.y ?? node.layout.headerHeight)
+    const bottom = Math.min(node.layout.height, presentation.clip === undefined ? node.layout.height : presentation.clip.y + presentation.clip.height)
+    return [{
       ...item, row,
+      opacity: presentation.opacity,
+      paintScale: presentation.scale,
+      clip: { x: 0, y: top, width: node.layout.width, height: Math.max(0, bottom - top) },
       node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
       space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
-    }
+    }]
   }))
   const editorSpaceByKey = createMemo(() => new Map(liveEditorSpaces().map((item) => [item.key, item])))
   /** Every node's box in the order the canvas draws them, so a later one is drawn in front. */
@@ -1728,7 +1756,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     return offset === undefined ? box : { ...box, x: box.x + offset.dx, y: box.y + offset.dy }
   }
   /** The screen rectangles of nodes the canvas draws in front of an editor that overlap its space. */
-  const editorCovers = (item: EditorSpaceItem): readonly EditorWorldRect[] => {
+  const editorCovers = (item: Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'>): readonly EditorWorldRect[] => {
     const boxes = nodeBoxes()
     const at = boxes.findIndex((entry) => entry.id === item.nodeId)
     if (at < 0) return []
@@ -1788,13 +1816,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     activeTabId()
     setActiveCanvasMedia(new Set<string>())
   })
-  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T => {
-    const node = resizingNode()
+  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T & { opacity: number; paintScale: number } => {
+    const resized = resizingNode()
+    const node = resized?.id === item.id ? resized : presentationNodes().get(item.id)
     const preview = node?.layout.preview
-    return node?.id !== item.id || preview === undefined ? item : {
+    const paint = nodePresentationForPaint(item.id)
+    return {
       ...item,
-      node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
-      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
+      opacity: paint.opacity,
+      paintScale: paint.scale,
+      ...(node === undefined ? {} : {
+        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+      }),
+      ...(resized?.id !== item.id || preview === undefined ? {} : {
+        preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
+      }),
     }
   }
   const mediaPreviewById = createMemo(() => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])))
@@ -1948,7 +1984,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [rowHandedOff, setRowHandedOff] = createSolidSignal<WidgetEditorState | undefined>(undefined)
   // The row the keyboard is on while nothing is open; only the keyboard sets it.
   const [rowFocus, setRowFocus] = createSolidSignal<RowFocusState | undefined>(undefined)
-  const editorRestoresCanvasFocus = (state: WidgetEditorState): boolean => state.spec?.widgetType !== 'ASSET'
+  const editorRestoresCanvasFocus = (state: WidgetEditorState): boolean => state.spec?.widgetType !== 'ASSET' || state.inRow !== undefined
   let editorDocumentRevision: number | undefined
   let editorExtensionsGeneration: number | undefined
   // Reduce the open widget editor to app-level focus facts for the Context
@@ -1985,6 +2021,33 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [linkConfirm, setLinkConfirm] = createSolidSignal<{ place: ButtonPlace; url: string; answer: (open: boolean) => void }>()
   const [buttonHover, setButtonHover] = createSolidSignal<{ place: ButtonPlace; box: ButtonBox }>()
   const [sceneVersion, setSceneVersion] = createSolidSignal(0)
+  let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false
+  const assetFieldImports = createAssetFieldImports(props.app, (ed) => assetFieldTargetCurrent(ed))
+  onCleanup(() => assetFieldImports.dispose())
+  const shownAssetImports = createMemo(() => {
+    docTick()
+    const tab = activeTab()
+    return [...assetFieldImports.states()].filter(([, state]) => tab === state.editor.tab &&
+      currentGraphId(tab) === state.editor.graphId &&
+      JSON.stringify(viewInstancePath(tab) ?? []) === JSON.stringify(state.editor.instancePath ?? []))
+  })
+  const assetFieldStatusHeights = createMemo(() => {
+    const heights: Record<string, Record<string, number>> = {}
+    for (const [, state] of shownAssetImports()) {
+      const target = state.editor.target
+      if (target.kind === 'input') (heights[target.nodeId] ??= {})[target.valueKey] =
+        defaultTokens.rowHeight * (state.phase === 'refused' ? 1 : 2) + canvasPaintTokens.node.editorSpace.pad * 2
+    }
+    return heights
+  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  let assetImportSpaceOf = (_editor: WidgetEditorState): Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'> | undefined => undefined
+  const assetImportSpaces = createMemo(() => {
+    sceneVersion()
+    return shownAssetImports().flatMap(([key, state]) => {
+      const place = assetImportSpaceOf(state.editor)
+      return place === undefined ? [] : [{ key, state, ...place }]
+    })
+  })
   let clientRectToWorld = (_rect: DOMRect): { x: number; y: number; width: number; height: number } | undefined => undefined
   /** A button's line in world space; a menu button's is its whole node. */
   let buttonWorldRect = (_place: ButtonPlace, _notice = false): { x: number; y: number; width: number; height: number } | undefined => undefined
@@ -2285,6 +2348,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [canvasImportChoice, setCanvasImportChoice] = createSolidSignal<{
     readonly backend: Extract<Backend, { protocol: 'dinkster' }>
     readonly name: string
+    readonly video: boolean
+    readonly maxBytes?: number
     readonly confirm: (destination: UploadDestinationChoice) => void
     readonly cancel: () => void
     readonly valid: () => boolean
@@ -2692,6 +2757,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly extensionsGeneration: number
   }
   const [menu, setMenu] = createSolidSignal<OwnedMenuAnchor | undefined>(undefined)
+  const menuPresence = createProductMenuPresence(menu)
   let refreshMenuScopes: (() => void) | undefined
   createEffect(on(selectionScopesChanged, () => refreshMenuScopes?.(), { defer: true }))
   const exposureEnabled = createMemo(() => (settingsTick(), props.app.exposureEnabled))
@@ -2710,6 +2776,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         name: 'Reroute',
         category: 'utility',
         kind: 'utility',
+        acceptsAnyType: true,
+        givesAnyType: true,
         fields: [{ text: 'Reroute', weight: 3 }, { text: 'utility junction dot', weight: 1 }],
       },
     ]
@@ -3035,6 +3103,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = editorSpaceByKey().get(key)
         if (item === undefined || item.wired || item.field.readOnly || item.field.disabled) continue
         summaries[draft.nodeId] = { ...summaries[draft.nodeId], [draft.valueKey]: { value: draft.value } }
+      }
+      for (const [, state] of shownAssetImports()) {
+        const target = state.editor.target
+        if (target.kind !== 'input' || state.phase === 'refused') continue
+        // The pending name is presentation only; the stored asset stays authoritative.
+        summaries[target.nodeId] = { ...summaries[target.nodeId], [target.valueKey]: { text: state.filename } }
       }
       renderer.setEditorSummaries(summaries)
     })
@@ -3964,9 +4038,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               link.to.kind === 'port' && link.to.node === target.hit.node.id &&
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
+            const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
+            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string } | undefined
+            const value = summary?.value ?? target.hit.row.derivedValue ??
+              target.hit.node.node.values[target.hit.row.valueKey] ?? effectiveWidgetDefault(target.hit.row.spec) ?? null
+            const destination = target.kind === 'widget' && target.hit.row.viewId === 'core.saveTarget'
+              ? summary?.text ?? saveTargetDraft({ stored: value,
+                mount: isSaveTarget(value) ? value.mount : null,
+                prefix: isSaveTarget(value) || isProjectDefaultTarget(value) ? value.prefix : '',
+                ready: undefined,
+                projectMount: facts?.projectMount ?? message(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount'),
+              }).rowText
+              : undefined
             tooltipTarget = {
               ...target,
               ...(target.kind === 'widget' && companion ? { companion } : {}),
+              ...(destination === undefined ? {} : { destination }),
               connected: companion !== undefined || linked,
               ...(target.kind === 'widget' && numberIsKept(target.hit.node.id, target.hit.row.valueKey)
                 ? { keptNumberNote: message('problemFix.keptUntilChanged') } : {}),
@@ -3998,19 +4085,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tooltip = {
             summary: badgeId === 'core.error.lastRun'
               ? message('problems.lastRun.changedSince')
-              : `${errors.length} execution error${errors.length === 1 ? '' : 's'}`,
+              : message('canvas.hover.badge.executionErrors', { count: errors.length, amount: String(errors.length) }),
             detail: errors.map((d) => `${d.runtime ? `${d.runtime.exceptionType}: ` : `${d.code}: `}${d.message}`),
           }
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
-          if (info) tooltip = { summary: `Subgraph: ${info.name}. Double-click to open.`, detail: [`definition ${info.defId}`, `${info.nodeCount} nodes (shared)`] }
+          if (info) tooltip = { summary: message('canvas.hover.badge.subgraph', { name: info.name }), detail: [message('canvas.hover.badge.definition', { id: info.defId }), message('canvas.hover.badge.nodes', { count: String(info.nodeCount) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
-            summary: info.deprecation?.message ?? `Deprecated: ${info.type}`,
+            summary: info.deprecation?.message ?? message('canvas.hover.badge.deprecated', { type: info.type }),
             detail: [
-              ...(info.deprecation?.since ? [`since ${info.deprecation.since}`] : []),
-              ...(info.pointer ? [`Successor: '${info.pointer.terminal}'`] : []),
+              ...(info.deprecation?.since ? [message('canvas.hover.badge.since', { version: info.deprecation.since })] : []),
+              ...(info.pointer ? [message('canvas.hover.badge.successor', { type: info.pointer.terminal })] : []),
             ],
           }
         } else if (badgeId.startsWith('core.problem.')) {
@@ -4018,8 +4105,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const details = problemMessages(nodeId, kind)
           tooltip = {
             summary: kind === 'error'
-              ? `${details.length} error${details.length === 1 ? '' : 's'}`
-              : `${details.length} warning${details.length === 1 ? '' : 's'}`,
+              ? message('canvas.hover.badge.errors', { count: details.length, amount: String(details.length) })
+              : message('canvas.hover.badge.warnings', { count: details.length, amount: String(details.length) }),
             detail: details,
           }
         }
@@ -4213,6 +4300,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     setEditorViewport({ ...renderer.getViewport() })
     setCanvasClientRect(canvasEl.getBoundingClientRect())
     const unsubscribeEditorViewport = renderer.onViewportChange(() => setEditorViewport({ ...renderer.getViewport() }))
+    nodePresentationForPaint = (nodeId) => renderer.nodePresentationForPaint(nodeId)
+    rowPresentationForPaint = (nodeId, row) => renderer.rowPresentationForPaint(nodeId, row)
+    const refreshPresentationNodes = () => {
+      const scene = renderer.getScene()
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs' && node.fields !== undefined)
+      const panelFace = panel === undefined ? undefined : boundaryFieldNode(panel)
+      setPresentationNodes(new Map([...scene.nodes.map((node) => renderer.nodeForPaint(node)),
+        ...(panelFace === undefined ? [] : [panelFace])].map((node) => [node.id, node])))
+    }
+    const unsubscribePresentation = renderer.onPresentationChange(refreshPresentationNodes)
     const unsubscribeDetailScale = renderer.onDetailMinScaleChange(setDetailMinScale)
     // A row edited in place is drawn by its field, so the canvas leaves it out.
     createEffect(() => {
@@ -4358,7 +4455,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            setCanvasClientRect(canvasEl.getBoundingClientRect())
+            const previous = canvasClientRect()
+            const bounds = canvasEl.getBoundingClientRect()
+            if (previous.width > 0 && bounds.width > 0 && bounds.left !== previous.left) {
+              // Dock geometry moves the clipping edge, not the graph picture behind it.
+              const viewport = renderer.getViewport()
+              renderer.setViewport({ ...viewport, x: viewport.x + previous.left - bounds.left })
+            }
+            setCanvasClientRect(bounds)
             renderer.refreshDetailMinScale()
             // Synchronous: the callback runs before this frame paints, so a
             // same-frame backing-store resize + redraw never flashes the
@@ -5043,6 +5147,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly graphNodes: ReadonlyMap<string, NonNullable<WorkflowDocument['graphs'][string]>['nodes'][string]>
       readonly key: string
       readonly pathKey: string
+      readonly locale: string
       readonly registry: ReturnType<AppState['registryForTab']>
       readonly extensionsGeneration: number
       readonly extensionRevision: number
@@ -5054,6 +5159,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
       readonly buttonNoticeHeights: ReturnType<typeof buttonNoticeHeights>
+      readonly fieldStatus: ReturnType<typeof assetFieldStatusHeights>
       readonly editorControls: Readonly<Record<string, Readonly<Record<string, number>>>> | undefined
     } | undefined
     // A frozen tab's run records what its automatic fields used; the record
@@ -5117,6 +5223,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
       docTick() // track document + graph-stack changes
+      const currentLocale = locale().tag
       const focusRequest = diagnosticFocus()
       const reg = registry()
       const shown = reg ?? keptRegistry()
@@ -5160,10 +5267,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previousBuild = sceneBuildContext
       const keptRows = keptNumberRows()
       const noticeHeights = buttonNoticeHeights()
+      const fieldStatus = assetFieldStatusHeights()
       const graphNodes = new Map(Object.entries(doc.graphs[graphId]?.nodes ?? {}))
       const canReuseScene = previousBuild !== undefined &&
         previousBuild.key === key &&
         previousBuild.pathKey === pathKey &&
+        previousBuild.locale === currentLocale &&
         previousBuild.registry === shown &&
         previousBuild.extensionsGeneration === extensionsGeneration &&
         previousBuild.extensionRevision === currentExtensionRevision &&
@@ -5175,6 +5284,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.lookupGeneration === lookupGeneration &&
         previousBuild.keptNumberRows === keptRows &&
         previousBuild.buttonNoticeHeights === noticeHeights &&
+        previousBuild.fieldStatus === fieldStatus &&
         previousBuild.editorControls === editorControls
       const valuesUpdated = canReuseScene && path.length === 0
         ? updateSceneNodeValues(scene, previousBuild.sourceDocument, doc, graphId, (type) => shown?.resolve(type), lookupAnswers, fileFacts)
@@ -5197,6 +5307,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           document: doc,
           seedControllerEnabled,
           buttonNoticeHeights: noticeHeights,
+          fieldStatus,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
@@ -5241,6 +5352,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphNodes,
         key,
         pathKey,
+        locale: currentLocale,
         registry: shown,
         extensionsGeneration,
         extensionRevision: currentExtensionRevision,
@@ -5252,6 +5364,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         lookupGeneration,
         keptNumberRows: keptRows,
         buttonNoticeHeights: noticeHeights,
+        fieldStatus,
         editorControls,
       }
       // A rebuild can produce a scene identical to the installed one: a
@@ -5271,7 +5384,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const replaced = key !== sceneKey || (repositioned !== undefined ? scene !== built : !scenesEqual(scene, built))
       if (replaced) {
         scene = built
-        renderer.setScene(scene)
+        renderer.setScene(scene, previousBuild?.key === key && previousBuild.pathKey === pathKey && previousBuild.registry === shown)
         setSceneVersion((version) => version + 1)
         controller.setSelectionOwner(key)
         if (keptSelection) controller.setSelection(...keptSelection)
@@ -5292,6 +5405,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // something Solid guarantees, so the rebuild calls the helper directly
       // (untracked: the scene effect must not subscribe to overlay signals).
       untrack(() => refreshSceneOverlays(tab))
+      untrack(() => assetFieldImports.reconcile())
       untrack(() => refreshButtonPaint(tab))
       if (replaced) setSceneVersion((version) => version + 1)
       // Solver + widget-value diagnostics are derived per-build; replace
@@ -5947,7 +6061,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
-      setEditorSpaces(editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires))
+      refreshPresentationNodes()
+      setEditorSpaces((previous) => {
+        const next = editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires)
+        const keys = new Set(next.map((item) => item.key))
+        return [...next, ...previous.filter((item) => !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
+          row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)).map((item) => ({ ...item, departing: true }))]
+      })
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
       setEditorSummaries(wiredEditorSummaries(renderer.getScene().nodes, editorWires, message('inNodeEditor.notKnown'),
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
@@ -6102,7 +6222,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         toolboxButton({
           id: 'core.mode',
           icon: 'sliders-horizontal',
-          label: 'Choose mode',
+          label: message('canvas.hover.toolbox.mode'),
         }),
       ]
       const rows: ToolboxRow[] = []
@@ -6127,7 +6247,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (sel.length === 1) {
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type)
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
-          modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph' }))
+          modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
         }
       }
       // One selected node gets no create button, so a subgraph node's
@@ -6137,7 +6257,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
-          label: 'Create subgraph',
+          label: message('canvas.hover.toolbox.create'),
           disabled: !canExtractSubgraph(),
         }))
       }
@@ -6146,23 +6266,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         modifications.push(toolboxButton({
           id: 'core.flattenSubgraph',
           icon: 'ungroup',
-          label: 'Flatten subgraph',
+          label: message('canvas.hover.toolbox.flatten'),
           ...(flattenRefusal !== undefined ? { disabled: true, reason: flattenRefusal.message } : {}),
         }))
       }
       rows.push([
-        toolboxButton({ id: 'core.delete', icon: 'trash-2', label: 'Delete' }),
+        toolboxButton({ id: 'core.delete', icon: 'trash-2', label: message('canvas.hover.toolbox.delete') }),
         toolboxSeparator(),
         ...modifications,
         toolboxSeparator(),
         toolboxButton({
           id: 'core.color',
           icon: 'circle',
-          label: 'Choose color',
+          label: message('canvas.hover.toolbox.color'),
           ...(typeof sharedColor === 'string' ? { iconColor: sharedColor } : {}),
         }),
         toolboxSeparator(),
-        toolboxButton({ id: 'core.more', icon: 'ellipsis-vertical', label: 'More actions' }),
+        toolboxButton({ id: 'core.more', icon: 'ellipsis-vertical', label: message('canvas.hover.toolbox.more') }),
       ])
       renderer.setToolbox(rows)
       refreshToolboxScopeHighlight()
@@ -6352,7 +6472,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // the OWNER backend's advertised batch-merge providers.
         ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
         multiline: widgetKind === undefined || hit.row.viewId === 'core.text' ||
-          (hit.row.viewId === 'core.line' && typeof value === 'string' && value.includes('\n')),
+          (!inRow && hit.row.viewId === 'core.line' && typeof value === 'string' && /[\r\n]/u.test(value)),
         // An in-row field and a text box open exactly over the box the canvas
         // paints, so clicking into them moves no pixel of the label or text.
         rect: inRow || hit.row.viewId === 'core.text'
@@ -6405,15 +6525,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
       const choice = row.viewId === 'core.select' && row.spec.remote === undefined
-      if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice) return false
+      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
+      if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
-      // Single-line text that holds a line break opens in the multiline editor,
-      // which keeps the line break.
-      const owner = row.familyOwner
-      const stored = tab.store.doc.graphs[owner?.graphId ?? currentGraphId(tab)]?.nodes[owner?.nodeId ?? node.id]
-        ?.values[owner?.valueKey ?? row.valueKey]
-      if (typeof stored === 'string' && stored.includes('\n')) return false
       const reg = registry()
       const schema = reg ? documentResolver(tab.store.doc, reg.resolve)(node.node.type) : undefined
       return !(schema?.body.some((item) => item.kind === 'described' && item.id === row.valueKey) ?? false)
@@ -6436,6 +6551,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Selector choices have a separate stored value even when their parent input is wired.
       return row.selector === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
         Object.hasOwn(rowNodeOf(nodeId)?.wired ?? {}, row.valueKey))
+    }
+
+    assetFieldTargetCurrent = (ed) => {
+      // Core subscribers can validate before Solid has mirrored a tab replacement.
+      const tab = props.app.tabs.get().find((item) => item.id === (props.host?.tabId() ?? props.app.activeTabId.get()))
+      if (ed.target.kind !== 'input' || tab === undefined || tab !== ed.tab || currentGraphId(tab) !== ed.graphId ||
+          JSON.stringify(viewInstancePath(tab) ?? []) !== JSON.stringify(ed.instancePath ?? [])) return false
+      const node = rowNodeOf(ed.target.nodeId)?.node
+      const match = node === undefined ? undefined : widgetEditorTarget(ed, [node])
+      return match !== undefined && !rowIsDriven(match.node.id, match.row)
+    }
+
+    assetImportSpaceOf = (ed) => {
+      const target = ed.target
+      if (target.kind !== 'input') return undefined
+      const node = rowNodeOf(target.nodeId)?.node
+      if (node === undefined || node.layout.minimized) return undefined
+      const row = node.layout.rows.find((row) => row.kind === 'fieldStatus' && row.valueKey === target.valueKey)
+      if (row?.kind !== 'fieldStatus') return undefined
+      const pad = canvasPaintTokens.node.editorSpace.pad
+      return {
+        nodeId: node.id,
+        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+        space: { x: row.inset - pad, y: row.y, width: node.layout.width - row.inset * 2 + pad * 2, height: row.height },
+      }
     }
 
     // Tab never leaves the node: past its last stop it goes to the first. A
@@ -6906,14 +7046,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste'): void => {
       const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
       const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
-      const tab = activeTab()
+      const openedTab = activeTab()
       if (fileDropRequest !== undefined) {
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
+        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
         return
       }
       presentFileDropResult(undefined)
       if (!startCanvasFileDrop(externallyModalLocked(), () => {})) {
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
+        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
         presentFileDropResult({
           state: 'error',
           title: unavailableTitle,
@@ -6921,16 +7061,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         return
       }
-      if (!tab || tab.execution !== undefined) {
+      if (!openedTab || openedTab.execution !== undefined) {
         presentFileDropResult({
           state: 'error',
           title: unavailableTitle,
-          detail: tab === undefined
+          detail: openedTab === undefined
             ? `Open an editable workflow before ${gerund}.`
             : `Return to the editable workflow before ${gerund}.`,
         })
         return
       }
+      let tab = openedTab
       presentFileDropResult({
         state: 'inspecting',
         title: origin === 'drop' ? 'Inspecting dropped file' : 'Inspecting pasted image',
@@ -6945,6 +7086,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       let settled = false
       const abort = new AbortController()
       let stopOwnershipWatch = (): void => {}
+      let stopGraphOwnerWatch: (() => void) | undefined
       let modalObserver: MutationObserver | undefined
       let request: { readonly cancel: () => void } | undefined
       const finish = (): void => {
@@ -6961,11 +7103,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setCanvasImportChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
       }
       const ownerLive = (): boolean => {
-        const live = !settled && props.app.tabs.get().includes(tab) && activeTab() === tab &&
+        const continuing = props.app.liveTabContinuing(tab.store)
+        const live = !settled && continuing !== undefined &&
+          continuing.id === (props.host?.tabId() ?? props.app.activeTabId.get()) &&
           activeProjectId() === project &&
-          props.app.backendForTab(tab) === backend && !graphRetired && currentGraphId(tab) === graphId &&
-          JSON.stringify(viewInstancePath(tab)) === JSON.stringify(instancePath) &&
-          tab.execution === undefined && !externallyModalLocked()
+          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === graphId &&
+          JSON.stringify(viewInstancePath(continuing)) === JSON.stringify(instancePath) &&
+          continuing.execution === undefined && !externallyModalLocked()
+        if (live && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
+          stopGraphOwnerWatch?.()
+          tab = continuing
+          stopGraphOwnerWatch = watchFileDropGraphOwner({
+            graphId,
+            instancePath,
+            instancePathSignal: tab.instancePath,
+            document: tab.store.document,
+            graphStack: tab.graphStack,
+            cancel: finish,
+            onRetired: () => { graphRetired = true },
+          })
+        }
         if (!live && !settled) finish()
         return live
       }
@@ -6979,21 +7136,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Split layout changes can retarget this editor to another tab
       // without the app-global active tab moving.
       const stopSplitWatch = props.app.editorSplits.layout.subscribe(cancelIfOwnerLost)
-      const stopGraphOwnerWatch = watchFileDropGraphOwner({
-        graphId,
-        instancePath,
-        instancePathSignal: tab.instancePath,
-        document: tab.store.document,
-        graphStack: tab.graphStack,
-        cancel: finish,
-        onRetired: () => { graphRetired = true },
-      })
-      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch() }
+      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch?.() }
+      if (!ownerLive()) return
       modalObserver = new MutationObserver(cancelIfOwnerLost)
       modalObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal', 'data-dismiss-blocked'] })
       const report = (code: string, message: string, title = 'File could not be added'): void => {
         props.app.reportProblems(tab.id, [diag('warning', 'import', code, message)])
         presentFileDropResult({ state: 'error', title, detail: message })
+      }
+      const uploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): number | undefined => {
+        return assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits).maxBytes
+      }
+      const withinUploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): boolean => {
+        if (desktopFileBridge()?.importFile) return true
+        const problem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
+        if (problem === undefined) return true
+        finish()
+        report('fileDrop.tooLarge', problem)
+        return false
       }
       const openWorkflow = async (document: unknown, originalPrompt?: JsonObject): Promise<void> => {
         if (!ownerLive()) { finish(); return }
@@ -7008,6 +7168,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const loadLatent = async (metadata: LatentMetadata, existing?: AssetRef): Promise<void> => {
         if (!ownerLive()) { finish(); return }
+        if (!existing && !withinUploadLimit('data/latent')) return
+        let sizeProblem: string | undefined
         setFileDropSurface({
           state: 'uploading',
           title: 'Adding latent',
@@ -7025,9 +7187,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           document: () => tab.store.doc,
           schemas: () => props.app.registryForTab(tab)?.schemas.values(),
           predictedNodeId: () => tab.store.predictedNodeId(graphId),
-          upload: (body) => existing ? Promise.resolve(existing) : backend.protocol === 'dinkster'
-            ? backend.connection.uploadLatentAsset(body, { scope: 'local', name: 'dropped-latent.latent', signal: abort.signal })
-            : Promise.reject(new Error('latent upload requires a Dinkster backend')),
+          upload: async (body) => {
+            if (existing) return existing
+            if (backend.protocol !== 'dinkster') throw new Error('latent upload requires a Dinkster backend')
+            const imported = await importNativeAsset(backend.baseUrl, file, {
+              name: body.name, mediaType: 'application/x-comfy-latent', kind: 'data/latent',
+            }, ownerLive, { signal: abort.signal })
+            if (!ownerLive()) throw new Error('File import cancelled')
+            if (!imported) {
+              sizeProblem = assetUploadSizeProblem(file, 'data/latent', assetUploadPolicy('data/latent', props.app.registryForTab(tab)?.uploadLimits))
+              if (sizeProblem !== undefined) throw new Error(sizeProblem)
+            }
+            return imported ?? backend.connection.uploadLatentAsset(body, { scope: 'local', name: body.name, signal: abort.signal })
+          },
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
           onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([nodeId]) },
         })
@@ -7047,7 +7219,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(existing && backend.protocol === 'dinkster' ? { location: { backend, digest: existing.digest, project } } : {}),
             ...(facts.length === 0 ? {} : { facts }),
           })
-        } else if (outcome === 'upload-failed') report('fileDrop.latentUploadFailed', 'Dropped latent upload failed; no node was inserted', 'Latent could not be added')
+        } else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.latentUploadFailed', sizeProblem ?? 'Dropped latent upload failed; no node was inserted', 'Latent could not be added')
         else if (outcome === 'invalid-asset') report('fileDrop.invalidLatentAsset', 'Latent upload returned an incomplete asset reference; no node was inserted', 'Latent could not be added')
         else if (outcome === 'schema-missing') report('fileDrop.loadLatentUnavailable', 'The active catalog has no canonical Load Latent ASSET node; no node was inserted', 'Load Latent unavailable')
         else if (outcome === 'rejected') report('fileDrop.insertLatentRejected', 'Load Latent insertion was rejected atomically', 'Latent could not be added')
@@ -7068,17 +7240,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (imported || !ownerLive()) finish()
         else await loadLatent(metadata)
       }
-      const uploadImage = async (mediaType: 'image/png' | 'image/jpeg' | 'image/webp', destination?: UploadDestinationChoice, existing?: AssetRef): Promise<void> => {
+      const uploadMedia = async (mediaType: string, destination?: UploadDestinationChoice, existing?: AssetRef): Promise<void> => {
         if (!ownerLive()) { finish(); return }
         const project = activeProjectId()
+        const video = mediaType.startsWith('video/')
+        const noun = video ? 'video' : 'image'
+        const titleNoun = video ? 'Video' : 'Image'
+        const loaderName = video ? 'Load Video' : 'Load Image'
+        const kind = video ? 'media/video' : 'media/image'
+        if (!existing && !withinUploadLimit(kind)) return
         let uploaded: AssetRef | undefined
+        let sizeProblem: string | undefined
         setFileDropSurface({
           state: 'uploading',
-          title: 'Adding image',
-          detail: existing ? 'Using the existing file and preparing Load Image.' : 'Uploading the image and preparing Load Image.',
+          title: `Adding ${noun}`,
+          detail: existing ? `Using the existing file and preparing ${loaderName}.` : `Importing the ${noun} and preparing ${loaderName}.`,
           cancelable: true,
         })
-        const outcome = await insertDroppedImage({
+        const outcome = await insertDroppedMedia({
           file,
           mediaType,
           graphId,
@@ -7093,12 +7272,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           upload: async (body) => {
             if (backend.protocol !== 'dinkster') throw new Error('asset upload requires a Dinkster backend')
             if (existing) { uploaded = existing; return existing }
-            uploaded = await backend.connection.uploadMediaAsset(
+            const target = {
+              kind, name: body.name, mediaType,
+              ...(destination?.mount ? { mount: destination.mount } : {}),
+              ...(destination?.folder ? { folder: destination.folder } : {}),
+            }
+            const imported = await importNativeAsset(backend.baseUrl, file, target, ownerLive, { signal: abort.signal })
+            if (!ownerLive()) throw new Error('File import cancelled')
+            if (!imported) {
+              sizeProblem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
+              if (sizeProblem !== undefined) throw new Error(sizeProblem)
+            }
+            uploaded = imported ?? await backend.connection.uploadMediaAsset(
               body.type === mediaType ? body : new File([body], body.name, { type: mediaType }),
-              { scope: 'local', kind: 'media/image', name: body.name, signal: abort.signal,
-                ...(destination?.mount ? { mount: destination.mount } : {}),
-                ...(destination?.folder ? { folder: destination.folder } : {}),
-              },
+              { ...target, scope: 'local', kind, signal: abort.signal },
             )
             return uploaded
           },
@@ -7114,27 +7301,32 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           presentFileDropResult({
             state: 'success',
-            title: 'Image added',
-            detail: existing ? 'Using existing file; no copy made. Load Image was inserted without running the workflow.' : 'Load Image was inserted without running the workflow.',
+            title: `${titleNoun} added`,
+            detail: `${existing ? 'Using existing file; no copy made. ' : ''}${loaderName} was inserted without running the workflow.`,
             facts: [{ label: message('canvasImport.machine'), value: backend.label }, { label: message('canvasImport.file'), value: uploaded.virtualPath }],
             location: { backend, digest: uploaded.digest, project },
           })
         }
-        else if (outcome === 'upload-failed') report('fileDrop.uploadFailed', `${origin === 'drop' ? 'Dropped' : 'Pasted'} image upload failed; no node was inserted`, 'Image could not be added')
-        else if (outcome === 'invalid-asset') report('fileDrop.invalidAsset', 'Image upload returned an incomplete asset reference; no node was inserted', 'Image could not be added')
-        else if (outcome === 'schema-missing') report('fileDrop.loadImageUnavailable', 'The active catalog has no canonical Load Image ASSET node; no node was inserted', 'Load Image unavailable')
-        else if (outcome === 'rejected') report('fileDrop.insertRejected', 'Load Image insertion was rejected atomically', 'Image could not be added')
+        else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.uploadFailed', sizeProblem ?? `${origin === 'drop' ? 'Dropped' : 'Pasted'} ${noun} import failed; no node was inserted`, `${titleNoun} could not be added`)
+        else if (outcome === 'invalid-asset') report('fileDrop.invalidAsset', `${titleNoun} import returned an incomplete asset reference; no node was inserted`, `${titleNoun} could not be added`)
+        else if (outcome === 'schema-missing') report('fileDrop.loaderUnavailable', `The active catalog has no loader accepting this ${noun}; no node was inserted`, `${loaderName} unavailable`)
+        else if (outcome === 'rejected') report('fileDrop.insertRejected', `${loaderName} insertion was rejected atomically`, `${titleNoun} could not be added`)
       }
-      const loadImage = async (mediaType: 'image/png' | 'image/jpeg' | 'image/webp'): Promise<void> => {
+      const loadMedia = async (mediaType: string): Promise<void> => {
         if (!ownerLive()) { finish(); return }
         setEmbeddedDropChoice(undefined)
         if (backend.protocol !== 'dinkster') { finish(); report('fileDrop.uploadFailed', 'Asset uploads require a native Dinkster backend'); return }
+        const video = mediaType.startsWith('video/')
+        const kind = video ? 'media/video' : 'media/image'
+        if (!withinUploadLimit(kind)) return
+        const maxBytes = await nativeFileImportAvailable(backend.baseUrl) ? undefined : uploadLimit(kind)
+        if (!ownerLive()) return
         setFileDropSurface(undefined)
         setCanvasDestination(readUploadDestination(String(backend.id), activeProjectId()))
         const choice = singleUseFileDropChoice(() => setCanvasImportChoice(undefined))
         setCanvasImportChoice({
-          backend, name: file.name, valid: ownerLive,
-          confirm: (destination) => { choice.run(() => { void uploadImage(mediaType, destination) }) },
+          backend, name: file.name, video, ...(maxBytes === undefined ? {} : { maxBytes }), valid: ownerLive,
+          confirm: (destination) => { choice.run(() => { void uploadMedia(mediaType, destination) }) },
           cancel: () => { choice.run(finish) },
         })
       }
@@ -7148,13 +7340,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           if (!ownerLive()) return
           if (existing) {
-            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp') {
-              await uploadImage(existing.mediaType, undefined, existing)
+            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp' || existing.mediaType.startsWith('video/')) {
+              await uploadMedia(existing.mediaType, undefined, existing)
             } else if (existing.mediaType === 'application/x-comfy-latent') {
               await loadLatent({}, existing)
             } else {
               finish()
-              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image or latent; no node was inserted. Nothing was uploaded.')
+              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image, video or latent; no node was inserted. Nothing was uploaded.')
             }
             return
           }
@@ -7180,17 +7372,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           void openWorkflow(classification.document)
         } else if (classification.kind === 'latent') {
           void recoverLatentWorkflow(classification.metadata)
-        } else if (classification.embeddedWorkflow !== undefined) {
+        } else if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
           const choice = singleUseFileDropChoice(() => setEmbeddedDropChoice(undefined))
           const cancel = (): void => { choice.run(finish) }
           setEmbeddedDropChoice({
-            loadImage: () => { choice.run(() => { void loadImage(classification.mediaType) }) },
+            loadImage: () => { choice.run(() => { void loadMedia(classification.mediaType) }) },
             openWorkflow: () => { choice.run(() => { void openWorkflow(classification.embeddedWorkflow, classification.embeddedPrompt) }) },
             cancel,
             valid: ownerLive,
           })
         } else {
-          void loadImage(classification.mediaType)
+          void loadMedia(classification.mediaType)
         }
       }, () => {
         if (fileDropRequest !== request || !ownerLive()) {
@@ -7702,6 +7894,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       camera.dispose()
       minimap.dispose()
       unsubscribeEditorViewport()
+      unsubscribePresentation()
       unsubscribeDetailScale()
       unsubscribeTabViewport()
       flushViewport()
@@ -8048,7 +8241,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect())
+          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
@@ -8057,7 +8250,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ownerId={id}
                 media={currentItem().media as NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }}
                 rect={projected()!}
-                scale={editorViewport().scale}
+                scale={editorViewport().scale * currentItem().paintScale}
+                opacity={currentItem().opacity}
                 canvas={canvasEl}
                 videoPreferences={(() => {
                   docTick()
@@ -8076,7 +8270,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ownerId={id}
                 media={currentItem().media as NodePreview & { readonly kind: 'model3d'; readonly src: string }}
                 rect={projected()!}
-                scale={editorViewport().scale}
+                scale={editorViewport().scale * currentItem().paintScale}
+                opacity={currentItem().opacity}
                 canvas={canvasEl}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
@@ -8084,12 +8279,63 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </Show>
         )
       }}</For>
+      <For each={assetImportSpaces().map((item) => item.key)}>{(key) => {
+        const item = () => assetImportSpaces().find((item) => item.key === key)
+        const projected = () => {
+          const current = item()
+          return current === undefined ? undefined
+            : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect())
+        }
+        const refusal = () => {
+          const state = item()?.state
+          return state?.phase === 'refused' ? state : undefined
+        }
+        const copyState = () => {
+          const state = item()!.state
+          if (state.phase === 'checking') return { phase: 'checking' as const,
+            label: message('assets.import.checking'), shortLabel: message('assets.import.checkingShort') }
+          const stop = { stopLabel: message('assets.import.stop'), onStop: () => assetFieldImports.stop(state.editor) }
+          if (state.phase === 'waiting') return { phase: 'waiting' as const,
+            label: message('assets.import.waiting'), shortLabel: message('assets.import.waitingShort'), ...stop }
+          const amount = state.phase === 'copying' && state.total !== null && state.total > 0
+            ? { received: state.received, total: state.total } : undefined
+          const formatted = amount === undefined ? undefined : formatByteProgress(amount.received, amount.total)
+          return {
+            phase: 'copying' as const,
+            label: state.mount === undefined ? message('assets.import.copying') : message('assets.import.copyingTo', { mount: '' }).trimEnd(),
+            mount: state.mount,
+            amount: formatted === undefined ? undefined : message('assets.import.amount', formatted),
+            description: formatted === undefined
+              ? state.mount === undefined ? message('assets.import.copying') : message('assets.import.copyingTo', { mount: state.mount })
+              : message(state.mount === undefined ? 'assets.import.copyingAmount' : 'assets.import.copyingToAmount', {
+                mount: state.mount ?? '', ...formatted,
+              }),
+            value: amount === undefined ? undefined : Math.min(1, amount.received / amount.total),
+            ...stop,
+          }
+        }
+        return <Show when={projected()}>{(rect) => <div class="node-editor-space-overlay"
+          data-testid="asset-field-import-status" data-phase={item()!.state.phase}
+          style={overlayClipStyle(rect(), canvasEl, editorCovers(item()!))}
+          onWheel={(event) => forwardOverlayWheel(event, canvasEl)}>
+          <div class="node-editor-space-world" style={{ width: `${item()!.space.width}px`, height: `${item()!.space.height}px`, transform: `scale(${editorViewport().scale})` }}>
+            <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
+              <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
+                {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
+                  body: state().message }}>
+                  {message('assets.import.refused')}
+                </CanvasEditorNote>}
+              </Show>
+            </CanvasEditorSpace>
+          </div>
+        </div>}</Show>
+      }}</For>
       <For each={visibleEditorSpaceKeys()}>{(key) => {
         const item = () => editorSpaceByKey().get(key)
         const readOnly = () => item()?.field.readOnly === true || item()?.field.disabled === true
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect())
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect(), current.paintScale)
         }
         const covers = () => {
           const current = item()
@@ -8233,7 +8479,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return { commit, fetchMounts: fetchSaveTargetMounts(),
             owner: JSON.stringify([at.tab.id, at.target.graphId, viewInstancePath(at.tab)]),
-            help: [help, message('saveTargetWidget.naming', { suffix: typeof suffix === 'string' ? suffix : '' })].filter(Boolean).join('\n\n') }
+            help: [help, typeof suffix === 'string' && suffix.trim() !== ''
+              ? message('saveTargetWidget.namingWithSuffix', { suffix: suffix.trim() })
+              : message('saveTargetWidget.naming')].filter(Boolean).join('\n\n') }
         })
         const webcam = () => {
           const at = valueTarget()
@@ -8321,7 +8569,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
-            <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale} canvas={canvasEl} covers={covers()}
+            <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale * (item()!.paintScale ?? 1)} canvas={canvasEl} covers={covers()}
               {...(item()!.field.viewId !== 'core.saveTarget' ? {} : { saveTargetMenu: (event: MouseEvent, part: 'mount' | 'name' | undefined) =>
                 openEditorMenu({ kind: 'saveTarget', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
               pictureHeight={item()!.nodeId === boundarySceneId('inputs') ? {
@@ -8401,8 +8649,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const projected = () => {
           const current = item()
           if (current === undefined) return undefined
-          const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect())
-          return rect === undefined || current.output.refusal !== undefined ? rect : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale)
+          const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return rect === undefined || current.output.refusal !== undefined ? rect : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale * current.paintScale)
         }
         const page = (index: number): void => {
           const currentItem = item()
@@ -8431,7 +8679,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
-                    scale={editorViewport().scale}
+                    scale={editorViewport().scale * current().paintScale}
+                    opacity={current().opacity}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}
                     onNext={() => page(current().output.index + 1)}
@@ -8508,15 +8757,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <CanvasPreviewA11y targets={previewA11yTargets()} />
       <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message('canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
+        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
         closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
         <div class="canvas-import-choice">
           <p>{message('canvasImport.description', { name: choice.name })}</p>
+          <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
           <UploadDestination connection={choice.backend.connection} machine={choice.backend.label}
             value={canvasDestination()} onChange={setCanvasDestination} />
           <ProductActionFooter>
-            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message('canvasImport.confirm')}</ProductButton>
+            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
             <ProductButton type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
           </ProductActionFooter>
         </div>
@@ -8761,10 +9011,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         )}
       </Show>
 
-      <Show when={menu()} keyed>
+      <Show when={menuPresence.value()} keyed>
         {(m) => (
           <ContextMenu
             menu={m}
+            closing={menuPresence.closing()}
             onInvoke={(item) => menuInvoke(item)}
             onClose={() => { if (menu() === m) setMenu(undefined) }}
           />
@@ -8992,6 +9243,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               focusRow: (from: { readonly nodeId: string; readonly valueKey: string }) => focusEditorRow(from),
             } : {})}
             onAssetBackdropPointerDown={(event) => openAssetWidgetAt(event.clientX, event.clientY)}
+            onAssetFileImport={(file) => { void assetFieldImports.start(ed, file) }}
             onClose={() => {
               setEditor(undefined)
               if (editorRestoresCanvasFocus(ed)) queueMicrotask(() => canvasEl.focus())

@@ -305,6 +305,125 @@ function fixtureScene(kind: 'withMismatch' | 'clean' = 'withMismatch'): Scene {
   })
 }
 
+it('morphs a fold with its wire attached while committed hit geometry changes immediately', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const scene = fixtureScene('clean')
+    const target = scene.nodes.find((node) => node.id === 'c2')!
+    const closed = { ...target, layout: { ...target.layout,
+      height: target.layout.headerHeight, minimized: true as const, rows: [],
+      pins: target.layout.pins.map((pin) => ({ ...pin, y: target.layout.headerHeight / 2 })),
+    } }
+    const next = { ...scene, nodes: scene.nodes.map((node) => node.id === target.id ? closed : node),
+      links: scene.links.map((link) => ({ ...link, y2: closed.y + closed.layout.pins[0]!.y })),
+    }
+    renderer.setScene(scene)
+    renderer.setScene(next, true)
+    now = 75
+    renderer.renderNow()
+    const painted = renderer.nodeForPaint(closed)
+    expect(renderer.getScene().nodes.find((node) => node.id === target.id)?.layout.height).toBe(closed.layout.height)
+    expect(painted.layout.height).toBeGreaterThan(closed.layout.height)
+    expect(painted.layout.height).toBeLessThan(target.layout.height)
+    const wire = calls.find((call) => call.method === 'bezierCurveTo' && call.args[4] === next.links[0]!.x2)!
+    expect(wire.args[5]).toBe(painted.y + painted.layout.pins[0]!.y)
+    // A second disclosure starts at the visible shape, not the previous target.
+    renderer.setScene(scene, true)
+    renderer.renderNow()
+    expect(renderer.nodeForPaint(target).layout.height).toBeCloseTo(painted.layout.height)
+    renderer.setReducedMotion(true)
+    renderer.renderNow()
+    expect(renderer.nodeForPaint(target).layout.height).toBe(target.layout.height)
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
+it('keeps a folding editor behind the moving row below it in both directions', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const scene = (unfolded: boolean) => createInNodeEditorScene(defaultTokens, measure,
+    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded } } } }, { x: 0, y: 0 })
+  try {
+    const open = scene(true)
+    const closed = scene(false)
+    for (const [from, to] of [[open, closed], [closed, open]] as const) {
+      renderer.setScene(from)
+      renderer.setScene(to, true)
+      now += 75
+      renderer.renderNow()
+      const node = renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'curve')!)
+      const editor = node.layout.rows.find((row) => row.kind === 'editorSpace')!
+      const following = node.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === 'count')!
+      const clip = renderer.rowPresentationForPaint(node.id, editor).clip!
+      expect(clip.y).toBe(editor.y)
+      expect(clip.height).toBeGreaterThan(0)
+      expect(clip.y + clip.height).toBeLessThanOrEqual(following.y)
+      expect(clip.height).toBeLessThan(editor.height)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
+it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const full = fixtureScene('clean')
+    const scene = { ...full, nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2') }
+    const source = { ...scene, nodes: scene.nodes.filter((node) => node.id === 'c2'), links: [] }
+    renderer.setScene(source)
+    renderer.setScene(scene, true)
+    renderer.renderNow()
+    expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+    expect(calls.some((call) => call.method === 'scale' && Number(call.args[0]) < 1)).toBe(true)
+    calls.length = 0
+    now = 40
+    renderer.renderNow()
+    expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+    calls.length = 0
+    now = 100
+    renderer.renderNow()
+    const scale = Number(calls.find((call) => call.method === 'scale' && Number(call.args[0]) < 1)!.args[0])
+    const output = scene.nodes.find((node) => node.id === 'lat')!
+    const center = { x: output.x + output.layout.width / 2, y: output.y + output.layout.height / 2 }
+    const curveIndex = calls.findIndex((call) => call.method === 'bezierCurveTo')
+    const start = calls.slice(0, curveIndex).reverse().find((call) => call.method === 'moveTo')!
+    expect(Number(start.args[0])).toBeCloseTo(center.x + (scene.links[0]!.x1 - center.x) * scale)
+    expect(Number(start.args[1])).toBeCloseTo(center.y + (scene.links[0]!.y1 - center.y) * scale)
+    calls.length = 0
+    now = 180
+    renderer.renderNow()
+    const curve = calls.find((call) => call.method === 'bezierCurveTo')!
+    expect(Number(curve.args[4])).toBeGreaterThan(scene.links[0]!.x1)
+    expect(Number(curve.args[4])).toBeLessThan(scene.links[0]!.x2)
+    calls.length = 0
+    renderer.setReducedMotion(true)
+    renderer.renderNow()
+    expect(calls.find((call) => call.method === 'bezierCurveTo')?.args.slice(4)).toEqual([scene.links[0]!.x2, scene.links[0]!.y2])
+    renderer.setReducedMotion(false)
+    renderer.setScene(source)
+    renderer.setScene(scene)
+    calls.length = 0
+    renderer.renderNow()
+    expect(calls.find((call) => call.method === 'bezierCurveTo')?.args.slice(4)).toEqual([scene.links[0]!.x2, scene.links[0]!.y2])
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 function paintWithTokens(scene: Scene, tokens: DesignTokens, setup?: (r: CanvasRenderer) => void): PaintCall[] {
   const { ctx, calls } = recordingCtx()
   const renderer = new CanvasRenderer(fakeCanvas(ctx), tokens)
@@ -1316,6 +1435,42 @@ describe('viewport culling regressions', () => {
 })
 
 describe('lens capability paint', () => {
+  it('keeps type text between the pin names, shortening the type before either name', () => {
+    for (const name of ['IMAGE', 'seg-pack.SEGS', 'pack.AVeryLongTypeNameThatCannotFitInAnOrdinaryNode']) {
+      const schema: NodeSchema = {
+        type: 'Pair', displayName: 'Pair', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'in', displayName: 'incoming', type: typed(name), optional: false },
+          { kind: 'output', id: 'out', displayName: 'out', type: typed(name) },
+        ],
+      }
+      const loaded = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'lens-labels', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Labels', nextOrdinal: 2,
+          nodes: { pair: { id: 'pair', type: 'Pair', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+        view: { graphs: {} },
+      })
+      const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+        tokens: defaultTokens, measure, widgetMeasure })
+      const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))
+      const texts = calls.filter((call) => call.method === 'fillText')
+      const input = texts.find((call) => call.args[0] === 'incoming')!
+      const output = texts.find((call) => call.args[0] === 'out')!
+      const type = texts.find((call) => call.font.startsWith('600 10px'))!
+      expect(input).toBeDefined()
+      expect(output).toBeDefined()
+      expect(type).toBeDefined()
+      expect(String(type.args[0]).length).toBeGreaterThan(0)
+      const typeLeft = Number(type.args[1]) - String(type.args[0]).length * 6
+      const outputLeft = Number(output.args[1]) - 'out'.length * 6
+      expect(Number(type.args[1])).toBeLessThan(outputLeft)
+      if (Math.abs(Number(input.args[2]) - Number(type.args[2])) < defaultTokens.rowHeight / 2)
+        expect(typeLeft).toBeGreaterThan(Number(input.args[1]) + 'incoming'.length * 6)
+      expect(typeLeft).toBeGreaterThanOrEqual(scene.nodes[0]!.x + defaultTokens.padX)
+      if (name.includes('VeryLong')) expect(String(type.args[0])).toMatch(/\.\.\.$/)
+    }
+  })
+
   it('paints retained type adornments only when the capability is active', () => {
     const scene = emptyScene({ links: [typedLensLink('typed', 'FLOAT')] })
     const active = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))

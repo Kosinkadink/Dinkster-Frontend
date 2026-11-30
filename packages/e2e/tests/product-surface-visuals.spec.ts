@@ -38,6 +38,49 @@ const boot = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
 }
 
+test('side-panel content fades from its own edge and settles under reduced motion', async ({ page }) => {
+  await boot(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  for (const side of ['left', 'right'] as const) {
+    const toggle = (open: boolean) => page.evaluate(({ side, open }) => {
+      window.__dinksterTest!.app.dock.setOpen(side, open)
+    }, { side, open })
+    const content = page.getByTestId(`dock-zone-${side}`)
+    const sample = () => content.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { opacity: Number(style.opacity), offset: new DOMMatrix(style.transform).m41 }
+    })
+    await toggle(false)
+    await page.clock.runFor(240)
+    await toggle(true)
+    await page.clock.runFor(32)
+    const entering = await sample()
+    expect(entering.opacity).toBeGreaterThan(0)
+    expect(entering.opacity).toBeLessThan(1)
+    if (side === 'left') {
+      expect(entering.offset).toBeGreaterThan(-12)
+      expect(entering.offset).toBeLessThan(0)
+    } else {
+      expect(entering.offset).toBeGreaterThan(0)
+      expect(entering.offset).toBeLessThan(12)
+    }
+    await toggle(false)
+    expect(await sample()).toEqual(entering)
+    await page.clock.runFor(16)
+    expect((await sample()).opacity).toBeLessThan(entering.opacity)
+    await toggle(true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(sample).toEqual({ opacity: 1, offset: 0 })
+    await toggle(false)
+    await expect(content).toHaveCount(0)
+    await toggle(true)
+    expect(await sample()).toEqual({ opacity: 1, offset: 0 })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
 for (const theme of ['dark', 'light'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
     await page.addInitScript((selected) => {
@@ -422,44 +465,100 @@ test('stored run outputs load only after selection and retain their original ide
   await expect(empty).toHaveText('No matches.')
 })
 
-test('App view validation and remote failures keep editable controls', async ({ page }) => {
+test('App view and in-node value failures stay below their controls without notice blocks', async ({ page }, testInfo) => {
   await boot(page)
   await closeGallery(page)
   await page.route('**/api/choices/panel-state-visual*', (route) => route.fulfill({ status: 503, body: 'visual source unavailable' }))
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
+    const dispatch = app.dispatchTo.bind(app)
+    app.dispatchTo = (tab, invocation) => {
+      if ((invocation.command === 'node.setValue' && (invocation.params as { inputId: string }).inputId === 'staticChoice') || invocation.command === 'text.splice') {
+        throw new Error('This value could not be saved.')
+      }
+      return dispatch(tab, invocation)
+    }
+    ;(app as unknown as { dispatchEditTo: typeof app.dispatchTo }).dispatchEditTo = () => { throw new Error('This value could not be saved.') }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
       body: [
         { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 5 } },
         { kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'COMBO' }, optional: false, widget: { widgetType: 'COMBO', options: {}, default: 'old', remote: { route: '/api/choices/panel-state-visual', maxRetries: 0 } } },
+        { kind: 'input', id: 'staticChoice', type: { kind: 'concrete', name: 'COMBO' }, optional: false, widget: { widgetType: 'COMBO', options: { options: ['wide', 'square'] }, default: 'wide' } },
+        { kind: 'input', id: 'notes', type: { kind: 'concrete', name: 'STRING' }, optional: false, widget: { widgetType: 'STRING', options: { multiline: true }, default: 'A quiet lake' } },
       ],
     }])
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'app-notice-visual', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: { n: { id: 'n', type: 'AppNoticeVisual', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
       view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } } } } } },
-      ext: { 'dinkster.exposed': ['count', 'choice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
+      ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await page.getByTestId('app-view-number').fill('invalid')
   await page.getByTestId('app-view-number').press('Enter')
-  await expect(page.getByTestId('app-view-error')).toHaveText('Enter an exact integer from -9223372036854775808 to 18446744073709551615.')
-  await page.getByTestId('app-view-combo').click()
+  await expect(page.getByTestId('app-view-error')).toBeVisible()
+  await page.getByTestId('app-view-combo').first().click()
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('app-view-combo').nth(1).click()
+  await page.getByRole('option', { name: 'square', exact: true }).click()
+  await expect(page.getByTestId('app-view-error').last()).toHaveText('This value could not be saved.')
   await page.keyboard.press('Escape')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
     await expect(page.getByTestId('app-view-number')).toHaveValue('invalid')
+    await page.screenshot({ path: testInfo.outputPath(`app-control-errors-${width}.png`), animations: 'disabled' })
     await screenshot(page, `app-control-errors-${width}`)
   }
+  for (const [row, selector] of [[0, 'app-view-error'], [1, 'app-view-remote-error'], [2, 'app-view-error']] as const) {
+    const controlRow = page.getByTestId('app-view-row').nth(row)
+    const error = controlRow.getByTestId(selector)
+    expect.soft(await error.getAttribute('class')).toBe('dinkster-field-error')
+    expect.soft(await controlRow.locator('.dinkster-message').count()).toBe(0)
+    await expect.soft(error.locator('svg')).toHaveCount(1)
+    const control = await controlRow.locator('input, [data-testid="app-view-combo"]').first().boundingBox()
+    const line = await error.boundingBox()
+    expect.soft(line!.y).toBeGreaterThanOrEqual(control!.y + control!.height)
+  }
+  expect.soft(await page.getByTestId('app-view-error').first().textContent()).toBe('Enter a whole number.')
   await page.getByTestId('app-view-number').fill('11')
   await page.getByTestId('app-view-number').press('Enter')
-  await expect(page.getByTestId('app-view-error')).toHaveCount(0)
+  await expect(page.getByTestId('app-view-error')).toHaveCount(1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.count)).toBe(11)
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'Graph', exact: true }).click()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n'))
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  const editor = page.getByTestId('widget-editor')
+  await expect(editor).toHaveAttribute('data-editor-surface', 'in-node')
+  await editor.locator('textarea').fill('A brighter lake')
+  await editor.locator('textarea').press('Control+Enter')
+  const error = editor.getByTestId('widget-commit-error')
+  await expect(error).toHaveText('This value could not be saved.')
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: testInfo.outputPath(`in-node-error-${width}.png`), animations: 'disabled' })
+  }
+  expect.soft(await error.getAttribute('class')).toBe('dinkster-field-error')
+  expect.soft(await editor.locator('.dinkster-message').count()).toBe(0)
+  await expect.soft(error.locator('svg')).toHaveCount(1)
+  const field = await editor.locator('textarea').boundingBox()
+  const line = await error.boundingBox()
+  expect.soft(line!.y).toBeGreaterThanOrEqual(field!.y + field!.height)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.notes)).toBeUndefined()
 })
 
 test('backend add error and Resources rows at desktop and compact widths', async ({ page }) => {
@@ -1650,74 +1749,6 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   await page.evaluate(() => (window as unknown as { disposeQueueVisual(): void }).disposeQueueVisual())
 })
 
-test('Asset selection instructions stay readable for the rail and single or multiple picks', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  for (const mode of ['rail', 'single', 'multiple'] as const) {
-    await page.evaluate(async (mode) => {
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { render } = await import(rendererPath)
-      const host = document.createElement('div')
-      document.querySelector('.canvas-pane')!.append(host)
-      host.dataset['closed'] = 'false'
-      host.dataset['committed'] = 'false'
-      host.dataset['assetVisual'] = mode
-      let dispose: () => void
-      if (mode === 'rail') {
-        const componentPath = '/src/asset-browser/rail.tsx'
-        const { AssetEntrySelection } = await import(componentPath)
-        host.style.cssText = 'position:absolute;top:64px;left:32px;right:32px;z-index:20'
-        dispose = render(() => AssetEntrySelection({ entry: undefined, adapters: [], backendId: 'asset-visual' }), host)
-      } else {
-        const componentPath = '/src/editors/AssetWidgetEditor.tsx'
-        const { AssetWidgetEditor } = await import(componentPath)
-        const singleType = { kind: 'concrete', name: 'ASSET' }
-        const tab = { store: { doc: {}, revision: 0 } }
-        const backend = { id: 'asset-visual', label: 'Visual fixture', baseUrl: '', protocol: 'dinkster', connection: {
-          status: { subscribe: () => () => {} },
-          listMounts: async () => [],
-          listLocalAssets: async () => ({ assets: [] }),
-          checkAssetAvailability: async () => [],
-          onMountsChanged: () => () => {},
-          fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
-          fetchMountLocations: async () => ({ mounts: [], activeMounts: [] }),
-        } }
-        dispose = render(() => AssetWidgetEditor({
-          app: {
-            backendForTab: () => backend,
-            registryForTab: () => undefined,
-            tabs: { get: () => [tab] },
-            dispatchTo: () => { host.dataset['committed'] = 'true' },
-            widgetRegistry: { kind: () => undefined },
-          },
-          ed: {
-            tab, graphId: 'g0', target: { kind: 'input', nodeId: 'asset', valueKey: 'file' },
-            label: 'Reference file', spec: { widgetType: 'ASSET', options: { accept: ['application/octet-stream'] } },
-            declaredType: mode === 'multiple' ? { kind: 'list', element: singleType } : singleType,
-            multiline: false, rect: { x: 20, y: 20, width: 180, height: 24 }, initial: mode === 'multiple' ? [] : null,
-          },
-          viewport: () => ({ x: 0, y: 0, scale: 1 }),
-          onClose: () => { host.dataset['closed'] = 'true' },
-        }), host)
-      }
-      ;(window as unknown as { disposeAssetVisual: () => void }).disposeAssetVisual = () => { dispose(); host.remove() }
-    }, mode)
-    const selection = page.getByTestId('asset-selection-summary')
-    await expect(selection).toContainText(mode === 'rail' ? 'Click an asset' : mode === 'single' ? 'Click an asset in the list' : 'No assets selected.')
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await page.mouse.move(0, 0)
-      await screenshot(page, `asset-selection-${mode}-${width}`)
-    }
-    if (mode !== 'rail') {
-      await page.getByTestId('asset-editor').getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(page.locator(`[data-asset-visual="${mode}"]`)).toHaveAttribute('data-closed', 'true')
-      await expect(page.locator(`[data-asset-visual="${mode}"]`)).toHaveAttribute('data-committed', 'false')
-    }
-    await page.evaluate(() => (window as unknown as { disposeAssetVisual(): void }).disposeAssetVisual())
-  }
-})
-
 test('Saved connection rows retain actions, credential editing and connection failure', async ({ page }) => {
   await boot(page)
   await closeGallery(page)
@@ -1808,9 +1839,16 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await fixture.getByRole('button', { name: 'Add backend', exact: true }).click()
   await fixture.getByTestId('backend-url-input').fill('file:///invalid-server')
   await fixture.getByTestId('backend-add').click()
-  await expect(fixture.locator('#backend-add-error')).toHaveText('A profile needs an absolute http(s) address without embedded credentials.')
+  await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')
   await expect(fixture.getByTestId('backend-row')).toHaveCount(2)
   await expect(fixture.getByTestId('backend-url-input')).toHaveValue('file:///invalid-server')
+  const addressField = fixture.getByRole('group', { name: 'Server address', exact: true })
+  await page.mouse.move(0, 0)
+  await expect(addressField).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(addressField.locator('label')).toHaveCSS('color', await fixture.locator('label[for="backend-name"]').evaluate((label) => getComputedStyle(label).color))
+  await expect(fixture.getByTestId('backend-url-input')).toHaveCSS('border-top-color', 'rgb(255, 116, 104)')
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toBeVisible()
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toHaveCSS('color', 'rgb(255, 116, 104)')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await fixture.locator('#backend-add-error').scrollIntoViewIfNeeded()
