@@ -2872,6 +2872,7 @@ export class AppState {
       resolver = Object.assign(
         (type: string) => this.virtualNodeSchema(type) ?? fallback(type),
         {
+          typeAcceptance: () => fallback.typeAcceptance?.(),
           forEditorRole: (role: string) =>
             schemaForEditorRole(
               [...this.virtualNodeKinds.values()].map((kind) => kind.schema),
@@ -3166,13 +3167,14 @@ export class AppState {
   }
 
   private observeModelDownloads(backend: Backend, project: string, listener: () => void): () => void {
-    const observe = (): (() => void) => !this.disposed && this.backends.get().includes(backend)
+    let subscribed = true
+    const observe = (): (() => void) => subscribed && !this.disposed && this.backends.get().includes(backend)
       ? this.modelDownloadsFor(backend, project).observe() : () => {}
     const unsubscribe = this.modelDownloadsChanged.subscribe(listener)
     let stop = observe()
     const unsubscribePrincipal = backend.protocol === 'dinkster'
       ? backend.connection.principalGeneration.subscribe(() => { stop(); stop = observe() }) : () => {}
-    return () => { unsubscribe(); unsubscribePrincipal(); stop() }
+    return () => { subscribed = false; unsubscribe(); unsubscribePrincipal(); stop() }
   }
 
   private publishModelDownloadTasks(backend: Backend): void {
@@ -3228,7 +3230,8 @@ export class AppState {
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])
   readonly logsDropped: Signal<number> = createSignal(0)
-  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests', failure.message), true)
+  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests',
+    failure.serverMessage === undefined ? failure.message : `${failure.message}: ${failure.serverMessage}`), true)
   /**
    * All connected backends; index 0 is the default (never removable). Most
    * users have exactly one and see none of the multi-backend chrome.
@@ -4431,6 +4434,7 @@ export class AppState {
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
+        typeAcceptance: () => registry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => registry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
@@ -7014,7 +7018,7 @@ export class AppState {
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
         tab !== undefined && this.backendForTab(tab).protocol !== 'dinkster')
       const path = tab?.graphStack.get().at(-1) === graphId ? tab.instancePath.get() : []
-      const resolver = documentResolver(document, (type) => this.virtualNodeSchema(type) ?? resolve(type))
+      const resolver = documentResolver(document, this.resolverWithVirtualNodes(resolve))
       return {
         document, graphId, resolve: resolver,
         tokens: defaultTokens, ...measurements,
@@ -7061,6 +7065,7 @@ export class AppState {
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
+        typeAcceptance: () => registry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => registry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
@@ -7606,6 +7611,7 @@ export class AppState {
     }
     const sessionResolver = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => sessionRegistry()?.resolve(type), {
+        typeAcceptance: () => sessionRegistry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => sessionRegistry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => sessionRegistry()?.typeDisplayNames }),
     )
@@ -8969,6 +8975,19 @@ export class AppState {
     }
   }
 
+  /** Copy immutable document bytes into a new record owned by this window's project. */
+  async copyProjectLibraryRecord(record: LibraryRecord, owner: string, project: string, label: string): Promise<void> {
+    const backend = this.libraryBackend()
+    if (!backend || backend.id !== owner || backend.protocol !== 'dinkster') throw new Error('Import destination changed')
+    const stillCurrent = (): boolean => activeProjectId() === project && this.libraryBackend() === backend && this.backends.get().includes(backend)
+    if (!stillCurrent()) throw new Error('Import destination changed')
+    const source = await backend.connection.getLibraryRecord(record.id, LIBRARY_SCOPE)
+    if (!source || !source.project || source.project !== record.project || source.project === project || source.mediaType !== WORKFLOW_MEDIA_TYPE || !source.labels.includes(label)) throw new Error('Source document is unavailable')
+    if (!stillCurrent()) throw new Error('Import destination changed')
+    await backend.connection.createLibraryRecord({ scope: LIBRARY_SCOPE, project, name: source.name, digest: source.digest, mediaType: source.mediaType, labels: source.labels })
+    if (stillCurrent()) this.savedBlueprintsChanged()
+  }
+
   /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
   async renameSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
     const backend = this.ownedLibraryBackend(owner)
@@ -9352,6 +9371,7 @@ export class AppState {
     const extras = new Map(this.extraSchemas)
     const schemas = new Map([...reg.schemas, ...extras])
     const resolve = Object.assign((type: string) => extras.get(type) ?? reg.resolve(type), {
+      typeAcceptance: () => reg.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
       ...(reg.typeDisplayNames === undefined ? {} : { typeDisplayNames: reg.typeDisplayNames }),
     })

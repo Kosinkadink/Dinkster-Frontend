@@ -79,6 +79,7 @@ import {
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPathInput,
   ProductRadio,
   ProductSection,
   ProductSegmented,
@@ -377,10 +378,10 @@ function Gallery() {
                     {(attributes) => <ProductSelect {...attributes} value={formMount()} onChange={setFormMount}
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
-                  <ProductField label="Folder" layout="inline"
+                  <ProductField label="Folder" layout="responsive"
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
-                    {(attributes) => <ProductTextInput {...attributes} value={formFolder()}
+                    {(attributes) => <ProductPathInput {...attributes} value={formFolder()}
                       onInput={(event) => setFormFolder(event.currentTarget.value)} />}
                   </ProductField>
                   <ProductField layout="self-labeled">
@@ -388,6 +389,16 @@ function Gallery() {
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
                 </ProductPanel>
+              </Section>
+              <Section title="Divided source rows" components="ProductField, ProductPathInput">
+                <div class="dinkster-stack" data-divided>
+                  <ProductField label="Folder" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="/work/source" />
+                  }</ProductField>
+                  <ProductField label="Git address" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="https://example.com/source.git" />
+                  }</ProductField>
+                </div>
               </Section>
               <Section title="Progress" components="ProductProgress">
                 <For each={[
@@ -1470,6 +1481,7 @@ function Gallery() {
         <ProductConfirmationDialog
           title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : 'Remove "Studio B"?'}
           pending={pending()}
+          pendingMessage={confirmationCase() === 'working' ? 'Working...' : undefined}
             consequence={confirmationCase() === 'several' ? 'Two of them have unsaved changes, which will be lost.' : confirmationCase() === 'safe' ? 'The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place.' : 'Studio B and its saved access tokens are removed from this project. No files are deleted.'}
             actionLabel={confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
             intent={confirmationCase() === 'safe' ? 'add' : 'remove'}

@@ -37,15 +37,24 @@ export function ProductSelect(
     | 'onKeyDown'
     | 'type'
     | 'name'
+    | 'ref'
   > & {
     readonly options: readonly ProductSelectOption[]
     readonly value?: string | undefined
     readonly onChange?: (value: string) => void
     readonly onSelect?: (value: string) => void
     readonly name?: string
-    readonly editable?: boolean
     readonly placeholder?: string
-  },
+  } & (
+      | {
+          readonly editable: true
+          readonly ref?: JSX.InputHTMLAttributes<HTMLInputElement>['ref']
+        }
+      | {
+          readonly editable?: false
+          readonly ref?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['ref']
+        }
+    ),
 ) {
   useFieldFocus()
   const [local, button] = splitProps(props, [
@@ -68,7 +77,9 @@ export function ProductSelect(
   const value = () =>
     local.value ??
     chosen() ??
-    (local.editable ? '' : local.options.find((option) => !option.disabled)?.value ?? '')
+    (local.editable
+      ? ''
+      : (local.options.find((option) => !option.disabled)?.value ?? ''))
   const [open, setOpen] = createSignal(false)
   const [active, setActive] = createSignal(-1)
   const pointer = createListPointer(setActive)
@@ -139,7 +150,9 @@ export function ProductSelect(
     const count = local.options.length
     const start = open() ? active() : local.editable ? -1 : initial()
     for (let offset = 1; offset <= count; offset++) {
-      const next = ((start < 0 && delta === -1 ? 0 : start) + delta * offset + count) % count
+      const next =
+        ((start < 0 && delta === -1 ? 0 : start) + delta * offset + count) %
+        count
       if (enabled(next)) {
         if (!open()) show(next)
         else setActive(next)
@@ -164,14 +177,8 @@ export function ProductSelect(
       move(event.key === 'ArrowDown' ? 1 : -1)
       return
     }
-    if (local.editable) {
-      if (event.key === 'Enter' && open() && enabled(active())) {
-        event.preventDefault()
-        pick(active())
-      }
-      return
-    }
     if (event.key === 'Home' || event.key === 'End') {
+      if (local.editable && (!open() || active() < 0)) return
       event.preventDefault()
       const last = [...local.options]
         .reverse()
@@ -184,6 +191,13 @@ export function ProductSelect(
             : local.options.length - 1 - last
       if (!open()) show(next)
       else setActive(next)
+      return
+    }
+    if (local.editable) {
+      if (event.key === 'Enter' && open() && enabled(active())) {
+        event.preventDefault()
+        pick(active())
+      }
       return
     }
     if (event.key === 'Enter' || event.key === ' ') {
@@ -221,7 +235,8 @@ export function ProductSelect(
     const selected = value()
     if (local.disabled) close()
     if (!open()) return
-    if (!enabled(active()) && !(local.editable && active() === -1)) setActive(initial())
+    if (!enabled(active()) && !(local.editable && active() === -1))
+      setActive(initial())
     void [options, selected]
     pointer.shouldReveal()
     queueMicrotask(() => {
@@ -276,37 +291,47 @@ export function ProductSelect(
           disabled={local.disabled}
         />
       </Show>
-      <Show when={local.editable} fallback={<button
-        {...button}
-        ref={(element) => {
-          trigger = element
-          ;(local.ref as ((element: HTMLButtonElement) => void) | undefined)?.(
-            element,
-          )
-        }}
-        id={triggerId()}
-        class="dinkster-input dinkster-select-trigger"
-        type="button"
-        disabled={local.disabled}
-        role="combobox"
-        aria-haspopup="listbox"
-        aria-expanded={open()}
-        aria-controls={open() ? listId : undefined}
-        aria-activedescendant={
-          open() && pointer.visible() && active() >= 0 ? optionId(active()) : undefined
+      <Show
+        when={local.editable}
+        fallback={
+          <button
+            {...button}
+            ref={(element) => {
+              trigger = element
+              if (!props.editable && typeof props.ref === 'function')
+                props.ref(element)
+            }}
+            id={triggerId()}
+            class="dinkster-input dinkster-select-trigger"
+            type="button"
+            disabled={local.disabled}
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded={open()}
+            aria-controls={open() ? listId : undefined}
+            aria-activedescendant={
+              open() && pointer.visible() && active() >= 0
+                ? optionId(active())
+                : undefined
+            }
+            onClick={() => (open() ? close() : show())}
+            onKeyDown={keydown}
+          >
+            <span class="dinkster-canvas-list-label">
+              {local.options.find((option) => option.value === value())
+                ?.label ?? value()}
+            </span>
+            <ChevronDown class="dinkster-icon" aria-hidden="true" />
+          </button>
         }
-        onClick={() => (open() ? close() : show())}
-        onKeyDown={keydown}
       >
-        <span class="dinkster-canvas-list-label">
-          {local.options.find((option) => option.value === value())?.label ??
-            value()}
-        </span>
-        <ChevronDown class="dinkster-icon" aria-hidden="true" />
-      </button>}>
         <div class="dinkster-editable-select">
           <ProductTextInput
-            ref={(element) => { trigger = element }}
+            ref={(element) => {
+              trigger = element
+              if (props.editable && typeof props.ref === 'function')
+                props.ref(element)
+            }}
             id={triggerId()}
             disabled={local.disabled}
             value={value()}
@@ -322,8 +347,12 @@ export function ProductSelect(
             aria-invalid={button['aria-invalid']}
             aria-expanded={open()}
             aria-controls={open() ? listId : undefined}
-            aria-activedescendant={open() && pointer.visible() && active() >= 0 ? optionId(active()) : undefined}
-            onClick={() => open() ? close() : show()}
+            aria-activedescendant={
+              open() && pointer.visible() && active() >= 0
+                ? optionId(active())
+                : undefined
+            }
+            onClick={() => (open() ? close() : show())}
             onKeyDown={keydown}
             onInput={(event) => {
               const next = event.currentTarget.value
@@ -376,7 +405,13 @@ export function ProductSelect(
                       {option.label}
                     </span>
                   </span>
-                  <Show when={option.detail}>{(detail) => <span class="dinkster-metadata dinkster-select-detail">{detail()}</span>}</Show>
+                  <Show when={option.detail}>
+                    {(detail) => (
+                      <span class="dinkster-metadata dinkster-select-detail">
+                        {detail()}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={option.value === value()}>
                     <Check
                       class="dinkster-canvas-list-check"

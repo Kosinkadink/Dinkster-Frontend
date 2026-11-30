@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { elabInputsOf, elaborateInterface, MATH_EXPRESSION_GRAMMAR_VERSION } from '@dinkster/core'
+import { elabInputsOf, elaborateInterface, isMathExpressionGrammar } from '@dinkster/core'
 import type {
   TextCompletion,
   TextCompletionInventoryLoadingState,
@@ -68,7 +68,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     if (node === undefined) return undefined
     let spec = ed.spec
     const schema = host.app.registryForTab(ed.tab)?.resolve(node.type)
-    if (schema?.mirror?.kind === 'expression' && schema.mirror.grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
+    if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion) &&
       ed.target.valueKey === 'expression' && spec.textCompletions !== undefined) {
       const names = new Set(elabInputsOf(elaborateInterface(schema, node, undefined, { promoteGhosts: false }))
         .flatMap((input) => input.apiName === undefined ? [] : [input.apiName.split('.').at(-1)]))

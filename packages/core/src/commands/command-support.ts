@@ -43,6 +43,7 @@ export const schemaResolverForCommand = (
   const forEditorRole = live.forEditorRole ?? resolve.forEditorRole
   const typeDisplayNames = live.typeDisplayNames ?? resolve.typeDisplayNames
   return Object.assign((nodeType: string) => live(nodeType) ?? resolve(nodeType), {
+    typeAcceptance: () => live.typeAcceptance?.(),
     ...(forEditorRole === undefined ? {} : { forEditorRole }),
     ...(typeDisplayNames === undefined ? {} : { typeDisplayNames }),
   })
