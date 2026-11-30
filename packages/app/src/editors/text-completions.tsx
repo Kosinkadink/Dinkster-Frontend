@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { elabInputsOf, elaborateInterface, MATH_EXPRESSION_GRAMMAR_VERSION } from '@dinkster/core'
 import type {
   TextCompletion,
@@ -83,6 +83,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     serial += 1; controller?.abort(); controller = undefined
     setSession({ status: 'idle' }); interaction.reset()
   }
+  onMount(() => { if (text && typeof ed.initial === 'string') host.previewValue?.(ed.initial) })
   onCleanup(() => { closeCompletions(); host.previewValue?.(undefined) })
 
   const openSession = (handle: TextCompletionInventoryRequestHandle, request: CompletionContext & { textarea: TextControl; providerByCompletion?: ReadonlyMap<TextCompletion, TextWidgetEditorExtension> }): void => {
@@ -96,11 +97,12 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
       }
       if (settled.status === 'ready') {
         const found = [...settled.items].sort((a, b) => a.sourceOrder - b.sourceOrder)
-          .filter((item) => item.filterText.startsWith(settled.query)).map(({ completion }) => {
+          .filter((item) => item.filterText.startsWith(settled.query) &&
+            request.text.slice(item.completion.replacement.start, item.completion.replacement.end) !== item.completion.replacement.text).map(({ completion }) => {
             const provider = request.providerByCompletion?.get(completion)
             return { id: provider === undefined ? `inventory:${completion.id}` : `${provider.id}:${completion.id}`, label: completion.label, ...(completion.detail === undefined ? {} : { detail: completion.detail }), completion, ...(provider === undefined ? {} : { provider }) }
           })
-        setSession(found.length === 0 ? { status: 'empty', scopeId: settled.scopeId, query: settled.query, ...context } : { status: 'ready', scopeId: settled.scopeId, query: settled.query, ...context, entries: found })
+        setSession(found.length === 0 ? { status: 'idle' } : { status: 'ready', scopeId: settled.scopeId, query: settled.query, ...context, entries: found })
       } else setSession({ ...settled, ...context })
       interaction.reset()
     })

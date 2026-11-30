@@ -989,7 +989,7 @@ export function deriveSceneOverlays(args: {
   for (const [nodeId, estimate] of estimates ?? []) {
     const node = args.def?.nodes[nodeId]
     const schema = node === undefined ? undefined : args.resolveSchema?.(node.type)
-    if (estimate.error === undefined || schema?.mirror?.grammarVersion !== 2) continue
+    if (estimate.error === undefined || schema?.mirror?.grammarVersion !== 2 || args.draftNodes?.has(nodeId)) continue
     const diagnostic = diag('error', 'schema', 'expression.invalid', estimate.error, {
       refs: [{ graphId: args.graphId, nodeId, portId: 'expression', valueKey: 'expression', direction: 'input' }],
     })
@@ -1102,18 +1102,26 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
+    if (schema?.mirror?.kind === 'expression' && schema.mirror.grammarVersion === 2) {
+      const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
+      const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
+      const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
+      // Reserve one result row while typing, including when its value is unknown.
+      // Runtime and locally computed results use the same ordinary text surface.
+      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      continue
+    }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       currentProducerValue(n.id, output.id) !== undefined)
     const replacesText = !args.frozen && nodeMirrorsOn(n.id) && schema?.mirror?.kind === 'expression' &&
-      (draftAffected.has(n.id) || schema.mirror.grammarVersion === 2 && !hasCurrentOutput)
+      draftAffected.has(n.id)
     if (replacesText) delete outputTexts[n.id]
     if (
       surface.preview === undefined && (surface.text === undefined || replacesText) &&
       estimate !== undefined && !hasCurrentOutput
     ) {
       if (estimate.error !== undefined) {
-        if (schema?.mirror?.grammarVersion === 2) delete outputTexts[n.id]
-        else outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
+        outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
       } else {
         const lines = (schema === undefined ? [] : outputsOf(schema)).flatMap((output) => {
           const value = estimate.outputs[output.id]
