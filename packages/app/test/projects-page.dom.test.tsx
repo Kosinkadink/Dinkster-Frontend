@@ -483,10 +483,10 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle()).toBeNull()
   expect(document.body.textContent).toContain('Off: packs run with your own access')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
   expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
   expect(document.querySelector('details')?.textContent).not.toContain('bubblewrap is missing')
-  expect(document.body.textContent).not.toContain('Packs do not run until this is fixed or the sandbox is turned off.')
+  expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
@@ -498,22 +498,23 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   available = false
-  detail = 'bubblewrap is missing'
+  detail = 'bubblewrap is missing.'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
-  expect(document.body.textContent).toContain('Packs do not run until this is fixed or the sandbox is turned off.')
+  expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
   expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
   expect(document.querySelector('details')).toBeNull()
   toggle().click()
   await settle()
   expect(toggle()).toBeNull()
-  expect(document.body.textContent).not.toContain('Packs do not run until this is fixed or the sandbox is turned off.')
+  expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   detail = ''
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available.')
   expect(document.querySelector('details')).toBeNull()
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()

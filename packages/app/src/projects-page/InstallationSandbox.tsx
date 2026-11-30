@@ -99,7 +99,7 @@ export function InstallationSandbox(props: {
           {(status) => {
             const detail = status.detail.trim()
             const boundary = /;\s+|\r?\n/.exec(detail)
-            const reason = boundary ? detail.slice(0, boundary.index) : detail
+            const reason = (boundary ? detail.slice(0, boundary.index) : detail).replace(/[.\u3002]+$/u, '')
             const explanation = boundary ? detail.slice(boundary.index + boundary[0].length).trim() : ''
             return <div class="dinkster-stack">
             <div class="dinkster-actions">
