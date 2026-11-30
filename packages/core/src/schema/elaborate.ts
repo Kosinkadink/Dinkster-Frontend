@@ -1503,8 +1503,8 @@ function elaboratePass(
     return { writes: resolve(widget.writes), reads: resolve(widget.reads) }
   }
 
-  /** The names a formula sees in `scope`, their values in the stored state, and where each is stored. */
-  const contextOf = (scope: Scope): FormulaContext => {
+  /** Exported contexts materialize group maps for callers that copy them; evaluation reads groups on demand. */
+  const contextOf = (scope: Scope, eagerGroups = true): FormulaContext => {
     const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows))
     const { where, unknown, fixed } = namesAt(scope)
     const defaults = new Map<string, unknown>()
@@ -1522,8 +1522,8 @@ function elaboratePass(
     const wired = new LazyValues<boolean>()
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
-    const sizes = new Map<string, number>()
-    const keys = new Map<string, readonly string[]>()
+    const sizes = new LazyValues<number>()
+    const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
     for (const [name, reference] of fixed) fixedValues.setLazy(name, () => {
       const constant = readFixedValue(reference)
@@ -1556,10 +1556,15 @@ function elaboratePass(
       const reference = fixed.get(name)
       if (reference !== undefined) {
         if (kind === 'group') {
-          const members = readFixedValue(reference)?.groupKeys
-          if (members !== undefined) {
-            sizes.set(name, members.length)
-            keys.set(name, members)
+          if (eagerGroups) {
+            const members = readFixedValue(reference)?.groupKeys
+            if (members !== undefined) {
+              sizes.set(name, members.length)
+              keys.set(name, members)
+            }
+          } else {
+            sizes.setLazy(name, () => readFixedValue(reference)?.groupKeys?.length)
+            keys.setLazy(name, () => readFixedValue(reference)?.groupKeys)
           }
         }
         if (kind !== 'opaque' && kind !== 'group' && !kind.endsWith('[]')) values.setLazy(name, () => {
@@ -1620,7 +1625,7 @@ function elaboratePass(
   }
 
   const evaluate = (text: string, scope: Scope): ReturnType<Formula['evaluate']> => {
-    const context = contextOf(scope)
+    const context = contextOf(scope, false)
     try {
       return Formula.parse(text, context.scope).evaluate(context.values)
     } catch (error) {

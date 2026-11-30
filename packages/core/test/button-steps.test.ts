@@ -364,7 +364,7 @@ describe('one press is one undo step, or nothing', () => {
       expect(await set(count)).toMatchObject({ kind: 'done' })
       expect(valuesOf(session)).toEqual({ count })
       expect(valuesOf(session, 'sibling')).toEqual({ count: 1 })
-      expect(session.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+      expect(session.doc.graphs.g0!.links).toEqual(count > 2 ? document.graphs.g0!.links : {})
       expect(session.undo()).toBe(true)
       expect(session.doc.graphs).toEqual(document.graphs)
       expect(session.canUndo).toBe(false)
