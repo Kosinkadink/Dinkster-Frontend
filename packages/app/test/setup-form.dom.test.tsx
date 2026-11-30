@@ -368,15 +368,19 @@ it.each([
 })
 
 it.each([
-  { reason: 'driver-too-old', driver: '1.18.40195', warning: 'Needs Intel driver 1.18.40196 or newer.' },
-  { reason: 'driver-too-old', driver: null, warning: 'Needs Intel driver 1.18.40196 or newer.' },
-  { reason: 'detection-tool-failed', driver: null, warning: 'Intel Arc B570: libze_intel_gpu failed, so its driver cannot be checked.' },
-] as const)('shows the Intel driver requirement for $reason with installed version $driver', async ({ reason, driver, warning }) => {
+  { reason: 'driver-too-old', driver: '1.18.40195', minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
+  { reason: 'driver-too-old', driver: null, minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
+  { reason: 'driver-too-old', driver: '1.18.40195', minimum: undefined, warning: 'Needs a newer Intel driver.' },
+  { reason: 'driver-too-old', driver: null, minimum: undefined, warning: 'Needs a newer Intel driver.' },
+  { reason: 'detection-tool-failed', driver: null, minimum: '26.40.40196', warning: 'Intel Arc B570: libze_intel_gpu failed, so its driver cannot be checked.' },
+] as const)('shows the Intel driver requirement for $reason with installed version $driver and minimum $minimum', async ({ reason, driver, minimum, warning }) => {
   vi.useFakeTimers()
+  let otherGraphicsSelected = false
   vi.stubGlobal('fetch', async () => answer({ plan: {
     ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [],
     choices: [plan.choices![1]!], system: 'linux',
-    unusableCards: [{ id: '0', name: 'Intel Arc B570', vendor: 'intel', reason, driver, minimumDriver: '1.18.40196', tool: 'libze_intel_gpu' }],
+    unusableCards: [{ id: '0', name: 'Intel Arc B570', vendor: 'intel', reason, driver, ...(minimum ? { minimumDriver: minimum } : {}), tool: 'libze_intel_gpu' }],
+    ...(otherGraphicsSelected ? { variant: plan.variant, graphicsVendor: plan.graphicsVendor, buildLabel: plan.buildLabel, choices: plan.choices, gpus: plan.gpus } : {}),
   }, activeJob: null }))
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
@@ -384,6 +388,14 @@ it.each([
   expect(document.querySelector('.setup-facts')?.textContent).toContain('Not chosen')
   expect(button('Set up')).toBeUndefined()
   expect(button('Use CPU only').disabled).toBe(false)
+  expect(document.body.textContent).not.toContain('1.18.')
+  if (!minimum) {
+    otherGraphicsSelected = true
+    button('Check again').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.setup-facts')?.textContent).toContain('Not used: Intel Arc B570. Needs a newer Intel driver.')
+    expect(document.body.textContent).not.toContain('1.18.')
+  }
 })
 
 it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for repairable graphics and redetects repaired cards on %s', async (surface) => {
