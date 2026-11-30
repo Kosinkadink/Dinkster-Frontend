@@ -367,7 +367,7 @@ test('renders a local template thumbnail from owned bytes and cancels it when th
   }, source)).toBe(true)
   empty = true
   await open.click()
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.')).toBeVisible()
+  await expect(gallery.getByText('No templates yet', { exact: true })).toBeVisible()
   await expect(gallery.locator('.dinkster-template-detail')).toHaveCount(0)
   await captureProof(page, 'templates-page-empty-integrated.png')
   await gallery.getByRole('button', { name: 'Blank workflow', exact: true }).click()
