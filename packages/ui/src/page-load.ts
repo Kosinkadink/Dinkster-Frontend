@@ -1,5 +1,12 @@
 import { batch, createSignal, onCleanup } from 'solid-js'
 
+export class PageLoadError extends Error {
+  constructor(message: string, readonly retryable = true) {
+    super(message)
+    this.name = 'PageLoadError'
+  }
+}
+
 /** The read resolves only after all facts deciding the page have arrived. */
 export function createPageLoad<T>() {
   const [result, setResult] = createSignal<{ value: T }>()

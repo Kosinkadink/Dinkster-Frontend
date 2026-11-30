@@ -23,7 +23,7 @@ export function ProductPanelMessage(props: {
     <Show when={props.tone === 'warning' || props.tone === 'error'}>
       <ProductIcon icon={props.tone === 'error' ? CircleAlert : TriangleAlert} />
     </Show>
-    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}{props.action}</Show></span>
+    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}><span class="dinkster-panel-message-gap">{' '}</span>{props.action}</Show></span>
   </div>
 }
 

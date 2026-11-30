@@ -6,8 +6,8 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { ProductButton as SharedButton, ProductErrorBanner, ProductField as SharedField, ProductLoading, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
-import { failureMessage, folderFailureMessage } from './request-failure.js'
+import { PageLoadError, ProductButton as SharedButton, ProductPanelMessage, ProductField as SharedField, ProductLoading, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged'>
@@ -26,6 +26,7 @@ export function ModelSettings(props: {
   const [state, setState] = createSignal<ModelSettingsState>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [id, setId] = createSignal('')
   const [path, setPath] = createSignal('')
   const [kind, setKind] = createSignal('')
@@ -50,6 +51,7 @@ export function ModelSettings(props: {
   const load = async (): Promise<void> => {
     const request = ++read
     const owner = generation
+    setLoadError(undefined)
     try {
       const next = await props.connection.fetchModelSettings()
       if (owner !== generation || request !== read) return
@@ -60,7 +62,7 @@ export function ModelSettings(props: {
       setState(next)
       setError('')
     } catch (cause) {
-      if (owner === generation && request === read) setError(failureMessage(cause))
+      if (owner === generation && request === read) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
     }
   }
   createEffect(() => {
@@ -71,6 +73,7 @@ export function ModelSettings(props: {
     setState(undefined)
     setBusy(false)
     setError('')
+    setLoadError(undefined)
     setRemoving(undefined)
     resetForm()
     setNativeChoice(false)
@@ -187,6 +190,8 @@ export function ModelSettings(props: {
         <Show when={props.editLocation === undefined}><ProductButton disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton></Show>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
+      <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={() => void load()} /> : undefined} />}</Show>
       <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
       <Show when={state()}>{(current) => <>
         <Show when={props.editLocation === undefined}>
@@ -255,11 +260,11 @@ export function ModelSettings(props: {
       </>}</Show>
     </div>
   </section>}>
-    <Show when={!state()}>
-      <Show when={error()} fallback={<ProductLoading label={message('projectFolders.loading')} />}>
-        <ProductErrorBanner onDismiss={() => setError('')}>{error()} <ProductTextButton label={message('projectFolders.refresh')} onClick={() => void load()} /></ProductErrorBanner>
-      </Show>
-    </Show>
+    <Show when={!state() && !loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>
+    <Show when={loadError()} keyed>{(failure) =>
+      <ProductPanelMessage tone="error" message={failure.message}
+        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={() => void load()} /> : undefined} />
+    }</Show>
     <Show when={state()}>{(current) => <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void add() }}>
       <SharedField label={message('storagePanel.mountFolder')} description={message('storagePanel.modelFolderHint')} error={error()}>
         {(attributes) => <div class="dinkster-actions">

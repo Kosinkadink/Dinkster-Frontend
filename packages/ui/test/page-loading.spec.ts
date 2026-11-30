@@ -111,7 +111,7 @@ test('failure observes the same minimum and a superseded failure cannot replace 
   await page.clock.runFor(1)
   await expect(section.getByRole('status')).toHaveCount(0)
   await expect(section.getByRole('alert')).toHaveText(
-    'The account could not be read.',
+    'The account could not be read. Try again',
   )
   await expect(summary.getByRole('alert')).toHaveCount(0)
   await expect(summary.getByRole('button', { name: 'Try again' })).toHaveCount(
