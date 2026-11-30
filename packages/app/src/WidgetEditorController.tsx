@@ -169,6 +169,7 @@ export interface WidgetEditorState {
     readonly recordSelectionDepth?: number
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
+    readonly optional?: true
     /** A seed's after-run mode. */
     readonly controllerMode?: 'fixed' | 'increment' | 'decrement' | 'randomize'
     /** The field's switchable looks and where its choice is kept, when it has two or more. */
