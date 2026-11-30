@@ -2469,6 +2469,7 @@
   "wsl.checking": "正在检查 WSL2",
   "wsl.unavailable": "此计算机上的 WSL2 尚未就绪。",
   "wsl.prepareDescription": "WSL2 可用。Dinkster 将在其中设置独立的私有 Linux 环境。",
+  "wsl.readyDescription": "WSL2 已就绪。Dinkster 在其中使用独立的私有 Linux 环境。",
   "wsl.prepare": "准备 Linux 环境",
   "wsl.folderDescription": "WSL2 无法使用 Windows 驱动器上的模型和包。设置完成后，可用“复制 Windows 模型文件夹”将其复制过来。",
   "wsl.readFailed": "无法读取 WSL2 操作状态。开始其他操作前请重新检查。",

@@ -211,13 +211,15 @@ export function SetupForm(props: {
           }</ProductField></Show>
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
+            <Show when={!hostChanging() && !hostError() && wslStatus()?.available && !preparation.failedRead() && !preparation.unresolvedStart()}>
+              <p>{message(wslStatus()!.ready ? 'wsl.readyDescription' : 'wsl.prepareDescription')}</p>
+            </Show>
             <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
               <Show when={wslStatus()!.available} fallback={<>
                 <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
                 <p class="dinkster-description">{wslStatus()!.detail}</p>
                 <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div>
               </>}>
-                <Show when={!preparation.failedRead() && !preparation.unresolvedStart()}><p>{message('wsl.prepareDescription')}</p></Show>
                 <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
               </Show>
             </Show>

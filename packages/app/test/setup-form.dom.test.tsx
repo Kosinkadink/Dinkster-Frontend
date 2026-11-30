@@ -105,6 +105,8 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(roots).not.toContain(root)
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('WSL2 is ready. Dinkster keeps its own private Linux environment there.')
+  expect(document.body.textContent).not.toContain('WSL2 is available.')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
   expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Choose another folder')).toBeUndefined()
@@ -239,6 +241,8 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     expect(document.body.textContent).not.toContain('WSL2 is available.')
     button('Check again').click()
     await vi.advanceTimersByTimeAsync(0)
+    expect(document.body.textContent).not.toContain('WSL2 is ready.')
+    expect(document.body.textContent).not.toContain('WSL2 is available.')
     expect(button('Set up')).toBeUndefined()
   }
   expect(button(action)).toBeUndefined()

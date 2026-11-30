@@ -2473,6 +2473,7 @@
   "wsl.checking": "Checking WSL2",
   "wsl.unavailable": "WSL2 is not ready on this computer.",
   "wsl.prepareDescription": "WSL2 is available. Dinkster will set up its own private Linux environment there.",
+  "wsl.readyDescription": "WSL2 is ready. Dinkster keeps its own private Linux environment there.",
   "wsl.prepare": "Prepare Linux environment",
   "wsl.folderDescription": "Models and packs on Windows drives cannot be used from WSL2. After set up, \"Copy Windows model folder\" copies them over.",
   "wsl.readFailed": "Could not read the WSL2 operation. Check again before starting another operation.",
