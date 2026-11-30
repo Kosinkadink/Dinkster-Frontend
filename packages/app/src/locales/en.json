@@ -2474,7 +2474,7 @@
   "setup.loading": "Checking this computer",
   "wsl.checking": "Checking WSL2",
   "wsl.unavailable": "WSL2 is not ready on this computer.",
-  "wsl.prepareDescription": "WSL2 is available. Dinkster will set up its own private Linux environment there.",
+  "wsl.prepareDescription": "WSL2 is available. Dinkster's own private Linux environment there is not prepared yet.",
   "wsl.readyDescription": "WSL2 is ready. Dinkster keeps its own private Linux environment there.",
   "wsl.prepare": "Prepare Linux environment",
   "wsl.folderDescription": "Models and packs on Windows drives cannot be used from WSL2. After set up, \"Copy Windows model folder\" copies them over.",
