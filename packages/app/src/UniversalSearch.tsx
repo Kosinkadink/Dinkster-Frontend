@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
 import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
@@ -87,7 +87,7 @@ export function UniversalSearch(props: { app: AppState }) {
   createEffect(() => { searchRevision++; session.query(query()) })
 
   /** Every row drawn, in order, with what it stands for. */
-  const layout = (): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
+  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
     const chosen = kind()
     if (chosen === 'all' && !typed()) {
       const recents = searchRecents(props.app.settings)
@@ -114,13 +114,13 @@ export function UniversalSearch(props: { app: AppState }) {
         ],
       }]
     }) }
-  }
-  const refs = () => new Map(layout().groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)))
-  const currentKey = () => {
-    const all = layout().groups.flatMap((group) => group.rows.map((row) => row.key))
+  })
+  const refs = createMemo(() => new Map(layout().groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const))))
+  const currentKey = createMemo(() => {
+    const all = refs()
     const key = current()
-    return key !== undefined && all.includes(key) ? key : all[0]
-  }
+    return key !== undefined && all.has(key) ? key : all.keys().next().value
+  })
   const currentRef = () => refs().get(currentKey() ?? '')
   const hostAction = (item: SearchResult): SearchHostAction | undefined => item.action.kind === 'host' ? decodeSearchHostAction(item.action) : undefined
   /** A boolean setting a row can flip in place. */
@@ -161,13 +161,13 @@ export function UniversalSearch(props: { app: AppState }) {
       ...(action?.action === 'node.previewInstall' ? { detailIcon: Download } : {}),
     }
   }
-  const productGroups = (): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
+  const productGroups = createMemo((): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
     key: group.id,
     ...(group.label === '' ? {} : { label: group.label }),
     ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
     rows: group.rows.map(row),
     ...(group.note === undefined ? {} : { note: group.note }),
-  }))
+  })))
   const kinds = () => [
     { id: 'all', label: message('search.kind.all') },
     ...props.app.searchRegistry.list()
@@ -189,7 +189,7 @@ export function UniversalSearch(props: { app: AppState }) {
     if (switchSetting(ref.item) !== undefined) return message('search.hint.change')
     return message('search.hint.open')
   }
-  const preview = () => {
+  const preview = createMemo(() => {
     const ref = currentRef()
     if (ref?.kind !== 'result' || !nodeLike(ref.item)) return undefined
     const item = ref.item
@@ -205,7 +205,7 @@ export function UniversalSearch(props: { app: AppState }) {
         {...(notInstalled ? { flags: [message('search.notInstalled')] } : {})}
       />
     )
-  }
+  })
   /** Opens over the top bar's search box, which it hides: at the box's top, centred on it, kept inside the window. */
   const placeOverTrigger = () => {
     const box = document.querySelector('[data-testid="topbar-search"]')?.getBoundingClientRect()
