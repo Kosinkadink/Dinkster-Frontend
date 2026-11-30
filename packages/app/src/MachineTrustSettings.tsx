@@ -61,7 +61,8 @@ export function MachineTrustSettings(props: {
       setStopping(undefined)
     } catch (cause) {
       const changed = cause instanceof RequestFailure && cause.status === 409
-      setError({ name: machine.name, text: failureMessage(cause, message('machineSettings.stopFailed')) })
+      const unreachable = cause instanceof RequestFailure && cause.status === 503
+      setError({ name: machine.name, text: message(unreachable ? 'machineSettings.stopUnreachable' : 'machineSettings.stopFailed', { name: machine.name }) })
       if (changed) {
         setStopping(undefined)
         await page.load(read)

@@ -461,6 +461,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     expect(new URL(route.request().url()).pathname).toBe('/api/machines/TravelLaptop/stop-trust')
     stopWrites.push(route.request().postDataJSON())
     if (stopWrites.length === 1) return route.fulfill({ status: 503, json: { error: 'Cannot reach your account. Try again' } })
+    if (stopWrites.length === 2) return route.fulfill({ status: 500, json: { error: 'revocation failed: upstream 502' } })
     // The engine answers a stopped machine as one the person may mark again.
     Object.assign(machines[2]!, { trusted: false, trustSource: null, canChangeTrust: true, canStopTrust: false })
     return route.fulfill({ json: machines[2] })
@@ -504,15 +505,21 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
 
   await stopButton.click()
   await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
-  await expect(confirmation).toContainText('Cannot reach your account. Try again')
+  await expect(confirmation).toContainText('Could not reach your account. TravelLaptop is still trusted.')
+  await expect(confirmation).not.toContainText('Try again')
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-unreachable.png'), animations: 'disabled' })
+
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toContainText('Could not stop trusting TravelLaptop.')
+  await expect(confirmation).not.toContainText('upstream')
+  await expect(confirmation).not.toContainText('Could not reach your account')
 
   await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
   await expect(confirmation).toHaveCount(0)
   await expect(laptop.getByRole('switch', { name: 'Trust TravelLaptop', exact: true })).toHaveAttribute('aria-checked', 'false')
   await expect(laptop.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(0)
-  expect(stopWrites).toEqual([{ machineId: 'machine-laptop-41c9' }, { machineId: 'machine-laptop-41c9' }])
+  expect(stopWrites).toEqual(Array(3).fill({ machineId: 'machine-laptop-41c9' }))
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-stopped.png'), animations: 'disabled' })
 })
 
