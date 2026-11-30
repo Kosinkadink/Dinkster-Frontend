@@ -1,4 +1,4 @@
-import { For, Index, Show, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
+import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import { ProductButton, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
@@ -38,13 +38,22 @@ export function ProductShortcutBindings(props: {
   onRecord: (index: number) => void
   onRemove: (index: number) => void
 }) {
+  let root!: HTMLDivElement
+  createEffect(() => {
+    const index = props.recordingIndex
+    if (index === undefined) return
+    queueMicrotask(() => {
+      if (props.recordingIndex === index) root.querySelector<HTMLButtonElement>(`[data-shortcut-index="${index}"]`)?.focus()
+    })
+  })
   const capture = (index: number, keys: () => string | undefined = () => undefined) => <ProductShortcutCapture
     id={index === 0 ? props.id : `${props.id}-${index}`}
+    data-shortcut-index={index}
     aria-label={props.shortcutLabel(props.recordingIndex === index ? props.pendingKeys || props.recordingLabel : keys() ?? props.noneLabel)} aria-describedby={props.describedBy}
     keys={keys()} recording={props.recordingIndex === index} pendingKeys={props.pendingKeys}
     noneLabel={props.noneLabel} recordingLabel={props.recordingLabel} cancelLabel={props.cancelLabel}
     onClick={() => props.onRecord(index)} />
-  return <div class="dinkster-shortcut-bindings">
+  return <div ref={root} class="dinkster-shortcut-bindings">
     <Index each={props.combos}>{(keys, index) => <ProductContextMenu label={props.shortcutLabel(keys())}
       items={[{ label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) }]}>
       {capture(index, keys)}

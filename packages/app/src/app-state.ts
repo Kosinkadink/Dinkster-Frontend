@@ -2690,7 +2690,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(globalThis.localStorage, scopedStorageKey(SETTINGS_STORAGE_KEY))
   readonly commands = new CommandRegistry()
-  readonly keybindings = new KeybindingRegistry(this.settings)
+  readonly keybindings = new KeybindingRegistry(this.settings, this.commands)
   readonly hostUiContributions = new HostUiContributionRegistry()
   /**
    * The open modal panel id ('' = none). Session-only view state,

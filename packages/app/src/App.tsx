@@ -366,7 +366,7 @@ export function dispatchAppCommandKey(
   if (
     hasActiveTab &&
     save?.enabled?.() === false &&
-    app.keybindings.combo('workflow.save') === comboFromEvent(event)
+    app.keybindings.combos('workflow.save').includes(comboFromEvent(event))
   ) {
     // An unavailable Save is the one shortcut that must cross input/modal
     // suppression: otherwise the browser handles Ctrl+S as "save page" and

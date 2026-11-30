@@ -1,6 +1,6 @@
 /** Registry behavior is tested without Solid or a browser storage implementation. */
 import { describe, expect, it } from 'vitest'
-import { captureKeydown, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
+import { captureKeydown, CommandRegistry, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
 
 function storage(seed?: string): Storage {
   const data = new Map<string, string>(seed ? [[SETTINGS_STORAGE_KEY, seed]] : [])
@@ -201,6 +201,18 @@ describe('keybindings', () => {
     restored.reset('delete')
     expect(restored.combos('delete')).toEqual(['delete', 'backspace'])
     expect(restored.conflicts().size).toBe(0)
+    restored.set('previously-unbound', ['Ctrl+K', 'Alt+K'])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBe('previously-unbound')
+    expect(restored.match(event('k', { altKey: true }))).toBe('previously-unbound')
+    restored.set('previously-unbound', [])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBeUndefined()
+    const commands = new CommandRegistry()
+    const unregister = commands.register({ id: 'action', label: 'Action', run: () => {} })
+    const active = new KeybindingRegistry(new SettingsRegistry(storage()), commands)
+    active.set('action', ['Alt+J'])
+    expect(active.match(event('j', { altKey: true }))).toBe('action')
+    unregister()
+    expect(active.match(event('j', { altKey: true }))).toBeUndefined()
   })
   it('reloads remote overrides from the settings envelope', () => {
     const store = storage()

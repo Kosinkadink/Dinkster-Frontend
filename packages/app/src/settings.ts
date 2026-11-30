@@ -295,7 +295,7 @@ export class KeybindingRegistry {
   private readonly defaults = new Map<string, KeybindingDefinition>()
   private overridesRaw: string | undefined
   private overridesCache = new Map<string, string | readonly string[] | null>()
-  constructor(private readonly settings: SettingsRegistry) {
+  constructor(private readonly settings: SettingsRegistry, private readonly commands?: CommandRegistry) {
     settings.register({ id: 'keybindings.overrides', get name() { return t('settings.keybindings.overrides') }, category: 'keybindings', type: 'string', defaultValue: '{}' })
   }
   private overrides(): Map<string, string | readonly string[] | null> {
@@ -351,7 +351,8 @@ export class KeybindingRegistry {
   reset(command: string): void { this.overrides().delete(command); this.save() }
   conflicts(): ReadonlyMap<string, readonly string[]> {
     const byCombo = new Map<string, string[]>()
-    for (const command of this.defaults.keys()) {
+    for (const command of new Set([...this.defaults.keys(), ...this.overrides().keys()])) {
+      if (this.commands && !this.commands.get(command)) continue
       for (const combo of new Set(this.combos(command))) {
         if (combo) byCombo.set(combo, [...(byCombo.get(combo) ?? []), command])
       }
@@ -360,8 +361,9 @@ export class KeybindingRegistry {
   }
   match(event: KeyboardEvent): string | undefined {
     const combo = comboFromEvent(event)
-    for (const [command, definition] of this.defaults) {
-      if (this.combos(command).includes(combo) && (!isTextTarget(event.target) || definition.allowInInput)) return command
+    for (const command of new Set([...this.defaults.keys(), ...this.overrides().keys()])) {
+      if (this.commands && !this.commands.get(command)) continue
+      if (this.combos(command).includes(combo) && (!isTextTarget(event.target) || this.defaults.get(command)?.allowInInput)) return command
     }
     return undefined
   }
