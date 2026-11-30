@@ -275,7 +275,7 @@ describe('LibraryPanel', () => {
       expect(root.querySelector('[role="alert"]')).toBeNull()
       expect(row('alpha.safetensors').textContent).toContain('2 here')
       settingsDenied = true
-      jobs.set([{ ...checking }])
+      jobs.set([{ ...downloading, status: 'completed', jobId: 'completed-after-access-change' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
       expect(root.querySelector('[role="alert"] button')).toBeNull()
