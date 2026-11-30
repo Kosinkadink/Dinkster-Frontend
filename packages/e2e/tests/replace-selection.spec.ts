@@ -93,6 +93,7 @@ for (const [lossCount, mode] of [
             isOutputNode: false,
           })),
         )
+        if (lossCount === 0 && mode === 'node') app.disableWorkspaceAuthority(true)
         const diagnostics = await app.openDocument(
           {
             format: 'dinkster-workflow',
@@ -273,6 +274,12 @@ for (const [lossCount, mode] of [
     const targetType = lossCount === 0 ? 'ReplaceLossless' : 'ReplaceLossy'
     await page.getByTestId('palette-search').fill(lossCount === 0 ? 'Keep every wire' : 'Image transform')
     const row = page.locator(`[data-key="entry:${targetType}"]`)
+    if (lossCount === 0 && mode === 'node') {
+      await page.evaluate(async () => {
+        await window.__dinksterTest!.app.enableWorkspaceAuthority()
+      })
+      await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+    }
     if (lossCount > 0) {
       await expect(row).toContainText(`loses ${lossCount} ${lossCount === 1 ? 'wire' : 'wires'}`)
       await expect(page.getByTestId('search-preview')).toContainText(
@@ -318,8 +325,13 @@ for (const [lossCount, mode] of [
     expect(restored.graphs.g0!.links).toEqual(before.graphs.g0!.links)
     expect(restored.graphs.g0!.boundary).toEqual(before.graphs.g0!.boundary)
     if (mode === 'unwired') {
+      await page.evaluate(() => window.__dinksterTest!.app.disableWorkspaceAuthority(true))
       await open()
       await page.getByTestId('palette-search').fill('Keep every wire')
+      await page.evaluate(async () => {
+        await window.__dinksterTest!.app.enableWorkspaceAuthority()
+      })
+      await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
       const changed = await page.evaluate(() => {
         const store = window.__dinksterTest!.app.activeTab()!.store
         const outcome = store.dispatch({

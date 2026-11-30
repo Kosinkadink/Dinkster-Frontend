@@ -4780,9 +4780,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const plan = replacementPlan(entry)
       const schema = entry.schema
       if (owner === undefined || plan === undefined || schema === undefined) return
-      const { tab, graphId, nodeIds } = owner
-      const valid = activeTab() === tab && tab.execution === undefined && currentGraphId(tab) === graphId &&
-        tab.store.doc === owner.document && palette() === owner.anchor &&
+      const { graphId, nodeIds } = owner
+      const tab = props.app.liveTabContinuing(owner.tab.store)
+      // Promotion preserves the document but replaces the session and Tab wrapper.
+      const valid = tab !== undefined && activeTab() === tab && tab.execution === undefined && currentGraphId(tab) === graphId &&
+        (tab.store.doc === owner.document || (tab.store !== owner.tab.store &&
+          canonicalJson(tab.store.doc as unknown as Json) === canonicalJson(owner.document as unknown as Json))) && palette() === owner.anchor &&
         (viewInstancePath(tab) ?? []).join('/') === owner.pathKey &&
         paletteEntries().some((candidate) => candidate.type === entry.type && candidate.schema !== undefined && placementSchemaKey(candidate.schema) === placementSchemaKey(schema))
       closePalette()
