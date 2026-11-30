@@ -567,6 +567,9 @@ test('read-only source review never offers Apply and source/development intent s
     page.getByLabel('Source kind', { exact: true }),
     'Development - unpublished sources',
   )
+  await expect(
+    page.getByLabel('Pack sources (one per line, optional)', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByLabel('Engine source', { exact: true })
     .fill('/sources/engine')
@@ -574,6 +577,9 @@ test('read-only source review never offers Apply and source/development intent s
     .getByRole('textbox', { name: 'Frontend dev server', exact: false })
     .fill('http://localhost:5173')
   await page.getByText('Advanced settings', { exact: true }).click()
+  await expect(
+    page.getByLabel('Mirrors, in order', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByRole('button', { name: 'Inspect hardware and variants' })
     .click()

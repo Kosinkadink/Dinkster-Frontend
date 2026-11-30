@@ -1120,7 +1120,7 @@ non-draggable. The shared toolbar does the same: its grid cells are
 draggable and the controls inside them are not.
 The host supplies the exact title and platform. Optional `qa` and `development`
 flags add `ProductWindowIdentity` inside the bar. The visible Development label
-has the full unpublished-project explanation as its title. QA and development
+has the full unpublished-project explanation in shared tooltip help. QA and development
 labels stack at narrow widths instead of occupying the bottom-right toast
 corner; the existing toast inset is unchanged. The gallery shows Windows,
 Linux and macOS geometry;
@@ -1311,10 +1311,11 @@ Each template preloads its renderer and transitive static imports from Vite's
 build manifest so controller imports do not add serial discovery round trips.
 The build manifest itself is not distributed.
 `scripts/build_release.py` includes these under `static/site/` in the existing
-frontend wheel, covered by its version and wheel hash. Template configuration
-placeholders must be HTML-attribute escaped by the service. No Node tooling is
-required by the Python consumer. The renderer reports only fixed route/timing
-events through the shared no-send reporting function.
+frontend wheel, covered by its version and wheel hash; its command-line build
+runs the source design-system and raw-control checks before packaging. Template
+configuration placeholders must be HTML-attribute escaped by the service. No
+Node tooling is required by the Python consumer. The renderer reports only
+fixed route/timing events through the shared no-send reporting function.
 
 ### One-response callback page
 

@@ -1122,7 +1122,7 @@ export function deriveSceneOverlays(args: {
         const recorded = currentProducerValue(n.id, output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
         if (value === undefined) return []
-        const text = companionText(value)
+        const text = typeof value === 'string' ? value : companionText(value)
         return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
       })
       if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }

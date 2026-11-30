@@ -481,7 +481,7 @@ type TypeAdornmentDescriptor = Readonly<{
   bounds: AdornmentBounds
 }> & (
   | { readonly anchor: 'link-midpoint'; readonly link: Scene['links'][number] }
-  | { readonly anchor: 'node'; readonly node: SceneNode }
+  | { readonly anchor: 'node'; readonly node: SceneNode; readonly row: Extract<LayoutRow, { kind: 'ports' }> }
 )
 
 /**
@@ -563,20 +563,22 @@ const typeAdornmentsOf = (scene: Scene, tokens: DesignTokens): readonly TypeAdor
       const solvedPin = node.layout.pins.find((pin) =>
         pin.direction === 'out' && pin.widgetTap !== true && pin.portId === row.output!.portId)
       const text = boundedAdornmentText(presentedType(tokens, solvedPin?.type ?? row.output.type).label)
-      const fontSize = Math.max(canvasPaintTokens.type.adornmentMinSize, tokens.fontSize - canvasPaintTokens.type.adornmentReduction)
-      const x = node.layout.width - tokens.padX - tokens.pinRadius - canvasPaintTokens.adornment.outputPinGap
-      const y = row.y + row.height / 2 + canvasPaintTokens.adornment.outputOffsetY
+      const x = row.crossInset === undefined
+        ? node.layout.width - tokens.rowGeometry.portLabelInset - (row.nameInset ?? 0)
+        : node.layout.width - row.crossInset - canvasPaintTokens.node.box.cross.size - canvasPaintTokens.node.box.cross.fieldGap
+      const y = row.y + row.height / 2
       descriptors.push({
         id: `core.types:node-output:${node.id}:${row.output.portId}`,
         phase: 'over-scene',
         anchor: 'node',
         node,
+        row,
         text,
         textRole: 'primary',
         fontRole: 'compact-small-semibold',
         x,
         y,
-        bounds: conservativeTextBounds(text, fontSize, x, y, 'right-middle'),
+        bounds: { x: tokens.padX, y: row.y, width: node.layout.width - tokens.padX * 2, height: row.height },
       })
     }
   }
@@ -3234,11 +3236,22 @@ export class CanvasRenderer {
       const fontSize = descriptor.fontRole === 'compact-semibold'
         ? this.tokens.fontSize
         : Math.max(canvasPaintTokens.type.adornmentMinSize, this.tokens.fontSize - canvasPaintTokens.type.adornmentReduction)
+      let textX = anchorX + descriptor.x
+      let availableWidth: number | undefined
+      if (descriptor.anchor === 'node') {
+        const { row } = descriptor
+        ctx.font = `${this.tokens.fontSize}px ${this.tokens.fontFamily}`
+        // Pin names keep their space; only the type gives way on a narrow row.
+        textX -= measureWidth(ctx, row.output!.label) + canvasPaintTokens.adornment.outputPinGap
+        const left = anchorX + (row.input === undefined ? this.tokens.padX
+          : this.tokens.rowGeometry.portLabelInset + (row.nameInset ?? 0) + measureWidth(ctx, row.input.label) + canvasPaintTokens.adornment.outputPinGap)
+        availableWidth = Math.max(0, textX - left)
+      }
       ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${fontSize}px ${this.tokens.fontFamily}`
       ctx.fillStyle = adornmentTextColor(this.tokens, descriptor.textRole)
       ctx.textAlign = descriptor.anchor === 'link-midpoint' ? 'center' : 'right'
       ctx.textBaseline = descriptor.anchor === 'link-midpoint' ? 'bottom' : 'middle'
-      ctx.fillText(descriptor.text, anchorX + descriptor.x, anchorY + descriptor.y)
+      ctx.fillText(availableWidth === undefined ? descriptor.text : fitText(ctx, descriptor.text, availableWidth), textX, anchorY + descriptor.y)
       ctx.restore()
     }
   }
@@ -5576,8 +5589,9 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   }
   if (args.companion !== undefined) {
     const words = companionWords(args.companion)
-    const formatted = words ?? formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? ''
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
+      : formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? '')
     const field = widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
     const companionZone = shareRowWidth(field.right - field.left, lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + paint.labelWidthPadding)
     ctx.fillStyle = tokens.colors.label
@@ -5860,10 +5874,11 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
   const words = companionWords(companion)
-  const text = words ?? (summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
+  const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+  const text = words ?? (numeric ? formatWidgetValue(companion.value, row.spec)
+    : summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap
-  const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
   const field = bounds ?? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
   // The subgraph mark before the name widens the name's share, as the painter lays it out.
   const mark = (row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap)

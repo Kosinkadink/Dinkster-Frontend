@@ -168,14 +168,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
             <ProductField controlId="delegate-name" label={message('agentPermissions.name')}>
-              <input id="delegate-name" value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
+              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
             </ProductField>
             <ProductField controlId="delegate-scope" label={message('agentPermissions.scope')}>
               <ProductSelect id="delegate-scope" value={scope()} onChange={setScope}
                 options={(self()?.scopes ?? []).map((value) => ({ value, label: value }))} />
             </ProductField>
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
-              <input id="delegate-session" value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
+              <input id="delegate-session" spellcheck={false} value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
             <Show when={!busy() && scope() && name().trim()}><button type="button" onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>

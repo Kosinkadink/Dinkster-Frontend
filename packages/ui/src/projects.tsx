@@ -336,7 +336,8 @@ export function ProductProjectRows(props: {
                     </span>
                     <span
                       class="dinkster-project-row-detail"
-                      title={project.reason}
+                      data-tooltip-label={project.reason}
+                      data-tooltip-visible-label
                     >
                       <Show when={project.state === 'failed'}>
                         <ProductIcon icon={TriangleAlert} />
