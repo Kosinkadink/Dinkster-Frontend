@@ -1,0 +1,79 @@
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import {
+  asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, boundaryOf, coreCommandRegistry,
+  createLocalSession, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, semanticHashOf,
+  type NodeSchema, type OccurrenceSolveOptions, type WorkflowDocument,
+} from '@dinkster/core'
+import { listCountOffers, useListCountEstimate } from '../src/list-count-offers.js'
+
+it('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice', () => {
+  const wire = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8'))
+  const parsed = parseDinksterSchema('dinkster.utilities.unpack', wire['dinkster.utilities.unpack']).schema!
+  const unpack: NodeSchema = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
+    ? { ...row, listCountOf: 'list' } : row) }
+  const source: NodeSchema = { ...parsed, type: 'source', body: [
+    { kind: 'input', id: 'video', type: { kind: 'concrete', name: 'ASSET' }, optional: false },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } },
+      listCount: { formula: 'frames(video)' } },
+  ] }
+  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+  const schemas = (type: string) => type === unpack.type ? unpack : type === source.type ? source : undefined
+  for (const nested of [false, true]) {
+    const body = { id: asGraphDefId('body'), name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {},
+      nodes: {
+        source: { id: asNodeId('source'), type: source.type, values: { video: asset } },
+        unpack: { id: asNodeId('unpack'), type: unpack.type, values: { count: 3 } },
+      }, links: { feed: { id: asLinkId('feed'), from: { node: asNodeId('source'), port: asPortId('out') },
+        to: { node: asNodeId('unpack'), port: asPortId('list') } } }, boundary: boundaryOf([], []) }
+    const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('offers'),
+      root: asGraphDefId(nested ? 'root' : 'body'), graphs: { body, ...(nested ? { root: {
+        id: asGraphDefId('root'), name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+          left: { id: asNodeId('left'), type: '#body', values: {} },
+          right: { id: asNodeId('right'), type: '#body', values: {} },
+        },
+      } } : {}) }, view: { graphs: {} } }
+    const path = nested ? ['left'] : []
+    for (const fromFile of [false, true]) {
+      const session = createLocalSession(document, coreCommandRegistry([], schemas), { schemaResolverFor: doc => documentResolver(doc, schemas) })
+      const read = (doc: WorkflowDocument, count: number | undefined, at = path) => {
+        const options: OccurrenceSolveOptions = fromFile
+          ? { fileFacts: digest => digest === asset.digest && count !== undefined ? { frames: count } : undefined }
+          : { estimateOf: () => count === undefined ? undefined : { kind: 'estimate', count, sources: ['last-run'] } }
+        return listCountOffers(doc, documentResolver(doc, schemas), 'body', at, options)
+      }
+      const initial = session.doc
+      const offer = read(session.doc, 85)[0]!
+      expect(offer).toEqual({ nodeId: 'unpack', inputId: 'count', count: 85, sources: [fromFile ? 'asset' : 'last-run'] })
+      expect(session.doc).toBe(initial)
+      expect(session.dispatch(useListCountEstimate('body', path, offer)).ok).toBe(true)
+      const values = occurrenceDynamicView(session.doc, schemas, path.map(asNodeId), session.doc.root).values
+      expect(values.get('unpack')?.['count'] ?? session.doc.graphs.body!.nodes.unpack!.values['count']).toBe(85)
+      expect(read(session.doc, 85)).toEqual([])
+      if (nested) expect(read(session.doc, 85, ['right'])).toHaveLength(1)
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(document)
+      const hash = semanticHashOf(session.doc)
+      expect(session.dispatch({ command: 'view.answerListCountEstimate', params: {
+        graphId: 'body', nodeId: 'unpack', instancePath: path, inputId: 'count', count: 85,
+      } }).ok).toBe(true)
+      expect(semanticHashOf(session.doc)).toBe(hash)
+      const reloaded = loadDocument(JSON.parse(JSON.stringify(session.doc)))
+      expect(reloaded.diagnostics.filter(diagnostic => diagnostic.severity === 'error')).toEqual([])
+      const saved = reloaded.document!
+      expect(read(saved, 85)).toEqual([])
+      expect(read(saved, 86)[0]?.count).toBe(86)
+      expect(read(saved, 900)[0]).toMatchObject({ count: 900, limit: 512 })
+      for (const count of [3, 1, 0, undefined]) expect(read(saved, count)).toEqual([])
+      expect(saved.graphs.body!.nodes.unpack!.values['count']).toBe(3)
+      if (nested) expect(read(saved, 85, ['right'])).toHaveLength(1)
+      const before = session.doc
+      expect(session.dispatch({ command: 'view.answerListCountEstimate', params: {
+        graphId: 'body', nodeId: 'unpack', instancePath: ['missing'], inputId: 'count', count: 86,
+      } }).ok).toBe(false)
+      expect(session.doc).toBe(before)
+      expect(session.undo()).toBe(true)
+      expect(read(session.doc, 85)).toHaveLength(1)
+    }
+  }
+})
