@@ -1262,6 +1262,8 @@ export interface NodeSchema {
    * affordances available rather than hide them all).
    */
   readonly emitsPreviews?: boolean
+  /** False suppresses the separate canvas Preview section, not output data. Absent means true. */
+  readonly previewSection?: boolean
   /** Execution may request unsupported runtime graph expansion (wire 46). */
   readonly mayExpandGraph?: boolean
   /** Full help content is available from the paged docs catalog (wire 42). */
