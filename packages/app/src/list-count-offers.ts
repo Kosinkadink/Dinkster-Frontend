@@ -60,8 +60,9 @@ export function listCountOffers(
   return offers
 }
 
-/** The count and its answered offer travel together through undo and shared replay. */
-export function useListCountEstimate(graphId: string, instancePath: readonly string[], offer: ListCountOffer): CommandInvocation {
+/** Over-limit offers have no action; usable counts and their answers share one undo step. */
+export function useListCountEstimate(graphId: string, instancePath: readonly string[], offer: ListCountOffer): CommandInvocation | undefined {
+  if (offer.limit !== undefined && offer.count > offer.limit) return undefined
   return { command: 'batch', params: { invocations: [
     { command: instancePath.length === 0 ? 'node.setValue' : 'occurrence.setListCount', params: {
       graphId, nodeId: offer.nodeId, inputId: offer.inputId, value: offer.count,

@@ -43,10 +43,22 @@ it('uses or answers estimates independently per occurrence, survives reload and 
         return listCountOffers(doc, documentResolver(doc, schemas), 'body', at, options)
       }
       const initial = session.doc
+      const overLimit = useListCountEstimate('body', path, read(session.doc, 900)[0]!)
+      if (overLimit !== undefined) session.dispatch(overLimit)
+      expect(overLimit).toBeUndefined()
+      expect(session.doc).toEqual(initial)
+      expect(read(session.doc, 900)).toHaveLength(1)
+      expect(session.dispatch(useListCountEstimate('body', path, read(session.doc, 512)[0]!)!).ok).toBe(true)
+      const atLimit = occurrenceDynamicView(session.doc, schemas, path.map(asNodeId), session.doc.root).values
+      expect(atLimit.get('unpack')?.['count'] ?? session.doc.graphs.body!.nodes.unpack!.values['count']).toBe(512)
+      expect(read(session.doc, 512)).toEqual([])
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(initial)
+      const beforeOffer = session.doc
       const offer = read(session.doc, 85)[0]!
       expect(offer).toEqual({ nodeId: 'unpack', inputId: 'count', count: 85, sources: [fromFile ? 'asset' : 'last-run'] })
-      expect(session.doc).toBe(initial)
-      expect(session.dispatch(useListCountEstimate('body', path, offer)).ok).toBe(true)
+      expect(session.doc).toBe(beforeOffer)
+      expect(session.dispatch(useListCountEstimate('body', path, offer)!).ok).toBe(true)
       const values = occurrenceDynamicView(session.doc, schemas, path.map(asNodeId), session.doc.root).values
       expect(values.get('unpack')?.['count'] ?? session.doc.graphs.body!.nodes.unpack!.values['count']).toBe(85)
       expect(read(session.doc, 85)).toEqual([])
