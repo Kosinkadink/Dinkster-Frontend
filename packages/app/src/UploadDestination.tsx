@@ -46,6 +46,8 @@ export function UploadDestination(props: {
   const selected = () => writable().find((mount) => mount.id === (props.value.mount || locations()?.importMount))
   const unavailable = () => Boolean(props.value.mount) && selected() === undefined
   return <section class="runtime-settings-body upload-destination" data-testid="upload-destination">
+    <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
     <ProductField controlId={`${id}-mount`} label={message('uploadDestination.folder')} layout="stack"
       description={message('uploadDestination.machine', { machine: props.machine })}>
       <ProductSelect id={`${id}-mount`} testId="upload-destination-mount" selectedId={props.value.mount ?? ''}
@@ -70,7 +72,5 @@ export function UploadDestination(props: {
     <Show when={locations() && !props.value.mount && !selected()}><ProductNotice tone="warning">{message('uploadDestination.defaultUnavailable')}</ProductNotice></Show>
     <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('uploadDestination.restart')}</ProductNotice></Show>
     <Show when={unavailable()}><ProductNotice tone="error">{message('uploadDestination.missing', { mount: props.value.mount! })}</ProductNotice></Show>
-    <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
   </section>
 }
