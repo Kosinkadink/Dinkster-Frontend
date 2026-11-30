@@ -124,6 +124,62 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   await expect(warning).toHaveCount(1)
 })
 
+test('Problems shows each declared rule once per occurrence after Run and scene checks', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RepeatedRuleSource', displayName: 'Rule source', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        ...['w', 'h'].map((id) => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } })),
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
+      ],
+      validate: ['w <= 6', 'w % 2 == 0', 'h % 2 == 0'].map((formula) => ({
+        check: { formula }, message: 'Use a smaller even value', fix: [],
+      })),
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeated-rule-causes', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: {
+          target: { id: 'target', type: 'RepeatedRuleSource', title: 'Root source', values: { w: 4, h: 6 } },
+          first: { id: 'first', type: '#inner', title: 'First detail', values: {} },
+          second: { id: 'second', type: '#inner', title: 'Second detail', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 4 },
+        inner: { id: 'inner', name: 'Detail pass', boundary: { body: [] }, nodes: {
+          target: { id: 'target', type: 'RepeatedRuleSource', title: 'Inner source', values: { w: 9, h: 11 } },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+      },
+      view: { graphs: {} },
+    }, 'Repeated rule causes')
+    await app.queue(app.activeTab()!)
+    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.root',
+      message: 'Root notice', refs: [{ graphId: 'root', nodeId: 'target' }] }])
+  })
+  const panel = page.getByTestId('problems-panel')
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const root = panel.getByRole('group', { name: 'Root source', exact: true })
+  for (const [view, occurrence] of [['root', undefined], ['first', first], ['second', second], ['back-to-root', root]] as const) {
+    if (occurrence !== undefined) {
+      await occurrence.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get()))
+        .toEqual(view === 'back-to-root' ? [] : [view])
+      await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+    }
+    for (const block of [first, second]) {
+      const lines = block.getByTestId('problem-box-line')
+      await expect(lines).toHaveCount(3)
+      await expect(lines.filter({ hasText: 'w: Use a smaller even value' })).toHaveCount(2)
+      await expect(lines.filter({ hasText: 'h: Use a smaller even value' })).toHaveCount(1)
+      await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
+    }
+    await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
+    await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
+  }
+})
+
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
