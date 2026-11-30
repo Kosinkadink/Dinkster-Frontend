@@ -48,6 +48,9 @@ import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup,
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
 import { hitTestPin } from '../src/hit.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
@@ -597,7 +600,6 @@ describe('buildScene', () => {
   })
 
   it('selects nested record fields one level at a time through one saved value and undo', () => {
-    registerCatalog('en', { 'canvas.record.fieldOf': 'Field of {record}', 'canvas.record.noFields': 'No fields' })
     const atom = { kind: 'concrete', types: ['INT'] }
     const inner = { kind: 'record', types: ['pack.settings'], fields: [
       { id: 'seed-id', name: 'seed', type: atom, optional: false },

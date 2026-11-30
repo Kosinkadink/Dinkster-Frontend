@@ -14,6 +14,10 @@ import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { registerCatalog } from '../src/i18n/index.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 // ---------------------------------------------------------------------------
 // Builders

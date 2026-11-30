@@ -222,7 +222,8 @@ describe('closed file rows', () => {
     painter({ ctx: result.ctx, row: rowOf(spec), value: long, x: 0, y: 0, width: 260, rowHeight: 24,
       connected: false, tokens: defaultTokens, editorSummary: { thumbnails: [first, second] },
     })
-    expect(result.texts.map((call) => call.text).join('')).toContain('... +1')
+    expect(result.texts.filter((call) => call.text !== LABEL).map((call) => call.text).join(''))
+      .toMatch(/^a-very-[^.]+\.\.\.[^.]+-name\.png \+1$/)
     expect(result.images).toEqual([first])
   })
 })

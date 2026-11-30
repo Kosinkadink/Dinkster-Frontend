@@ -56,7 +56,7 @@ import {
 import { paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
 import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
-import { fitText, measureWidth, paintCenteredText, shareRowWidth, wrapText } from './text-fit.js'
+import { fitFileName, fitText, measureWidth, paintCenteredText, shareRowWidth, wrapText } from './text-fit.js'
 
 /**
  * Views whose editor is parked. Such a row opens nothing, so the
@@ -4443,7 +4443,7 @@ export class CanvasRenderer {
             paintPinLabel(ctx, t, row.output.label, right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
-        } else {
+        } else if (row.kind === 'widget') {
           this.drawFieldRow(ctx, sceneNode, node, row, panel?.fields?.wired[row.valueKey])
         }
       }
@@ -5745,7 +5745,7 @@ function cutSaysMore(ctx: CanvasRenderingContext2D, cut: string, whole: string, 
  * then "+N" for the rest. When none fits whole the first is cut, unless
  * what is left of it is narrower than `count`, which then stands alone.
  */
-export function fitItems(ctx: CanvasRenderingContext2D, items: readonly string[], maxWidth: number, count?: string): string {
+export function fitItems(ctx: CanvasRenderingContext2D, items: readonly string[], maxWidth: number, count?: string, fileNames = false): string {
   const more = (shown: number) => shown < items.length ? ` +${items.length - shown}` : ''
   // Items past the row's width cannot fit, so the search starts below them.
   let candidate = 0
@@ -5757,7 +5757,7 @@ export function fitItems(ctx: CanvasRenderingContext2D, items: readonly string[]
     if (measureWidth(ctx, text) <= maxWidth) return text
   }
   const first = items[0] ?? ''
-  const cut = fitText(ctx, first, Math.max(0, maxWidth - measureWidth(ctx, more(1))))
+  const cut = (fileNames ? fitFileName : fitText)(ctx, first, Math.max(0, maxWidth - measureWidth(ctx, more(1))))
   return count === undefined || cutSaysMore(ctx, cut, first, count) ? cut + more(1) : fitText(ctx, count, maxWidth)
 }
 
@@ -5767,6 +5767,8 @@ export function fitItems(ctx: CanvasRenderingContext2D, items: readonly string[]
  */
 export interface SummaryFit {
   readonly text: string
+  /** File names keep their beginning and extension instead of an end ellipsis. */
+  readonly fileNames?: boolean
   /** Shown as many as fit, then "+N" for the rest. */
   readonly items?: readonly string[]
   /** One picture per name, with null reserving its space while it loads. */
@@ -5782,7 +5784,8 @@ export interface SummaryFit {
 /** The text of `summary` that fits in `maxWidth`. */
 export function fitSummary(ctx: CanvasRenderingContext2D, summary: SummaryFit, maxWidth: number): string {
   const { text, suffix, count } = summary
-  if (summary.items !== undefined) return fitItems(ctx, summary.items, maxWidth, count)
+  if (summary.items !== undefined) return fitItems(ctx, summary.items, maxWidth, count, summary.fileNames)
+  if (summary.fileNames) return fitFileName(ctx, text, maxWidth)
   if (fitText(ctx, text, maxWidth) === text) return text
   for (const form of summary.shorter ?? []) {
     if (fitText(ctx, form, maxWidth) === form) return form
@@ -5835,7 +5838,7 @@ export function fitSummaryParts(ctx: CanvasRenderingContext2D, summary: SummaryF
   }
   if (shown > 0) return parts(shown)
   const first = items[0] ?? ''
-  const cut = fitText(ctx, first, Math.max(0, maxWidth - measureWidth(ctx, more(1))
+  const cut = (summary.fileNames ? fitFileName : fitText)(ctx, first, Math.max(0, maxWidth - measureWidth(ctx, more(1))
     - (summary.thumbnails[0] !== undefined ? reserve : 0)))
   if (summary.count !== undefined && !cutSaysMore(ctx, cut, first, summary.count)) return [{ text: fitText(ctx, summary.count, maxWidth) }]
   return cut === '' ? [{ text: fitText(ctx, summary.count ?? '', maxWidth) }] : parts(1, cut)

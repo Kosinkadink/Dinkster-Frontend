@@ -2373,7 +2373,7 @@ function elaboratePass(
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
         ...(!mirrorAvailable ? { mirrorUnavailable: true as const } : {}),
-        ...(dormant && !census ? { kept: 'Outside the current count. Its wire gives nothing.' } : {}),
+        ...(dormant && !census ? { kept: t('canvas.hover.kept.outsideCount') } : {}),
         origin: { kind: 'member', construct: path, ordinal: position, key, ...(ghost ? { ghost: true } : {}) },
         ancestry: [...scope.ancestry, {
           construct: path,
@@ -2659,8 +2659,8 @@ function elaboratePass(
       }
     }
     // After the chosen option's rows: rows of other options that keep a wire.
-    const chosenLabel = key === undefined ? 'none' : row.options.find((option) => option.key === key)?.label ?? key
-    const reason = `Not used while ${labelOf(row.displayName, row.id, scope)} is ${chosenLabel}. Its wire gives nothing.`
+    const chosenLabel = key === undefined ? t('canvas.hover.kept.none') : row.options.find((option) => option.key === key)?.label ?? key
+    const reason = t('canvas.hover.kept.choice', { label: labelOf(row.displayName, row.id, scope), value: chosenLabel })
     keep(() => {
       for (const option of row.options) {
         if (option.key === key) continue
@@ -2715,7 +2715,7 @@ function elaboratePass(
     if (row.variants === undefined) {
       emitInput(base, path, scope, undefined, { origin: { kind: 'slot', construct: path } })
       if (stored(path) || census) dependents(row.rows, undefined, !stored(path))
-      else keep(() => dependents(row.rows, undefined, true, `Not used while ${label} has no wire. Its wire gives nothing.`))
+      else keep(() => dependents(row.rows, undefined, true, t('canvas.hover.kept.unwired', { label })))
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
@@ -2751,14 +2751,14 @@ function elaboratePass(
         },
       )
     }
-    const disconnectedReason = `Not used while ${label} has no wire. Its wire gives nothing.`
+    const disconnectedReason = t('canvas.hover.kept.unwired', { label })
     if (variant !== undefined) {
       if (active || census) dependents([...row.rows, ...variant.rows], variant.key, !active)
       else keep(() => dependents([...row.rows, ...variant.rows], variant.key, true, disconnectedReason))
     }
     // After the current type's rows: rows of other types that keep a wire.
     const keptReason = active
-      ? `Not used while ${label} is ${variant === undefined ? 'not set' : variant.key}. Its wire gives nothing.`
+      ? t('canvas.hover.kept.choice', { label, value: variant === undefined ? t('canvas.hover.kept.notSet') : variant.key })
       : disconnectedReason
     keep(() => {
       for (const item of row.variants!) {
@@ -3036,8 +3036,8 @@ function elaboratePass(
       }
       if (fits) return current!
       if (oldType === undefined) throw new Error('The selected record field is no longer declared.')
-      const message = current === undefined ? `Record field '${saved!['name']}' was removed.`
-        : `Record field '${saved!['name']}' changed type from ${canonicalTypeIdOf(oldType)} to ${canonicalTypeIdOf(current)}.`
+      const message = current === undefined ? t('canvas.hover.kept.fieldRemoved', { name: saved!['name'] as string })
+        : t('canvas.hover.kept.fieldChanged', { name: saved!['name'] as string, oldType: String(canonicalTypeIdOf(oldType)), newType: String(canonicalTypeIdOf(current)) })
       diagnostics.push(diag('warning', 'schema', 'record-field-removed', message, {
         ...(options.nodeId === undefined ? {} : { anchor: { port: { node: options.nodeId, port: asPortId(inputId) } } }),
         data: { input: inputId, oldType, ...(current === undefined ? {} : { newType: current }) },

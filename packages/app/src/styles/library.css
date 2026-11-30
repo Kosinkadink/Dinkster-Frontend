@@ -321,6 +321,10 @@
   flex: none;
   min-width: 12ch;
 }
+.asset-browser-navigation .asset-path { display: flex; margin-bottom: 0; }
+.asset-browser-navigation .asset-path-segments { overflow-x: auto; }
+.asset-view-controls { display: flex; flex: none; min-height: var(--dinkster-control-compact-height); align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); margin-block: var(--dinkster-space-8); }
+.asset-scope { margin: 0 0 var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .asset-path-segments { position: relative; display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); font-family: var(--dinkster-font-mono); white-space: nowrap; }
 .asset-path-parent, .asset-path-parents { display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .asset-path-parents { order: -1; }

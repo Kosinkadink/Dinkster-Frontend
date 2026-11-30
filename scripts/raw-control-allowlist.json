@@ -249,7 +249,7 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/VideoPreview.tsx",
-      "count": 7,
+      "count": 5,
       "issue": 382
     },
     {
