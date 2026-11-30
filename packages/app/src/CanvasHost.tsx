@@ -3258,11 +3258,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /** A node's own menu buttons, run like body buttons; an off one says why. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
+      const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
       const items = schema.menu.filter((button) => button.visible !== false).map((button): MenuActionItem => {
         const availability = buttonAvailabilityOf(buttonPlaceOf(tab, target.nodeId, button.id, true))
         return {
           id: `node.button.${button.id}`,
-          label: button.label,
+          label: labels?.find((item) => item.id === button.id)?.label ?? button.id,
           ...(availability.enabled ? {} : { disabled: true, hint: availability.reason }),
           action: { kind: 'host', action: 'pressNodeMenuButton', params: { nodeId: target.nodeId, button: button.id } },
         }
@@ -4364,8 +4365,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, button } = params as JsonObject
         if (typeof nodeId !== 'string' || typeof button !== 'string' || m.tab !== activeTab()) return
-        const label = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId] === undefined ? undefined
-          : registry()?.resolve(m.tab.store.doc.graphs[m.graphId]!.nodes[nodeId]!.type)?.menu?.find((item) => item.id === button)?.label
+        const label = renderer.getScene().nodes.find((node) => node.id === nodeId)?.elaborated?.menu?.find((item) => item.id === button)?.label
         void buttonPresses.press(buttonPlaceOf(m.tab, nodeId, button, true, label))
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },

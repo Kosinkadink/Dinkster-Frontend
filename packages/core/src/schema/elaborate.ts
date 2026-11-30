@@ -590,6 +590,8 @@ export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSect
 export interface ElaboratedInterface {
   /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
+  /** Node menu labels worked out in the same scope as body labels. */
+  readonly menu?: readonly { readonly id: string; readonly label: string }[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
@@ -1508,7 +1510,9 @@ function elaboratePass(
     if (value === undefined || typeof value === type) return value as string | boolean | undefined
     if (!isFormulaSpec(value)) return undefined
     const outcome = evaluate(value.formula, scope)
-    return outcome.kind === 'value' && typeof outcome.value === type ? outcome.value as string | boolean : undefined
+    return outcome.kind === 'value' && typeof outcome.value === type
+      ? outcome.value as string | boolean
+      : type === 'string' ? value.fallback : undefined
   }
 
   /** Explicit labels stay authored; raw names are lowercase words, not stored ids. */
@@ -1758,6 +1762,10 @@ function elaboratePass(
     const lookupScope = row.lookupScope === undefined ? scope : { ...scope, formulaFrames: outerFrames(row.lookupScope) }
     const looked = declared?.looked === undefined ? undefined : lookedWidget({ ...declared, looked: declared.looked }, lookupScope)
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
+    if (spec.widget?.placeholder !== undefined) {
+      const hint = answer(spec.widget.placeholder, lookupScope, 'string')
+      spec = { ...spec, widget: { ...spec.widget, options: { ...spec.widget.options, ...(hint === undefined ? {} : { placeholder: hint }) } } }
+    }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.
     const sent = !(scope.ghost || scope.dormant || row.sent === false)
@@ -1954,7 +1962,7 @@ function elaboratePass(
       const reason = enabled === false ? answer(row.disabledReason, scope, 'string') : undefined
       const tooltip = answer(row.tooltip, scope, 'string')
       item = {
-        kind: 'button', id, label: row.label, spec: row, ...placed,
+        kind: 'button', id, label: labelOf(row.label, row.id, scope), spec: row, ...placed,
         ...(enabled === false ? { enabled: false as const } : {}),
         ...(reason ? { disabledReason: reason } : {}),
         ...(tooltip ? { tooltip } : {}),
@@ -2910,6 +2918,7 @@ function elaboratePass(
   }
   const elaborated: ElaboratedInterface = {
     items,
+    ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
     ...(chunkSafe && covered ? { chunkSafe: {
       inputs: chunkSafe.inputs.filter((id) => items.some((item) => item.kind === 'input' && item.apiName === id)),

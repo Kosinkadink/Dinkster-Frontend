@@ -1370,6 +1370,63 @@ describe('formula properties', () => {
   // `pick` holds `under` only while option a is chosen, so a formula outside reads it as unknown under b.
   const pick = { kind: 'choice', id: 'pick', options: [{ key: 'a', rows: [field('under')] }, { key: 'b', rows: [] }] }
 
+  it('uses text formula fallbacks without turning missing hints into row names', () => {
+    const text = { kind: 'concrete', types: ['STRING'] }
+    const run = (formula: string, fallback?: string, connected = false) => {
+      const declared = { formula, ...(fallback === undefined ? {} : { fallback }) }
+      const decoded = parseDinksterSchema('Hints', { titleSuffix: declared, menu: [{ kind: 'button', id: 'menu', label: declared, steps: [] }], body: [
+        { kind: 'input', id: 'subject', type: text, widget: { type: 'STRING', multiline: false } },
+        { kind: 'input', id: 'prompt', type: text, label: declared, widget: { type: 'STRING', placeholder: declared } },
+        { kind: 'note', id: 'hint', text: declared },
+        { kind: 'button', id: 'act', label: declared, steps: [] },
+      ] } as never)
+      expect(decoded.diagnostics).toEqual([])
+      const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
+      expect(result.diagnostics).toEqual([])
+      const prompt = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!
+      return { result, prompt }
+    }
+    const known = run("'Describe the ' + subject", 'Describe the picture')
+    expect(known.prompt.spec.widget!.options['placeholder']).toBe('Describe the cat')
+    expect(known.prompt.spec.displayName).toBe('Describe the cat')
+    expect(known.result.titleSuffix).toBe('Describe the cat')
+    expect(known.result.menu).toEqual([{ id: 'menu', label: 'Describe the cat' }])
+    for (const [formula, connected] of [["'Describe the ' + subject", true], ['str(1 // 0)', false], ['7', false]] as const) {
+      const { result, prompt } = run(formula, 'Describe the picture', connected)
+      expect(prompt.spec.widget!.options['placeholder']).toBe('Describe the picture')
+      expect(prompt.spec.displayName).toBe('Describe the picture')
+      expect(result.titleSuffix).toBe('Describe the picture')
+      expect(result.menu).toEqual([{ id: 'menu', label: 'Describe the picture' }])
+      expect(result.items.find((item) => item.kind === 'note')).toMatchObject({ text: 'Describe the picture' })
+      expect(result.items.find((item) => item.kind === 'button')).toMatchObject({ label: 'Describe the picture' })
+    }
+    const absent = run("'Describe the ' + subject", undefined, true)
+    expect(absent.prompt.spec.widget!.options['placeholder']).toBeUndefined()
+    expect(absent.prompt.spec.displayName).toBe('prompt')
+    expect(absent.result.titleSuffix).toBeUndefined()
+    expect(run('str(1 // 0)', '').prompt.spec.widget!.options['placeholder']).toBe('')
+    const fallback = { formula: '1', fallback: '' }
+    for (const row of [
+      field('n', { visible: fallback }),
+      field('n', { widget: { type: 'NUMBER', min: fallback } }),
+      field('n', { widget: { type: 'NUMBER', offset: fallback } }),
+      field('n', { widget: { type: 'COMBO', options: fallback } }),
+      field('n', { automatic: fallback }),
+      { kind: 'output', id: 'n', type: int, mirror: fallback },
+      { kind: 'note', id: 'n', text: { lookup: 'pack.hint', args: [fallback] } },
+      { kind: 'button', id: 'n', label: 'Run', steps: [{ step: 'set', field: 'subject', value: fallback }] },
+      { kind: 'button', id: 'n', label: 'Run', steps: [{ step: 'call', function: 'pack.run', args: [{ label: fallback }], writes: [] }] },
+      { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: 7 } } },
+      { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: '', extra: true } } },
+    ]) expect(parseDinksterSchema('Refused', { body: [{ kind: 'input', id: 'subject', type: text }, row] } as never).schema).toBeUndefined()
+    const literal = parseDinksterSchema('Literal', { body: [
+      { kind: 'input', id: 'prompt', type: text, widget: { type: 'STRING', placeholder: 'Plain hint' } },
+      { kind: 'button', id: 'set', label: 'Set', steps: [{ step: 'set', field: 'prompt', value: { value: { formula: 'data', fallback: '' } } }] },
+    ] } as never)
+    expect(literal.diagnostics).toEqual([])
+    expect(elabInputsOf(elaborateInterface(literal.schema!, { values: {} }))[0]!.spec.widget!.options['placeholder']).toBe('Plain hint')
+  })
+
   it('hides a row whose visible is false, still sends it to the run, and shows it while unknown, failed or wired', () => {
     const body = (visible: string) => [field('w'), pick, field('extra', { visible: { formula: visible } })]
     expect(hiddenInputs(elaborate(body('w > 5'), { w: 3 }))).toEqual(['extra'])
