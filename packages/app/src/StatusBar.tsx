@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
-import { formatByteSize } from '@dinkster/core'
+import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { ProductFixesCount, ProductRunActivity, ProductRunIcon } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
@@ -29,7 +29,8 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
   const downloads = () => connection() !== 'connected' ? [] : (downloadTasks().get(props.backend) ?? []).map((task) => ({
     key: task.key, backend: props.backend.label,
     text: task.queued ? message('shell.status.downloadWaiting', { name: task.name })
-      : message('shell.status.download', { name: task.name, received: formatByteSize(task.received), total: formatByteSize(task.size) }),
+      : task.size > 0 ? message('shell.status.download', { name: task.name, ...formatByteProgress(task.received, task.size) })
+        : message('shell.status.downloadReceived', { name: task.name, received: formatByteSize(task.received) }),
   }))
   const [scans, setScans] = createSignal<readonly BackgroundTask[]>([])
   createEffect(() => {

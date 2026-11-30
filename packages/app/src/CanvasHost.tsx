@@ -2630,6 +2630,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         name: 'Reroute',
         category: 'utility',
         kind: 'utility',
+        acceptsAnyType: true,
+        givesAnyType: true,
         fields: [{ text: 'Reroute', weight: 3 }, { text: 'utility junction dot', weight: 1 }],
       },
     ]
@@ -3320,11 +3322,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /** A node's own menu buttons, run like body buttons; an off one says why. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
+      const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
       const items = schema.menu.filter((button) => button.visible !== false).map((button): MenuActionItem => {
         const availability = buttonAvailabilityOf(buttonPlaceOf(tab, target.nodeId, button.id, true))
         return {
           id: `node.button.${button.id}`,
-          label: button.label,
+          label: labels?.find((item) => item.id === button.id)?.label ?? button.id,
           ...(availability.enabled ? {} : { disabled: true, hint: availability.reason }),
           action: { kind: 'host', action: 'pressNodeMenuButton', params: { nodeId: target.nodeId, button: button.id } },
         }
@@ -4424,8 +4427,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, button } = params as JsonObject
         if (typeof nodeId !== 'string' || typeof button !== 'string' || m.tab !== activeTab()) return
-        const label = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId] === undefined ? undefined
-          : registry()?.resolve(m.tab.store.doc.graphs[m.graphId]!.nodes[nodeId]!.type)?.menu?.find((item) => item.id === button)?.label
+        const label = renderer.getScene().nodes.find((node) => node.id === nodeId)?.elaborated?.menu?.find((item) => item.id === button)?.label
         void buttonPresses.press(buttonPlaceOf(m.tab, nodeId, button, true, label))
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },
@@ -6225,7 +6227,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // the OWNER backend's advertised batch-merge providers.
         ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
         multiline: widgetKind === undefined || hit.row.viewId === 'core.text' ||
-          (hit.row.viewId === 'core.line' && typeof value === 'string' && value.includes('\n')),
+          (!inRow && hit.row.viewId === 'core.line' && typeof value === 'string' && /[\r\n]/u.test(value)),
         // An in-row field and a text box open exactly over the box the canvas
         // paints, so clicking into them moves no pixel of the label or text.
         rect: inRow || hit.row.viewId === 'core.text'
@@ -6282,12 +6284,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
-      // Single-line text that holds a line break opens in the multiline editor,
-      // which keeps the line break.
-      const owner = row.familyOwner
-      const stored = tab.store.doc.graphs[owner?.graphId ?? currentGraphId(tab)]?.nodes[owner?.nodeId ?? node.id]
-        ?.values[owner?.valueKey ?? row.valueKey]
-      if (typeof stored === 'string' && stored.includes('\n')) return false
       const reg = registry()
       const schema = reg ? documentResolver(tab.store.doc, reg.resolve)(node.node.type) : undefined
       return !(schema?.body.some((item) => item.kind === 'described' && item.id === row.valueKey) ?? false)

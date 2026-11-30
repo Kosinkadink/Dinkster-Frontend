@@ -259,11 +259,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         : undefined
       const summary = compact === undefined ? undefined : {
         ...compact,
-        ...(numeric ? { text: formatReadOnlyWidgetValue(args.companion.value, row.spec) } : {}),
         ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
+        ...(numeric ? { text: formatWidgetValue(args.companion.value, row.spec) } : {}),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
-      const formatted = words ?? summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec)
+      const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
+        : summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec))
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)

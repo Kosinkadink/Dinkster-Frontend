@@ -1222,6 +1222,7 @@ function Gallery() {
                 />
               </Section>
               <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
+                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductTextButton label="Restart engine" onClick={() => complete('Engine restart chosen')} />} />
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
                 <ProductPanelMessage message="No packs installed" />

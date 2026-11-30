@@ -1193,13 +1193,9 @@ function widgetFor(
       } else if (descriptor.multiline === true || descriptor.multiline === false || descriptor.multiline === undefined) {
         const options: Record<string, unknown> = {}
         if (descriptor.multiline !== undefined) options['multiline'] = descriptor.multiline
-        if (descriptor.placeholder !== undefined) {
-          if (typeof descriptor.placeholder === 'string') options['placeholder'] = descriptor.placeholder
-          else
-            diags.push(
-              diag('warning', 'schema', 'schema.dinkster.badStringPlaceholder', `${nodeType}.${id}: STRING placeholder must be a string`),
-            )
-        }
+        const placeholder = descriptor.placeholder === undefined ? undefined
+          : wireFormulated<string>(descriptor.placeholder, `${nodeType}.${id} widget.placeholder`, 'string')
+        if (typeof placeholder === 'string') options['placeholder'] = placeholder
         if (descriptor.dynamicPrompts !== undefined) options['dynamicPrompts'] = descriptor.dynamicPrompts
         const lookedCompletions = isLookedWire(descriptor.completions)
           ? wireLookedValue(descriptor.completions, `${nodeType}.${id} widget.completions`)
@@ -1211,6 +1207,7 @@ function widgetFor(
         return {
           widgetType: 'STRING',
           options,
+          ...(typeof placeholder === 'object' ? { placeholder } : {}),
           ...(textCompletions === undefined ? {} : { textCompletions }),
           ...(lookedCompletions !== undefined ? { looked: { completions: lookedCompletions } } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
@@ -1576,10 +1573,13 @@ function wireList(value: unknown, where: string): readonly unknown[] {
   return value
 }
 
-function wireFormula(value: unknown, where: string): FormulaSpec {
+function wireFormula(value: unknown, where: string, text = false): FormulaSpec {
   const data = wireObject(value, where)
-  rejectUnknownFields(data, ['formula'], where)
-  return { formula: wireString(data['formula'], `${where}.formula`) }
+  rejectUnknownFields(data, text ? ['formula', 'fallback'] : ['formula'], where)
+  return {
+    formula: wireString(data['formula'], `${where}.formula`),
+    ...(Object.hasOwn(data, 'fallback') ? { fallback: wireString(data['fallback'], `${where}.fallback`) } : {}),
+  }
 }
 
 function wireLookup(data: Record<string, unknown>, where: string): LookupSpec {
@@ -1592,7 +1592,7 @@ function wireLookup(data: Record<string, unknown>, where: string): LookupSpec {
 /** Text or a flag as itself, a formula or a lookup as an object (engine `_formula_to_wire`). */
 function wireFormulated<T extends string | boolean>(value: unknown, where: string, literal: 'string' | 'boolean'): Formulated<T> {
   if (typeof value === literal) return value as T
-  return wireFormula(value, where)
+  return wireFormula(value, where, literal === 'string')
 }
 
 /** A widget field written as a formula or a lookup instead of its literal. */
@@ -1604,11 +1604,11 @@ function wireLookedValue(value: Record<string, unknown>, where: string): Formula
   return 'lookup' in value ? wireLookup(value, where) : wireFormula(value, where)
 }
 
-function wireLooked(value: unknown, where: string): Looked<string> {
+function wireLooked(value: unknown, where: string, text = false): Looked<string> {
   if (typeof value === 'string') return value
   const data = wireObject(value, where)
   if ('lookup' in data) return wireLookup(data, where)
-  return wireFormula(data, where)
+  return wireFormula(data, where, text)
 }
 
 function wireSteps(value: unknown, where: string): readonly StepSpec[] {
@@ -1905,7 +1905,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       return {
         kind: 'note',
         id: wireLayoutId(entry['id'], `${where}.id`),
-        text: wireLooked(entry['text'], `${where}.text`),
+        text: wireLooked(entry['text'], `${where}.text`, true),
         ...(unknown !== undefined ? { unknown } : {}),
         ...(entry['visible'] !== undefined ? { visible: wireFormulated<boolean>(entry['visible'], `${where}.visible`, 'boolean') } : {}),
       }
@@ -1930,7 +1930,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
     case 'button': {
       rejectUnknownFields(entry, ['kind', 'id', 'steps', 'enabled', 'disabledReason', 'icon', ...COMMON_FIELDS], where)
       const common = wireCommon(entry, where)
-      if (typeof common.displayName !== 'string' || common.displayName === '') throw new Error(`${where}.label is required text`)
+      if (common.displayName === undefined || common.displayName === '') throw new Error(`${where}.label is required text`)
       const { displayName: label, ...rest } = common
       return {
         kind: 'button',

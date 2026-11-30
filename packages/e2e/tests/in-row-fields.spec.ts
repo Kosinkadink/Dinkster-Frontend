@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): Promise<{ x: number; y: number }> {
@@ -57,7 +57,88 @@ const value = (page: Page, key: string) => page.evaluate((key) => window.__dinks
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 const field = (page: Page) => page.locator('.widget-in-row-field input')
 
+test('wired number rows and open editor facts keep the declared step without changing values', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'number-row-step', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const number = (type: string, step: number) => ({
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+          widget: { widgetType: 'FLOAT', options: { min: 0, max: 10, step }, default: 1 } },
+        { kind: 'output', id: 'FLOAT', type: { kind: 'concrete', name: 'FLOAT' }, knownValue: { input: 'value' } },
+      ],
+    })
+    app.registerSchemas([number('Float', 0.1), number('Fine Float', 0.05)] as never)
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'number-row-step', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        source: { id: 'source', type: 'Float', values: { value: 2 } },
+        sink: { id: 'sink', type: 'Float', values: { value: 0.5019607843137255 } },
+        facts: { id: 'facts', type: 'Fine Float', values: { value: 1 } },
+      }, links: { wire: { id: 'wire', from: { node: 'source', port: 'FLOAT' }, to: { node: 'sink', port: 'value' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 4 } },
+      view: { graphs: { g0: { nodes: {
+        source: { position: { x: 50, y: 100 } }, sink: { position: { x: 400, y: 100 }, size: { width: 360, height: 0 } }, facts: { position: { x: 50, y: 350 } },
+      } } } },
+    } as never, 'Number rows')
+    window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
+  })
+  const paintedNumbers = () => page.evaluate(() => {
+    const testApi = window.__dinksterTest!
+    const renderer = testApi.renderer! as NonNullable<typeof testApi.renderer> & { invalidate(): void; renderNow(): void }
+    const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
+    const row = sink.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')!
+    const text: string[] = []
+    const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
+      const original = prototype.fillText
+      prototype.fillText = function (value, x, y, maxWidth) {
+        if (x >= sink.x && x <= sink.x + sink.layout.width && y >= sink.y + row.y && y <= sink.y + row.y + row.height) text.push(value)
+        return original.call(this, value, x, y, maxWidth)
+      }
+      return () => { prototype.fillText = original }
+    })
+    try {
+      renderer.invalidate()
+      renderer.renderNow()
+    } finally {
+      restore.forEach((reset) => reset())
+    }
+    return text
+  })
+  await expect.poll(paintedNumbers).toContain('2.0')
+  for (const [incoming, shown] of [[0.5019607843137255, '0.502'], [1.23456789, '1.2346'], [-0.0000102, '-0.0000102'], [2, '2.0']] as const) {
+    await page.evaluate(async (incoming) => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'source', inputId: 'value', value: incoming,
+      } })
+    }, incoming)
+    await expect.poll(paintedNumbers).toContain(shown)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.source!.values.value)).toBe(incoming)
+  }
+  const facts = await rowPoint(page, 'facts', 'value')
+  await page.mouse.click(facts.x, facts.y)
+  await expect(field(page)).toHaveValue('1')
+  await page.screenshot({ path: testInfo.outputPath('number-row-facts-dark.png') })
+  await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.00')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.00 to 10.00')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('step0.05')
+  expect(await page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+    return { source: graph.nodes.source!.values.value, stored: graph.nodes.sink!.values.value, links: graph.links }
+  })).toEqual({ source: 2, stored: 0.5019607843137255, links: {
+    wire: { id: 'wire', from: { node: 'source', port: 'FLOAT' }, to: { node: 'sink', port: 'value' } },
+  } })
+})
+
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
+  await mockProjectPacks(page)
   await openSampler(page, undefined, true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
@@ -157,7 +238,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
   await search.press('Escape')
-  await search.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -170,6 +250,11 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
 
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    app.flushPersistTabs(true)
+  })
   await openMixed(page)
   for (const key of ['steps', 'prefix', 'sampler']) {
     const point = await rowPoint(page, 'n1', key)
@@ -589,8 +674,8 @@ for (const access of ['readOnly', 'disabled'] as const) {
     })
     const wired = await rowPoint(page, 'n1', 'steps')
     await page.mouse.click(wired.x, wired.y)
-    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.0.')
-    await expect(page.getByTestId('row-focus')).toContainText('Stored 24.0, used again when the wire is removed.')
+    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.')
+    await expect(page.getByTestId('row-focus')).toContainText('Stored 24, used again when the wire is removed.')
     await expect(page.getByTestId('row-focus')).toContainText(reason)
     await expect(page.getByTestId('row-focus')).not.toContainText('How many denoising steps to run.')
     await expect(page.getByTestId('row-focus')).not.toContainText('Default')
@@ -1130,14 +1215,14 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   await page.locator('.dinkster-canvas-side-link', { hasText: '20' }).click()
   await expect.poll(() => value(page, 'steps')).toBe(20)
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
-  // Text with a line break opens in the multiline editor.
+  // A single-line row retains its line breaks in a one-row textarea.
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'prefix', value: 'a\nb' } })
   })
   const prefix = await rowPoint(page, 'n1', 'prefix')
   await page.mouse.click(prefix.x, prefix.y)
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeVisible()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toHaveValue('a\nb')
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
   await page.keyboard.press('Escape')
   // Tab onto a row below the canvas edge pans just enough.
@@ -1146,7 +1231,7 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   const cfg = await rowPoint(page, 'n1', 'cfg')
   await page.mouse.click(cfg.x, cfg.y)
   await page.keyboard.press('Tab')
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeFocused()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('denoise')
   await page.keyboard.press('Tab')
