@@ -32,6 +32,13 @@ describe('Dinkster schema wire', () => {
     expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { value: { input: 'value' } } }).schema).toBeUndefined()
     expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'missing' } } }).schema).toBeUndefined()
     expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'value', members: true } } }).schema).toBeUndefined()
+    const pin = decode({}, { body: [
+      { kind: 'typeChoice', id: 'value', required: true, variants: [{ key: 'number', type: concrete('INT'), rows: [] }] },
+      { kind: 'output', id: 'result', type: concrete('INT'), mirror: { formula: 'preview' } },
+    ] })
+    expect(pin.diagnostics).toEqual([])
+    const pinInputs = elabInputsOf(elaborateInterface(pin.schema!, { values: { value: 7 }, dynamic: { value: { selected: 'number' } } }))
+    expect(pinInputs.map((input) => input.address.port)).toEqual(['value'])
   })
 
   it('requires a declared action label for a rule fix and preserves its exact words', () => {

@@ -496,6 +496,7 @@ export function checkBody(
         else if (row.member !== undefined) inputPaths(row.member, `${prefix}${row.id}.`, groups + 1)
       } else if (row.kind === 'choice') inputPaths(choiceScopeRows(row), `${prefix}${row.id}.`, groups)
       else if (row.kind === 'typeChoice') {
+        paths.set(`${prefix}${row.id}`, groups)
         inputPaths(row.rows, `${prefix}${row.id}.`, groups)
         for (const variant of row.variants ?? []) inputPaths(variant.rows, `${prefix}${row.id}.`, groups)
       }
