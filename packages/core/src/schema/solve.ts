@@ -1250,7 +1250,9 @@ export function solveGraphTypes(
             }
             checked.add(address)
           }
-          return context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
+          const value = context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
+          if (value === undefined || value === UNKNOWN) unresolved = true
+          return value
         },
       })
     try {

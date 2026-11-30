@@ -240,6 +240,27 @@ describe('declared list counts', () => {
   }
   const resolveCounts: SchemaResolver = (type) => localSchemas[type]
 
+  it('keeps runtime-only count inputs unknown through an availability fallback, but preserves stored and intrinsic zero', () => {
+    const decoded = parseDinksterSchema('Count', { body: [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true },
+      { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['STRING'] } },
+        listCount: { formula: 'count if known(count) else 0' } },
+    ] } as never)
+    const runtime = schemaOf('Runtime', [output('out', concrete('INT'))])
+    const resolver: SchemaResolver = (type) => type === 'Count' ? decoded.schema : runtime
+    const graph = defOf({ nodes: { source: { type: 'Count' }, runtime: { type: 'Runtime' } } })
+    const read = (graph: GraphDef) => solveGraphTypes(graph, resolver).listCountFactOf(n('source'), 'output', 'out')
+    expect.soft(read(graph)).toEqual({ kind: 'known', count: 0 })
+    const wired: GraphDef = { ...graph, links: { feed: { id: asLinkId('feed'),
+      from: { node: n('runtime'), port: asPortId('out') }, to: { node: n('source'), port: asPortId('count') } } } }
+    expect.soft(read(wired)).toBeUndefined()
+    for (const count of [0, 7]) {
+      const stored: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!, values: { count } } } }
+      expect.soft(read(stored)).toEqual({ kind: 'known', count })
+      expect.soft(read({ ...stored, links: wired.links })).toBeUndefined()
+    }
+  })
+
   it('evaluates declared counts from stored values and held decoded facts without making file estimates exact', () => {
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip_999.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const decoded = parseDinksterSchema('Frames', { body: [
