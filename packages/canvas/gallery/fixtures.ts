@@ -2038,7 +2038,7 @@ export function createCanvasGalleryFixture(
     const rows: readonly (readonly [number, readonly string[]])[] = [
       [300, ['No picture yet', 'Image', 'Folded']],
       [90, ['Loading', 'Failed', 'Video']],
-      [300, ['Cached', 'Estimate', 'Text result']],
+      [300, ['Cached', 'Before running', 'Text result']],
       [90, ['Text folded', 'Minimized', 'Minimized loading']],
       [270, ['Minimized image', 'Minimized opened', 'Minimized text']],
     ]
