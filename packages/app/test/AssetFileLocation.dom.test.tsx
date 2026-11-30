@@ -3,12 +3,57 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AssetFileLocation } from '../src/AssetFileLocation.js'
 import { MountFolderForm } from '../src/MountFolderForm.js'
+import type { AssetLocation } from '@dinkster/client'
 import { desktopBridge, resolveDroppedAsset, type DinksterDesktopBridge } from '../src/desktop-bridge.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
 afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('exact asset location actions', () => {
+
+  it('copies and reveals the chosen location through compact actions, then acts on a sole location directly', async () => {
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const revealFile = vi.fn().mockResolvedValue({ mode: 'selected' })
+    window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: true }), revealFile } as unknown as DinksterDesktopBridge
+    const [connection, setConnection] = createSignal<{ fetchAssetLocationDetails(): Promise<readonly AssetLocation[]> }>({ fetchAssetLocationDetails: async () => [
+      { storage: 'mount', mount: 'input', virtualPath: 'mounts/input/scene.mp4', path: '/input/scene.mp4' },
+      { storage: 'mount', mount: 'archive', virtualPath: 'mounts/archive/long-folder-name/scene.mp4', path: '/archive/scene.mp4' },
+      { storage: 'vault', path: '/vault/scene.mp4' },
+    ] })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AssetFileLocation compact connection={connection()} backendUrl="" digest={digest} project="default" />, root)
+    const actions = () => [...root.querySelectorAll('button')].filter((button) => button.textContent === 'Copy path')
+    try {
+      await vi.waitFor(() => expect(actions()).toHaveLength(1))
+      expect(root.textContent).not.toContain('/input/scene.mp4')
+      expect(root.textContent).not.toContain('/archive/scene.mp4')
+      actions()[0]!.click()
+      await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
+      const choices = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      expect(choices.map((item) => item.getAttribute('aria-label'))).toEqual(['input', 'archive', 'scene.mp4'])
+      expect(choices[1]!.textContent).toBe('archivelong-folder-name/scene.mp4')
+      expect(choices[2]!.textContent).toBe('scene.mp4/vault/scene.mp4')
+      choices[1]!.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/archive/scene.mp4'))
+      expect(copy).toHaveBeenCalledTimes(1)
+      expect(root.querySelector('[role="menu"]')).toBeNull()
+      const reveal = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!
+      reveal().click()
+      await vi.waitFor(() => expect(root.querySelector('[role="menu"]')).not.toBeNull())
+      ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')][1]!.click()
+      await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'mount', virtualPath: 'mounts/archive/long-folder-name/scene.mp4' }))
+      expect(root.querySelector('[role="menu"]')).toBeNull()
+      setConnection({ fetchAssetLocationDetails: async () => [{ storage: 'vault', path: '/sole/current.mp4' }] })
+      await vi.waitFor(() => expect(actions()[0]?.hasAttribute('aria-haspopup')).toBe(false))
+      expect(root.textContent).not.toContain('/sole/current.mp4')
+      actions()[0]!.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenLastCalledWith('/sole/current.mp4'))
+      await vi.waitFor(() => expect(reveal()?.hasAttribute('aria-haspopup')).toBe(false))
+      reveal().click()
+      await vi.waitFor(() => expect(revealFile).toHaveBeenLastCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
+    } finally { dispose() }
+  })
 
   it.each([true, false])('adds a storage mount using browser choice or a typed path with places available: %s', async (available) => {
     vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/folders/places')
@@ -97,7 +142,7 @@ describe('exact asset location actions', () => {
     let current = true
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <AssetFileLocation connection={{ fetchAssetLocations: async () => [path] }} backendUrl="" digest={digest} project="p-film" isCurrent={() => current} />, root)
+    const dispose = render(() => <AssetFileLocation connection={{ fetchAssetLocationDetails: async () => [{ storage: 'vault', path }] }} backendUrl="" digest={digest} project="p-film" isCurrent={() => current} />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Show file on this computer'))
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
@@ -120,7 +165,7 @@ describe('exact asset location actions', () => {
       } }), revealFile,
     } as unknown as DinksterDesktopBridge
     const root = document.createElement('div')
-    const dispose = render(() => <AssetFileLocation connection={{ fetchAssetLocations: async () => ['/server/only'] }} backendUrl="http://remote.test:3639" digest={digest} project="default" />, root)
+    const dispose = render(() => <AssetFileLocation connection={{ fetchAssetLocationDetails: async () => [{ storage: 'vault', path: '/server/only' }] }} backendUrl="http://remote.test:3639" digest={digest} project="default" />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Copy server path'))
       expect(root.textContent).not.toContain('Show file on this computer')
@@ -130,17 +175,17 @@ describe('exact asset location actions', () => {
 
   it('discards old capabilities and paths when connection or asset identity changes', async () => {
     let finish!: (value: { nativeFolderChoice: boolean; reveal: boolean }) => void
-    let paths!: (value: readonly string[]) => void
+    let paths!: (value: readonly AssetLocation[]) => void
     window.dinksterDesktop = { fileCapabilities: () => new Promise((resolve) => { finish = resolve }), revealFile: vi.fn() } as unknown as DinksterDesktopBridge
-    const [connection, setConnection] = createSignal({ fetchAssetLocations: () => new Promise<readonly string[]>((resolve) => { paths = resolve }) })
+    const [connection, setConnection] = createSignal({ fetchAssetLocationDetails: () => new Promise<readonly AssetLocation[]>((resolve) => { paths = resolve }) })
     const root = document.createElement('div')
     const dispose = render(() => <AssetFileLocation connection={connection()} backendUrl="" digest={digest} project="default" />, root)
     try {
       const oldCapability = finish
-      setConnection({ fetchAssetLocations: async () => ['/new-server/current'] })
+      setConnection({ fetchAssetLocationDetails: async () => [{ storage: 'vault', path: '/new-server/current' }] })
       await vi.waitFor(() => expect(root.textContent).toContain('/new-server/current'))
       oldCapability({ nativeFolderChoice: true, reveal: true })
-      paths(['/old-server/stale'])
+      paths([{ storage: 'vault', path: '/old-server/stale' }])
       await Promise.resolve()
       expect(root.textContent).not.toContain('Show file on this computer')
       expect(root.textContent).not.toContain('/old-server/stale')
