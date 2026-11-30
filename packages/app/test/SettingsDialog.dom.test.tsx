@@ -119,7 +119,7 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
-  it('keeps the fixed zoom saved but uneditable in Automatic, including search', () => {
+  it('hides fixed zoom in Automatic and restores its saved value in Fixed, including search', () => {
     const settings = isolatedSettings()
     settings.register({ id: 'canvas.detailMode', name: 'Hide node details', type: 'combo', defaultValue: 'automatic', options: [{ value: 'automatic', label: 'Automatic' }, { value: 'fixed', label: 'Fixed zoom' }] })
     settings.register({ id: 'canvas.detailMinPercent', name: 'Fixed zoom (%)', type: 'number', defaultValue: 30, min: 10, max: 75 })
@@ -129,23 +129,24 @@ describe('SettingsDialog search', () => {
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} />, root)
     root.querySelector<HTMLAnchorElement>('a[href="#canvas"]')!.click()
     const field = () => root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('42')
+    expect(field()).toBeNull()
+    expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[role="combobox"][id="setting-canvas.detailMode"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.includes('Fixed zoom'))!.click()
     expect(field().disabled).toBe(false)
+    expect(field().value).toBe('42')
     field().value = '37'
     field().dispatchEvent(new InputEvent('input', { bubbles: true }))
     field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(settings.get('canvas.detailMinPercent')).toBe(37)
     settings.set('canvas.detailMode', 'automatic')
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('37')
+    expect(field()).toBeNull()
     searchFor(root, 'Fixed zoom')
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('37')
-    expect([...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Reset')!.disabled).toBe(true)
+    expect(field()).toBeNull()
     expect(settings.get('canvas.detailMinPercent')).toBe(37)
+    settings.set('canvas.detailMode', 'fixed')
+    expect(field().disabled).toBe(false)
+    expect(field().value).toBe('37')
     unmount()
   })
 
@@ -787,7 +788,14 @@ describe('SettingsDialog search', () => {
       values: { enabled: true, quality: 2 },
     }
     const fetchPackSettings = vi.fn(async () => packSettings)
-    const updatePackSettings = vi.fn(async (_packId: string, values: Readonly<Record<string, string | number | boolean>>) => ({ ...packSettings, values }))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored = packSettings
+    const updatePackSettings = vi.fn(async (_packId: string, values: Readonly<Record<string, string | number | boolean>>) => {
+      await held
+      stored = { ...packSettings, values }
+      return stored
+    })
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
@@ -799,11 +807,19 @@ describe('SettingsDialog search', () => {
     expect(enabled.getAttribute('aria-describedby')).toBe('pack-setting-render.pack-enabled-description')
     enabled.click()
     await vi.waitFor(() => expect(updatePackSettings).toHaveBeenCalledWith('render.pack', { enabled: false, quality: 2 }))
+    expect(enabled.disabled).toBe(false)
     const quality = root.querySelector<HTMLInputElement>('[data-pack-setting-id="quality"] [role="spinbutton"]')!
+    expect(quality.disabled).toBe(false)
     quality.value = '4'
     quality.dispatchEvent(new InputEvent('input', { bubbles: true }))
     quality.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(updatePackSettings).toHaveBeenLastCalledWith('render.pack', { enabled: false, quality: 4 }))
+    enabled.click()
+    expect(quality.value).toBe('4')
+    expect(enabled.getAttribute('aria-checked')).toBe('true')
+    release()
+    await vi.waitFor(() => expect(stored.values).toEqual({ enabled: true, quality: 4 }))
+    expect(quality.value).toBe('4')
+    expect(enabled.getAttribute('aria-checked')).toBe('true')
     expect(fetchPackSettings).toHaveBeenCalledWith('render.pack')
     unmount()
   })

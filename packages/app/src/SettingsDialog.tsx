@@ -41,23 +41,36 @@ function PackSettingsPanel(props: {
   const [settings, setSettings] = createSignal<PackSettings>()
   const [error, setError] = createSignal<string>()
   const [saving, setSaving] = createSignal(false)
+  let writes = Promise.resolve()
+  let revision = 0
+  let stored: PackSettings | undefined
   onMount(() => {
-    void props.client.fetchPackSettings(props.packId).then(setSettings).catch((cause: unknown) => {
+    void props.client.fetchPackSettings(props.packId).then((result) => { stored = result; setSettings(result) }).catch((cause: unknown) => {
       setError(failureMessage(cause))
     })
   })
   const update = async (name: string, value: string | number | boolean): Promise<void> => {
     const current = settings()
-    if (current === undefined || saving()) return
+    if (current === undefined) return
+    const next = { ...current.values, [name]: value }
+    const submitted = ++revision
+    setSettings({ ...current, values: next })
     setSaving(true)
     setError(undefined)
-    try {
-      setSettings(await props.client.updatePackSettings(props.packId, { ...current.values, [name]: value }))
-    } catch (cause) {
-      setError(failureMessage(cause))
-    } finally {
-      setSaving(false)
-    }
+    writes = writes.then(async () => {
+      try {
+        stored = await props.client.updatePackSettings(props.packId, next)
+        if (submitted === revision) setSettings(stored)
+      } catch (cause) {
+        if (submitted === revision) {
+          setSettings(stored)
+          setError(failureMessage(cause))
+        }
+      } finally {
+        if (submitted === revision) setSaving(false)
+      }
+    })
+    await writes
   }
   return <Show when={settings()} fallback={
     <p class="pack-settings-status" role="status">
@@ -84,16 +97,16 @@ function PackSettingsPanel(props: {
         copyIdLabel={message('settingsPage.copySettingId')}
         onReset={() => { void update(name, field.default) }} onCopyId={() => props.onCopyId(name)}>
         <Show when={field.type === 'boolean'}>
-          <ProductSwitch id={controlId} label={field.title} aria-describedby={describedBy} checked={value() as boolean} disabled={saving()} onChange={(next) => { void update(name, next) }} />
+          <ProductSwitch id={controlId} label={field.title} aria-describedby={describedBy} checked={value() as boolean} onChange={(next) => { void update(name, next) }} />
         </Show>
         <Show when={field.type === 'number' || field.type === 'integer'}>
-          <ProductNumberInput id={controlId} ariaLabelledBy={ids.label} ariaDescribedBy={describedBy} value={value() as number} min={field.minimum} max={field.maximum} step={field.multipleOf} integer={field.type === 'integer'} disabled={saving()} onCommit={commitNumber} />
+          <ProductNumberInput id={controlId} ariaLabelledBy={ids.label} ariaDescribedBy={describedBy} value={value() as number} min={field.minimum} max={field.maximum} step={field.multipleOf} integer={field.type === 'integer'} onCommit={commitNumber} />
         </Show>
         <Show when={field.type === 'string' && field.enum !== undefined}>
-          <ProductSelect id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy} disabled={saving()} options={(field.enum ?? []).map((value) => ({ value, label: value }))} value={String(value())} onChange={(next) => { void update(name, next) }} />
+          <ProductSelect id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy} options={(field.enum ?? []).map((value) => ({ value, label: value }))} value={String(value())} onChange={(next) => { void update(name, next) }} />
         </Show>
         <Show when={field.type === 'string' && field.enum === undefined}>
-          <ProductTextInput id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy} disabled={saving()} value={String(value())} onChange={(event) => { void update(name, event.currentTarget.value) }} />
+          <ProductTextInput id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy} value={String(value())} onChange={(event) => { void update(name, event.currentTarget.value) }} />
         </Show>
       </ProductSettingRow></div>
     }}</For>
@@ -173,7 +186,7 @@ function SettingField(props: {
   const describedBy = () => [description() === undefined ? undefined : ids.description, validation() === undefined ? undefined : `${controlId}-error`].filter(Boolean).join(' ') || undefined
   const value = () => { props.changed(); return props.settings.get(definition.id) }
   const modified = () => !Object.is(value(), definition.defaultValue)
-  const disabled = () => { props.changed(); return definition.id === 'canvas.detailMinPercent' && props.settings.get('canvas.detailMode') === 'automatic' }
+  const visible = () => { props.changed(); return definition.id !== 'canvas.detailMinPercent' || props.settings.get('canvas.detailMode') !== 'automatic' }
   const setValue = (next: unknown): void => {
     setValidation(undefined)
     props.settings.set(definition.id, next)
@@ -201,7 +214,7 @@ function SettingField(props: {
   }
   const control = () => <>
       <Show when={definition.type === 'boolean'}><ProductSwitch id={controlId} label={name()} aria-describedby={describedBy()} checked={value() as boolean} onChange={setValue} /></Show>
-      <Show when={definition.type === 'number'}><ProductNumberInput id={controlId} ariaLabel={name()} ariaLabelledBy={ids.label} ariaDescribedBy={describedBy()} ariaInvalid={validation() !== undefined} value={String(value())} min={definition.min} max={definition.max} step={definition.step} disabled={disabled()} unit={definition.id === 'tooltips.delayMs' ? 'ms' : ['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height'].includes(definition.id) ? 'px' : undefined} onCommit={commitNumber} onRevert={() => setValidation(undefined)} /></Show>
+      <Show when={definition.type === 'number'}><ProductNumberInput id={controlId} ariaLabel={name()} ariaLabelledBy={ids.label} ariaDescribedBy={describedBy()} ariaInvalid={validation() !== undefined} value={String(value())} min={definition.min} max={definition.max} step={definition.step} unit={definition.id === 'tooltips.delayMs' ? 'ms' : ['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height'].includes(definition.id) ? 'px' : undefined} onCommit={commitNumber} onRevert={() => setValidation(undefined)} /></Show>
       <Show when={definition.type === 'string'}><ProductTextInput
         id={controlId}
         aria-labelledby={ids.label}
@@ -221,12 +234,12 @@ function SettingField(props: {
       /></Show>
       <Show when={definition.type === 'combo'}><ProductSelect id={controlId} aria-labelledby={ids.label} aria-describedby={describedBy()} options={options()} value={String(value())} onChange={setValue} /></Show>
     </>
-  return <ProductSettingRow id={definition.id} controlId={controlId} label={name()} markQuery={props.markQuery}
+  return <Show when={visible()}><ProductSettingRow id={definition.id} controlId={controlId} label={name()} markQuery={props.markQuery}
       description={description() === undefined ? undefined : <For each={description()!.split(/(`[^`]+`)/gu)}>{(part) => part.startsWith('`') ? <ProductShortcutText text={part} /> : <ProductSearchText text={part} query={props.markQuery ?? ''} />}</For>}
-      error={validationMessage()} fullWidth={definition.type === 'string'} modified={modified()} disabled={disabled()}
+      error={validationMessage()} fullWidth={definition.type === 'string'} modified={modified()}
       resetLabel={messageText('settingsDialog.action.reset')} menuLabel={messageText('settingsPage.actions', { name: name() })}
       copyIdLabel={messageText('settingsPage.copySettingId')}
-      onReset={resetValue} onCopyId={() => props.onCopyId(definition.id)}>{control()}</ProductSettingRow>
+      onReset={resetValue} onCopyId={() => props.onCopyId(definition.id)}>{control()}</ProductSettingRow></Show>
 }
 
 export interface SettingsViewState {
@@ -341,7 +354,9 @@ export function SettingsDialog(props: {
     undefined,
     { equals: sameIndex },
   )
+  const automaticDetails = createMemo(() => { changed(); return definitions().some((definition) => definition.id === 'canvas.detailMode') && props.settings.get('canvas.detailMode') === 'automatic' })
   const matches = createMemo(() => querySettingsIndex(index(), query()).flatMap((entry) => entry.matches).filter((match) => {
+    if (match.id === 'canvas.detailMinPercent' && automaticDetails()) return false
     const place = match.source === 'setting' ? location(match.definition) : { group: 'shortcuts', section: match.id.split('.')[0]! }
     const section = `${groupLabel(place.group)} - ${sectionLabel(place.group, place.section)}`
     const description = match.source === 'setting' ? match.definition.description ?? '' : ''

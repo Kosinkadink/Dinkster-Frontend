@@ -56,29 +56,41 @@ function EngineSettingRows(props: {
   const [argumentsDraft, setArgumentsDraft] = createSignal<readonly ComfyArgRow[]>([])
   const [loggersDraft, setLoggersDraft] = createSignal<readonly LoggingRow[]>([])
   let live = true
+  let writes = Promise.resolve()
+  let revision = 0
+  let stored = props.section
   onCleanup(() => { live = false })
-  createEffect(() => setValue(() => props.section.value))
+  createEffect(() => {
+    const section = props.section
+    if (!saving()) { stored = section; setValue(() => section.value) }
+  })
   const save = async (id: string, next: unknown): Promise<boolean> => {
-    if (saving() || !props.editable) return false
+    if (!props.editable) return false
     setError(undefined)
-    if (sameValue(next, props.section.value)) return true
+    if (!saving() && sameValue(next, value())) return true
+    const submitted = ++revision
     props.onSaveStart()
     setSaving(true)
     setValue(() => next)
-    try {
-      const updated = await props.connection.updateRuntimeSetting(props.category, next)
-      if (!live) return false
-      props.onSaved(updated)
-      return true
-    } catch (cause) {
-      if (live) {
-        setValue(() => props.section.value)
-        setError({ id, text: failureReason(cause) ?? message('request.settingsSaveFailed') })
+    let saved = false
+    writes = writes.then(async () => {
+      try {
+        stored = await props.connection.updateRuntimeSetting(props.category, next)
+        if (live && submitted === revision) {
+          props.onSaved(stored)
+          saved = true
+        }
+      } catch (cause) {
+        if (live && submitted === revision) {
+          props.onSaved(stored)
+          setError({ id, text: failureReason(cause) ?? message('request.settingsSaveFailed') })
+        }
+      } finally {
+        if (live && submitted === revision) setSaving(false)
       }
-      return false
-    } finally {
-      if (live) setSaving(false)
-    }
+    })
+    await writes
+    return saved
   }
   const beginList = (): void => {
     setArgumentsDraft((Array.isArray(value()) ? value() as unknown[] : []).filter((item): item is string => typeof item === 'string').map((item) => ({ id: ++comfyArgRowId, value: item })))
@@ -103,39 +115,41 @@ function EngineSettingRows(props: {
     const next = (item: unknown): unknown => props.category === 'jobs' ? { ...asRecord(value()), maxRunningJobs: item } : definition.part ? { ...asRecord(value()), [definition.part]: item } : item
     const count = (): number => Array.isArray(current()) ? (current() as unknown[]).length : Object.keys(asRecord(current())).length
     const shown = (): string => definition.kind === 'list' ? count() === 0 ? message('settingsPage.noneShortcut') : message(count() === 1 ? 'runtimeSettings.page.oneItem' : 'runtimeSettings.page.itemCount', { count: count() })
-      : typeof current() === 'boolean' ? message(current() ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off') : typeof current() === 'string' || typeof current() === 'number' ? String(current()) : message('runtimeSettings.page.unavailable')
+      : typeof current() === 'boolean' ? message(current() ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off') : typeof current() === 'string' || typeof current() === 'number' ? String(current()) : JSON.stringify(current()) ?? message('runtimeSettings.page.unavailable')
     const description = (): string => props.section.source === 'runtime' && (!props.section.persistence.available || !props.section.persistence.persisted) ? message('runtimeSettings.page.memoryOnly') : ''
     const finishList = async (): Promise<void> => {
+      const argumentsAtSubmit = argumentsDraft()
+      const loggersAtSubmit = loggersDraft()
       const submitted = props.category === 'worker-comfy-args'
-        ? argumentsDraft().map((row) => row.value).filter((item) => item.trim() !== '')
-        : { ...asRecord(value()), overrides: Object.fromEntries(loggersDraft().map((row) => [row.name, row.level])) }
-      if (await save(id, submitted)) setEditing(false)
+        ? argumentsAtSubmit.map((row) => row.value).filter((item) => item.trim() !== '')
+        : { ...asRecord(value()), overrides: Object.fromEntries(loggersAtSubmit.map((row) => [row.name, row.level])) }
+      if (await save(id, submitted) && argumentsDraft() === argumentsAtSubmit && loggersDraft() === loggersAtSubmit) setEditing(false)
     }
     return <ProductSettingRow id={id} controlId={controlId} label={message(definition.label)} description={description() || undefined}
       error={error()?.id === id ? error()?.text : undefined} fullWidth={definition.kind === 'list' && editing()}
       modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message(definition.label) })} copyIdLabel={message('runtimeSettings.page.copyId')}
       onReset={() => {}} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId(id) }]}>
       <Show when={props.editable && definition.kind !== 'locked'} fallback={<output id={controlId} class="dinkster-setting-locked">{shown()}</output>}>
-        <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} disabled={saving()} value={String(current())}
+        <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} value={String(current())}
           options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: definition.kind === 'precision' ? ({ auto: message('runtimeSettings.dtype.auto'), float16: 'FP16', bfloat16: 'BF16', float32: 'FP32' }[item] ?? item) : item }))}
           onChange={(value) => { void save(id, next(value)) }} /></Show>
-        <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} disabled={saving()} onChange={(item) => { void save(id, next(item)) }} /></Show>
-        <Show when={definition.kind === 'number'}><ProductNumberInput id={controlId} ariaLabel={message(definition.label)} ariaDescribedBy={error()?.id === id ? `${controlId}-error` : undefined} value={Number(current())} min={1} integer disabled={saving()} onCommit={(raw) => { void save(id, next(Number(raw))) }} /></Show>
-        <Show when={definition.kind === 'list'}><Show when={editing()} fallback={<><span class="dinkster-setting-none">{shown()}</span><ProductTextButton id={controlId} label={message('runtimeSettings.page.edit')} aria-label={message('runtimeSettings.page.editList', { name: message(definition.label) })} disabled={saving()} onClick={beginList} /></>}>
+        <Show when={definition.kind === 'switch'}><ProductSwitch id={controlId} label={message(definition.label)} checked={current() === true} onChange={(item) => { void save(id, next(item)) }} /></Show>
+        <Show when={definition.kind === 'number'}><ProductNumberInput id={controlId} ariaLabel={message(definition.label)} ariaDescribedBy={error()?.id === id ? `${controlId}-error` : undefined} value={Number(current())} min={1} integer onCommit={(raw) => { void save(id, next(Number(raw))) }} /></Show>
+        <Show when={definition.kind === 'list'}><Show when={editing()} fallback={<><span class="dinkster-setting-none">{shown()}</span><ProductTextButton id={controlId} label={message('runtimeSettings.page.edit')} aria-label={message('runtimeSettings.page.editList', { name: message(definition.label) })} onClick={beginList} /></>}>
           <div class="dinkster-stack">
           <Show when={props.category === 'worker-comfy-args'} fallback={<>
             <Index each={loggersDraft()}>{(row) => <div class="dinkster-actions">
-              <ProductTextInput aria-label={message('runtimeSettings.logging.loggerName')} value={row().name} disabled={saving()} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, name: event.currentTarget.value } : item))} />
-              <ProductTextInput aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} disabled={saving()} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
-              <ProductTextButton label={message('runtimeSettings.action.remove')} disabled={saving()} onClick={() => setLoggersDraft((rows) => rows.filter((item) => item.id !== row().id))} />
+              <ProductTextInput aria-label={message('runtimeSettings.logging.loggerName')} value={row().name} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, name: event.currentTarget.value } : item))} />
+              <ProductTextInput aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
+              <ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setLoggersDraft((rows) => rows.filter((item) => item.id !== row().id))} />
             </div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.logging.addOverride')} disabled={saving()} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])} />
+            <ProductTextButton label={message('runtimeSettings.logging.addOverride')} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])} />
           </>}>
-            <Index each={argumentsDraft()}>{(row, index) => <div class="dinkster-actions"><ProductTextInput aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} disabled={saving()} onInput={(event) => setArgumentsDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} /><ProductTextButton label={message('runtimeSettings.action.remove')} disabled={saving()} onClick={() => setArgumentsDraft((rows) => rows.filter((item) => item.id !== row().id))} /></div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.worker.addArgument')} disabled={saving()} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])} />
+            <Index each={argumentsDraft()}>{(row, index) => <div class="dinkster-actions"><ProductTextInput aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => setArgumentsDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} /><ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setArgumentsDraft((rows) => rows.filter((item) => item.id !== row().id))} /></div>}</Index>
+            <ProductTextButton label={message('runtimeSettings.worker.addArgument')} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])} />
           </Show>
-          <div class="dinkster-actions"><ProductTextButton label={message('runtimeSettings.page.done')} disabled={saving()} onClick={() => { void finishList() }} />
-          <ProductTextButton label={message('runtimeSettings.page.cancel')} disabled={saving()} onClick={() => { setEditing(false); setError(undefined) }} />
+          <div class="dinkster-actions"><ProductTextButton label={message('runtimeSettings.page.done')} onClick={() => { void finishList() }} />
+          <ProductTextButton label={message('runtimeSettings.page.cancel')} onClick={() => { setEditing(false); setError(undefined) }} />
           </div></div>
         </Show></Show>
       </Show>
@@ -372,6 +386,9 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
     const section = data()?.settings[category]
     return section !== undefined && editable(category, section) && knownEditor(category)
   })
+  const pageCategories = (workers: boolean | null): readonly string[] => categories().filter((category) => workers === null
+    ? !changeable().includes(category)
+    : changeable().includes(category) && (data()?.settings[category]?.mutability === 'on-worker-restart') === workers)
 
   return (
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
@@ -421,10 +438,10 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
         <Show when={error()}><p class="dinkster-field-error" role="alert">{error()}</p></Show>
         <Show when={data()}>
           <Show when={categories().length === 0}><p class="dinkster-settings-note">{message('runtimeSettings.state.empty')}</p></Show>
-          <For each={changeable().length === 0 ? [null] : [true, false]}>{(workers) => <Show when={categories().some((category) => workers === null || (data()?.settings[category]?.mutability === 'on-worker-restart') === workers)}>
+          <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
           <Show when={workers === null}><p class="dinkster-settings-note">{message('runtimeSettings.page.locked')}</p></Show>
-          <For each={categories().filter((category) => workers === null || (data()?.settings[category]?.mutability === 'on-worker-restart') === workers)}>{(category) => <Show when={data()?.settings[category]}>{(section) => <EngineSettingRows category={category} section={section()}
+          <For each={pageCategories(workers)}>{(category) => <Show when={data()?.settings[category]}>{(section) => <EngineSettingRows category={category} section={section()}
             editable={editable(category, section()) && knownEditor(category)}
             connection={props.connection} onSaveStart={invalidateLoad} onSaved={(updated) => replace(category, updated)} onCopyId={(id) => props.onCopyId?.(id)} />}</Show>}</For>
             </ProductSettingsSection>

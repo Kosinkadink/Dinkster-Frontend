@@ -32,16 +32,47 @@ afterEach(() => {
 
 describe('RuntimeSettingsPanel', () => {
 
+  it('keeps controls usable while saves finish and stores the last choice with sibling edits', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored: unknown = { diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }
+    const update = vi.fn(async (_category: string, value: unknown) => {
+      await held
+      stored = value
+      return section(value, { source: 'runtime' })
+    })
+    const { root } = mount({ categories: { granted: ['dtype-policy'], available: ['dtype-policy'] }, settings: {
+      'dtype-policy': section(stored),
+    } }, update, true)
+    await flush()
+    const choose = (label: string, option: string) => {
+      const control = root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+      expect(control.disabled).toBe(false)
+      control.click()
+      ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((item) => item.textContent === option)!.click()
+    }
+    choose('Diffusion model precision', 'BF16')
+    await flush()
+    choose('Text encoder precision', 'FP32')
+    choose('Diffusion model precision', 'FP16')
+    expect(root.querySelector('[aria-label="Diffusion model precision"]')?.textContent).toContain('FP16')
+    release()
+    await vi.waitFor(() => expect(stored).toEqual({ diffusion: 'float16', textEncoder: 'float32', vae: 'float32' }))
+    expect(root.querySelector('[aria-label="Diffusion model precision"]')?.textContent).toContain('FP16')
+    expect(root.querySelector('[aria-label="Text encoder precision"]')?.textContent).toContain('FP32')
+  })
+
   it('saves page controls immediately, preserves sibling values, and restores a refused scalar', async () => {
     const update = vi.fn(async (category: string, value: unknown) => {
       if (category === 'jobs') throw new RuntimeSettingsError(400, { error: 'invalid-settings', category, message: 'Only two jobs are allowed' })
       return section(value, { source: 'runtime', mutability: 'on-worker-restart' })
     })
-    const categories = ['dtype-policy', 'jobs', 'fp8-matmul']
+    const categories = ['dtype-policy', 'jobs', 'fp8-matmul', 'engine-policy']
     const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
       'dtype-policy': section({ diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }, { mutability: 'on-worker-restart' }),
       jobs: section({ maxRunningJobs: 2 }),
       'fp8-matmul': section(false, { writable: false }),
+      'engine-policy': section({ preview: 'latent2rgb' }, { writable: false }),
     } }, update, true)
     await flush()
     root.querySelector<HTMLButtonElement>('[aria-label="Diffusion model precision"]')!.click()
@@ -56,6 +87,11 @@ describe('RuntimeSettingsPanel', () => {
     expect(jobs.value).toBe('2')
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
     expect(root.querySelector('[role="switch"]')).toBeNull()
+    const locked = root.querySelector('output')!.closest('section')!
+    expect(locked.textContent).toContain('latent2rgb')
+    expect(locked.querySelectorAll('.dinkster-settings-note')).toHaveLength(1)
+    expect(locked.textContent).toContain('This server does not allow changing these settings from here.')
+    expect(locked.querySelector('input, [role="combobox"], [role="switch"]')).toBeNull()
     expect(root.textContent).not.toContain('Reset')
     expect(root.textContent).not.toContain('Unsaved changes')
     expect(root.textContent).toContain('Applies to workers started from now on.')
