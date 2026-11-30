@@ -331,7 +331,7 @@ function CategoryEditor(props: {
           <ProductButton size="compact" type="submit" variant="primary" disabled={!dirty() || saving()}>{message(saving() ? 'runtimeSettings.status.saving' : 'runtimeSettings.action.apply')}</ProductButton>
         </ProductActionFooter>
       </fieldset>
-      <Show when={error()}><ProductNotice tone="error"><span>{error()}</span><Show when={rejected()}>{(detail) => <><br /><span>{message('runtimeSettings.error.rejectedFlag', { flag: detail().offendingFlag, owner: detail().owner })}</span></>}</Show></ProductNotice></Show>
+      <Show when={error()}><ProductNotice tone="error" detail={<Show when={rejected()}>{(detail) => message('runtimeSettings.error.rejectedFlag', { flag: detail().offendingFlag, owner: detail().owner })}</Show>}>{error()}</ProductNotice></Show>
     </form>
   )
 }

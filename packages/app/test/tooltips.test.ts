@@ -416,7 +416,7 @@ describe('canvas tooltip provider', () => {
     const row = { inputId: 'target', valueKey: 'target', label: 'Target', viewId: 'core.saveTarget',
       spec: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' } } }
     const target = { kind: 'widget', hit: { node: { node: { type: 'Save', values: { target: { prefix: 'ComfyUI' } } } }, row } }
-    const help = 'Subfolders and filename stem only. The writer adds numbering and .png.'
+    const help = 'A number and .png are added to the name. Use / for a sub-folder.'
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toContain(help)
     expect(resolveCanvasTooltip({ ...target, connected: true }, { detailed: true })?.lines).not.toContain(help)
   })
