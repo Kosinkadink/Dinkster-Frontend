@@ -273,6 +273,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
+    const rowAlpha = ctx.globalAlpha
+    // An unset limit stays quiet even when there is no derived number to show.
+    if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
@@ -707,6 +710,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, thumbHeight, scrollbarWidth / 2)
       ctx.fill()
     }
+    ctx.globalAlpha = rowAlpha
   }
   return painter
 }

@@ -5829,7 +5829,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const value =
         hit.row.derivedValue !== undefined
           ? hit.row.derivedValue
-          : stored !== undefined ? stored : hit.row.automatic?.value ?? effectiveWidgetDefault(spec)
+          : stored !== undefined ? stored : hit.row.automatic?.value
+            ?? (hit.row.optional === true && spec.default === undefined && (hit.row.viewId === 'core.number' || hit.row.viewId === 'core.slider')
+              ? undefined : effectiveWidgetDefault(spec))
       const reg = registry()
       const resolve = reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined
       const schema = resolve(hit.node.node.type)

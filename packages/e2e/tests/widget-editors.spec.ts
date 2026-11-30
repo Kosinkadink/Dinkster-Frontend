@@ -5,6 +5,40 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('an unset optional number stays empty until zero is entered and sent to a run', async ({ page }) => {
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'optional-number', schemaWire: 2 },
+    nodes: { OptionalNumber: { displayName: 'Optional number', outputNode: true, body: [
+      { kind: 'input', id: 'minimum', type: { kind: 'concrete', types: ['INT'] }, required: false,
+        widget: { type: 'NUMBER', step: 1 } },
+    ] } },
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    await window.__dinksterTest!.app.openDocument({ nodes: [{ id: 1, type: 'OptionalNumber', widgets_values: [] }], links: [] }, 'Optional number')
+    window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 100, scale: 1 })
+  })
+  const point = await nodeRowPoint(page, 'n1', 'minimum')
+  await page.mouse.click(point.x, point.y)
+  const field = page.locator('.widget-in-row-field input')
+  await expect(field).toHaveValue('')
+  await field.fill('0')
+  await field.press('Enter')
+  await expect(field).toHaveCount(0)
+  const result = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.compileTab(app.activeTab()!, { kind: 'partial', targets: [{ node: 'n1', instancePath: [] }] })
+  })
+  expect(result.ok).toBe(true)
+  if (result.ok) expect(result.artifact.prompt.n1!.inputs).toEqual({ minimum: 0 })
+  await page.mouse.click(point.x, point.y)
+  await expect(field).toHaveValue('0')
+  await field.press('ArrowDown')
+  await expect(field).toHaveValue('-1')
+  await field.press('Escape')
+})
+
 catalogTest('a Slider with an overflowing range explains its Number fallback', async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
