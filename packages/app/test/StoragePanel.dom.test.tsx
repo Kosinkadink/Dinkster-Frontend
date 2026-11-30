@@ -20,6 +20,7 @@ it('assigns an observed child inside its parent and refuses stale undo without l
     locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: [] })),
     revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
+  let unavailable = false
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
   const connection = new DinksterConnection({ id: asConnectionId('storage-discovery'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url, init) => {
@@ -33,7 +34,7 @@ it('assigns an observed child inside its parent and refuses stale undo without l
       }
       if (path === '/api/models/settings') return json(state)
       if (path === '/api/models/locations/models/children') return json({ location: 'models', revision: state.revision,
-        knownKinds: ['model/lora', 'model/vae'], children: { status: 'truncated', entries: [
+        knownKinds: ['model/lora', 'model/vae'], children: unavailable ? { status: 'unavailable', reason: 'permission-denied' } : { status: 'truncated', entries: [
           { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
           { name: 'portraits', kinds: [], state: 'available' },
           { name: 'outside', kinds: [], state: 'symlink' },
@@ -74,6 +75,14 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   expect(state.settings.readFoldersWhileRunning).toBe(true)
   await vi.waitFor(() => expect(root.textContent).toContain('Not recognized: portraits'))
   expect(root.querySelector('[data-model-location="models-child"]')).toBeNull()
+  unavailable = true
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Sub-folders could not be read.'))
+  expect(parentRow().textContent).not.toContain('Not recognized:')
+  expect(parentRow().textContent).not.toContain('Set what portraits holds')
+  button('Try again').click()
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Sub-folders could not be read.'))
 })
 
 it('loads the current account folders when account discovery supersedes the startup read', async () => {

@@ -397,8 +397,12 @@ export function StorageFolders(props: {
         <ProductCountStrip label={message('storagePanel.kinds')} segments={kinds(location.mounts)} />
         <Show when={kinds(location.mounts).length === 0 && location.readError === undefined && failures().length === 0}><p class="dinkster-metadata">{message('storagePanel.noKinds')}</p></Show>
         <Show when={!location.kind}>
-          <Show when={childrenError()}><ProductNotice tone="warning">{childrenError()}<ProductTextButton label={message('common.tryAgain')} onClick={() => setDiscoveryRead((value) => value + 1)} /></ProductNotice></Show>
-          <Show when={children()?.children.status === 'unavailable'}><ProductNotice>{message('storagePanel.childrenUnavailable')}<ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }} /></ProductNotice></Show>
+          <Show when={childrenError()}><ProductNotice tone="warning"><span class="storage-save-warning">
+            <span>{childrenError()}</span><ProductTextButton label={message('common.tryAgain')} onClick={() => setDiscoveryRead((value) => value + 1)} />
+          </span></ProductNotice></Show>
+          <Show when={children()?.children.status === 'unavailable'}><ProductNotice><span class="storage-save-warning">
+            <span>{message('storagePanel.childrenUnavailable')}</span><ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }} />
+          </span></ProductNotice></Show>
           <Show when={children()?.children.status === 'truncated'}><ProductNotice>{message('storagePanel.childrenPartial')}</ProductNotice></Show>
           <For each={boundaries()}>{(entry) => <p class="dinkster-metadata">{message(entry.state === 'symlink' ? 'storagePanel.childLink' : 'storagePanel.childUnavailable', { folder: entry.name })}</p>}</For>
           <Show when={unknown().length > 0}><p class="dinkster-metadata">{message('storagePanel.notRecognized', { folders: unknown().map((entry) => entry.name).join(', ') })}</p>
