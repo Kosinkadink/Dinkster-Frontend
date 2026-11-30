@@ -259,7 +259,7 @@ export interface ProductConfirmationProps {
   children?: JSX.Element
   error?: string | undefined
   pending?: boolean
-  pendingMessage?: string
+  pendingMessage?: string | undefined
   disabled?: boolean
   onConfirm: () => void
   onCancel: () => void
