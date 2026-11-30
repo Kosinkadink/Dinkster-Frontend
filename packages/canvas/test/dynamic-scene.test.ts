@@ -343,6 +343,35 @@ it('keeps held count estimates and their provenance on wires through independent
   expect(JSON.stringify(document)).toBe(before)
 })
 
+it('refreshes held counts without requiring a layout generation change', () => {
+  const frames = parseDinksterSchema('Frames', { body: [
+    { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } }, listCount: { formula: 'frames(file)' } },
+  ] } as never).schema!
+  const document = docOf({ g0: {
+    nodes: { source: { type: 'Frames', values: { file: {
+      digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '',
+    } } }, sink: { type: 'Sink' } }, links: [[['source', 'out'], ['sink', 'in']]],
+  } }, { g0: { nodes: {} } })
+  const input = { document, graphId: 'g0', resolve: documentResolver(document, (type) => type === 'Frames' ? frames : schemas[type]),
+    tokens: defaultTokens, measure, widgetMeasure, layoutGeneration: {} }
+  let count: number | undefined = 7
+  const fileFacts = () => count === undefined ? undefined : { frames: count }
+  const estimate = () => count === undefined ? undefined : { kind: 'estimate' as const, count, sources: ['last-run' as const] }
+  const fact = (providers: Pick<Parameters<typeof buildScene>[0], 'fileFacts' | 'listCountEstimateOf'>) =>
+    buildScene({ ...input, ...providers }).links[0]?.listCountFact
+  for (const providers of [{ fileFacts }, { listCountEstimateOf: estimate }]) {
+    for (count of [7, 3, 0, undefined]) {
+      expect(fact(providers)).toEqual(count === undefined ? undefined : {
+        kind: 'estimate', count, sources: ['fileFacts' in providers ? 'asset' : 'last-run'],
+      })
+    }
+    count = 11
+    expect(fact(providers)?.count).toBe(11)
+    expect(fact({})).toBeUndefined()
+  }
+})
+
 it('counts scalar arrivals into joined lists without treating region iterations as inner list items', () => {
   const text: TypeExpr = { kind: 'concrete', name: 'STRING' }
   const texts: TypeExpr = { kind: 'list', element: text }

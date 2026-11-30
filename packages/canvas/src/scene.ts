@@ -897,6 +897,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     return resolvePrimitive(graphId, node, path)
   })
   const view = input.document.view.graphs[input.graphId]
+  // Held providers can change their answers without changing layout generation or identity.
+  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined) positionedSceneCache.delete(def)
   const positioned = positionedSceneCache.get(def)
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
       positioned?.graph === def && graphMatchesSnapshot(positioned.graphSnapshot, def) &&
@@ -2127,7 +2129,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
   }
-  if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
+  if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
+      input.fileFacts === undefined && input.listCountEstimateOf === undefined) {
     positionedSceneCache.set(def, {
       graph: def,
       graphSnapshot: snapshotGraph(def),
