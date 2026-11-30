@@ -376,8 +376,8 @@ export function SettingsDialog(props: {
     .filter((id) => {
       if (id === 'general') return true
       if (id === 'engine') return (props.backends?.length ?? 0) > 0
-      if (id === 'machines') return props.machines !== undefined
       if (id === 'storage') return props.storageConnection !== undefined
+      if (id === 'machines') return props.machines !== undefined
       if (id === 'shortcuts') return shortcutCommands().length > 0
       if (id === 'packs' && props.packSettings !== undefined) return true
       return definitions().some((definition) => location(definition).group === id)

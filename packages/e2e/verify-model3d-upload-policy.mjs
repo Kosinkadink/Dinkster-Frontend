@@ -189,9 +189,7 @@ try {
           ).toBeVisible();
         }
         const label = (surface === "quick-list" ? quick : editor).getByText(
-          surface === "quick-list"
-            ? `Up to ${expectedLabel}`
-            : `Uploads up to ${expectedLabel} per file`,
+          `up to ${expectedLabel}`,
           { exact: true },
         );
         await expect(label).toBeVisible();
