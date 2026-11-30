@@ -30,7 +30,7 @@
 .app-view.mobile-presentation [data-testid='app-view-arrange-toggle'],
 .app-view.mobile-presentation [data-testid='app-view-queue'] { flex: 1; justify-content: center; }
 .app-view-titles { flex: 1; min-width: 0; }
-.app-view-title { margin: 0; font-size: 20px; font-weight: 700; }
+.app-view-title { margin: 0; font-size: var(--dinkster-type-title-size); font-weight: var(--dinkster-weight-bold); }
 .app-view-description { margin: 4px 0 0; color: var(--dinkster-text-secondary); }
 .app-layout-queue {
   display: flex;
@@ -74,15 +74,15 @@
 }
 .app-view-drag-handle:active { cursor: grabbing; }
 .app-view-drag-handle:disabled { color: var(--dinkster-text-disabled); cursor: default; }
-.app-view-context { color: var(--dinkster-text-secondary); font-weight: 400; font-size: 11px; }
+.app-view-context { color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); font-size: var(--dinkster-type-metadata-size); }
 .app-view-rename-field { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .app-view-rename { flex: 1; min-width: 0; }
 .app-view-row-tools { display: flex; gap: 2px; }
 .app-view-widget-preview { display: block; width: 100%; }
 .app-view-widget-action { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .app-view-color { justify-content: flex-start; }
-.app-view-readonly { margin: 0; color: var(--dinkster-text-secondary); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.app-view-hint { color: var(--dinkster-text-secondary); font-size: 11px; }
+.app-view-readonly { margin: 0; color: var(--dinkster-text-secondary); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.app-view-hint { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
 .app-view-stale { margin: 0; color: var(--dinkster-warning-foreground); }
 .app-layout-arrange-controls {
   display: flex;
@@ -284,7 +284,7 @@
   padding: 4px 8px;
   box-sizing: border-box;
   color: var(--dinkster-text-secondary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 .app-preview-count { color: var(--dinkster-text-secondary); }
 .app-preview-download {

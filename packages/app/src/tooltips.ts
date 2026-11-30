@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatWidgetValue, isIntegerWidgetValue, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
@@ -268,7 +268,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? 'Nothing: the node feeding this wire was skipped'
       : state === 'unknown' ? 'The wire has no known value yet' : undefined
-    const prefix = absence !== undefined ? '' : state === 'expected'
+    const prefix = absence !== undefined || saveTarget && !t.connected ? '' : state === 'expected'
       ? 'Arriving: '
       : state === 'cached'
         ? 'Retained last-resolved value: '
@@ -281,10 +281,14 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
               : 'Value: '
     const storedPrefix = 'Stored: '
     const incomingValue = t.companion?.value ?? value
+    const readout = (value: Json): readonly string[] =>
+      isNumberWidget(row.spec)
+        ? [formatReadOnlyWidgetValue(value, row.spec)]
+        : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
     const incomingReadout = absence === undefined
-      ? context.widgetReadout?.(row, incomingValue) ?? [formatWidgetValue(incomingValue, row.spec)] : [absence]
+      ? saveTarget && !t.connected && t.destination !== undefined ? [t.destination] : readout(incomingValue) : [absence]
     const storedReadout = t.companion && t.connected
-      ? (context.widgetReadout?.(row, value) ?? [formatWidgetValue(value, row.spec)])
+      ? readout(value)
         .map((text, index) => index === 0 ? `${text}. Used again when the wire is removed.` : text) : []
     const storedMinimum = storedReadout.length === 0 ? 0 : measure(`${storedPrefix}${storedReadout[0]}`) +
       (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
@@ -299,7 +303,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(note === undefined ? {} : { note }),
       lines: [...incoming, ...stored, ...(!t.connected && saveTarget ? [
         ...(input?.tooltip ? [input.tooltip] : []),
-        translate('saveTargetWidget.naming', { suffix: typeof options['suffix'] === 'string' ? options['suffix'] : '' }),
+        typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
+          ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })
+          : translate('saveTargetWidget.naming'),
       ] : [])],
       ...(opts.detailed && detail.length ? { detail } : {}),
       ...(context.measureLine === undefined && (incomingReadout.length > 1 || storedReadout.length > 1) ? { fit: (lines: number, measureLine: (text: string) => number) =>

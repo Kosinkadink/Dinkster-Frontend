@@ -2133,6 +2133,38 @@ describe('stateful tooltip labels', () => {
     return controller
   }
 
+  it('shows nested chrome help once and restores outer ownership after detaching', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const identity = document.createElement('div')
+    const target = document.createElement('button')
+    target.dataset['tooltipLabel'] = 'Unpublished project sources'
+    identity.append(target)
+    root.append(identity)
+    document.body.append(root)
+    const outer = labelController()
+    const inner = labelController()
+    const detachOuter = attachDomTooltips(root, outer)
+    const detachInner = attachDomTooltips(identity, inner)
+    try {
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      vi.runOnlyPendingTimers()
+      expect(inner.visible?.lines).toEqual(['Unpublished project sources'])
+      expect(outer.visible).toBeUndefined()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+      target.focus()
+      expect(inner.visible?.lines).toEqual(['Unpublished project sources'])
+      expect(outer.visible).toBeUndefined()
+      detachInner()
+      expect(inner.visible).toBeUndefined()
+      target.blur()
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      vi.runOnlyPendingTimers()
+      expect(outer.visible?.lines).toEqual(['Unpublished project sources'])
+    } finally { detachInner(); detachOuter(); vi.useRealTimers() }
+  })
+
   it('shows hover-only help on rest, dismisses it on press, and never restores it from focus', () => {
     vi.useFakeTimers()
     const root = document.createElement('div')

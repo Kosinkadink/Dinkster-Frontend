@@ -170,7 +170,7 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   ).toHaveValue('/environments/studio')
   await expect(
     page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-  ).toHaveValue('GPU-second')
+  ).toHaveCount(0)
   await expect(page.getByLabel('Supervisor port', { exact: true })).toHaveValue(
     '18272',
   )
@@ -256,12 +256,10 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
 })
 
 for (const selection of [
-  { variant: 'linux-nvidia', assigned: '', gpus: ['GPU-second'] },
-  { variant: 'linux-nvidia', assigned: 'GPU-second', gpus: ['GPU-second'] },
-  { variant: 'linux-cpu', assigned: '', gpus: [] },
-  { variant: 'linux-cpu', assigned: 'GPU-second', gpus: [] },
+  { variant: 'linux-nvidia', gpus: ['GPU-second'] },
+  { variant: 'linux-cpu', gpus: [] },
 ]) {
-  test(`inspection carries ${selection.variant} assignment from tools (${selection.assigned || 'blank'}) into review`, async ({
+  test(`inspection carries ${selection.variant} assignment from tools into review`, async ({
     page,
   }) => {
     await page.goto('/desktop-environments.html')
@@ -272,9 +270,6 @@ for (const selection of [
     await page
       .getByLabel('Install location', { exact: true })
       .fill('/environments/new')
-    await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
-      .fill(selection.assigned)
     await page.evaluate((value) => {
       window.dinksterProjects!.inspect = async () => ({
         result: { operation: 'catalog', status: 'clean', plan: [] },
@@ -305,7 +300,7 @@ for (const selection of [
       page.getByLabel('Hardware variant', { exact: true }),
     ).toHaveText(selection.variant)
     await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
+      .getByLabel('Hardware variant', { exact: true })
       .evaluate((input) => {
         window.scrollTo(
           0,
@@ -313,18 +308,21 @@ for (const selection of [
         )
       })
     await page.screenshot({
-      path: `test-results/captures/assignment-${selection.variant}-${selection.assigned || 'blank'}.png`,
+      path: `test-results/captures/assignment-${selection.variant}.png`,
     })
     await expect(
       page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-    ).toHaveValue(selection.gpus.join(','))
+    ).toHaveCount(0)
     await page
       .getByRole('button', { name: 'Review environment plan', exact: true })
       .click()
     const engines = await page.evaluate(() => {
       const calls = (
         window as unknown as {
-          environmentCalls: { kind: string; environment?: DesktopEnvironment }[]
+          environmentCalls: {
+            kind: string
+            environment?: DesktopEnvironment
+          }[]
         }
       ).environmentCalls
       return calls.find((call) => call.kind === 'plan')?.environment?.engines
@@ -345,9 +343,6 @@ for (const subset of [false, true]) {
     await page
       .getByLabel('Install location', { exact: true })
       .fill('/environments/new')
-    await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
-      .fill(subset ? 'GPU-second' : '')
     await page.evaluate((subset) => {
       window.dinksterProjects!.inspect = async () => ({
         result: { operation: 'catalog', status: 'clean', plan: [] },
@@ -387,20 +382,14 @@ for (const subset of [false, true]) {
     await page
       .getByRole('button', { name: 'Inspect hardware and variants' })
       .click()
-    const assignment = page.getByLabel('Assigned NVIDIA devices', {
-      exact: true,
-    })
     const variant = page.getByLabel('Hardware variant', { exact: true })
-    await expect(assignment).toHaveValue(
-      subset ? 'GPU-second' : 'GPU-first,GPU-second',
-    )
     for (const [build, gpus] of [
       ['win-cpu', []],
       ['win-nvidia', subset ? ['GPU-second'] : ['GPU-first', 'GPU-second']],
       ['win-nvidia-older', ['GPU-second']],
     ] as const) {
       await chooseOption(variant, build)
-      await assignment.evaluate((input) =>
+      await variant.evaluate((input) =>
         window.scrollTo(
           0,
           window.scrollY + input.getBoundingClientRect().top - 100,
@@ -409,7 +398,6 @@ for (const subset of [false, true]) {
       await page.screenshot({
         path: `test-results/captures/choice-${build}-${subset}.png`,
       })
-      await expect(assignment).toHaveValue(gpus.join(','))
       await page
         .getByRole('button', { name: 'Review environment plan', exact: true })
         .click()
@@ -451,10 +439,30 @@ test('a refused inspection preserves the explicit device assignment', async ({
     .click()
   await expect(
     page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-  ).toHaveValue('GPU-second')
+  ).toHaveCount(0)
   await expect(page.getByLabel('Hardware variant', { exact: true })).toHaveText(
     'Keep current / inspect first',
   )
+  await page
+    .getByRole('button', { name: 'Review environment plan', exact: true })
+    .click()
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            environmentCalls: {
+              kind: string
+              environment?: DesktopEnvironment
+            }[]
+          }
+        ).environmentCalls.find((call) => call.kind === 'plan')?.environment
+          ?.engines,
+    ),
+  ).toEqual([
+    expect.objectContaining({ id: 'preview', gpus: [] }),
+    expect.objectContaining({ id: 'render', gpus: ['GPU-second'] }),
+  ])
 })
 
 test('install requires explicit variant and shows field errors without a native request', async ({
@@ -559,6 +567,9 @@ test('read-only source review never offers Apply and source/development intent s
     page.getByLabel('Source kind', { exact: true }),
     'Development - unpublished sources',
   )
+  await expect(
+    page.getByLabel('Pack sources (one per line, optional)', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByLabel('Engine source', { exact: true })
     .fill('/sources/engine')
@@ -566,6 +577,9 @@ test('read-only source review never offers Apply and source/development intent s
     .getByRole('textbox', { name: 'Frontend dev server', exact: false })
     .fill('http://localhost:5173')
   await page.getByText('Advanced settings', { exact: true }).click()
+  await expect(
+    page.getByLabel('Mirrors, in order', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByRole('button', { name: 'Inspect hardware and variants' })
     .click()

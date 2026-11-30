@@ -122,6 +122,7 @@ import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
+import { StorageGallery } from './storage.js'
 import { SecretsGallery } from './secrets.js'
 import { LogGallery } from './log.js'
 import { FolderBrowserGallery } from './folder-browser.js'
@@ -246,7 +247,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -273,6 +274,8 @@ function Gallery() {
             ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
+            : route() === '#storage'
+            ? 'Storage'
             : (navigation.find((item) => item.href === route())?.label ??
               (route() === '#models' ? 'Models' : route() === '#project-loading' ? 'Project loading' : route() === '#menu-filter' ? 'Menu filter' : route() === '#menu-alignment' ? 'Menu alignment' : route() === '#segmented-states' ? 'Segmented choices' : route() === '#page-loading' ? 'Page loading' : route() === '#setup-components' ? 'Setup feedback' : route() === '#resource-usage' ? 'Resource usage' : route() === '#run-controls' ? 'Run controls' : 'Buttons and fields'))
         }
@@ -418,6 +421,11 @@ function Gallery() {
                 <ProductNotice>Choose a folder for the installation.</ProductNotice>
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
+                <ProductNotice tone="status">Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
+                <ProductPanel fill="quiet">
+                  <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
+                </ProductPanel>
               </Section>
               <Section title="Choice descriptions" components="ProductMenu">
                 <ProductMenu
@@ -601,6 +609,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#settings'}>
               <SettingsGallery />
+            </Match>
+            <Match when={route() === '#storage'}>
+              <StorageGallery />
             </Match>
             <Match when={route() === '#models'}>
               <ModelsGallery />
@@ -1211,6 +1222,7 @@ function Gallery() {
                 />
               </Section>
               <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
+                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductTextButton label="Restart engine" onClick={() => complete('Engine restart chosen')} />} />
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
                 <ProductPanelMessage message="No packs installed" />
@@ -1909,7 +1921,7 @@ function GalleryRoot() {
   createEffect(() => {
     document.documentElement.dataset.density = route().startsWith('#site-')
       ? 'site'
-      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment', '#choose-folder'].includes(route()) &&
+      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment', '#choose-folder'].includes(route()) &&
           narrow()
         ? 'site'
         : 'app'

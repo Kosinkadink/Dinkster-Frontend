@@ -84,7 +84,7 @@ try {
     }
     if (answer === 'failure' || answer === 'denied') {
       await expect(settings.getByRole('alert')).toContainText(answer === 'denied'
-        ? 'You do not have access to agent permissions.' : 'Could not load agent permissions')
+        ? 'You do not have access to agent permissions' : 'Could not load agent permissions')
       await expect(panel).toHaveCount(0)
       if (answer === 'denied') await expect(settings.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
     } else {

@@ -88,7 +88,7 @@ test.beforeEach(async ({ page }, testInfo) => {
       type: 'AppViewTest', displayName: 'App View Test', category: 'test', source: 'v3', isOutputNode: false,
       body: [
         widget('count', 'INT', 5, { min: 0, max: 100, step: 5 }),
-        widget('title', 'STRING', 'old'),
+        widget('title', 'STRING', 'old', { placeholder: 'Title hint' }),
         widget('enabled', 'BOOLEAN', false),
         widget('choice', 'COMBO', 'alpha', { options: ['alpha', 'beta', 'gamma'] }),
         widget('color', 'COLOR', '#112233'),
@@ -335,6 +335,7 @@ test('control coverage: string/boolean/combo edit inline; ASSET renders read-onl
   await expect(combo).toHaveAttribute('data-selected-id', '0')
   expect(await combo.evaluate((element) => element.tagName)).toBe('BUTTON')
 
+  await expect(page.getByTestId('app-view-text')).toHaveAttribute('placeholder', 'Title hint')
   await page.getByTestId('app-view-text').fill('new text')
   await page.getByTestId('app-view-text').blur()
   const boolean = page.getByTestId('app-view-boolean')

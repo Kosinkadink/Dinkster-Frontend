@@ -175,6 +175,15 @@ describe('compact FLOAT precision', () => {
     [0.1, 0, '0.0'],
     [0.01, 0, '0.00'],
     [1e-5, -1.2, '-1.20000'],
+    [0.1, 0.5019607843137255, '0.502'],
+    [0.1, -0.0000102, '-0.0000102'],
+    [0.1, 8, '8.0'],
+    [0.01, 1, '1.00'],
+    [0.1, 1.23456, '1.2346'],
+    [1e-5, 1.2345678, '1.23457'],
+    [1e-5, -0.0000102, '-0.00001'],
+    [1e-5, -0.000000102, '-0.000000102'],
+    [0.1, -0, '0.0'],
     [2.5e-3, 9007199254740991, '9007199254740991.0000'],
     [1e3, 1e21, '1000000000000000000000.0'],
   ])('formats step %s and value %s as %s without changing the value', (step, value, expected) => {
@@ -724,7 +733,7 @@ describe('compact views', () => {
       expect(r.kind('FLOAT')!.defaultView(spec('FLOAT', options))).toBe('core.number')
     }
     expect(formatCompactFloat(1.2, slider)).toBe('1.200')
-    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('2')
+    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('1.8')
   })
 
   it('retains a dynamic Slider choice and explains every incompatible range without offering unbounded sliders', () => {

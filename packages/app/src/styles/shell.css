@@ -19,7 +19,7 @@
   border-radius: var(--dinkster-radius-small);
   color: var(--dinkster-text-primary);
   background: var(--dinkster-surface-panel);
-  font-size: 12px;
+  font-size: var(--dinkster-type-canvas-size);
   white-space: nowrap;
 }
 
@@ -32,8 +32,6 @@
 }
 
 .sidebar-button:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.sidebar-button[aria-disabled='true'] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
-.sidebar-button[aria-disabled='true']:hover { color: var(--dinkster-text-secondary); background: transparent; }
 
 .sidebar-button[aria-pressed='true'] {
   color: var(--dinkster-text-primary);

@@ -416,7 +416,7 @@ describe('canvas tooltip provider', () => {
     const row = { inputId: 'target', valueKey: 'target', label: 'Target', viewId: 'core.saveTarget',
       spec: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' } } }
     const target = { kind: 'widget', hit: { node: { node: { type: 'Save', values: { target: { prefix: 'ComfyUI' } } } }, row } }
-    const help = 'Subfolders and filename stem only. The writer adds numbering and .png.'
+    const help = 'A number and .png are added to the name. Use / for a sub-folder.'
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toContain(help)
     expect(resolveCanvasTooltip({ ...target, connected: true }, { detailed: true })?.lines).not.toContain(help)
   })
@@ -437,9 +437,9 @@ describe('canvas tooltip provider', () => {
   })
 
   it.each([
-    ['expected', 'Arriving: 1.30'],
-    ['cached', 'Retained last-resolved value: 1.30'],
-    ['stale', 'Stale/unproven value: 1.30'],
+    ['expected', 'Arriving: 1.3'],
+    ['cached', 'Retained last-resolved value: 1.3'],
+    ['stale', 'Stale/unproven value: 1.3'],
     ['unknown', 'The wire has no known value yet'],
     ['nothing', 'Nothing: the node feeding this wire was skipped'],
   ] as const)('names the %s connected display state and dormant stored value truthfully', (state, line) => {
@@ -454,7 +454,7 @@ describe('canvas tooltip provider', () => {
     }
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
       line,
-      'Stored: 8.00. Used again when the wire is removed.',
+      'Stored: 8. Used again when the wire is removed.',
     ])
   })
 

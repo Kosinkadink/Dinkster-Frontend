@@ -233,6 +233,8 @@ test('output noodle dropped on empty opens input-compatible search; Escape cance
   await expect(palette).toHaveAttribute('data-link-drop', 'in')
 
   const search = page.getByTestId('palette-search')
+  await search.fill('reroute')
+  await expect(page.locator('[data-key="entry:__dinkster.reroute"]')).toBeVisible()
   // PreviewImage accepts IMAGE - present.
   await search.fill('preview image')
   await expect(page.locator('[data-key="entry:dinkster.image.preview_image"]')).toBeVisible()

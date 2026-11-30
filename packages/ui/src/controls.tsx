@@ -2,11 +2,13 @@ import {
   For,
   Show,
   createComputed,
+  createContext,
   createSignal,
   createUniqueId,
   onCleanup,
   onMount,
   splitProps,
+  useContext,
   type JSX,
 } from 'solid-js'
 import { CircleAlert, Clock, LoaderCircle, X, type LucideIcon } from 'lucide-solid'
@@ -474,18 +476,32 @@ export function ProductTextInput(
   useFieldFocus()
   const [local, input] = splitProps(props, ['density'])
   return (
-    <input {...input} data-density={local.density} class="dinkster-input" />
+    <input {...input} spellcheck={false} data-density={local.density} class="dinkster-input" />
   )
+}
+
+const ProductSpellcheckContext = createContext<() => boolean>(() => true)
+
+export function ProductSpellcheckProvider(props: { readonly enabled: boolean; readonly children: JSX.Element }) {
+  return <ProductSpellcheckContext.Provider value={() => props.enabled}>{props.children}</ProductSpellcheckContext.Provider>
+}
+
+export function useProductSpellcheck(): () => boolean {
+  return useContext(ProductSpellcheckContext)
 }
 
 export function ProductTextArea(
   props: Omit<
     JSX.TextareaHTMLAttributes<HTMLTextAreaElement>,
     'class' | 'style'
-  >,
+  > & { density?: 'canvas' },
 ) {
   useFieldFocus()
-  return <textarea {...props} class="dinkster-input dinkster-textarea" />
+  const spellcheck = useProductSpellcheck()
+  const [local, input] = splitProps(props, ['density'])
+  return (
+    <textarea {...input} spellcheck={spellcheck() && (input.spellcheck ?? true)} data-density={local.density} class="dinkster-input dinkster-textarea" />
+  )
 }
 
 export function ProductCheckbox(
@@ -554,6 +570,12 @@ export function ProductRadio(
   )
 }
 
+export function ProductFieldError(props: { id?: string | undefined; testId?: string; children: JSX.Element }) {
+  return <p id={props.id} data-testid={props.testId} class="dinkster-field-error" role="alert">
+    <ProductIcon icon={CircleAlert} />{props.children}
+  </p>
+}
+
 export function ProductField(props: (
   | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
@@ -581,17 +603,10 @@ export function ProductField(props: (
           return props.error ? 'true' : undefined
         },
       })}
-      <Show when={props.error || props.description}>
-        <p
-          id={`${id}-message`}
-          class={props.error ? 'dinkster-field-error' : 'dinkster-description'}
-          role={props.error ? 'alert' : undefined}
-        >
-          <Show when={props.error}>
-            <ProductIcon icon={CircleAlert} />
-          </Show>
-          {props.error || props.description}
-        </p>
+      <Show when={props.error} fallback={<Show when={props.description}>
+        <p id={`${id}-message`} class="dinkster-description">{props.description}</p>
+      </Show>}>
+        <ProductFieldError id={`${id}-message`}>{props.error}</ProductFieldError>
       </Show>
     </div>
   )

@@ -119,11 +119,14 @@ it('retires account caches and the event stream on verified identity changes, ne
     signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }
   let status = signedOut
   let delayed: Promise<Response> | undefined
+  let requestSignal: AbortSignal | null | undefined
   const sockets: WebSocketLike[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
-    fetchFn: async (url) => url.includes('/docs/pages/')
-      ? new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
-      : delayed ?? jsonResponse(200, status),
+    fetchFn: async (url, init) => {
+      if (url.includes('/docs/pages/')) return new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
+      if (url.endsWith('/needs')) requestSignal = init?.signal
+      return delayed ?? jsonResponse(200, url.endsWith('/needs') ? { packs: [], extra: [], unknown: [] } : status)
+    },
     webSocketFactory: () => {
       const socket: WebSocketLike = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
         send() {}, close() {} }
@@ -143,8 +146,18 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.onEvent((event) => events.push(event))
   const oldMessage = sockets.at(-1)!.onmessage!
   const oldValues = connection.values()
+  let finishNeeds!: (value: Response) => void
+  delayed = new Promise((resolve) => { finishNeeds = resolve })
+  const oldNeeds = connection.projectNeeds('default')
+  const needsRefused = expect(oldNeeds).rejects.toMatchObject({ name: 'AbortError', message: 'Account changed' })
+  expect(requestSignal?.aborted).toBe(false)
+  delayed = undefined
   status = { ...signedOut, signedIn: true, principalRevision: 'verified-a' }
   await connection.accountStatus()
+  expect(requestSignal?.aborted).toBe(true)
+  finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }))
+  await needsRefused
+  expect(await connection.projectNeeds('default')).toEqual({ packs: [], extra: [], unknown: [] })
   expect(connection.principalGeneration.get()).toBe(localGeneration + 1)
   expect(await connection.fetchDocsPage('test', 'digest')).toBe('verified-a')
   const query = { jobId: 'job-local', nodeId: 'n1', outputId: 'out' }
@@ -792,6 +805,63 @@ describe('shared model management', () => {
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
     revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
 
+  it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
+    let payload: unknown = fixtures['available']
+    let status = 200
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: state.project,
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(status, payload)
+      } })
+    const read = () => connection.fetchModelLocationChildren('studio / models', 'shared:7')
+    const available = await read()
+    expect(requested?.url).toBe('/engine/api/models/locations/studio%20%2F%20models/children?project=work+%2F+client&revision=shared%3A7')
+    expect(requested?.init?.cache).toBe('no-store')
+    expect(available.children.status).toBe('available')
+    if (available.children.status === 'unavailable') throw new Error('Expected discovered entries')
+    expect(available.children.entries.find((row) => row.name === 'upscale_models')?.kinds).toEqual(['model/upscale', 'model/upscaler'])
+    expect(available.children.entries.find((row) => row.name === 'not_a_known_kind')).toEqual({ name: 'not_a_known_kind', kinds: [], state: 'available' })
+    expect(available.children.entries.find((row) => row.name === 'linked')?.state).toBe('symlink')
+    for (const key of ['truncated', 'unavailable']) {
+      payload = fixtures[key]
+      expect((await read()).children.status).toBe(key)
+    }
+    payload = { ...available, children: { status: 'unavailable', reason: 'unsupported' } }
+    expect((await read()).children).toEqual({ status: 'unavailable', reason: 'unsupported' })
+    for (const invalid of [
+      { ...available, location: 'another-root' },
+      { ...available, revision: 'shared:6' },
+      { ...available, children: { status: 'available' } },
+      { ...available, children: { status: 'available', entries: [...available.children.entries, available.children.entries[0]] } },
+      { ...available, children: { status: 'unavailable', reason: 'unknown' } },
+      { ...available, children: { status: 'available', entries: [{ name: 'linked', kinds: [], state: 'available-ish' }] } },
+      { ...available, children: { status: 'available', entries: [{ name: 'models', kinds: ['media/image'], state: 'available' }] } },
+    ]) {
+      payload = invalid
+      await expect(read()).rejects.toThrow('Malformed model folder children')
+    }
+    status = 409
+    payload = { error: 'model settings changed; refresh' }
+    await expect(read()).rejects.toMatchObject({ status: 409 })
+    const cancel = new AbortController()
+    cancel.abort(new Error('Panel closed'))
+    await expect(connection.fetchModelLocationChildren('studio / models', 'shared:7', cancel.signal)).rejects.toThrow('Panel closed')
+    let transportSignal: AbortSignal | undefined
+    const waiting = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_, init) => {
+        transportSignal = init?.signal ?? undefined
+        return new Promise((_, reject) => transportSignal?.addEventListener('abort', () => reject(transportSignal?.reason), { once: true }))
+      } })
+    const closing = new AbortController()
+    const pending = waiting.fetchModelLocationChildren('studio / models', 'shared:7', closing.signal)
+    const canceled = expect(pending).rejects.toThrow('Panel closed')
+    closing.abort(new Error('Panel closed'))
+    await canceled
+    expect(transportSignal?.aborted).toBe(true)
+  })
+
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {
     const calls: { url: string; body: unknown }[] = []
     let status = 200
@@ -820,7 +890,7 @@ describe('shared model management', () => {
     await expect(connection.setModelLocationEnabled('studio / second', true)).resolves.toMatchObject({ restartRequired: true, locations: [{ enabled: true }] })
     expect(calls.at(-1)).toEqual({ url: '/engine/api/models/locations/studio%20%2F%20second/projects/work%20%2F%20client', body: { enabled: true } })
     status = 409
-    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toThrow('Refresh before saving')
+    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 409 })
     status = 400
     payload = { error: 'not a directory: /archive/models' }
     await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 400, serverMessage: 'not a directory: /archive/models' })

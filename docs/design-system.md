@@ -352,8 +352,10 @@ cases. A violation exits nonzero with its source path and line.
 `--source <directory>` replaces the default source roots and may be repeated
 when checking another adopter. Paths are relative to the command's working
 directory; the stylesheet and primitive identities remain repository-owned.
-The legacy app's existing `check:raw-controls` ratchet remains independent until
-its shared-system adoption. Site sources are checked where their frontend
+The legacy app's existing `check:raw-controls` ratchet remains independent;
+the shared check also rejects literal fonts in app CSS, excluding node-output,
+3D-output and editor-widget selectors in their inventory stylesheets, not host
+selectors in those same files. Site sources are checked where their frontend
 artifact is built; the Python service does not need Node to consume it.
 
 ## App semantic projection
@@ -483,7 +485,8 @@ decimal input and unavailable/invalid states. Canvas editors do not adopt it.
 
 Every host control uses one of these primitives. A native control or styling
 literal may remain only when it is recorded by `pnpm check:raw-controls` and
-linked to tracked work. New exceptions and increases are rejected.
+linked to tracked work. The app build and fast CI reject new exceptions and
+increases through this check.
 
 The check rejects stale allowlist entries, including files with zero remaining
 raw controls, and `rawControl` or `cssLiteral` ceilings above the current total.
@@ -547,17 +550,17 @@ Disabled primary buttons use the neutral raised surface and secondary text
 without fading their labels. The missing accent fill distinguishes them from
 enabled primary actions while keeping the action name readable in both themes.
 
-| Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `ProductButton`      | Native button props and caller-owned aria-busy; primary, secondary, danger and ghost variants; loading disables activation and exposes busy state | Node help, Activity, Execution log, Problems, Desktop management, mounts, audio recorder and Image document empty state |
 | `ProductTextInput`   | Native text input props and invalid state                                                                                                         | Desktop management and mounts                                                                                           |
-| `ProductFileInput`   | Hidden native file input; forwards ref, accept, multiple and change events to a separately labelled activation button                             | Image document import, layers and masks                                                                                        |
-| `ProductTextArea`    | Native textarea props and invalid state                                                                                                           | Desktop management                                                                                                             |
-| `ProductSelect`      | Labelled combobox/listbox with controlled selection, keyboard navigation and focus restoration                                                    | Settings, Execution log and Desktop management                                                                                 |
-| `ProductPanelHeader` | Level-two title, optional headingId for section labelling, count and actions                                                                      | Problems, Backends, Memory and Collaboration                                                                                   |
+| `ProductFileInput`   | Hidden native file input; forwards ref, accept, multiple and change events to a separately labelled activation button                             | Image document import, layers and masks                                                                                 |
+| `ProductTextArea`    | Native textarea props and invalid state                                                                                                           | Desktop management                                                                                                      |
+| `ProductSelect`      | Labelled combobox/listbox with controlled selection, keyboard navigation and focus restoration                                                    | Settings, Execution log and Desktop management                                                                          |
+| `ProductPanelHeader` | Level-two title, optional headingId for section labelling, count and actions                                                                      | Problems, Backends, Memory and Collaboration                                                                            |
 | `ProductEmptyState`  | Title, hint, icon and action slots; empty, polite loading and alert error states                                                                  | Node help, Activity, Execution log, Problems, Image document and Memory                                                 |
-| `ProductListRow`     | Leading, primary, secondary and action slots with selected state                                                                                  | Activity and Execution log                                                                                                     |
-| `ProductTable`       | Native table semantics in a labelled keyboard-scrollable region, with optional caption and sticky header                                          | Data-heavy product surfaces                                                                                                    |
+| `ProductListRow`     | Leading, primary, secondary and action slots with selected state                                                                                  | Activity and Execution log                                                                                              |
+| `ProductTable`       | Native table semantics in a labelled keyboard-scrollable region, with optional caption and sticky header                                          | Data-heavy product surfaces                                                                                             |
 
 Backends and Memory use the shared panel header without local title-size or
 padding overrides. The add-backend form uses `ProductField`, `ProductTextInput`
@@ -577,18 +580,18 @@ not grow. This inventory is a migration queue, not a second component system.
 
 ## Token model
 
-| Family      | Roles                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------- |
-| Space       | 4, 8, 12, 16, 24, 32 px                                                                         |
-| Type        | metadata 11/16, canvas 12/16, body 13/20, section 15/20, title 18/24; regular 400, bold 700                   |
-| Surface     | canvas, panel, inset, raised, selected                                                          |
-| Text        | primary, secondary, muted, disabled, inverse, on-selected                                       |
-| Border      | subtle, hover, strong, focus, selected                                                          |
+| Family      | Roles                                                                                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Space       | 4, 8, 12, 16, 24, 32 px                                                                                                                             |
+| Type        | metadata 11/16, canvas 12/16, body 13/20, section 15/20, title 18/24; regular 400, bold 700                                                         |
+| Surface     | canvas, panel, inset, raised, selected                                                                                                              |
+| Text        | primary, secondary, muted, disabled, inverse, on-selected                                                                                           |
+| Border      | subtle, hover, strong, focus, selected                                                                                                              |
 | Meaning     | accent, success, warning, danger, info; each has foreground, background, border, rest border, quiet border, quiet background, wash and pressed wash |
-| Shape       | 4 px small, 6 px control, 8 px card/panel, capsule for tags and removable active filters only   |
-| Interaction | 32 px compact control, 40 px primary input, 24 px canvas input, 2 px focus ring, hover, pressed, selected, disabled |
-| Motion      | fast, standard, reduced-motion duration, one product easing curve                               |
-| Elevation   | low and high only                                                                               |
+| Shape       | 4 px small, 6 px control, 8 px card/panel, capsule for tags and removable active filters only                                                       |
+| Interaction | 32 px compact control, 40 px primary input, 24 px canvas input, 2 px focus ring, hover, pressed, selected, disabled                                 |
+| Motion      | fast, standard, reduced-motion duration, one product easing curve                                                                                   |
+| Elevation   | low and high only                                                                                                                                   |
 
 Canvas code receives space, relevant type roles, surfaces, text, borders,
 meaning, shapes, and bounded interaction state. It does not receive DOM
@@ -1119,7 +1122,7 @@ non-draggable. The shared toolbar does the same: its grid cells are
 draggable and the controls inside them are not.
 The host supplies the exact title and platform. Optional `qa` and `development`
 flags add `ProductWindowIdentity` inside the bar. The visible Development label
-has the full unpublished-project explanation as its title. QA and development
+has the full unpublished-project explanation in shared tooltip help. QA and development
 labels stack at narrow widths instead of occupying the bottom-right toast
 corner; the existing toast inset is unchanged. The gallery shows Windows,
 Linux and macOS geometry;
@@ -1310,10 +1313,11 @@ Each template preloads its renderer and transitive static imports from Vite's
 build manifest so controller imports do not add serial discovery round trips.
 The build manifest itself is not distributed.
 `scripts/build_release.py` includes these under `static/site/` in the existing
-frontend wheel, covered by its version and wheel hash. Template configuration
-placeholders must be HTML-attribute escaped by the service. No Node tooling is
-required by the Python consumer. The renderer reports only fixed route/timing
-events through the shared no-send reporting function.
+frontend wheel, covered by its version and wheel hash; its command-line build
+runs the source design-system and raw-control checks before packaging. Template
+configuration placeholders must be HTML-attribute escaped by the service. No
+Node tooling is required by the Python consumer. The renderer reports only
+fixed route/timing events through the shared no-send reporting function.
 
 ### One-response callback page
 

@@ -351,6 +351,7 @@ export type RuntimeSettingMutability = 'live' | 'on-worker-restart'
 
 export interface RuntimeSettingSection {
   readonly value: unknown
+  readonly default?: unknown
   readonly source: RuntimeSettingSource
   readonly mutability: RuntimeSettingMutability
   readonly writable: boolean
@@ -996,7 +997,7 @@ export interface MountDescriptor {
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
   readonly folderSize?:
-    | { readonly status: 'available'; readonly bytes: number; readonly folder: string }
+    | { readonly status: 'available'; readonly bytes: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
     | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
@@ -1046,6 +1047,41 @@ export interface ModelSettings {
   readonly downloadLocation: string | null
   readonly locations: readonly ModelLocation[]
   readonly readFoldersWhileRunning?: boolean
+}
+
+/** Names only: a truncated list cannot establish absence, and links are not traversed. */
+export interface ModelLocationChildren {
+  readonly location: string
+  readonly revision: string
+  readonly knownKinds: readonly string[]
+  readonly children:
+    | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
+      readonly name: string
+      readonly kinds: readonly string[]
+      readonly state: 'available' | 'unavailable' | 'symlink'
+    }[] }
+    | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+}
+
+function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+  const invalid = (): never => { throw new Error('Malformed model folder children') }
+  if (!record(value) || value['location'] !== location || value['revision'] !== revision || !record(value['children']) ||
+    !Array.isArray(value['knownKinds']) || !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
+  const knownKinds = [...new Set(value['knownKinds'] as string[])]
+  const children = value['children']
+  if (children['status'] === 'unavailable') {
+    if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed', 'unsupported'])) return invalid()
+    return { location, revision, knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
+  }
+  if (!oneOf(children['status'], ['available', 'truncated']) || !Array.isArray(children['entries'])) return invalid()
+  const entries = children['entries'].map((raw: unknown) => {
+    if (!record(raw) || !nonemptyString(raw['name']) || !Array.isArray(raw['kinds']) ||
+      !raw['kinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/')) ||
+      !oneOf(raw['state'], ['available', 'unavailable', 'symlink'])) return invalid()
+    return { name: raw['name'], kinds: raw['kinds'] as string[], state: raw['state'] }
+  })
+  if (new Set(entries.map((row) => row.name)).size !== entries.length) return invalid()
+  return { location, revision, knownKinds, children: { status: children['status'], entries } }
 }
 
 export interface ModelSettingsState {
@@ -2600,6 +2636,19 @@ export class DinksterConnection {
     return await res.json() as RuntimeSettingSection
   }
 
+  /** Remove a category or field override; defaults and permissions belong to the engine. */
+  async clearRuntimeSetting(category: string, field?: string): Promise<RuntimeSettingSection> {
+    const query = field === undefined ? '' : `?field=${encodeURIComponent(field)}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/settings/${encodeURIComponent(category)}${query}`, {
+      method: 'DELETE',
+    })
+    if (!res.ok) {
+      const raw: unknown = await res.json().catch(() => undefined)
+      throw new RuntimeSettingsError(res.status, decodeRuntimeSettingsError(res.status, raw))
+    }
+    return await res.json() as RuntimeSettingSection
+  }
+
   async fetchPrincipals(): Promise<readonly PrincipalSummary[]> {
     const res = await this.fetchFn(`${this.baseUrl}/api/principals`)
     if (!res.ok) throw new PrincipalsError(res.status)
@@ -3810,12 +3859,23 @@ export class DinksterConnection {
     })
   }
 
+  async fetchModelLocationChildren(location: string, revision: string, signal?: AbortSignal): Promise<ModelLocationChildren> {
+    return requestWithDeadline(async (deadline) => {
+      const query = new URLSearchParams({ project: this.project ?? 'default', revision })
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/locations/${encodeURIComponent(location)}/children?${query}`, {
+        signal: deadline, cache: 'no-store', redirect: 'error',
+      })
+      if (!res.ok) throw await requestFailure(res)
+      return decodeModelLocationChildren(await res.json(), location, revision)
+    }, 'Model folder discovery timed out. Refresh before trying again.', signal)
+  }
+
   async updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
     const query = new URLSearchParams({ project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings, revision }),
     })
-    if (res.status === 409) throw new Error('Model folders changed in another project. Refresh before saving.')
+    if (res.status === 409) throw new RequestFailure('PUT', '/api/models/settings', 409)
     if (!res.ok) throw await requestFailure(res, 'error')
     return decodeModelSettingsState(await res.json())
   }
@@ -3896,7 +3956,10 @@ export class DinksterConnection {
       const validSize = folderSize === undefined || (size !== undefined && (
         size['status'] === 'available'
           ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
-            typeof size['folder'] === 'string' && size['folder'] !== ''
+            typeof size['folder'] === 'string' && size['folder'] !== '' &&
+            (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
+              !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
+                file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
           : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
@@ -4434,6 +4497,8 @@ export class DinksterConnection {
   private acceptAccountStatus(payload: unknown, generation: number): AccountStatus {
     if (generation !== this.accountRequestGeneration) throw new DOMException('Account request superseded', 'AbortError')
     const status = decodeAccountStatus(payload)
+    // The first status identifies the current account; it does not change it.
+    if (this.principalRevision === undefined) this.principalRevision = status.principalRevision
     if (status.principalRevision !== undefined && status.principalRevision !== this.principalRevision) {
       const reconnect = this.status.get() !== 'disconnected'
       this.principalRevision = status.principalRevision

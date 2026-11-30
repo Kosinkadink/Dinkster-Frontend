@@ -46,7 +46,6 @@ const defaults = {
   kind: 'release',
   operation: 'setup',
   engine: 'main',
-  gpus: '',
   port: '3639',
   variant: '',
   mirrors: '',
@@ -76,11 +75,6 @@ const lines = (value: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-const devices = (value: string) =>
-  value
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean)
 const isWsl = (value: string) =>
   /^\/\/wsl(?:\.localhost|\$)\/dinkster-desktop-/i.test(
     value.replaceAll('\\', '/'),
@@ -92,6 +86,7 @@ function Environments() {
     readonly DesktopEnvironment[]
   >([])
   const [values, setValues] = createSignal({ ...defaults })
+  const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
   const [remote, setRemote] = createSignal({
     name: '',
     url: '',
@@ -143,7 +138,7 @@ function Environments() {
       channel: field('channel'),
       kind: field('kind'),
       engine: field('engine'),
-      gpus: field('gpus'),
+      gpus: assignedGpus(),
       port: field('port'),
       developmentEngine: field('developmentEngine'),
       developmentInference: field('developmentInference'),
@@ -178,9 +173,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       [key]: value,
-      ...(gpus === undefined ? {} : { gpus: gpus.join(',') }),
     }))
-    if (['root', 'channel', 'mirrors', 'gpus'].includes(key)) clearHardware()
+    if (gpus !== undefined) setAssignedGpus(gpus)
+    if (['root', 'channel', 'mirrors'].includes(key)) clearHardware()
     if (key === 'root') resetSandbox()
     if (key === 'host') {
       setValues((current) => ({ ...current, root: '' }))
@@ -265,7 +260,6 @@ function Environments() {
           ? 'update'
           : 'setup',
       engine: engine?.id ?? 'main',
-      gpus: engine?.kind === 'local' ? engine.gpus.join(',') : '',
       port: String(engine?.kind === 'local' ? (engine.port ?? 3639) : 3639),
       developmentEngine: project?.development?.engine ?? '',
       developmentInference: project?.development?.inference ?? '',
@@ -275,6 +269,7 @@ function Environments() {
       developmentFrontendGit: project?.development?.frontendSource ?? '',
       developmentFrontendDev: project?.development?.frontendDev ?? '',
     })
+    setAssignedGpus(engine?.kind === 'local' ? engine.gpus : [])
     setSandbox(project?.sandboxPacks === true)
     setAllowRemoteDev(project?.development?.allowFrontendDevRemote === true)
     setFieldErrors({})
@@ -331,7 +326,7 @@ function Environments() {
           id: engine,
           name: engine,
           kind: 'local',
-          gpus: devices(field('gpus')),
+          gpus: assignedGpus(),
           port: Number(field('port')),
         },
       ],
@@ -451,7 +446,7 @@ function Environments() {
       operation: 'catalog',
       channel: field('channel') as 'stable' | 'nightly',
       mirrors: lines(field('mirrors')),
-      gpus: devices(field('gpus')),
+      gpus: assignedGpus(),
     })
     setVariants(
       result.plan.choices.map((choice) => ({
@@ -464,11 +459,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       variant: result.plan.selected ?? '',
-      gpus:
-        result.plan.selected && result.plan.gpus
-          ? result.plan.gpus.join(',')
-          : current.gpus,
     }))
+    if (result.plan.selected && result.plan.gpus)
+      setAssignedGpus(result.plan.gpus)
     setHardware(
       [
         ...result.hardware.gpus.map(
@@ -506,6 +499,7 @@ function Environments() {
           props.multiline ? (
             <ProductTextArea
               {...attrs}
+              spellcheck={false}
               value={values()[props.field]}
               disabled={busy()}
               rows={3}
@@ -789,11 +783,6 @@ function Environments() {
                 </ProductSection>
               </Show>
               <Text field="engine" label="Engine name" maxLength={64} />
-              <Text
-                field="gpus"
-                label="Assigned NVIDIA devices"
-                description="Comma-separated device identifiers. Empty means explicit CPU assignment, not automatic CPU selection."
-              />
               <Text
                 field="port"
                 label="Supervisor port"

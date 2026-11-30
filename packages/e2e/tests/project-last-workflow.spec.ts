@@ -46,6 +46,7 @@ test('Projects Open restores only this person and project selection without losi
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
     if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
+    if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     const project = projects.find(candidate => path === `/api/projects/${candidate.id}`)
     if (project) return route.fulfill({ json: { project } })
     if (path === '/api/nodes') return route.fulfill({ json: {
@@ -63,6 +64,31 @@ test('Projects Open restores only this person and project selection without losi
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
+  const projectsPage = page.getByTestId('projects-page')
+  for (const width of [1440, 900, 769, 768, 480]) {
+    await page.setViewportSize({ width, height: 900 })
+    const content = (await projectsPage.locator('.projects-page-body').boundingBox())!
+    const stripCenter = content.x / 2
+    const actions = projectsPage.locator('.left-sidebar .sidebar-button')
+    await expect(actions.first()).toBeVisible()
+    const logo = projectsPage.locator('.dinkster-window-toolbar-brand button')
+    for (const action of [logo, ...await actions.all()]) {
+      const fill = (await action.boundingBox())!
+      const icon = (await action.locator('svg, .dinkster-brand-mark').boundingBox())!
+      expect(fill.x + fill.width / 2).toBeCloseTo(stripCenter, 0)
+      expect(icon.x + icon.width / 2).toBeCloseTo(stripCenter, 0)
+    }
+    const selected = projectsPage.getByTestId('projects-place-projects')
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    const mark = await selected.evaluate((element) => {
+      const style = getComputedStyle(element, '::before')
+      return { top: style.top, bottom: style.bottom, width: parseFloat(style.width), content: style.content }
+    })
+    expect(mark.content).toBe('""')
+    expect(mark.width).toBeGreaterThan(0)
+    expect(mark.top).toBe(mark.bottom)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.evaluate(({ selected, background }) => {
     const prefix = 'dinkster.person.alice.p.bookshop.'
     localStorage.setItem(`${prefix}openTabs`, JSON.stringify({
@@ -175,6 +201,7 @@ for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname
       if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
+      if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
       if (path === '/api/projects/bookshop') return route.fulfill({ json: { project: projects[0] } })
       if (path === '/api/principals') {
         principalReads += 1

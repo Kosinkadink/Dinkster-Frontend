@@ -214,12 +214,17 @@ async function shot(page, name) {
 async function selectSource(page, id) {
   const lib = page.getByTestId("library-overlay");
   const tab = lib.locator(`[data-testid=collection-source][data-source=${id}]`);
+  const label = id === "workflows" ? "Workflows" : "Packs";
+  const segment = lib
+    .locator(".library-source-segmented label")
+    .filter({ hasText: new RegExp(`^${label}$`) });
   if (await tab.isVisible()) await tab.click();
+  else if (await segment.isVisible()) await segment.click();
   else {
     await lib.getByTestId("library-source-select").click();
     await page
       .getByRole("option", {
-        name: id === "workflows" ? "Workflows" : "Packs",
+        name: label,
         exact: true,
       })
       .click();

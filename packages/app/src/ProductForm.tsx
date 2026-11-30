@@ -1,5 +1,6 @@
 import { Show, type JSX } from 'solid-js'
 import { ProductShortcutText } from '@dinkster/ui'
+export { ProductNotice } from '@dinkster/ui'
 
 export interface ProductFieldIds {
   readonly label: string
@@ -59,25 +60,6 @@ export function ProductField(props: {
         >{props.message}</p>
       </Show>
     </div>
-  )
-}
-
-export function ProductNotice(props: {
-  readonly tone: 'info' | 'warning' | 'error' | 'status'
-  readonly class?: string
-  readonly testId?: string
-  readonly children: JSX.Element
-}) {
-  const role = (): 'alert' | 'status' | undefined =>
-    props.tone === 'error' || props.tone === 'warning' ? 'alert' : props.tone === 'status' ? 'status' : undefined
-  return (
-    <p
-      class={`product-notice${props.class ? ` ${props.class}` : ''}`}
-      data-testid={props.testId}
-      data-tone={props.tone}
-      role={role()}
-      aria-live={props.tone === 'status' ? 'polite' : undefined}
-    >{props.children}</p>
   )
 }
 
