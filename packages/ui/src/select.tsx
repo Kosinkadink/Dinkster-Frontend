@@ -10,18 +10,81 @@ import {
   type JSX,
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { Check, ChevronDown } from 'lucide-solid'
+import { AudioLines, Check, ChevronDown, File, Film, Image } from 'lucide-solid'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
-import { ProductTextInput } from './controls.js'
+import { ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
+import { ProductMiddleText } from './log.js'
 
 export interface ProductSelectOption {
   readonly value: string
   readonly label: string
   readonly detail?: string
   readonly disabled?: boolean
+}
+
+/** A file choice shares the choice field's frame; the host owns its picker. */
+export function ProductAssetField(
+  props: Omit<
+    JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+    'class' | 'style' | 'children' | 'value'
+  > & {
+    readonly name?: string | undefined
+    readonly placeholder: string
+    readonly kind: 'image' | 'video' | 'audio' | 'file'
+    readonly thumbnail?: string | undefined
+  },
+) {
+  useFieldFocus()
+  const [local, button] = splitProps(props, [
+    'name',
+    'placeholder',
+    'kind',
+    'thumbnail',
+  ])
+  const [failed, setFailed] = createSignal(false)
+  createEffect(() => {
+    local.thumbnail
+    setFailed(false)
+  })
+  const icon = () =>
+    local.kind === 'image'
+      ? Image
+      : local.kind === 'video'
+        ? Film
+        : local.kind === 'audio'
+          ? AudioLines
+          : File
+  return (
+    <button
+      {...button}
+      type="button"
+      class="dinkster-input dinkster-select-trigger dinkster-asset-field"
+      data-empty={local.name === undefined ? '' : undefined}
+    >
+      <span class="dinkster-asset-field-picture" aria-hidden="true">
+        <Show
+          when={
+            !failed() && local.kind !== 'audio' ? local.thumbnail : undefined
+          }
+          fallback={<ProductIcon icon={icon()} />}
+        >
+          {(src) => (
+            <img
+              src={src()}
+              alt=""
+              decoding="async"
+              onError={() => setFailed(true)}
+            />
+          )}
+        </Show>
+      </span>
+      <ProductMiddleText text={local.name ?? local.placeholder} />
+      <ProductIcon icon={ChevronDown} />
+    </button>
+  )
 }
 
 export function ProductSelect(
