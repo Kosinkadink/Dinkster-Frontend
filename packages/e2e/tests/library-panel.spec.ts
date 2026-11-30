@@ -132,8 +132,19 @@ async function selectSource(page: Page, id: string): Promise<void> {
   await page.locator(`[data-testid="collection-source"][data-source="${id}"]`).click()
 }
 
-test('Library direct content preserves provenance, states, overflow, and responsive access', async ({ page }) => {
+async function copyDetails(page: Page, expected: Record<string, unknown>): Promise<void> {
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await page.getByTestId('library-detail-rail').getByRole('button', { name: 'Item actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect.poll(async () => {
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    return text === '' ? null : JSON.parse(text)
+  }).toMatchObject(expected)
+}
+
+test('Library content keeps diagnostics copyable, states, overflow, and responsive access', async ({ page }) => {
   const fixture = await installFixture(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
@@ -153,8 +164,14 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await pack.focus()
   await expect(pack).toHaveAttribute('aria-selected', 'true')
   await pack.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect(library.getByTestId('library-detail-rail')).toContainText('registry:fixture')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(/long-identity-.*tail/)
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('registry:fixture')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText(/long-identity-.*tail/)
+  await copyDetails(page, {
+    packId: Object.keys(packs)[15],
+    source: 'registry:fixture',
+    version: '1.15.0',
+    artifactDigest: `blake3:${'10'.padStart(64, '0')}`,
+  })
   const panelScroll = page.getByTestId('dock-zone-left').locator('.product-tabpanel:not([hidden])')
   expect(await panelScroll.evaluate((element) => element.scrollTop > 0)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
@@ -193,7 +210,12 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await template.focus()
   await template.evaluate((element) => element.scrollIntoView({ block: 'start' }))
   await expect(library.getByTestId('library-detail-action')).toHaveText('Open template')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(`blake3:${(95).toString(16).padStart(64, '0')}`)
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('blake3:')
+  await copyDetails(page, {
+    id: templates[15]!.id,
+    pack: Object.keys(packs)[15],
+    digest: `blake3:${(95).toString(16).padStart(64, '0')}`,
+  })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-templates-selected-1366x768')
@@ -208,8 +230,14 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await workflow.focus()
   await workflow.press('Home')
   await expect(workflow).toHaveAttribute('aria-selected', 'true')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('application/vnd.dinkster.workflow+json')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('rev 7')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('application/vnd.dinkster.workflow+json')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('rev 7')
+  await copyDetails(page, {
+    id: `workflow/${'long-identity-'.repeat(4)}tail`,
+    digest: `blake3:${'d'.repeat(64)}`,
+    mediaType: 'application/vnd.dinkster.workflow+json',
+    revision: 7,
+  })
   await capture(page, 'after-library-workflow-provenance-1366x768')
 
   await selectSource(page, 'templates')
