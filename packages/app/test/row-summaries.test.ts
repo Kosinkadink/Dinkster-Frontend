@@ -220,14 +220,14 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['ASSET with repeated names', specOf('ASSET'), [image('shot.png'), image('shot.png', 'b')], 'shot.png, shot.png'],
     ['AUDIO_RECORD empty', specOf('AUDIO_RECORD'), null, 'No clip'],
     ['WEBCAM empty', specOf('WEBCAM'), null, 'No frame'],
-    ['MOUNT default', specOf('MOUNT'), null, 'Default output mount'],
+    ['MOUNT default', specOf('MOUNT'), null, 'Default output folder'],
     ['MOUNT', specOf('MOUNT'), 'renders', 'renders'],
     ['LOAD_3D', specOf('LOAD_3D'), { camera: { fov: 35 } }, 'Open 3D viewport'],
     // x 0 and y 0 are a valid corner, not an empty value.
     ['BOUNDING_BOX at the origin', specOf('BOUNDING_BOX'), { x: 0, y: 0, width: 512, height: 512 }, 'x 0, y 0; 512 x 512'],
     ['BOUNDING_BOX with no width', specOf('BOUNDING_BOX'), { x: 0, y: 0, width: 0, height: 512 }, 'Invalid value'],
     ['BOUNDING_BOX below zero', specOf('BOUNDING_BOX'), { x: -4, y: 0, width: 8, height: 8 }, 'Invalid value'],
-    ['IMAGECOMPARE', specOf('IMAGECOMPARE'), null, 'Open image comparison'],
+    ['IMAGECOMPARE', specOf('IMAGECOMPARE'), null, 'Comparison'],
     ['CAMERA_ANGLE_VIEW', specOf('CAMERA_ANGLE_VIEW'), 'front', 'Open camera angle'],
     ['SAVE_TARGET default', specOf('SAVE_TARGET'), null, 'Default output'],
     ['SAVE_TARGET', specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'session/frame' }, 'renders/session/frame'],
@@ -254,10 +254,10 @@ describe('a value that does not fit gives way in order', () => {
   const formsOf = (spec: WidgetSpec, value: Json) => [...new Set(widths.map((width) => paintRow(spec, value, width).text))]
 
   it.each([
-    ['LOAD_3D', {}],
-    ['IMAGECOMPARE', null],
-    ['CAMERA_ANGLE_VIEW', 'front'],
-  ] as const)('draws the %s opener upright, keeps its label first and never paints a lone ellipsis', (kind, value) => {
+    ['LOAD_3D', {}, 'Open 3D viewport'],
+    ['IMAGECOMPARE', null, 'Comparison'],
+    ['CAMERA_ANGLE_VIEW', 'front', 'Open camera angle'],
+  ] as const)('draws the %s header upright, keeps its label first and never paints a lone ellipsis', (kind, value, caption) => {
     for (const width of [600, 180, 140, 120]) {
       const { ctx, texts } = fakeCtx()
       const spec = specOf(kind)
@@ -267,7 +267,7 @@ describe('a value that does not fit gives way in order', () => {
       })
       expect(texts[0]?.text).toBe('populated')
       expect(texts.some((call) => call.text === '...')).toBe(false)
-      const opener = texts.filter((call) => call.text.startsWith('Open'))
+      const opener = texts.filter((call) => call.text === caption)
       if (width === 600) expect(opener).toHaveLength(1)
       for (const call of opener) {
         expect(call.font.startsWith('italic')).toBe(false)

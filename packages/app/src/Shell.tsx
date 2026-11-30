@@ -59,7 +59,7 @@ export interface ShellNavigation {
   readonly selectedProjectId: Accessor<string | undefined>
   /** Without an installation, the project opens on the installation that is open. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
-  showProjects(options?: { readonly newProject?: boolean }): void
+  showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   cancelOpening(): void
 }
 
@@ -215,7 +215,7 @@ export function Shell(props: {
   const mount = async (projectId: string, run: number, initialProjectName?: string): Promise<void> => {
     // A project scope cannot overlap the editor still being built for an older open.
     await mounting.catch(() => undefined)
-    if (run !== attempt || editorProject() === projectId) return
+    if (run !== attempt) return
     mounting = (async () => {
       disposeEditor?.()
       disposeEditor = undefined
@@ -371,7 +371,7 @@ export function Shell(props: {
     showProjects: (options) => {
       attempt += 1
       setOpening(undefined)
-      push({ kind: 'projects', newProject: options?.newProject === true })
+      push({ kind: 'projects', newProject: options?.newProject === true, ...(options?.installationRoot ? { installationRoot: options.installationRoot } : {}) })
       if (!pageShown() || !pageOpaque()) void fadePage(true)
       if (covered()) void cover(false)
     },

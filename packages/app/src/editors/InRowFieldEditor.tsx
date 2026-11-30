@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
 import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
@@ -29,14 +30,15 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const automaticNow = inRow.automatic
   const automatic = automaticNow === undefined ? undefined : createMemo(automaticNow)
   const unfixed = automatic !== undefined && inRow.storedAtOpen === null
+  const optionalNumber = numeric && inRow.optional === true && spec.default === undefined
   // Typing and stepping start from the stored value, or from the value in use
   // while the field is automatic.
-  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial) as IntegerWidgetValue
+  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
   // The field holds the full stored value, not the row's formatted text.
   const initialText = unfixed || ed.initial === undefined || ed.initial === null ? '' : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)
   // Emptied by the user: a fixed text field that stores '' is not emptied until it is edited.
-  const emptied = (): boolean => automatic !== undefined && draft().trim() === '' && (unfixed || draft() !== initialText)
+  const emptied = (): boolean => (automatic !== undefined || optionalNumber) && draft().trim() === '' && (unfixed || draft() !== initialText)
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(host.boundary)
   let live = true
@@ -139,7 +141,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     }
     return props.commitValue(value)
   }
-  // Removing the stored value makes an automatic field automatic again.
+  // Removing a stored value restores its automatic value or optional absence.
   const clearValue = (): Promise<boolean> => {
     if (ed.target.kind !== 'input') return Promise.resolve(false)
     return props.commitCommand({ command: 'node.setValues', params: {
@@ -157,11 +159,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   type Plan =
     | { readonly kind: 'close' }
     | { readonly kind: 'blocked' }
-    | { readonly kind: 'automatic' }
+    | { readonly kind: 'clear' }
     | { readonly kind: 'store'; readonly value: Json }
   const plan = (): Plan => {
     if (!live || props.commitPending()) return { kind: 'blocked' }
-    if (emptied()) return unfixed ? { kind: 'close' } : { kind: 'automatic' }
+    if (emptied()) return unfixed ? { kind: 'close' } : { kind: 'clear' }
     if (draft() === initialText) return { kind: 'close' }
     let value: Json
     if (numeric) {
@@ -185,7 +187,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const next = plan()
     if (next.kind === 'blocked') return Promise.resolve(false)
     if (next.kind === 'close') { props.close(); return Promise.resolve(true) }
-    const store = next.kind === 'automatic' ? clearValue()
+    const store = next.kind === 'clear' ? clearValue()
       : numeric ? props.commitValue(next.value) : commitText(next.value as string)
     return store.then((closed) => closed || !live)
   }
@@ -297,7 +299,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     // A limit from a lookup follows the answers as they come, for the row's current arguments.
     const lookups = inRow.lookups?.current()
     const facts = numeric
-      ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked).map((fact) => ({
+      ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
+        .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
+        .map((fact) => ({
           key: fact.key,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
@@ -365,7 +369,30 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   let frame!: HTMLDivElement
-  createEffect(() => placeRow(frame, placement()))
+  // Match the painter in screen space, then translate in row units. Layout
+  // offsets round before ancestor scaling and can move ink by a whole pixel.
+  const alignText = (): void => {
+    if (inRow.look !== 'flat-title' || input === undefined) return
+    const label = frame.querySelector<HTMLElement>('.dinkster-canvas-field-label')!
+    label.style.transform = input.style.transform = 'none'
+    const marker = document.createElement('span')
+    marker.className = 'dinkster-canvas-field-baseline'
+    label.append(marker)
+    const scale = Math.max(1, placement().scale)
+    const row = label.parentElement!.getBoundingClientRect()
+    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
+    const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
+    const shift = (baseline - marker.getBoundingClientRect().top) / scale
+    marker.remove()
+    label.style.transform = input.style.transform = `translateY(${shift}px)`
+  }
+  createEffect(() => {
+    placeRow(frame, placement())
+    alignText()
+  })
+  onMount(() => {
+    void document.fonts?.ready.then(() => { if (live) alignText() })
+  })
 
   return (
     <div
@@ -410,7 +437,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         } : {})}
         {...(fill() === undefined ? {} : { fill: fill()! })}
         {...(inRow.controllerMode !== undefined ? { mark: <CanvasSeedModeIcon mode={mode()!} /> }
-          : emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
+          : automatic !== undefined && emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
         zoomed={placement().scale > 1}
         place={placement().place}
         sideTop={placement().sideTop}

@@ -295,6 +295,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
  */
 export interface WidgetDescriptorSpec {
   readonly widgetType: string
+  /** Editors: unfolded opens initially, preview replaces the preview area, fromInputs permits input-backed display. */
   readonly options: Readonly<Record<string, unknown>>
   /** Scalar presentation retained by a one-level primitive LIST widget. */
   readonly element?: WidgetDescriptorSpec
@@ -609,6 +610,8 @@ export interface InputSpec extends PortSpecBase {
   readonly forceInput?: boolean
   /** A field with no input pin (declared `pin=False`); values and output taps are unchanged. */
   readonly socketless?: boolean
+  /** The stored string names a host credential; it never contains its value. */
+  readonly secret?: true
   /**
    * Declared `sent=False`: stored and edited like any field, but never sent
    * to the run and outside both signatures. Always socketless.
@@ -714,7 +717,10 @@ export interface OutputSpec extends PortSpecBase {
   /** Presentation-only pre-execution estimate sourced from a selected asset. */
   readonly represents?: OutputRepresents
   /** Exact pre-execution value sourced from a typed primitive identity input. */
-  readonly knownValue?: OutputKnownValue  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  readonly knownValue?: OutputKnownValue
+  /** Display-only estimate over held inputs, never an exact known value. */
+  readonly mirror?: FormulaSpec
+  /** Layout only: on a subgraph node, never share the line of the input pin above. */
   readonly ownRow?: true
 }
 
@@ -1158,6 +1164,14 @@ export interface MirrorTolerance {
   readonly perChannel?: number
 }
 
+/** A declared input path visible only to a presentation Formula. */
+export interface MirrorBinding {
+  readonly input: string
+  readonly shape: 'scalar' | 'list'
+  /** Collect a group's scalar input row in instantiated member order. */
+  readonly members: boolean
+}
+
 /**
  * Backend-declared recipe for locally recomputing a node's output for
  * display (wire 29). Presentation only: never part of interface signatures,
@@ -1258,6 +1272,8 @@ export interface NodeSchema {
    * by the backend, and absent on nodes without a declared mirror.
    */
   readonly mirror?: MirrorSpec
+  /** Aliases visible only to output mirrors and their reachable derived formulas. */
+  readonly mirrorBindings?: Readonly<Record<string, MirrorBinding>>
   readonly chunkSafe?: {
     readonly inputs: readonly string[]
     readonly outputs: readonly string[]

@@ -2083,8 +2083,13 @@ const viewSetSectionCollapsed: CommandDefinition = {
       }
       return []
     }
-    if (!viewNode)
-      return [err('node.missing', `view.setSectionCollapsed: node '${params.nodeId}' has no view state`)]
+    if (!viewNode) {
+      ensureViewGraph(tx, graphId)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], {
+        sections: { [params.sectionId]: { collapsed: params.collapsed } },
+      })
+      return []
+    }
     if (!viewNode.sections) {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'sections'], {})
     }

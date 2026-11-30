@@ -1,7 +1,8 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { createPageLoad } from '@dinkster/ui'
 import { RequestFailure, requestFetch, requestFailure } from '@dinkster/client'
-import { failureMessage } from './request-failure.js'
+import { t } from '@dinkster/core'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -29,6 +30,12 @@ export interface SetupPlan {
   readonly buildReason: string | null
   readonly engineRelease: string | null
   readonly baseId: string | null
+  readonly buildDetails?: {
+    readonly python: string
+    readonly pytorch: string
+    readonly cuda: string | null
+    readonly dinkster: string
+  } | null
   readonly detectedCards: readonly {
     readonly id: string
     readonly name: string
@@ -58,6 +65,7 @@ export interface SetupPlan {
 export interface SetupJob {
   readonly id: string
   readonly root: string
+  readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'cleanup' | 'move' | 'development' | 'remove'
   readonly channel: 'nightly' | 'stable'
   readonly variant: string
   readonly state: 'running' | 'cancelling' | 'completed' | 'cancelled' | 'failed'
@@ -69,6 +77,7 @@ export interface SetupJob {
   }
   readonly error: SetupProblem | null
   readonly installation: null | { readonly root: string; readonly engine: 'main' }
+  readonly result?: { readonly status: string }
 }
 
 export interface SetupQuery {
@@ -83,10 +92,13 @@ class SetupRequestError extends RequestFailure {
   }
 }
 
-const problem = (error: unknown): SetupProblem => ({
-  code: error instanceof SetupRequestError ? error.code : 'connection-failed',
-  message: failureMessage(error),
-})
+const problem = (error: unknown): SetupProblem => {
+  const cause = error instanceof Error && error.cause instanceof SetupRequestError ? error.cause : error
+  return {
+    code: cause instanceof SetupRequestError ? cause.code : 'connection-failed',
+    message: failureMessage(cause),
+  }
+}
 
 export const setupJobActive = (job: SetupJob | null | undefined): boolean =>
   job?.state === 'running' || job?.state === 'cancelling'
@@ -95,7 +107,9 @@ export const setupJobActive = (job: SetupJob | null | undefined): boolean =>
 export async function setupInProgress(): Promise<boolean> {
   try {
     const response = await fetchRequest('/supervisor/setup/active', { cache: 'no-store' })
-    return response.ok && setupJobActive((await response.json()).activeJob)
+    if (!response.ok) return false
+    const job = (await response.json()).activeJob as SetupJob | null
+    return (!job?.operation || job.operation === 'setup') && setupJobActive(job)
   } catch {
     return false
   }
@@ -108,7 +122,11 @@ export function createSetupController(options: {
 } = {}) {
   const page = createPageLoad<SetupPlan>()
   const plan = page.value
-  const [job, setJob] = createSignal<SetupJob | null>(null)
+  const [activeJob, setJob] = createSignal<SetupJob | null>(null)
+  const job = () => {
+    const current = activeJob()
+    return current?.operation && current.operation !== 'setup' ? null : current
+  }
   const planning = page.pending
   const [changing, setChanging] = createSignal(false)
   const [requestError, setError] = createSignal<SetupProblem>()
@@ -143,14 +161,22 @@ export function createSetupController(options: {
     if (next.root !== undefined) params.set('root', next.root)
     if (next.channel !== undefined) params.set('channel', next.channel)
     if (next.variant !== undefined) params.set('variant', next.variant)
-    const result = await request<{ plan: SetupPlan; activeJob: SetupJob | null }>(`?${params}`)
-    if (!disposed && current === generation) setJob(result.activeJob)
-    return result.plan
+    try {
+      const result = await request<{ plan: SetupPlan; activeJob: SetupJob | null }>(`?${params}`)
+      if (!disposed && current === generation) setJob(result.activeJob)
+      return result.plan
+    } catch (cause) {
+      const failure = pageLoadFailure(cause, t('setup.loadFailed'))
+      failure.cause = cause
+      if (cause instanceof SetupRequestError && cause.status === 400)
+        failure.message = failureMessage(cause, t('setup.loadFailed'))
+      throw failure
+    }
   }
 
   const refresh = (next: SetupQuery = query) => page.load(() => readPlan(next))
 
-  const canStart = () => !page.error() && !planning() && !changing() && !setupJobActive(job()) &&
+  const canStart = () => !page.error() && !planning() && !changing() && !setupJobActive(activeJob()) &&
     job()?.state !== 'completed' && plan()?.variant != null && plan()?.refusal === null
 
   async function start(): Promise<void> {
@@ -189,8 +215,9 @@ export function createSetupController(options: {
   }
 
   createEffect(() => {
-    const current = job()
-    if (current?.state === 'completed' && current.installation && !completed.has(current.id)) {
+    const current = activeJob()
+    const ownJob = !current?.operation || current.operation === 'setup'
+    if (ownJob && current?.state === 'completed' && current.installation && !completed.has(current.id)) {
       completed.add(current.id)
       options.onInstallation?.(current.installation)
     }
@@ -201,10 +228,10 @@ export function createSetupController(options: {
         if (!stale) setJob(result)
       }).catch((failure: unknown) => {
         if (stale) return
-        setError(problem(failure))
+        if (ownJob) setError(problem(failure))
         if (failure instanceof SetupRequestError && failure.code === 'unknown-job') {
           setJob(null)
-          options.onLostJob?.()
+          if (ownJob) options.onLostJob?.()
           void refresh()
         } else {
           setJob({ ...current })

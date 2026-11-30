@@ -16,6 +16,12 @@
  */
 
 export const EXPRESSION_GRAMMAR_VERSION = 1
+/** Scalar Math Expression's simpleeval function set. */
+export const MATH_EXPRESSION_GRAMMAR_VERSION = 2
+/** Same language without a known floating-point summation contract. */
+export const PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION = 3
+export const isMathExpressionGrammar = (version: number | undefined): boolean =>
+  version === MATH_EXPRESSION_GRAMMAR_VERSION || version === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION
 export const MAX_EXPRESSION_LENGTH = 4096
 export const MAX_EXPRESSION_NODES = 256
 export const MAX_VECTOR_LENGTH = 4096
@@ -45,15 +51,22 @@ export interface ExpressionVectorResult {
 
 export type ExpressionResult = ExpressionScalarResult | ExpressionVectorResult
 
-export class ExpressionMirrorError extends Error {}
+export class ExpressionMirrorError extends Error {
+  constructor(message: string, readonly token?: string) {
+    super(message)
+  }
+}
+
+/** A declared input exists, but its value is not held by the editor yet. */
+export class ExpressionInputUnknown extends ExpressionMirrorError {}
 
 export type ExpressionTextValidation =
   | { readonly kind: 'valid' }
   | { readonly kind: 'unresolved'; readonly message: string }
   | { readonly kind: 'invalid'; readonly message: string }
 
-function fail(message: string): never {
-  throw new ExpressionMirrorError(message)
+function fail(message: string, token?: string): never {
+  throw new ExpressionMirrorError(message, token)
 }
 
 const expressionMirrorStructuralMessage = (message: string): boolean =>
@@ -66,7 +79,10 @@ const expressionMirrorStructuralMessage = (message: string): boolean =>
   message.startsWith('function ')
 
 /** Human-readable evaluator failure for preview and structural classification. */
-export function expressionMirrorErrorMessage(error: ExpressionMirrorError): string {
+export function expressionMirrorErrorMessage(error: ExpressionMirrorError, grammarVersion = EXPRESSION_GRAMMAR_VERSION): string {
+  if (isMathExpressionGrammar(grammarVersion) && error.token !== undefined) {
+    return error.token === '' ? 'ends too early' : `cannot read ${JSON.stringify(error.token)} here`
+  }
   if (error.message.startsWith('unknown expression name') || error.message.startsWith('unknown expression function')) {
     return `Unknown ${error.message.slice('unknown expression '.length)}`
   }
@@ -85,19 +101,20 @@ export function expressionMirrorErrorMessage(error: ExpressionMirrorError): stri
 export function validateExpressionText(
   expression: string,
   inputNames: readonly string[],
+  grammarVersion = EXPRESSION_GRAMMAR_VERSION,
 ): ExpressionTextValidation {
   const values = new Map<string, ExpressionValue>(inputNames.map((name) => [name, 1n]))
   try {
-    evaluateExpression(expression, values)
+    evaluateExpression(expression, values, grammarVersion)
     return { kind: 'valid' }
   } catch (error) {
     if (!(error instanceof ExpressionMirrorError)) throw error
     if (error.message.startsWith('unknown expression name') || error.message.startsWith('unknown expression function')) {
-      return { kind: 'unresolved', message: expressionMirrorErrorMessage(error) }
+      return { kind: 'unresolved', message: expressionMirrorErrorMessage(error, grammarVersion) }
     }
     const structural = expressionMirrorStructuralMessage(error.message)
     return structural
-      ? { kind: 'invalid', message: expressionMirrorErrorMessage(error) }
+      ? { kind: 'invalid', message: expressionMirrorErrorMessage(error, grammarVersion) }
       : { kind: 'valid' }
   }
 }
@@ -105,14 +122,15 @@ export function validateExpressionText(
 // ---------------------------------------------------------------------------
 // Scalar discipline
 
-type EvalValue = ExpressionScalar | readonly ExpressionScalar[]
+type EvalValue = ExpressionScalar | readonly (ExpressionScalar | undefined)[] | string | null
 
 export function bitLength(value: bigint): number {
   const magnitude = value < 0n ? -value : value
   return magnitude === 0n ? 0 : magnitude.toString(2).length
 }
 
-function requireScalar(value: EvalValue | null): ExpressionScalar {
+function requireScalar(value: EvalValue | undefined): ExpressionScalar {
+  if (value === undefined) throw new ExpressionInputUnknown('value')
   if (typeof value === 'bigint') {
     if (bitLength(value) > MAX_INTEGER_BITS) {
       fail(`integer magnitude exceeds the limit of ${MAX_INTEGER_BITS} bits`)
@@ -145,6 +163,7 @@ function toBigInt(value: bigint | boolean): bigint {
 
 function truthy(value: EvalValue): boolean {
   if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'string') return value.length > 0
   if (typeof value === 'bigint') return value !== 0n
   if (typeof value === 'number') return value !== 0
   return value === true
@@ -284,15 +303,15 @@ function pyModulo(left: ExpressionScalar, right: ExpressionScalar): ExpressionSc
   return requireScalar(floatMod(toFloat(left), toFloat(right)))
 }
 
-function pyPow(base: ExpressionScalar, exponent: ExpressionScalar): ExpressionScalar {
+function pyPow(base: ExpressionScalar, exponent: ExpressionScalar, maximumExponent = MAX_EXPONENT): ExpressionScalar {
   const magnitude =
     typeof exponent === 'bigint'
       ? exponent < 0n
         ? -exponent
         : exponent
       : Math.abs(toFloat(exponent))
-  if (typeof magnitude === 'bigint' ? magnitude > BigInt(MAX_EXPONENT) : magnitude > MAX_EXPONENT) {
-    fail(`exponent ${exponent} exceeds the limit of ${MAX_EXPONENT}`)
+  if (typeof magnitude === 'bigint' ? magnitude > BigInt(maximumExponent) : magnitude > maximumExponent) {
+    fail(`exponent ${exponent} exceeds the limit of ${maximumExponent}`)
   }
   if (
     typeof base === 'bigint' &&
@@ -380,6 +399,33 @@ const COMPARE_OPERATORS: Record<string, (a: ExpressionScalar, b: ExpressionScala
   '>=': (a, b) => compareScalars(a, b) >= 0,
 }
 
+function compareValues(left: EvalValue, right: EvalValue, op: CompareKind): boolean {
+  const numeric = (value: EvalValue): value is ExpressionScalar =>
+    typeof value === 'bigint' || typeof value === 'number' || typeof value === 'boolean'
+  if (numeric(left) && numeric(right)) return COMPARE_OPERATORS[op]!(left, right)
+  if (typeof left === 'string' && typeof right === 'string') {
+    // Python orders Unicode code points, not JavaScript's UTF-16 code units.
+    const a = Array.from(left, (char) => char.codePointAt(0)!)
+    const b = Array.from(right, (char) => char.codePointAt(0)!)
+    let order = Math.sign(a.length - b.length)
+    for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+      if (a[index] !== b[index]) { order = Math.sign(a[index]! - b[index]!); break }
+    }
+    return COMPARE_OPERATORS[op]!(order, 0n)
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+      const a = left[index] as ExpressionScalar | undefined
+      const b = right[index] as ExpressionScalar | undefined
+      if (a === undefined || b === undefined) throw new ExpressionInputUnknown('comparison')
+      if (!compareValues(a, b, '==')) return op === '==' ? false : op === '!=' ? true : compareValues(a, b, op)
+    }
+    return COMPARE_OPERATORS[op]!(left.length, right.length)
+  }
+  if (op === '==' || op === '!=') return op === '==' ? left === right : left !== right
+  fail('comparison requires compatible operands')
+}
+
 // ---------------------------------------------------------------------------
 // Rounding with CPython semantics
 
@@ -462,24 +508,38 @@ export function roundIntToDigits(value: bigint, ndigits: bigint): bigint {
 
 function unwrapVariadic(args: readonly EvalValue[]): readonly EvalValue[] {
   if (args.length === 1 && Array.isArray(args[0])) {
-    return args[0] as readonly ExpressionScalar[]
+    return args[0].map((item) => requireScalar(item))
   }
   return args
 }
 
-function variadicSum(args: readonly EvalValue[]): ExpressionScalar {
+function variadicSum(args: readonly EvalValue[], compensated = false): ExpressionScalar {
   let total: ExpressionScalar = 0n
-  for (const value of unwrapVariadic(args)) total = pyAdd(total, requireScalar(value))
-  return total
+  let correction = 0
+  for (const value of unwrapVariadic(args)) {
+    const scalar = requireScalar(value)
+    if (compensated && typeof total === 'number') {
+      // CPython 3.14 sum uses Neumaier compensation after its first float.
+      const next = toFloat(scalar)
+      const sum: number = total + next
+      correction += Math.abs(total) >= Math.abs(next) ? (total - sum) + next : (next - sum) + total
+      total = sum
+    } else {
+      total = pyAdd(total, scalar)
+    }
+  }
+  return requireScalar(typeof total === 'number' && correction !== 0 && Number.isFinite(correction)
+    ? total + correction : total)
 }
 
-function variadicExtreme(args: readonly EvalValue[], keepNew: -1 | 1): ExpressionScalar {
-  const items = unwrapVariadic(args)
+function variadicExtreme(args: readonly EvalValue[], keepNew: -1 | 1, pythonValues = false): EvalValue {
+  const items = pythonValues && args.length === 1 && typeof args[0] === 'string'
+    ? Array.from(args[0]) : unwrapVariadic(args)
   if (items.length === 0) fail('min/max of an empty sequence')
-  let best = requireScalar(items[0]!)
+  let best = pythonValues ? items[0]! : requireScalar(items[0]!)
   for (let index = 1; index < items.length; index += 1) {
-    const candidate = requireScalar(items[index]!)
-    if (compareScalars(candidate, best) === keepNew) best = candidate
+    const candidate = pythonValues ? items[index]! : requireScalar(items[index]!)
+    if (compareValues(candidate, best, keepNew === -1 ? '<' : '>')) best = candidate
   }
   return best
 }
@@ -533,6 +593,42 @@ function pyInt(value: ExpressionScalar): bigint {
   if (typeof value === 'bigint') return value
   if (typeof value === 'boolean') return toBigInt(value)
   return BigInt(Math.trunc(value))
+}
+
+function mathInt(args: readonly EvalValue[]): bigint {
+  if (args.length > 2) fail(`function int received ${args.length} arguments`)
+  if (args.length === 0) return 0n
+  const value = args[0]!
+  if (typeof value !== 'string') {
+    if (args.length === 2) fail('int with an explicit base requires a string')
+    return pyInt(requireScalar(value))
+  }
+  const rawBase = args.length === 2 ? requireScalar(args[1]!) : 10n
+  if (!isIntLike(rawBase)) fail('int base must be an integer')
+  let base = Number(toBigInt(rawBase))
+  if (base !== 0 && (base < 2 || base > 36)) fail('int base must be 0 or between 2 and 36')
+  let text = value.trim().toLowerCase()
+  // Python accepts additional Unicode decimal digits; do not misdiagnose them.
+  if (/[^\x00-\x7f]/.test(text)) throw new ExpressionInputUnknown('Unicode integer')
+  const negative = text.startsWith('-')
+  if (text.startsWith('-') || text.startsWith('+')) text = text.slice(1)
+  const prefixBase = text.startsWith('0x') ? 16 : text.startsWith('0o') ? 8 : text.startsWith('0b') ? 2 : 0
+  const automaticDecimal = base === 0 && prefixBase === 0
+  if (base === 0) base = prefixBase || 10
+  if (prefixBase === base) {
+    text = text.slice(2)
+    if (text.startsWith('_')) text = text.slice(1)
+  }
+  if (!/^[0-9a-z](?:_?[0-9a-z])*$/.test(text)) fail('cannot convert string to int')
+  const digits = text.replaceAll('_', '')
+  if (automaticDecimal && digits.startsWith('0') && /[1-9a-z]/.test(digits)) fail('cannot convert string to int')
+  let result = 0n
+  for (const char of digits) {
+    const digit = parseInt(char, 36)
+    if (digit >= base) fail('cannot convert string to int')
+    result = result * BigInt(base) + BigInt(digit)
+  }
+  return requireScalar(negative ? -result : result) as bigint
 }
 
 function mathUnary(operation: (x: number) => number): (value: ExpressionScalar) => number {
@@ -593,6 +689,11 @@ const FUNCTIONS: Readonly<Record<string, FunctionSpec>> = {
   float: fixed(1, (value) => requireScalar(toFloat(value))),
 }
 
+const MATH_EXPRESSION_FUNCTIONS: ReadonlySet<string> = new Set([
+  'sum', 'min', 'max', 'abs', 'round', 'pow', 'sqrt', 'ceil', 'floor',
+  'log', 'log2', 'log10', 'sin', 'cos', 'tan', 'int', 'float',
+])
+
 // ---------------------------------------------------------------------------
 // Parser: Python expression subset with ast.walk-equivalent node counting
 
@@ -601,7 +702,7 @@ type UnaryKind = 'uadd' | 'usub' | 'not' | 'invert'
 type CompareKind = '==' | '!=' | '<' | '<=' | '>' | '>='
 
 type AstNode =
-  | { readonly t: 'const'; readonly v: ExpressionScalar | null }
+  | { readonly t: 'const'; readonly v: ExpressionScalar | string | null }
   | { readonly t: 'name'; readonly id: string }
   | { readonly t: 'bin'; readonly op: BinOpKind; readonly left: AstNode; readonly right: AstNode }
   | { readonly t: 'unary'; readonly op: UnaryKind; readonly operand: AstNode }
@@ -617,16 +718,16 @@ type AstNode =
   | { readonly t: 'sub'; readonly value: AstNode; readonly index: AstNode }
 
 interface Token {
-  readonly kind: 'number' | 'name' | 'op' | 'end'
+  readonly kind: 'number' | 'string' | 'name' | 'op' | 'end'
   readonly text: string
-  readonly value?: bigint | number
+  readonly value?: bigint | number | string
 }
 
 const KEYWORDS = new Set(['if', 'else', 'and', 'or', 'not', 'True', 'False', 'None'])
 const MULTI_CHAR_OPS = ['**', '//', '<<', '>>', '<=', '>=', '==', '!=']
 const SINGLE_CHAR_OPS = new Set(['+', '-', '*', '/', '%', '<', '>', '|', '&', '^', '~', '(', ')', '[', ']', ','])
 
-function tokenize(rawExpression: string): Token[] {
+function tokenize(rawExpression: string, allowStrings = false): Token[] {
   // Python universal newlines: \r\n and lone \r are line terminators.
   const expression = rawExpression.replace(/\r\n?/g, '\n')
   const tokens: Token[] = []
@@ -693,7 +794,24 @@ function tokenize(rawExpression: string): Token[] {
     if (indented || lineIndent) fail('invalid expression: unexpected indent')
     if (terminated) fail('invalid expression: unexpected newline')
     logicalLineHasToken = true
-    if (char === '"' || char === "'") fail('expression values must be int, float, or bool')
+    if (char === '"' || char === "'") {
+      if (!allowStrings) fail('expression values must be int, float, or bool')
+      const start = index++
+      let value = ''
+      while (index < expression.length && expression[index] !== char) {
+        const next = expression[index++]!
+        if (next === '\n') fail('invalid expression: unterminated string', char)
+        if (next === '\\') {
+          // Do not guess Python escape semantics for strings outside the numeric subset.
+          throw new ExpressionInputUnknown('string escape')
+        }
+        value += next
+      }
+      if (expression[index] !== char) fail('invalid expression: unterminated string', char)
+      index += 1
+      tokens.push({ kind: 'string', text: expression.slice(start, index), value })
+      continue
+    }
     if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(expression[index + 1] ?? ''))) {
       const rest = expression.slice(index)
       // Python allows one underscore after the base prefix (0x_FF) as well
@@ -754,7 +872,7 @@ function tokenize(rawExpression: string): Token[] {
       index += 1
       continue
     }
-    fail(`invalid expression: unexpected character ${JSON.stringify(char)}`)
+    fail(`invalid expression: unexpected character ${JSON.stringify(char)}`, char)
   }
   // A whitespace-only final line with no trailing newline is an indentation
   // error in Python's tokenizer.
@@ -795,13 +913,13 @@ class Parser {
   }
 
   private expectOp(text: string): void {
-    if (!this.atOp(text)) fail(`invalid expression: expected ${JSON.stringify(text)}`)
+    if (!this.atOp(text)) fail(`invalid expression: expected ${JSON.stringify(text)}`, this.peek().text)
     this.advance()
   }
 
   parseExpression(): AstNode {
     const node = this.parseTernary()
-    if (this.peek().kind !== 'end') fail('invalid expression: unexpected trailing input')
+    if (this.peek().kind !== 'end') fail('invalid expression: unexpected trailing input', this.peek().text)
     return node
   }
 
@@ -810,7 +928,7 @@ class Parser {
     if (!this.atName('if')) return body
     this.advance()
     const test = this.parseOr()
-    if (!this.atName('else')) fail('invalid expression: expected "else"')
+    if (!this.atName('else')) fail('invalid expression: expected "else"', this.peek().text)
     this.advance()
     const orelse = this.parseTernary()
     this.nodeCount += 1
@@ -951,7 +1069,7 @@ class Parser {
 
   private parseAtom(): AstNode {
     const token = this.peek()
-    if (token.kind === 'number') {
+    if (token.kind === 'number' || token.kind === 'string') {
       this.advance()
       this.nodeCount += 1
       return { t: 'const', v: token.value! }
@@ -967,7 +1085,7 @@ class Parser {
         this.nodeCount += 1
         return { t: 'const', v: null }
       }
-      if (KEYWORDS.has(token.text)) fail(`invalid expression: unexpected keyword ${token.text}`)
+      if (KEYWORDS.has(token.text)) fail(`invalid expression: unexpected keyword ${token.text}`, token.text)
       this.advance()
       this.nodeCount += 2 // Name + its Load context
       return { t: 'name', id: token.text }
@@ -980,7 +1098,7 @@ class Parser {
       return inner
     }
     if (this.atOp('[')) fail('expression syntax List is not allowed')
-    fail('invalid expression: unexpected token')
+    fail('invalid expression: unexpected token', token.text)
   }
 }
 
@@ -995,12 +1113,12 @@ export function countExpressionNodes(expression: string): number {
   return parser.nodeCount
 }
 
-function parse(expression: string): AstNode {
-  if (expression.trim() === '') fail('expression cannot be empty')
+function parse(expression: string, grammarVersion: number): AstNode {
+  if (expression.trim() === '') fail('expression cannot be empty', '')
   if (expression.length > MAX_EXPRESSION_LENGTH) {
     fail(`expression exceeds ${MAX_EXPRESSION_LENGTH} characters`)
   }
-  const parser = new Parser(tokenize(expression))
+  const parser = new Parser(tokenize(expression, isMathExpressionGrammar(grammarVersion)))
   const node = parser.parseExpression()
   if (parser.nodeCount > MAX_EXPRESSION_NODES) {
     fail(`expression exceeds ${MAX_EXPRESSION_NODES} syntax nodes`)
@@ -1026,24 +1144,57 @@ const BINARY_OPERATIONS: Record<BinOpKind, (a: ExpressionScalar, b: ExpressionSc
   '^': (a, b) => pyBitwise(a, b, (x, y) => x ^ y),
 }
 
-function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue>): EvalValue {
+function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | undefined>, grammarVersion: number): EvalValue {
+  const evaluate = (item: AstNode): EvalValue => evaluateNode(item, names, grammarVersion)
+  const mathGrammar = isMathExpressionGrammar(grammarVersion)
   switch (node.t) {
     case 'const':
-      return requireScalar(node.v)
+      return mathGrammar && (node.v === null || typeof node.v === 'string')
+        ? node.v : requireScalar(node.v)
     case 'name': {
       const value = names.get(node.id)
+      if (value === undefined && names.has(node.id)) throw new ExpressionInputUnknown(node.id)
       if (value === undefined) fail(`unknown expression name '${node.id}'`)
       return value
     }
-    case 'bin':
+    case 'bin': {
+      const left = evaluate(node.left)
+      const right = evaluate(node.right)
+      if (mathGrammar &&
+        (typeof left === 'string' || typeof right === 'string')) {
+        if (node.op === '+' && typeof left === 'string' && typeof right === 'string') {
+          if (left.length + right.length > MAX_EXPRESSION_LENGTH) throw new ExpressionInputUnknown('string length')
+          return left + right
+        }
+        if (node.op === '*') {
+          const text = typeof left === 'string' ? left : right as string
+          const count = requireScalar(typeof left === 'string' ? right : left)
+          if (!isIntLike(count)) fail('string repetition requires an integer count')
+          const times = toBigInt(count)
+          if (times <= 0n || text.length === 0) return ''
+          if (times * BigInt(text.length) > BigInt(MAX_EXPRESSION_LENGTH)) throw new ExpressionInputUnknown('string length')
+          return text.repeat(Number(times))
+        }
+        // Unsupported string operations must not diagnose valid Python as invalid.
+        throw new ExpressionInputUnknown('string operator')
+      }
+      if (mathGrammar && node.op === '**') {
+        const base = requireScalar(left)
+        const exponent = requireScalar(right)
+        // simpleeval bounds the operator's base and exponent separately from pow().
+        if (compareScalars(pyAbs(base), 4000000n) > 0) fail('power base exceeds the limit of 4000000')
+        return pyPow(base, exponent, 4000000)
+      }
       return BINARY_OPERATIONS[node.op](
-        requireScalar(evaluateNode(node.left, names)),
-        requireScalar(evaluateNode(node.right, names)),
+        requireScalar(left),
+        requireScalar(right),
       )
+    }
     case 'unary': {
-      // The backend requires a scalar operand for every unary operator,
-      // including `not`; sequence truthiness is only allowed in BoolOp/IfExp.
-      const value = requireScalar(evaluateNode(node.operand, names))
+      const operand = evaluate(node.operand)
+      if (mathGrammar && node.op === 'not') return !truthy(operand)
+      // Grammar v1 requires a numeric operand even for `not`.
+      const value = requireScalar(operand)
       if (node.op === 'not') return !truthy(value)
       if (node.op === 'invert') return ~strictInt(value, 'bitwise inversion requires an integer operand')
       if (node.op === 'uadd') return typeof value === 'boolean' ? toBigInt(value) : value
@@ -1053,42 +1204,85 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue>): Eva
     case 'bool': {
       let result: EvalValue = node.op === 'and'
       for (const item of node.values) {
-        result = evaluateNode(item, names)
+        result = evaluate(item)
         if (node.op === 'and' ? !truthy(result) : truthy(result)) break
       }
       return result
     }
     case 'cmp': {
-      let left = requireScalar(evaluateNode(node.left, names))
+      let left = evaluate(node.left)
       for (let index = 0; index < node.ops.length; index += 1) {
-        const right = requireScalar(evaluateNode(node.comparators[index]!, names))
-        if (!COMPARE_OPERATORS[node.ops[index]!]!(left, right)) return false
+        const right = evaluate(node.comparators[index]!)
+        const op = node.ops[index]!
+        const matches = mathGrammar
+          ? compareValues(left, right, op)
+          : COMPARE_OPERATORS[op]!(requireScalar(left), requireScalar(right))
+        if (!matches) return false
         left = right
       }
       return true
     }
     case 'ifexp':
-      return evaluateNode(truthy(evaluateNode(node.test, names)) ? node.body : node.orelse, names)
+      return evaluate(truthy(evaluate(node.test)) ? node.body : node.orelse)
     case 'call': {
+      if (mathGrammar && !MATH_EXPRESSION_FUNCTIONS.has(node.func)) {
+        fail(`unknown expression function '${node.func}'`)
+      }
       // Own-property lookup only: inherited Object.prototype members such as
       // 'constructor' or 'toString' are not expression functions.
       const spec = Object.hasOwn(FUNCTIONS, node.func) ? FUNCTIONS[node.func] : undefined
       if (spec === undefined) fail(`unknown expression function '${node.func}'`)
+      if (mathGrammar && node.func === 'int') {
+        return mathInt(node.args.map(evaluate))
+      }
+      if (mathGrammar && node.args.length === 0) {
+        if (node.func === 'float') return 0
+      }
       if (node.args.length < spec.minArgs || node.args.length > spec.maxArgs) {
         fail(`function ${node.func} received ${node.args.length} arguments`)
       }
-      return spec.apply(node.args.map((argument) => evaluateNode(argument, names)))
+      const args = node.args.map(evaluate)
+      if (mathGrammar) {
+        if (node.func === 'sum') {
+          if (grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
+            unwrapVariadic(args).some((value) => typeof value === 'number')) {
+            throw new ExpressionInputUnknown('runtime floating-point summation')
+          }
+          return variadicSum(args, true)
+        }
+        if (node.func === 'round' && args[1] === null) return pyRound([args[0]!])
+        if (node.func === 'min' || node.func === 'max') {
+          if (args.length === 1 && !Array.isArray(args[0]) && typeof args[0] !== 'string') {
+            fail(`function ${node.func} requires a sequence or multiple arguments`)
+          }
+          return variadicExtreme(args, node.func === 'min' ? -1 : 1, true)
+        }
+      }
+      if (mathGrammar && node.func === 'float' && typeof args[0] === 'string') {
+        const text = args[0].trim()
+        if (/[^\x00-\x7f]/.test(text)) throw new ExpressionInputUnknown('Unicode float')
+        if (!/^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/.test(text)) {
+          fail('cannot convert string to float')
+        }
+        return requireScalar(Number(text.replaceAll('_', '')))
+      }
+      return spec.apply(args)
     }
     case 'sub': {
-      const container = evaluateNode(node.value, names)
-      const index = evaluateNode(node.index, names)
-      if (!Array.isArray(container) || typeof index !== 'bigint') {
+      const container = evaluate(node.value)
+      const rawIndex = evaluate(node.index)
+      const index = mathGrammar && typeof rawIndex === 'boolean'
+        ? toBigInt(rawIndex) : rawIndex
+      const sequence = mathGrammar && typeof container === 'string'
+        ? Array.from(container) : container
+      if (!Array.isArray(sequence) || typeof index !== 'bigint') {
         fail('subscripts require a sequence and an integer index')
       }
-      const length = BigInt(container.length)
+      const length = BigInt(sequence.length)
       const resolved = index < 0n ? index + length : index
       if (resolved < 0n || resolved >= length) fail('sequence index out of range')
-      return container[Number(resolved)] as ExpressionScalar
+      const value = sequence[Number(resolved)] as ExpressionScalar | string | undefined
+      return typeof value === 'string' ? value : requireScalar(value)
     }
   }
 }
@@ -1109,10 +1303,11 @@ const LOWERCASE = 'abcdefghijklmnopqrstuvwxyz'
  */
 export function evaluateExpression(
   expression: string,
-  values: ReadonlyMap<string, ExpressionValue>,
+  values: ReadonlyMap<string, ExpressionValue | undefined>,
+  grammarVersion = EXPRESSION_GRAMMAR_VERSION,
 ): ExpressionResult {
   try {
-    return evaluateExpressionUnguarded(expression, values)
+    return evaluateExpressionUnguarded(expression, values, grammarVersion)
   } catch (error) {
     // An engine resource error (stack or allocation exhaustion) from a
     // pathological expression must degrade to "no estimate", never break
@@ -1124,9 +1319,10 @@ export function evaluateExpression(
 
 function evaluateExpressionUnguarded(
   expression: string,
-  values: ReadonlyMap<string, ExpressionValue>,
+  values: ReadonlyMap<string, ExpressionValue | undefined>,
+  grammarVersion: number,
 ): ExpressionResult {
-  const parsed = parse(expression)
+  const parsed = parse(expression, grammarVersion)
   for (const name of values.keys()) {
     if (name.length !== 1 || !LOWERCASE.includes(name)) {
       fail(`expression input name must be one lowercase letter, got '${name}'`)
@@ -1134,6 +1330,7 @@ function evaluateExpressionUnguarded(
   }
   const vectorLengths = new Set<number>()
   for (const value of values.values()) {
+    if (value === undefined) continue
     if (Array.isArray(value)) {
       for (const item of value) requireScalar(item)
       vectorLengths.add(value.length)
@@ -1149,9 +1346,9 @@ function evaluateExpressionUnguarded(
   if (vectorLengths.size > 1) fail('expression vector inputs must have equal lengths')
 
   if (vectorLengths.size === 0) {
-    const context = new Map<string, EvalValue>(values as ReadonlyMap<string, EvalValue>)
-    context.set('values', [...values.values()] as readonly ExpressionScalar[])
-    const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context))
+    const context = new Map<string, EvalValue | undefined>(values)
+    context.set('values', [...values.values()] as readonly (ExpressionScalar | undefined)[])
+    const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context, grammarVersion))
     return { kind: 'scalar', float, int, boolean }
   }
 
@@ -1160,15 +1357,20 @@ function evaluateExpressionUnguarded(
   const ints: bigint[] = []
   const booleans: boolean[] = []
   for (let index = 0; index < length!; index += 1) {
-    const context = new Map<string, EvalValue>()
-    const elementValues: ExpressionScalar[] = []
+    const context = new Map<string, EvalValue | undefined>()
+    const elementValues: (ExpressionScalar | undefined)[] = []
     for (const [name, value] of values) {
+      if (value === undefined) {
+        context.set(name, undefined)
+        elementValues.push(undefined)
+        continue
+      }
       const element = Array.isArray(value) ? (value[index] as ExpressionScalar) : (value as ExpressionScalar)
       context.set(name, element)
       elementValues.push(element)
     }
     context.set('values', elementValues)
-    const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context))
+    const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context, grammarVersion))
     floats.push(float)
     ints.push(int)
     booleans.push(boolean)

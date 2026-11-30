@@ -398,6 +398,7 @@ export interface BoundaryFocusMarks {
 export interface DataPanelRow {
   readonly label: string
   readonly text: string
+  readonly accessibleDescription?: string
   readonly tone?: 'value' | 'muted' | 'stale'
 }
 
@@ -1646,6 +1647,12 @@ export class CanvasRenderer {
     return this.tokens
   }
 
+  setTypeDisplayNames(typeDisplayNames: DesignTokens['typeDisplayNames']): void {
+    this.tokens = { ...this.tokens, typeDisplayNames }
+    this.refreshTypeAdornments()
+    this.invalidate()
+  }
+
   getDetailLevel(): CanvasDetailLevel {
     return canvasDetailLevel(this.viewport.scale, this.tokens.detailMinScale)
   }
@@ -1936,6 +1943,7 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
     const nodes = scene.nodes.map((node) => {
+      if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
       const outputText = outputTexts[node.id]
@@ -4399,7 +4407,7 @@ export class CanvasRenderer {
         width: l.preview.width,
         height: l.preview.height,
       }
-      const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight)
+      const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const statusLabel = preview.statusMessage ?? (preview.status === 'failed'
         ? 'failed'
@@ -4570,7 +4578,7 @@ export class CanvasRenderer {
       const edge = canvasPaintTokens.widget.textBoxEdge
       const hot = this.overlay.previewEdge === sceneNode.id
       const barWidth = hot ? edge.hotWidth : edge.width
-      ctx.fillStyle = hot ? t.colors.widgetAffordanceActive : t.colors.widgetAffordance
+      ctx.fillStyle = hot ? t.colors.keyboardFocus : t.colors.widgetAffordance
       ctx.beginPath()
       ctx.roundRect(node.x + (l.width - barWidth) / 2, node.y + l.height - canvasPaintTokens.node.previewEdge.barRise,
         barWidth, edge.height, edge.radius)
@@ -4928,7 +4936,7 @@ export class CanvasRenderer {
       const barWidth = hot ? edge.hotWidth : edge.width
       const edgeAlpha = ctx.globalAlpha
       ctx.globalAlpha = rowAlpha
-      ctx.fillStyle = hot ? t.colors.widgetAffordanceActive : t.colors.widgetAffordance
+      ctx.fillStyle = hot ? t.colors.keyboardFocus : t.colors.widgetAffordance
       ctx.beginPath()
       ctx.roundRect(node.x + row.inset + (widgetWidth - barWidth) / 2, rowY + row.height - edge.bottomOffset,
         barWidth, edge.height, edge.radius)

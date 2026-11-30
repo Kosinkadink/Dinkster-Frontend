@@ -1,5 +1,12 @@
-import { RequestFailure, requestFailureReason } from '@dinkster/client'
+import { PrincipalsError, RequestFailure, requestFailureReason } from '@dinkster/client'
 import { t } from '@dinkster/core'
+import { PageLoadError } from '@dinkster/ui'
+
+export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence?: string): PageLoadError {
+  const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError) && (error.status === 401 || error.status === 403)
+  const message = sentence.replace(/[.\u3002]$/, '')
+  return new PageLoadError(accessDenied ? accessDeniedSentence ?? `${message}. ${t('request.reason.access')}` : message, !accessDenied)
+}
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
   const reason = failureReason(error)
@@ -14,13 +21,13 @@ export function failureReason(error: unknown): string | undefined {
   })
 }
 
-export function folderFailureMessage(error: unknown, onFailure?: (detail: string) => void): string {
+export function folderFailureMessage(error: unknown, onFailure?: (detail: string) => void, count = 1): string {
   const detail = error instanceof RequestFailure ? error.serverMessage ?? error.message
     : error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   if (detail) onFailure?.(detail)
-  if (/not a directory|not a folder|ENOTDIR/i.test(detail)) return t('storagePanel.notFolder')
-  if (/permission denied|not allowed to read|EACCES|EPERM/i.test(detail)) return t('storagePanel.readDenied')
-  return t('storagePanel.unreachable')
+  if (/not a directory|not a folder|ENOTDIR/i.test(detail)) return t('storagePanel.notFolder', { count })
+  if (/permission denied|not allowed to read|EACCES|EPERM/i.test(detail)) return t('storagePanel.readDenied', { count })
+  return t('storagePanel.unreachable', { count })
 }
 
 export function folderWriteFailureMessage(detail: string): string {

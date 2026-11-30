@@ -132,6 +132,43 @@ describe('static schemas', () => {
     expect(collision.diagnostics.filter((diag) => diag.code === 'elab.additionalInput.reserved')).toHaveLength(3)
   })
 
+  it('formats raw row names without changing identity or authored labels', () => {
+    const values = { noise_seed: 19 }
+    const schema = schemaOf([
+      intInput('noise_seed'),
+      intInput('pack_label', { displayName: 'Pack_Label' }),
+      output('FLOAT'),
+      output('custom_output', 'IMAGE', { displayName: 'Image A' }),
+      { kind: 'section', id: 'advanced_options', rows: [intInput('sampler_name')] },
+      imageGroup('values', { names: ['a', 'image_b'], min: 2 }),
+    ])
+    const before = JSON.stringify({ schema, values })
+    const e = elaborateInterface(schema, { values, dynamic: { values: { members: ['a', 'image_b'] } } })
+    expect(elabInputsOf(e).map((i) => [i.spec.displayName, i.address.port, i.apiName])).toEqual([
+      ['noise seed', 'noise_seed', 'noise_seed'],
+      ['Pack_Label', 'pack_label', 'pack_label'],
+      ['sampler name', 'sampler_name', 'sampler_name'],
+      ['a', 'values.a', 'values.a'],
+      ['image b', 'values.image_b', 'values.image_b'],
+    ])
+    expect(elabOutputsOf(e).map((o) => [o.spec.displayName, o.address.port])).toEqual([
+      ['float', 'FLOAT'], ['Image A', 'custom_output'],
+    ])
+    expect(e.items.find((i) => i.kind === 'section')).toMatchObject({ spec: { id: 'advanced_options', displayName: 'Advanced options' } })
+    expect(e.items.find((i) => i.kind === 'box')).toMatchObject({ label: 'Values' })
+    expect(JSON.stringify({ schema, values })).toBe(before)
+    const records = elaborateInterface(schemaOf([recordGroup('layers')]), noState)
+    expect(records.items.find((i) => i.kind === 'box' && i.box === 'member')).toMatchObject({ label: 'Item 1' })
+    expect(elabInputsOf(records)[0]).toMatchObject({ ownLabel: 'image', spec: { displayName: 'item 1 image' } })
+    const choice = elaborateInterface(schemaOf([choiceOf('output_mode', [
+      { key: 'body_mesh', rows: [intInput('noise_seed')] },
+    ])]), noState)
+    expect(choice.items.find((i) => i.kind === 'box' && i.box === 'option')).toMatchObject({ label: 'Body mesh' })
+    expect(elabInputsOf(choice)[0]).toMatchObject({ spec: { displayName: 'output mode', widget: { options: { options: ['body_mesh'] } } } })
+    const unnamed = parseDinksterSchema('example.raw_node', { body: [] } as never)
+    expect(unnamed.schema).toMatchObject({ type: 'example.raw_node', displayName: 'Example.raw_node' })
+  })
+
   it('elaborates a static schema unchanged, in declared order', () => {
     const schema = schemaOf([
       output('out0'),
@@ -228,7 +265,7 @@ describe('groups', () => {
     expect(e.diagnostics).toEqual([])
     const stored = elabInputsOf(e).filter((input) => !ghostOf(input))
     expect(stored.map((input) => [input.address.port, input.apiName, input.spec.optional])).toEqual(
-      [...first, ...tails].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
+      [...first, ...(named ? ['b', 'c'] : tails)].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
     )
   })
 
@@ -1219,6 +1256,77 @@ describe('automatic values', () => {
     expect(elaborate({ video: picked }, answered, wired)).toEqual({
       automatic: { value: 24, state: 'default', reason: 'argument-unknown' }, warned: true, asked: [],
     })
+  })
+
+  it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {
+    const video = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+    const image = { ...video, digest: `blake3:${'b'.repeat(64)}`, name: 'image.png', mediaType: 'image/png' }
+    const audio = { ...video, digest: `blake3:${'c'.repeat(64)}`, name: 'audio.wav', mediaType: 'audio/wav' }
+    const fileFacts = new Map([
+      [video.digest, { width: 16, frames: 7, fps: 25 }],
+      [image.digest, { width: 13, frames: 1 }],
+      [audio.digest, { duration: 0.3 }],
+    ])
+    const file = socketInput('file', 'ASSET')
+    const rows: BodyRow[] = [
+      file,
+      intInput('w', { automatic: { formula: 'width(file)' } }),
+      intInput('count', { automatic: { formula: 'frames(file)' } }),
+      intInput('rate', { automatic: { lookup: 'video.rate_of', args: [{ formula: 'fps(file)' }] } }),
+      intInput('seconds', {
+        type: { kind: 'concrete', name: 'FLOAT' },
+        widget: { widgetType: 'FLOAT', options: {}, default: -1 },
+        automatic: { formula: 'duration(file)' },
+      }),
+    ]
+    const options = {
+      fileFacts: (digest: string) => fileFacts.get(digest),
+      lookupAnswers: (_name: string, args: readonly unknown[]) => ({ state: 'ready' as const, answer: args[0] as number }),
+    }
+    const automatic = (picked: typeof video | null, connectivity = EMPTY_CONNECTIVITY) =>
+      elabInputsOf(elaborateInterface(schemaOf(rows), { values: { file: picked } }, connectivity, options))
+        .filter((input) => input.automatic !== undefined).map((input) => input.automatic!)
+    const answers = (picked: typeof video | null, connectivity = EMPTY_CONNECTIVITY) =>
+      automatic(picked, connectivity).map((outcome) => outcome.value)
+    expect(answers(video)).toEqual([16, 7, 25, -1])
+    expect(answers({ ...video, name: 'renamed.png', mediaType: 'image/png' })).toEqual([16, 7, 25, -1])
+    expect(answers(image)).toEqual([13, 1, 0, -1])
+    expect(answers(audio)).toEqual([0, 0, 0, 0.3])
+    expect(answers({ ...video, digest: `blake3:${'d'.repeat(64)}` })).toEqual([0, 0, 0, -1])
+    expect(answers(null)).toEqual([0, 0, 0, -1])
+    expect(answers(video, connectedInputs('file'))).toEqual([0, 0, 0, -1])
+    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+      expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    }
+    expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    expect(automatic(audio)[3]).toMatchObject({ value: 0.3, state: 'worked-out' })
+
+    for (const width of [13.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalid = elaborateInterface(schemaOf(rows), { values: { file: image } }, EMPTY_CONNECTIVITY, {
+        fileFacts: () => ({ width }),
+      })
+      expect(elabInputsOf(invalid).find((input) => input.spec.id === 'w')!.automatic)
+        .toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    }
+
+    const defaultFile = { ...file, widget: { widgetType: 'ASSET', options: {}, default: image } }
+    const defaulted = elaborateInterface(schemaOf([defaultFile, rows[1]!]), { values: {} }, EMPTY_CONNECTIVITY, options)
+    expect(elabInputsOf(defaulted).find((input) => input.spec.id === 'w')!.automatic)
+      .toEqual({ value: 13, state: 'worked-out' })
+
+    const grouped = schemaOf([
+      file,
+      { ...recordGroup('clips', { min: 1 }), member: rows },
+      choiceOf('pick', [{ key: 'yes', rows: [file] }, { key: 'no', rows: [] }]),
+      intInput('chosenWidth', { automatic: { formula: 'width(pick.file)' } }),
+    ])
+    const nested = elaborateInterface(grouped, {
+      values: { file: video, 'clips.item0.file': image, 'pick.file': video },
+      dynamic: { clips: { members: ['item0'] }, pick: { selected: 'no' } },
+    }, EMPTY_CONNECTIVITY, { ...options, promoteGhosts: false })
+    expect(elabInputsOf(nested).find((input) => input.spec.id === 'clips.item0.w')!.automatic?.value).toBe(13)
+    expect(elabInputsOf(nested).find((input) => input.spec.id === 'chosenWidth')!.automatic)
+      .toMatchObject({ state: 'default', reason: 'unknown' })
   })
 
   it('works out a fixed field only for its open field, without a warning, while the fixed value stays in use', () => {

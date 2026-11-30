@@ -8,15 +8,16 @@ import { widgetValueText } from '@dinkster/canvas'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
+import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
-import type { DinksterValuesClient, ExecutionState } from '@dinkster/client'
-import CircleAlert from 'lucide-solid/icons/circle-alert'
+import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
+import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { BlueprintIcon } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
-import BookOpen from 'lucide-solid/icons/book-open'
 import ScrollText from 'lucide-solid/icons/scroll-text'
 import Server from 'lucide-solid/icons/server'
 import Users from 'lucide-solid/icons/users'
@@ -29,20 +30,20 @@ import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductImageUnavailable } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
 import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
-import { boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
+import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionActivityCard, ExecutionOpenButton, executionStatusLabel } from './ExecutionActivityCard.js'
 import { executionActivity } from './execution-activity.js'
 import { CollectionPanel } from './CollectionPanel.js'
 import { MediaDiagnostics, MediaValueInspector } from './MediaValueInspector.js'
 import { mediaMetadataOf } from './media-metadata.js'
-import { executionProblemDiagnostics, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
+import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
 import { Icon } from './Icon.js'
 import { LibraryPanel } from './LibraryPanel.js'
 import { LibraryModels } from './LibraryModels.js'
@@ -52,7 +53,7 @@ import { AppView } from './AppView.js'
 import { GlslEditor } from './GlslEditor.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductToast, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
@@ -67,7 +68,7 @@ import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import type { SetupStatus } from './SetupForm.js'
 import { useSignal } from './solid-adapter.js'
 import { comboFromEvent, isNativeTextScopeTarget, shortcutSuppressed, type CommandRegistry, type KeybindingRegistry } from './settings.js'
-import { SettingsDialog } from './SettingsDialog.js'
+import { SettingsDialog, type SettingsViewState } from './SettingsDialog.js'
 import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
 import { AssetConsentDialog } from './AssetConsentDialog.js'
 import { AssetsBody } from './AssetsBody.js'
@@ -93,7 +94,6 @@ import {
 } from './desktop-bridge.js'
 import { coordinateBrowserWindows } from './browser-window-layout.js'
 import { ResourcesPanel } from './ResourcesPanel.js'
-import { LearnPanel } from './help/LearnPanel.js'
 import { NodeHelpPanel } from './help/NodeHelpPanel.js'
 import { useAppMessage } from './locale.js'
 import { shortcutKeys, UniversalSearch, UniversalSearchTrigger } from './UniversalSearch.js'
@@ -112,7 +112,6 @@ import {
   ShellRegionIcon,
   ShellResizeHandle,
   ShellTooltip,
-  TransientStatus,
   windowBarPlatform,
 } from './ShellChrome.js'
 import { PanelDragOverlay } from './PanelDragOverlay.js'
@@ -378,7 +377,7 @@ export function dispatchAppCommandKey(
   }
   const commandId = app.keybindings.match(event)
   if (shortcutSuppressed(event)) return
-  if (!hasActiveTab && commandId !== 'search.open' && commandId !== 'workflow.new' && commandId !== 'workflow.openTemplateGallery') return
+  if (!hasActiveTab && commandId !== 'search.open' && commandId !== 'settings.open' && commandId !== 'workflow.new' && commandId !== 'workflow.openTemplateGallery') return
   const command = commandId ? app.commands.get(commandId) : undefined
   if (!command) return
   if (command.enabled?.() !== false) {
@@ -486,6 +485,7 @@ export function App(props: {
     const widgets = app.widgetRegistryForTab(tab)
     return resolveCanvasTooltip(target, opts, {
       resolveSchema,
+      typeDisplayNames: registry?.typeDisplayNames,
       resolvePack: (id) => registry?.packs?.get(id),
       // Reading a value never edits it; a value the view cannot read falls
       // back to its plain text.
@@ -520,7 +520,6 @@ export function App(props: {
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
-  const queueRefusal = useSignal(app.queueRefusal)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
@@ -553,9 +552,8 @@ export function App(props: {
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
   const catalogSetupRequested = useSignal(app.nodeCatalogSetupRequested)
   const projectNeedsReview = useSignal(app.projectNeedsReview)
-  const projectPackNotification = useSignal(app.projectPackNotification)
+  const blueprintLibraryRequest = useSignal(app.blueprintLibraryRequest)
   const placementStatus = useSignal(app.placementStatus)
-  const transientStatus = useSignal(app.transientStatus)
   const detachedWorkflowIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
     entry.kind === 'workflow' ? [entry.workflowId] : []))
   const detachedPanelIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
@@ -605,29 +603,10 @@ export function App(props: {
     app.shell.commitSize(region)
   }
   onCleanup(() => endRegionResize?.())
-  const [logsClearArmed, setLogsClearArmed] = createSolidSignal(false)
-  let logsClearTimer: ReturnType<typeof setTimeout> | undefined
-  const requestLogsClear = (): void => {
-    if (logs().length === 0) return
-    if (!logsClearArmed()) {
-      setLogsClearArmed(true)
-      logsClearTimer = setTimeout(() => {
-        logsClearTimer = undefined
-        setLogsClearArmed(false)
-      }, 4000)
-      return
-    }
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-    logsClearTimer = undefined
-    setLogsClearArmed(false)
-    app.clearLogs()
-  }
-  onCleanup(() => {
-    if (logsClearTimer !== undefined) clearTimeout(logsClearTimer)
-  })
+  const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [packsSource(app), templatesSource(app), workflowsSource(app), boardsSource(app)]
+  const builtinLibrarySources = [packsSource(app), templatesSource(app), workflowsSource(app), blueprintsSource(app), boardsSource(app)]
   const storedRuns = runsSource(app)
   const browserHistory = historySource(app)
   const libraryTemplatesEnabled = createMemo(() => {
@@ -654,6 +633,61 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
+  const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
+  const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
+  const blueprintImportKind = {
+    get title() { return message('projectImport.blueprints.title') },
+    icon: BlueprintIcon,
+    label: 'blueprint',
+    get searchLabel() { return message('projectImport.blueprints.search') },
+    emptyLabel: (project: string) => message('projectImport.blueprints.empty', { project }),
+  }
+  const workflowImportKind = {
+    get title() { return message('projectImport.workflows.title') },
+    icon: Workflow,
+    label: 'workflow',
+    get searchLabel() { return message('projectImport.workflows.search') },
+    emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
+  }
+  createEffect(() => {
+    libraryOwner()
+    backendsTick()
+    const backend = app.libraryBackend()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setImportProjects([])
+    if (backend?.protocol !== 'dinkster') return
+    void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
+      if (!controller.signal.aborted) setImportProjects(projects)
+    }, () => {})
+  })
+  const openProjectImport = (kind: ProjectImportKind): void => {
+    const backend = app.libraryBackend()
+    if (backend?.protocol !== 'dinkster') return
+    setImportTarget({ backend, project: activeProjectId(), kind })
+    app.modalPanel.set('project-import')
+  }
+  const openBlueprintImport = () => openProjectImport(blueprintImportKind)
+  const openWorkflowImport = () => openProjectImport(workflowImportKind)
+  createEffect(() => {
+    libraryOwner()
+    backends()
+    const target = importTarget()
+    if (target && (app.libraryBackend() !== target.backend || !app.backends.get().includes(target.backend) || activeProjectId() !== target.project)) {
+      if (app.modalPanel.get() === 'project-import') app.modalPanel.set('')
+      setImportTarget(undefined)
+    }
+  })
+  onCleanup(app.frontendDoors.command('blueprint.importProject', {
+    get label() { return message('projectImport.blueprints.title') },
+    run: openBlueprintImport,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+  }))
+  onCleanup(app.frontendDoors.command('workflow.importProject', {
+    get label() { return message('projectImport.workflows.title') },
+    run: openWorkflowImport,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+  }))
   // Re-page the open library when the corpus behind it moves: backends
   // (dis)connect/reload packs, executions arrive or change status, or the
   // library backend itself changes (remote sources now serve a different
@@ -693,7 +727,13 @@ export function App(props: {
       return
     }
   }
-  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string): void => {
+  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean> => {
+    if (sourceId === 'blueprints') {
+      if (entry.owner === undefined) return Promise.resolve(false)
+      if (actionId === 'rename' && value !== undefined) void app.renameSavedBlueprint(entry.id, entry.owner, value)
+      if (actionId === 'remove') return app.removeSavedBlueprint(entry.id, entry.owner, entry.title)
+      return
+    }
     // Remote entries carry the backend that served them (owner); every
     // action routes back to that owner, never to whatever backend is
     // current when the click lands.
@@ -1398,8 +1438,12 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
+  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly failureMessage: string; readonly inset?: boolean; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
     const [retrying, setRetrying] = createSolidSignal(false)
+    const disconnected = () => {
+      backendsTick()
+      return (props.backend?.() ?? activeBackend()).connection.status.get() !== 'connected'
+    }
     const error = () => {
       backendsTick()
       const backend = props.backend?.() ?? activeBackend()
@@ -1411,6 +1455,10 @@ export function App(props: {
       const backend = props.backend?.() ?? activeBackend()
       setRetrying(true)
       try {
+        if (disconnected()) {
+          await app.startBackend(backend)
+          return
+        }
         await Promise.all([
           backend.schemaState.get().status === 'error' ? app.refreshBackendSchemas(backend) : undefined,
           backend.protocol === 'dinkster' && backend.connection.mountError.get() !== undefined
@@ -1418,13 +1466,16 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={error()} fallback={props.children}>
-      {(detail) => <ProductEmptyState tone="error" title={message('shell.backend.metadataUnavailable')} hint={detail()} action={
-        <ProductButton type="button" disabled={retrying()} onClick={() => void retry()}>{message('templateGallery.retry')}</ProductButton>
-      } />}
+    return <Show when={disconnected() || error()} fallback={props.children}>
+      <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
+        <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
+      } />
     </Show>
   }
   const [libraryModelsFocus, setLibraryModelsFocus] = createSolidSignal<{ readonly backend: Backend; readonly modelLocationId: string }>()
+  createEffect(() => {
+    if (blueprintLibraryRequest() !== undefined) setLibraryModelsFocus(undefined)
+  })
   const libraryModelsBackend = () => libraryModelsFocus()?.backend ?? activeBackend()
   const libraryActiveBackendId = createMemo(() => activeBackend().id)
   createEffect(() => { libraryActiveBackendId(); setLibraryModelsFocus(undefined) })
@@ -1461,10 +1512,13 @@ export function App(props: {
     /> : undefined}}
   </Show>
   const LibraryBody = () => (
-    <BackendMetadataState backend={libraryModelsBackend}>
+    <BackendMetadataState backend={libraryModelsBackend} inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       modelsFocus={libraryModelsFocus()}
+      blueprintsFocus={blueprintLibraryRequest()}
+      onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
+      onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
       onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
       models={libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined}
       backend={() => {
@@ -1512,7 +1566,7 @@ export function App(props: {
   const AssetsPanelBody = () => <Show when={backends().find((backend) => backend.id === assetsBackendId()) ?? activeBackend()} keyed>
     {(backend) => {
       return backend.protocol === 'dinkster'
-      ? <BackendMetadataState independentMounts><AssetsBody
+      ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
           connection={backend.connection}
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
@@ -1556,12 +1610,17 @@ export function App(props: {
     <LogPanel
       entries={logs}
       appScopeRequest={appLogRequest}
-      clearArmed={logsClearArmed}
-      onClear={requestLogsClear}
+      dropped={logsDropped}
+      onClear={() => app.clearLogs()}
       executions={() => { executions(); return app.executionList() }}
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      canFocusNode={(exec, id) => {
+        const tab = liveTabOf(exec)
+        const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
+        return tab !== undefined && identity !== undefined && resolveNodeOccurrence(tab.store.doc, identity.occurrence) !== undefined
+      }}
       filterRequest={executionLogFocus}
       onFilterApplied={(token) => app.consumeExecutionLogFocus(token)}
     />
@@ -1785,6 +1844,7 @@ export function App(props: {
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
         <h3 class="run-section-title">{message('runs.section.finished')}</h3>
+        <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
@@ -1793,6 +1853,7 @@ export function App(props: {
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
           onSourceAction={librarySourceAction} />
+        </BackendMetadataState>
       </>}>
       <Show when={workflowExecutions().length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
         <Show when={workflowExecutions().some((execution) => !runIsPending(execution))}>
@@ -1869,8 +1930,7 @@ export function App(props: {
         },
       }
     },
-    all: () => {
-      const diagnostics = problemDiagnostics()
+    all: (diagnostics) => {
       const tab = activeTab()
       if (tab === undefined || diagnostics.length === 0) return undefined
       const fixes = diagnostics.flatMap((diagnostic) => {
@@ -1896,46 +1956,50 @@ export function App(props: {
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
+    const tab = activeTab()
+    const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
-    if (list.length === 0 && missingPackCount === 0) return undefined
-    const severity = list.some((d) => d.severity === 'error')
+    if (lines.length === 0 && missingPackCount === 0) return undefined
+    const severity = lines.some((line) => line.kind === 'error')
       ? 'error'
       : 'warning'
-    const count = list.length + missingPackCount
+    const count = lines.length + missingPackCount
     return {
       count,
       severity,
       label: message('shell.status.problems', { count, severity }),
     }
   }
-  const learnBackend = createMemo<Backend | undefined>(() => {
-    backendsTick()
-    const available = (backend: Backend): boolean =>
-      backendConnectionStatus(backend) === 'connected' && backend.guidesAvailable.get()
-    const active = activeBackend()
-    return available(active) ? active : backends().find(available)
-  })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
+  let settingsView: SettingsViewState | undefined
+  const SettingsContent = (props: { modal?: boolean }) => <SettingsDialog
+    autofocusSearch={props.modal}
+    onClose={() => { if (props.modal) app.modalPanel.set('') }}
+    initialView={settingsView}
+    onViewChange={(view) => { settingsView = view }}
+    settings={app.settings}
+    commands={app.commands}
+    keybindings={app.keybindings}
+    request={settingsRequest()}
+    onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
+    storageConnection={activeBackend().connection}
+    backends={backends()}
+    onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    packSettings={'fetchPackSettings' in app.connection ? {
+      client: app.connection,
+      packs: () => [...(defaultRegistry()?.packs ?? [])]
+        .filter(([, info]) => info.settings === true)
+        .map(([id, info]) => ({ id, displayName: info.displayName })),
+    } : undefined}
+  />
   const unregisterPanels = [
     registerBuiltinPanel({
       id: 'library', get title() { return message('shell.panel.library.title') }, icon: Library,
       get description() { return message('shell.panel.library.description') }, get ariaLabel() { return message('shell.panel.library.ariaLabel') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 10,
       toggleTestId: 'library-toggle', component: LibraryBody,
-    }),
-    registerBuiltinPanel({
-      id: 'learn', get title() { return message('learn.panel.title') }, icon: BookOpen,
-      get description() { return message('learn.panel.description') }, get ariaLabel() { return message('learn.panel.ariaLabel') },
-      placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 25,
-      toggleTestId: 'learn-toggle', component: () => {
-        return <LearnPanel
-          backend={learnBackend()}
-          locale={locale().tag}
-          templatesEnabled={learnBackend()?.templatesEnabled.get() === true}
-          onOpenTemplate={(pack, template, title, owner) => { void app.openTemplate(pack, template, title, owner) }}
-        />
-      },
     }),
     registerBuiltinPanel({
       id: 'assets', get title() { return message('shell.panel.assets.title') }, icon: Images,
@@ -2024,22 +2088,20 @@ export function App(props: {
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       icon: SlidersHorizontal,
-      component: () => <SettingsDialog
-        settings={app.settings}
-        commands={app.commands}
-        keybindings={app.keybindings}
-        request={settingsRequest()}
-        onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
-        storageConnection={activeBackend().connection}
-        backends={backends()}
-        onOpenStorage={() => openStorage()}
-        packSettings={'fetchPackSettings' in app.connection ? {
-          client: app.connection,
-          packs: () => [...(defaultRegistry()?.packs ?? [])]
-            .filter(([, info]) => info.settings === true)
-            .map(([id, info]) => ({ id, displayName: info.displayName })),
-        } : undefined}
-      />,
+      component: () => <SettingsContent />,
+    }),
+    registerBuiltinPanel({
+      id: 'settings', get title() { return message('shell.panel.settings.title') },
+      placement: 'modal', allowedPlacements: ['modal'], order: 19,
+      component: () => <SettingsContent modal />,
+    }),
+    registerBuiltinPanel({
+      id: 'project-import', get title() { return importTarget()?.kind.title ?? '' },
+      placement: 'modal', allowedPlacements: ['modal'], order: 18,
+      component: () => <Show when={importTarget()} keyed>{(target) => <ProjectImportDialog
+        connection={target.backend.connection} project={target.project} kind={target.kind}
+        onCopy={(record) => app.copyProjectLibraryRecord(record, target.backend.id, target.project, target.kind.label)}
+      />}</Show>,
     }),
     registerBuiltinPanel({
       id: 'projects', get title() { return message('shell.panel.projects.title') },
@@ -2182,7 +2244,7 @@ export function App(props: {
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
         <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery" icon={<Icon icon={CircleAlert} />}
+          <ProductEmptyState tone="error" testId="workflow-session-recovery"
             title={message('shell.workflow.recovery.failed')}
             hint={message('shell.workflow.recovery.description')}
             action={<ProductButton variant="primary" loading={recovering()} onClick={() => void recover()}>
@@ -2306,11 +2368,13 @@ export function App(props: {
   const panelIsDetached = (id: string): boolean => detachedPanelIds().has(id)
   // DockLayout membership is the durable zone authority. PanelRegistry's
   // live placement only suppresses floating or windowed members.
-  const zoneOpen = (zone: DockZoneId): boolean => {
+  const requestedZoneOpen = (zone: DockZoneId): boolean => {
     dockLayoutState()
     panelsTick()
     return app.dock.effective().zones[zone].open
   }
+  const zoneOpen = (zone: DockZoneId): boolean => requestedZoneOpen(zone) &&
+    (zone === 'bottom' || sidePanelSizes()[zone] > 0)
   const zoneView = (zone: DockZoneId) => {
     dockLayoutState()
     panelsTick()
@@ -2357,6 +2421,61 @@ export function App(props: {
   let bodyElement!: HTMLDivElement
   const [sideSpace, setSideSpace] = createSolidSignal<{ single: number; both: number }>()
   const [bottomSpace, setBottomSpace] = createSolidSignal(REGION_SIZE_BOUNDS.bottom.fallback)
+  const [preferredSide, setPreferredSide] = createSolidSignal<'left' | 'right'>('right')
+  const sideRequests = createMemo(() => {
+    const left = requestedZoneOpen('left') && leftPanels().length > 0
+    const right = requestedZoneOpen('right')
+    return { left, right }
+  })
+  createEffect((previous: { left: boolean; right: boolean } | undefined) => {
+    const requested = sideRequests()
+    if (requested.left && !previous?.left) setPreferredSide('left')
+    else if (requested.right && !previous?.right) setPreferredSide('right')
+    return requested
+  })
+  const initialSideSizes = { left: 0, right: 0, requestedLeft: false, requestedRight: false,
+    dock: 0, rail: 0, space: sideSpace(), preferred: preferredSide() }
+  const sidePanelSizes = createMemo((previous: typeof initialSideSizes) => {
+    const requested = sideRequests()
+    const space = sideSpace()
+    const first = preferredSide()
+    const input = { requestedLeft: requested.left, requestedRight: requested.right, dock: dockWidth(), rail: railWidth(), space, preferred: first }
+    const sizes = { left: requested.left ? input.dock : 0, right: requested.right ? input.rail : 0 }
+    if (space === undefined) return { ...input, ...sizes }
+    if (requested.left && requested.right) {
+      const other = first === 'left' ? 'right' : 'left'
+      if (space.both < REGION_SIZE_BOUNDS.left.min + REGION_SIZE_BOUNDS.right.min) {
+        sizes[other] = 0
+        sizes[first] = Math.min(sizes[first], Math.max(REGION_SIZE_BOUNDS[first].min, space.single))
+      } else {
+        // Opening preserves the new panel first; rendered constraints never overwrite preferences.
+        sizes[first] = Math.min(sizes[first], space.both - REGION_SIZE_BOUNDS[other].min)
+        sizes[other] = Math.min(sizes[other], space.both - sizes[first])
+        if (previous.requestedLeft && previous.requestedRight && previous.preferred === first &&
+          previous.space?.both === space.both && previous.space.single === space.single) {
+          // A size edit moves only its own edge, even when its neighbour was narrowed on opening.
+          if (input.dock !== previous.dock && input.rail === previous.rail) {
+            sizes.right = previous.right
+            sizes.left = Math.min(input.dock, space.both - sizes.right)
+          } else if (input.rail !== previous.rail && input.dock === previous.dock) {
+            sizes.left = previous.left
+            sizes.right = Math.min(input.rail, space.both - sizes.left)
+          } else if (input.dock === previous.dock && input.rail === previous.rail) {
+            sizes.left = previous.left
+            sizes.right = previous.right
+          }
+        }
+      }
+    } else {
+      if (requested.left) sizes.left = Math.min(sizes.left, Math.max(REGION_SIZE_BOUNDS.left.min, space.single))
+      if (requested.right) sizes.right = Math.min(sizes.right, Math.max(REGION_SIZE_BOUNDS.right.min, space.single))
+    }
+    return { ...input, ...sizes }
+  }, initialSideSizes)
+  const setRegionOpen = (zone: DockZoneId, open: boolean): void => {
+    if (open && zone !== 'bottom') setPreferredSide(zone)
+    app.dock.setOpen(zone, open)
+  }
   onMount(() => {
     if (managedContext().kind === 'panel') return
     const sidebar = bodyElement.querySelector<HTMLElement>(':scope > .left-sidebar')!
@@ -2384,27 +2503,15 @@ export function App(props: {
   const maximumRegionSize = (region: ShellRegion): number => {
     if (region === 'bottom') return bottomSpace()
     const space = sideSpace()
-    const opposite = region === 'left' ? railWidth() : dockWidth()
+    const opposite = region === 'left' ? renderedRailWidth() : renderedDockWidth()
     const oppositeOpen = region === 'left' ? railOpen() : leftOpen()
     return Math.max(REGION_SIZE_BOUNDS[region].min, space === undefined
       ? bodyElement?.clientWidth ?? REGION_SIZE_BOUNDS[region].fallback
       : oppositeOpen ? space.both - opposite : space.single)
   }
-  const renderedDockWidth = () => Math.min(dockWidth(), maximumRegionSize('left'))
-  const renderedRailWidth = () => Math.min(railWidth(), maximumRegionSize('right'))
+  const renderedDockWidth = () => sidePanelSizes().left
+  const renderedRailWidth = () => sidePanelSizes().right
   const renderedBottomHeight = () => Math.min(bottomHeight(), maximumRegionSize('bottom'))
-  let previousRailOpen = railOpen()
-  createEffect(() => {
-    const right = railOpen()
-    const left = leftOpen()
-    const space = sideSpace()?.both
-    const openedRail = right && !previousRailOpen
-    previousRailOpen = right
-    if (space !== undefined && left && right && dockWidth() + railWidth() > space) {
-      // Preserve a newly opened region; shrinking the window closes the rail.
-      app.dock.setOpen(openedRail ? 'left' : 'right', false)
-    }
-  })
   const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
   let panelDragWidth = 0
   let panelDragPointerId: number | undefined
@@ -2703,6 +2810,7 @@ export function App(props: {
     const zone = regionOf(id)
     if (zone === undefined) return
     const open = !(zoneOpen(zone) && zoneHasActive(zone, id))
+    if (open && zone !== 'bottom') setPreferredSide(zone)
     setPanelOpen(app.panels, app.dock, id, zone, open)
   }
   const sidebarPressed = (id: string): boolean => {
@@ -2710,7 +2818,7 @@ export function App(props: {
     return zone !== undefined && zoneOpen(zone) && zoneHasActive(zone, id)
   }
   const toggleLeftRegion = (): void => {
-    if (leftPanels().length > 0) app.dock.setOpen('left', !leftOpen())
+    if (leftPanels().length > 0) setRegionOpen('left', !leftOpen())
   }
   const toggleBottomRegion = (): void => {
     if (bottomZonePanels().length > 0) app.dock.setOpen('bottom', !bottomOpen())
@@ -2720,7 +2828,7 @@ export function App(props: {
     ...(narrow ? [
       { label: message('shell.layout.leftPanel'), checked: leftOpen(), disabled: leftPanels().length === 0, onSelect: toggleLeftRegion },
       { label: message('shell.layout.bottomPanel'), checked: bottomOpen(), disabled: bottomZonePanels().length === 0, onSelect: toggleBottomRegion },
-      { label: message('shell.layout.rightPanel'), checked: railOpen(), attention: railAttention(), onSelect: () => app.dock.setOpen('right', !railOpen()) },
+      { label: message('shell.layout.rightPanel'), checked: railOpen(), attention: railAttention(), onSelect: () => setRegionOpen('right', !railOpen()) },
     ] : []),
     { label: message('shell.layout.leftBar'), checked: activityBarVisible(), onSelect: () => app.shell.activityBarVisible.update((visible) => !visible) },
     { label: message('shell.layout.statusBar'), checked: statusBarVisible(), onSelect: () => app.shell.statusBarVisible.update((visible) => !visible) },
@@ -3100,14 +3208,15 @@ export function App(props: {
             }}
             onShare={(tab) => {
               app.activeTabId.set(tab.id)
-              app.showTransientStatus(message('shell.share.sharing', { title: tab.title }))
+              const subject = { icon: workflowTabIcon(tab, false), name: tab.title }
+              const notification = app.showTransientStatus(message('shell.share.sharing'), { tone: 'info', persistent: true, subject })
               const board = boardForTab(tab.id)
               const sharing = board ? app.boards.share(board.id).then(() => undefined, (reason: unknown) =>
                 failureMessage(reason, 'The board could not be shared.')) : app.shareActiveTab()
               void sharing.then((error) => {
                 app.showTransientStatus(error === undefined
-                  ? message('shell.share.shared', { title: tab.title })
-                  : message('shell.share.failed', { error }))
+                  ? message('shell.share.shared')
+                  : message('shell.share.failed', { error }), error === undefined ? { subject } : { tone: 'error', persistent: true, subject }, notification)
               })
             }}
             onPopOut={managedContext().kind === 'primary' ? (tab) => { if (!isPageTab(tab)) popOutWorkflow(tab) } : undefined}
@@ -3255,6 +3364,8 @@ export function App(props: {
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
                       runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
+                          onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
+                            ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
                           onRestart={() => app.restartEngine(app.backendForTab(tab()))}>{runButton()}</EngineRunControl>}
                       </Show>}
                       hideRunList={engineGate(tab())?.state === 'failed'}
@@ -3437,12 +3548,11 @@ export function App(props: {
               data-testid="rail-toggle"
               data-tooltip-label={message('shell.toggle.rightRail')}
               aria-pressed={railOpen()}
-              onClick={() => app.dock.setOpen('right', !railOpen())}
+              onClick={() => setRegionOpen('right', !railOpen())}
             />
           </Show>
         </>}
       />
-      <ProductToast notification={projectPackNotification()} onDismiss={() => app.projectPackNotification.set(undefined)} />
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
       <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) => <ProjectNeedsPrompt app={app} review={review} />}</Show>
@@ -3468,6 +3578,10 @@ export function App(props: {
               {...(panel.ariaLabel !== undefined ? { ariaLabel: panel.ariaLabel } : {})}
               modalId={panel.id}
               onRequestClose={closeModal}
+              headerActions={<Show when={panel.id === 'settings'}>
+                <ProductIconButton label={message('settingsDialog.openAsTab')} icon={PanelTop}
+                  onClick={() => { closeModal(); app.pages.open('settings') }} />
+              </Show>}
             >
               {panel.component({ placement: 'modal', requestClose: closeModal })}
             </ModalSurface>
@@ -3549,6 +3663,7 @@ export function App(props: {
             class="editor-split-region"
             data-testid="editor-split-region"
             ref={setRegionElement}
+            style={{ '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))` }}
           >
             <For each={paneList()}>
               {(pane) => <EditorGroupPane groupId={pane.id} />}
@@ -3581,6 +3696,8 @@ export function App(props: {
                 <div class="editor-split-drop-preview" data-testid="split-drop-preview" style={rectStyle(rect())} />
               )}
             </Show>
+            <AppToasts app={app} tab={activeTab} problems={problemsIndicator}
+              openProblems={() => setPanelOpen(app.panels, app.dock, 'problems', 'right', true)} />
           </div>
           <Show when={bottomOpen()}>
             <section
@@ -3663,35 +3780,9 @@ export function App(props: {
       )}</Show>
 
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
-      <Show when={queueRefusal() !== undefined && queueRefusal() === activeTab() && problemsIndicator()}>{(summary) => (
-        <ProductEmptyState
-          class="queue-refusal-toast"
-          testId="queue-refusal-toast"
-          tone="error"
-          title={message('problems.queueRefused')}
-          hint={<>
-            <span>{summary().label}</span>
-            <span>{message('problems.severityCounts', {
-              errors: problemDiagnostics().filter((problem) => problem.severity === 'error').length,
-              warnings: problemDiagnostics().filter((problem) => problem.severity === 'warning').length,
-              info: problemDiagnostics().filter((problem) => problem.severity === 'info').length,
-            })}</span>
-          </>}
-          action={<>
-            <ProductButton size="compact" onClick={() => {
-              setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
-              app.queueRefusal.set(undefined)
-            }}>{message('problems.action.open')}</ProductButton>
-            <ProductButton size="compact" variant="ghost" onClick={() => app.queueRefusal.set(undefined)}>
-              {message('problems.action.dismiss')}
-            </ProductButton>
-          </>}
-        />
-      )}</Show>
-      <TransientStatus message={transientStatus()} />
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
         setupStatus={setupStatus}
-        visible={statusBarVisible} placement={placementStatus} transient={transientStatus}
+        visible={statusBarVisible} placement={placementStatus}
         context={() => {
           const tab = activeTab()
           const view = selectionContext()

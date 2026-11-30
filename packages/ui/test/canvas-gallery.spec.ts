@@ -463,9 +463,6 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         content: '.dinkster-topbar { visibility: hidden; }',
       })
       await expect(section).toHaveScreenshot(`save-target-foldout-${theme}.png`)
-      await chrome.evaluate((element) =>
-        element.parentNode?.removeChild(element),
-      )
       const missing = stage('missing')
       await expect(missing.locator('.dinkster-canvas-editor-note')).toHaveText(
         '"usb1" not found.Details',
@@ -484,23 +481,14 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         missing.locator('.dinkster-canvas-target-value-text'),
       ).toHaveText('Project default')
       const changed = stage('changed')
-      const expandedHeight = await changed
-        .locator('.dinkster-canvas-editor')
-        .evaluate((element) => element.clientHeight)
+      await changed.locator('canvas').click({ button: 'right' })
       await changed
-        .getByRole('button', { name: 'Reset to default', exact: true })
+        .getByRole('menuitem', { name: 'Reset to default', exact: true })
         .click()
       await expect(changed.locator('input')).toHaveValue('ComfyUI')
       await expect(
         changed.getByRole('button', { name: 'Reset to default', exact: true }),
       ).toHaveCount(0)
-      await expect
-        .poll(() =>
-          changed
-            .locator('.dinkster-canvas-editor')
-            .evaluate((element) => element.clientHeight),
-        )
-        .toBeLessThan(expandedHeight)
 
       const mapped = (id: string) =>
         page.getByTestId(`save-target-box-mapped-${id}`).locator('..')
@@ -508,15 +496,15 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
         .getByRole('heading', { name: 'Ordinary Save inputs', exact: true })
         .locator('..')
       await expect(inputs).toHaveScreenshot(`save-target-mapped-${theme}.png`)
+      await chrome.evaluate((element) =>
+        element.parentNode?.removeChild(element),
+      )
       const wiredMount = mapped('mount-wired')
       await expect(
         wiredMount.locator('.dinkster-canvas-target-mount'),
-      ).toHaveAttribute('inert', '')
+      ).toHaveAttribute('data-wired', 'true')
       await wiredMount.locator('input').fill('edited/name')
-      await wiredMount
-        .getByRole('button', { name: 'Reset to default', exact: true })
-        .click()
-      await expect(wiredMount.locator('input')).toHaveValue('ComfyUI')
+      await expect(wiredMount.locator('input')).toHaveValue('edited/name')
       await expect(
         wiredMount.locator('.dinkster-canvas-target-value-text'),
       ).toHaveText('archive')
@@ -1251,6 +1239,48 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
   }
 })
 
+test('Problems blocks keep repairs separate from canvas navigation and expose details through their menu', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await openPage(page, 'problem-box')
+  const sample = page.getByTestId('problems-fixable-compact')
+  const sampler = sample.getByRole('group', { name: 'Sampler', exact: true })
+  await sampler.click({ position: { x: 30, y: 15 } })
+  await expect(sample.getByRole('status')).toHaveText('Showing Sampler')
+  await sample.getByRole('group', { name: 'Get item', exact: true }).click({ position: { x: 30, y: 15 } })
+  await expect(sample.getByRole('status')).toHaveText('Showing Get item')
+  const remainingFix = sample.getByRole('button', { name: 'Use 30', exact: true })
+  await remainingFix.focus()
+  await sample.getByRole('button', { name: 'Use 10000', exact: true }).evaluate((button) => (button as HTMLButtonElement).click())
+  await expect(sample.getByText('Stored value 12000 is outside 1 to 10000.')).toHaveCount(0)
+  await expect(remainingFix).toBeFocused()
+  await expect(sample.getByRole('status')).toHaveText('Showing Get item')
+  await sampler.click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: 'Sampler', exact: true })
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(sampler).toBeFocused()
+  await page.keyboard.press('Shift+F10')
+  await expect(menu).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(JSON.parse(copied)).toMatchObject({ key: 'sampler', lines: [{ key: 'cfg' }] })
+  await expect(menu).toHaveCount(0)
+  await sampler.click({ button: 'right' })
+  await sample.getByText('300 px.', { exact: false }).click()
+  await expect(menu).toHaveCount(0)
+  await sample.getByText('Selection', { exact: true }).click()
+  await expect(sample.getByRole('radio', { name: 'Selection', exact: true })).toBeChecked()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
+  await sample.getByRole('button', { name: 'Fix all', exact: true }).click()
+  await expect(sample.getByText('No problems in the selection', { exact: true })).toBeVisible()
+  await sample.getByText('Workflow', { exact: true }).click()
+  await expect(sample.getByRole('radio', { name: 'Workflow', exact: true })).toBeChecked()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
+  await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+})
+
 for (const theme of ['dark', 'light'] as const) {
   test(`Solver problems name their node once on each surface, ${theme}`, async ({
     page,
@@ -1305,16 +1335,10 @@ for (const theme of ['dark', 'light'] as const) {
       })
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
-      await expect(card.locator('.problems-group-title')).toHaveText(
-        'This workflow',
-      )
-      await expect(card.locator('.problem-message')).toHaveText(
-        `${title}: ${sentence}`,
-      )
-      await expect(card.locator('.problem')).toHaveAttribute(
-        'data-severity',
-        kind,
-      )
+      const panel = card.getByRole('group', { name: title, exact: true })
+      await expect(panel.locator('.dinkster-problem-block-heading')).toHaveText(title)
+      await expect(panel.locator('.problem-box-text')).toHaveText(sentence)
+      await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }
   })
 
@@ -1459,31 +1483,6 @@ for (const theme of ['dark', 'light'] as const) {
             page.locator('figure.dinkster-canvas-example canvas').first(),
           ).toHaveAttribute('data-ready', `${id}-${theme}`)
         }
-        // Canvas comparisons are visible without selecting one. Standalone
-        // settings and Representation examples have their own choices.
-        const filters = page.locator(
-          'input.dinkster-canvas-field-input[role="combobox"]:not(.dinkster-canvas-side-representation-list *)',
-        )
-        await expect(filters).toHaveCount(
-          id === 'row-lists'
-            ? 23
-            : id === 'row-states'
-              ? 3
-              : id === 'save-target-box'
-                ? 1
-                : 0,
-        )
-        await expect(
-          page
-            .getByRole('combobox')
-            .and(
-              page.locator(
-                ':not(.dinkster-canvas-side-representation *, .dinkster-canvas-side-representation-list *, .dinkster-automatic-fixes-example *)',
-              ),
-            ),
-        ).toHaveCount(
-          (id === 'widget-states' ? 1 : 0) + (await filters.count()),
-        )
         const cards = await cardsReady(page, id, theme)
         const comparisons = page.locator('.dinkster-canvas-comparison')
         if (

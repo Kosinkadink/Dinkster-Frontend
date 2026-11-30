@@ -14,6 +14,33 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 
 describe('Dinkster schema wire', () => {
 
+  it('keeps presentation aliases out of ordinary formulas, including derived reads', () => {
+    const decode = (output: Record<string, unknown>, extra: Record<string, unknown> = {}) => parseDinksterSchema('Preview', {
+      body: [
+        { kind: 'input', id: 'value', type: concrete('INT') },
+        { kind: 'output', id: 'result', type: concrete('INT'), ...output },
+      ],
+      mirrorBindings: { held: { input: 'value' } },
+      derived: { preview: 'held' },
+      ...extra,
+    } as never)
+    const accepted = decode({ mirror: { formula: 'preview' } })
+    expect(accepted.diagnostics).toEqual([])
+    expect(accepted.schema!.mirrorBindings).toEqual({ held: { input: 'value', shape: 'scalar', members: false } })
+    expect(decode({ mirror: { formula: 'held' }, visible: { formula: 'held > 0' } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' }, visible: { formula: 'preview > 0' } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { value: { input: 'value' } } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'missing' } } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'value', members: true } } }).schema).toBeUndefined()
+    const pin = decode({}, { body: [
+      { kind: 'typeChoice', id: 'value', required: true, variants: [{ key: 'number', type: concrete('INT'), rows: [] }] },
+      { kind: 'output', id: 'result', type: concrete('INT'), mirror: { formula: 'preview' } },
+    ] })
+    expect(pin.diagnostics).toEqual([])
+    const pinInputs = elabInputsOf(elaborateInterface(pin.schema!, { values: { value: 7 }, dynamic: { value: { selected: 'number' } } }))
+    expect(pinInputs.map((input) => input.address.port)).toEqual(['value'])
+  })
+
   it('requires a declared action label for a rule fix and preserves its exact words', () => {
     const fix = [{ step: 'set', field: 'width', value: { value: 512 } }]
     const decode = (rule: Record<string, unknown>) => parseDinksterSchema('Resize', {
@@ -481,6 +508,37 @@ describe('Dinkster schema wire', () => {
     }
   })
 
+  it('preserves secret names through direct and nested-choice compilation without inventing an empty string', () => {
+    const fields = [
+      { kind: 'input', id: 'key', type: concrete('STRING'), pin: false, secret: true, default: 'caption-service' },
+      { kind: 'input', id: 'optional_key', type: concrete('STRING'), pin: false, secret: true, required: false },
+    ]
+    for (const nested of [false, true]) {
+      const result = parseDinksterSchema('SecretFixture', {
+        outputNode: true,
+        body: nested ? [{ kind: 'choice', id: 'service', options: [{ key: 'caption', rows: fields }] }] : fields,
+      })
+      expect(result.diagnostics).toEqual([])
+      const resolve = (type: string) => type === 'SecretFixture' ? result.schema : undefined
+      const imported = importLitegraph({ nodes: [{ id: 1, type: 'SecretFixture', widgets_values: nested ? ['caption'] : [] }], links: [] }, resolve)
+      const compiled = compile({ document: imported.document!, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('secret'), schemaHash: 'secret' })
+      expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('secret compilation failed')
+      expect(compiled.artifact.prompt.n1!.inputs).toEqual(nested ? { 'service.key': 'caption-service' } : { key: 'caption-service' })
+      const inputs = elabInputsOf(elaborateInterface(result.schema!, { values: nested ? { service: 'caption' } : {} })).filter((input) => input.spec.secret)
+      expect(inputs.map((input) => input.spec.widget?.widgetType)).toEqual(['SECRET', 'SECRET'])
+      expect(inputs.every((input) => input.spec.socketless === true)).toBe(true)
+    }
+    for (const invalid of [
+      { pin: true }, { type: concrete('INT') }, { widget: { type: 'STRING' } },
+      { default: 'not a name' }, { default: 'caption-service\n' }, { default: '' }, { default: 'a'.repeat(129) },
+      { acceptsList: true }, { automatic: { formula: 'other' } },
+      { lazy: true }, { sent: false }, { onEdit: [{ kind: 'set', input: 'other', value: 'x' }] },
+    ]) {
+      expect(parseDinksterSchema('InvalidSecret', { body: [{ ...fields[0], ...invalid }] } as never).schema).toBeUndefined()
+    }
+  })
+
   it('keeps socketless widget values positional and compilable in direct and nested inputs', () => {
     const fields = [
       { kind: 'input', id: 'color', type: concrete('STRING'), default: '#123456', pin: false, widget: { type: 'COLOR' } },
@@ -625,7 +683,7 @@ describe('Dinkster schema wire', () => {
       body: [
         {
           kind: 'input', id: 'frames', type: concrete('INT'), required: true, default: 0,
-          widget: { type: 'NUMBER', min: 1, step: 4, offset: 1, special: [[-1, 'all'], [0, 'off'], ['18446744073709551615', 'top']], reason: 'Up to 8' },
+          widget: { type: 'NUMBER', min: 1, step: 4, offset: 1, special: [[-1, 'all'], [0, 'off'], ['18446744073709551614', 'near top'], ['18446744073709551615', 'top']], reason: 'Up to 8' },
         },
         { kind: 'input', id: 'plain', type: concrete('INT'), required: true, default: 0, widget: { type: 'NUMBER', min: 0 } },
       ],
@@ -634,12 +692,17 @@ describe('Dinkster schema wire', () => {
     const [frames, plain] = inputsOf(decoded.schema!)
     expect(frames!.widget!.options).toEqual({
       min: 1, step: 4, offset: 1, reason: 'Up to 8',
-      special: [{ value: -1, label: 'all' }, { value: 0, label: 'off' }, { value: '18446744073709551615', label: 'top' }],
+      special: [{ value: -1, label: 'all' }, { value: 0, label: 'off' }, { value: '18446744073709551614', label: 'near top' }, { value: '18446744073709551615', label: 'top' }],
     })
     expect(plain!.widget!.options).toEqual({ min: 0 })
     for (const widget of [
       { type: 'NUMBER', special: { 0: 'off' } },
       { type: 'NUMBER', special: [[0, '']] },
+      { type: 'NUMBER', min: 1, special: [] },
+      { type: 'NUMBER', special: [[0, 'off'], [-0, 'automatic']] },
+      { type: 'NUMBER', special: [[1.5, 'first'], [1.5, 'second']] },
+      { type: 'NUMBER', special: [[9007199254740992, 'first'], ['9007199254740992', 'second']] },
+      { type: 'NUMBER', special: [['18446744073709551615', 'first'], ['18446744073709551615', 'second']] },
       { type: 'NUMBER', reason: 7 },
     ]) {
       const rejected = parseDinksterSchema('BadFrames', {

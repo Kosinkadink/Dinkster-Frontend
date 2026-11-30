@@ -6,7 +6,10 @@ import '../src/locale.js'
 import { SetupForm } from '../src/SetupForm.js'
 import { EditorFirstRunSetup } from '../src/EditorFirstRunSetup.js'
 import { processSource } from '../src/projects-page/ProjectsPage.js'
+import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
 import type { SetupJob, SetupPlan } from '../src/setup-job.js'
+import type { WslJob } from '../src/desktop-bridge.js'
+import { WslModelCopy } from '../src/wsl-job.js'
 
 const plan: SetupPlan = {
   id: 'plan-1', root: '/install/nightly', channel: 'nightly', variant: 'linux-nvidia',
@@ -23,6 +26,296 @@ const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body
 const button = (label: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === label)!
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+it.each(['browser', 'linux', 'darwin', 'win32'])('offers WSL only through capable Windows Desktop, not %s alone', async (platform) => {
+  vi.useFakeTimers()
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = platform
+  document.body.append(toolbar)
+  if (platform !== 'browser') vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}), wslStatus: async () => ({ available: false }),
+    ...(platform === 'win32' ? {} : { prepareWsl: async () => {}, wslProjectRoot: async () => '', wslJob: async () => {}, cancelWslJob: async () => {} }),
+  })
+  vi.stubGlobal('fetch', async () => answer({ plan, activeJob: null }))
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(button('Set up').disabled).toBe(false)
+})
+
+it('prepares WSL with cancel and starts only the plan for its native-owned folder, retaining the Windows choice', async () => {
+  vi.useFakeTimers()
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = 'win32'
+  document.body.append(toolbar)
+  const root = '\\\\wsl.localhost\\private-dinkster\\home\\dinkster\\projects\\unique-installation'
+  let status = { available: false, ready: false, distribution: 'private-dinkster', detail: 'Run wsl --install, then restart Windows.' }
+  let nativeJob: WslJob = { id: 'native-preparation', operation: 'prepare', state: 'running', progress: { stage: 'downloading-distribution', completed: 1024, total: 4096 } }
+  let releaseRoot: ((value: string) => void) | undefined
+  const native = {
+    locale: async () => 'en', info: async () => ({}),
+    wslStatus: async () => status,
+    wslProjectRoot: () => new Promise<string>((resolve) => { releaseRoot = resolve }),
+    prepareWsl: async () => nativeJob,
+    wslJob: async () => nativeJob,
+    cancelWslJob: async () => { nativeJob = { ...nativeJob, state: 'cancelled' }; return nativeJob },
+  }
+  vi.stubGlobal('dinksterDesktop', native)
+  const started: unknown[] = []
+  const roots: (string | null)[] = []
+  let restored: SetupJob | null = null
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/supervisor/folders')) return answer({ places: [] })
+    if (init?.method === 'POST') { started.push(JSON.parse(String(init.body))); return answer({ ...job, root }, 202) }
+    const requested = new URL(url, location.href).searchParams.get('root')
+    roots.push(requested)
+    return answer({ plan: { ...plan, root: requested ?? plan.root, id: requested === root ? 'wsl-plan' : 'windows-plan' }, activeJob: restored })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  const choose = (value: string) => document.querySelector<HTMLInputElement>(`[role="radiogroup"] input[value="${value}"]`)!.click()
+  choose('wsl')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain(status.detail)
+  expect(button('Set up').disabled).toBe(true)
+  expect(document.querySelector('[aria-label="Install to"]')).toBeNull()
+  status = { ...status, available: true }
+  button('Check again').click()
+  await vi.advanceTimersByTimeAsync(0)
+  button('Prepare Linux environment').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('Downloading Linux environment')
+  expect(button('Set up').disabled).toBe(true)
+  expect(document.querySelector<HTMLInputElement>('input[value="windows"]')!.disabled).toBe(true)
+  button('Cancel').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('Cancelled')
+  nativeJob = { ...nativeJob, id: 'second-preparation', state: 'running' }
+  button('Prepare Linux environment').click()
+  await vi.advanceTimersByTimeAsync(0)
+  status = { ...status, ready: true }
+  nativeJob = { ...nativeJob, state: 'completed' }
+  await vi.advanceTimersByTimeAsync(750)
+  expect(button('Set up').disabled).toBe(true)
+  expect(roots).not.toContain(root)
+  releaseRoot!(root)
+  await vi.advanceTimersByTimeAsync(0)
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!
+  expect(field.value).toBe(root)
+  expect(field.readOnly).toBe(true)
+  expect(button('Choose another folder')).toBeUndefined()
+  expect(button('Set up').disabled).toBe(false)
+  choose('windows')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(plan.root)
+  choose('wsl')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('Set up').disabled).toBe(true)
+  releaseRoot!(root)
+  await vi.advanceTimersByTimeAsync(0)
+  button('Set up').click()
+  button('Set up').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(started).toEqual([{ planId: 'wsl-plan' }])
+  expect(roots).toContain(plan.root)
+  dispose()
+  restored = { ...job, root, variant: 'linux-cpu' }
+  document.body.append(toolbar)
+  dispose = render(() => <SetupForm surface="editor" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(root)
+  expect(button('Cancel').disabled).toBe(false)
+  expect(started).toEqual([{ planId: 'wsl-plan' }])
+})
+
+it('keeps a cancelled model picker idle and observes copy progress, read recovery and cancellation without restarting it', async () => {
+  vi.useFakeTimers()
+  let copy: WslJob | undefined
+  let lost = false
+  let starts = 0
+  const native = {
+    copyWslModels: async () => { starts++; return copy },
+    wslJob: async () => { if (lost) throw new Error('private native diagnostic'); return copy! },
+    cancelWslJob: async () => ({ ...copy!, state: 'cancelling' as const }),
+  }
+  dispose = render(() => <WslModelCopy bridge={native} disabled={false} />, document.body)
+  button('Copy Windows model folder').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  copy = { id: 'copy-job', operation: 'copy-models', state: 'running', progress: { stage: 'copying-models', completed: 3072, total: 8192 } }
+  button('Copy Windows model folder').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('Copying models')
+  expect(document.body.textContent).toContain('3 KB / 8 KB')
+  lost = true
+  await vi.advanceTimersByTimeAsync(750)
+  expect(document.body.textContent).toContain("Could not read the copy's progress")
+  expect(document.body.textContent).not.toContain('private native diagnostic')
+  lost = false
+  button('Try again').click()
+  await vi.advanceTimersByTimeAsync(750)
+  button('Cancel').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('Cancel').disabled).toBe(true)
+  copy = { ...copy, state: 'cancelled' }
+  await vi.advanceTimersByTimeAsync(750)
+  expect(document.body.textContent).toContain('Cancelled')
+  expect(starts).toBe(2)
+})
+
+it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native start reply is lost', async (operation) => {
+  vi.useFakeTimers()
+  let starts = 0
+  let rejectStart: (error: Error) => void = () => {}
+  const start = () => {
+    starts++
+    return new Promise<WslJob>((_, reject) => { rejectStart = reject })
+  }
+  const native = {
+    locale: async () => 'en', info: async () => ({}),
+    wslStatus: async () => ({ available: true, ready: starts > 0 }),
+    wslProjectRoot: async () => '\\\\wsl.localhost\\private-dinkster\\home\\dinkster\\projects\\install',
+    prepareWsl: start, copyWslModels: start,
+    wslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
+    cancelWslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
+  }
+  const mount = () => render(() => operation === 'prepare'
+    ? <SetupForm surface="projects" />
+    : <InstallationsView source={{ installations: async () => ({ all: [
+      { root: '/wsl', name: 'WSL', engine: 'main' }, { root: '/local', name: 'Local', engine: 'main' },
+    ], engine: 'stopped' }) }} />, document.body)
+  const remount = () => {
+    const toolbar = document.querySelector('.dinkster-window-toolbar-host')
+    dispose!()
+    if (toolbar) document.body.append(toolbar)
+    dispose = mount()
+  }
+  vi.stubGlobal('dinksterDesktop', native)
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = 'win32'
+  document.body.append(toolbar)
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return answer({ activeJob: null })
+    if (url.pathname.endsWith('/history')) return answer({ current: null, history: [] })
+    if (url.pathname.endsWith('/usage')) return answer({ projects: 0 })
+    if (url.pathname.endsWith('/space')) return answer({ space: { allocatedBytes: 0, store: null } })
+    if (url.pathname.endsWith('/facts')) return answer({ host: { kind: url.searchParams.get('root') === '/wsl' ? 'wsl' : 'local' }, build: null })
+    if (url.pathname.includes('/folders')) return answer({ places: [] })
+    if (url.pathname.endsWith('/setup')) return answer({ plan: { ...plan, root: url.searchParams.get('root') ?? plan.root }, activeJob: null })
+    return answer({ sandboxPacks: false, available: true, detail: '', packs: [] })
+  })
+  dispose = mount()
+  await vi.advanceTimersByTimeAsync(0)
+  if (operation === 'prepare') {
+    document.querySelector<HTMLInputElement>('input[value="wsl"]')!.click()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
+  button(action).click()
+  remount()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button(action)).toBeUndefined()
+  rejectStart(new Error('private native diagnostic'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
+    ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
+  expect(document.body.textContent).not.toContain('private native diagnostic')
+  if (operation === 'prepare') {
+    button('Check again').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Set up').disabled).toBe(true)
+    expect(button(action)).toBeUndefined()
+  } else {
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
+  document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
+  await vi.advanceTimersByTimeAsync(750)
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
+  if (operation === 'copy-models') {
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
+  remount()
+  await vi.advanceTimersByTimeAsync(0)
+  if (operation === 'prepare') {
+    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(button(action)).toBeUndefined()
+    expect(button('Set up').disabled).toBe(true)
+  } else {
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
+  expect(starts).toBe(1)
+  if (operation === 'prepare') {
+    dispose!()
+    document.body.append(toolbar)
+    dispose = render(() => <InstallationsView source={{ installations: async () => ({
+      all: [{ root: '/wsl', name: 'WSL', engine: 'main' }], engine: 'stopped',
+    }) }} />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    const copy = button('Copy Windows model folder')
+    expect(!copy || copy.disabled).toBe(true)
+    copy?.click()
+  } else {
+    button('Set up').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(button('Prepare Linux environment')).toBeUndefined()
+    expect(document.querySelector<HTMLButtonElement>('.setup-actions button')!.disabled).toBe(true)
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  expect(starts).toBe(1)
+})
+
+it.each(['projects', 'editor'] as const)('shows only the reviewed build versions in Details on %s', async (surface) => {
+  vi.useFakeTimers()
+  let missing = false
+  vi.stubGlobal('fetch', async (url: string) => {
+    const cpu = new URL(url, location.href).searchParams.get('variant') === 'linux-cpu'
+    return answer({ plan: { ...plan, variant: cpu ? 'linux-cpu' : plan.variant,
+      buildLabel: cpu ? 'CPU only' : plan.buildLabel, graphicsVendor: cpu ? null : 'nvidia',
+      buildDetails: missing ? null : cpu
+        ? { python: '3.14.1', pytorch: '2.14.0+cpu', cuda: null, dinkster: '0.0.19.dev125' }
+        : { python: '3.13.8', pytorch: '2.14.1+cu132', cuda: '13.2', dinkster: '0.0.19.dev125' },
+    }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface={surface} />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  const details = document.querySelector('details')!
+  expect(details.open).toBe(false)
+  expect(details.querySelector('summary')?.textContent).toBe('Details')
+  details.querySelector('summary')!.click()
+  expect(details.open).toBe(true)
+  const versions = () => [...document.querySelectorAll('[aria-label="Build versions"] .dinkster-fact')]
+    .map((row) => [row.querySelector('dt')!.textContent, row.querySelector('dd')!.textContent])
+  expect(versions()).toEqual([
+    ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
+  ])
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(versions()).toEqual([
+    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['CUDA', 'Not used'], ['Dinkster', '0.0.19.dev125'],
+  ])
+  missing = true
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('details')).toBeNull()
+  expect(document.body.textContent).not.toContain('3.14.1')
+  expect(button('Set up').disabled).toBe(false)
+})
 
 it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for repairable graphics and redetects repaired cards on %s', async (surface) => {
   vi.useFakeTimers()
@@ -184,7 +477,7 @@ it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %
 it.each([
   ['win-nvidia-cu126', 'NVIDIA graphics, older drivers'],
   ['win-cpu', 'CPU only'],
-])('selects %s explicitly without changing the recommended default or adding a facts row', async (variant, label) => {
+])('selects %s explicitly without changing the recommended default', async (variant, label) => {
   vi.useFakeTimers()
   const choices = [
     { variant: 'win-nvidia', label: 'NVIDIA graphics', reason: 'Needs NVIDIA driver 580 or newer.' },
@@ -209,7 +502,6 @@ it.each([
     expect(document.getElementById(entry.getAttribute('aria-describedby')!)?.textContent).toBe(choices.find((choice) => choice.label === entry.getAttribute('aria-label'))?.reason)
   }
   expect(document.querySelector('select')).toBeNull()
-  expect(document.querySelectorAll('dt').length).toBe(3)
   const alternate = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((node) => node.getAttribute('aria-label') === label)!
   alternate.click()
   await vi.advanceTimersByTimeAsync(0)
@@ -253,7 +545,7 @@ it.each(['projects', 'editor'] as const)('keeps exact, estimated and minimum dow
 
 it.each([false, true])('refuses a held library while preserving only known facts (metadata available: %s)', async (known) => {
   vi.useFakeTimers()
-  const fetch = vi.fn(async () => answer({ plan: { ...plan, ...(known ? {} : { variant: null, buildLabel: null,
+  const fetch = vi.fn(async (url: string) => url.includes('/folders/places') ? answer({ places: [] }) : answer({ plan: { ...plan, ...(known ? {} : { variant: null, buildLabel: null,
     buildReason: null, detectedCards: null, choices: null, runtimeDownloadBytes: null }),
     refusal: { code: 'library-held', message: 'The shared library is held.' } }, activeJob: null }))
   vi.stubGlobal('fetch', fetch)
@@ -262,14 +554,13 @@ it.each([false, true])('refuses a held library while preserving only known facts
   if (known) {
     expect(document.body.textContent).toContain('NVIDIA graphics card build')
     expect(document.body.textContent).toContain('At least 2 KB - 8.8 KB free')
-    expect(document.querySelectorAll('dt').length).toBe(3)
   } else expect(document.body.textContent).not.toContain('Download')
   expect(document.body.textContent).not.toContain('0 B')
   expect(document.querySelector('[role="note"]')?.textContent).toBe('Another Dinkster installation is running.Stop it, then check again.')
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button('Set up')).toBeUndefined()
   expect(button('Check again').disabled).toBe(false)
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog')).toBeNull()
 })
 
 it.each([
@@ -304,7 +595,8 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
 it('delays the first loading sign and keeps it for the minimum before revealing facts', async () => {
   vi.useFakeTimers()
   let resolve!: (response: Response) => void
-  vi.stubGlobal('fetch', () => new Promise<Response>((done) => { resolve = done }))
+  vi.stubGlobal('fetch', (url: string) => url.includes('/folders/places') ? Promise.resolve(answer({ places: [] }))
+    : new Promise<Response>((done) => { resolve = done }))
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(199)
   expect(document.body.textContent).toBe('')
@@ -383,4 +675,36 @@ it('uses the Desktop native picker and reviews the returned folder before starti
   expect(document.body.textContent).toContain('/native/selected folder')
   expect(fetch.mock.calls.some(([url]) => url.includes('root=%2Fnative%2Fselected+folder'))).toBe(true)
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('reviews a browser folder choice or a typed root when places are available: %s', async (available) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/folders/places')) return answer({ places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] })
+    const root = new URL(url, location.href).searchParams.get('root') ?? plan.root
+    if (url.includes('/folders?')) return answer({ path: '/home/user/selected', parent: '/home/user', folders: [] })
+    return answer({ plan: { ...plan, root }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  if (available) {
+    button('Choose another folder').click()
+    await vi.advanceTimersByTimeAsync(0)
+    button('Choose this folder').click()
+  } else {
+    expect(button('Choose another folder')).toBeUndefined()
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
+    input.value = '/home/user/selected'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(button('Set up').disabled).toBe(true)
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('dialog')).toBeNull()
+  if (available) expect(document.querySelector('.setup-facts')?.textContent).toContain('/home/user/selected')
+  else expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!.value).toBe('/home/user/selected')
+  expect(button('Set up').disabled).toBe(false)
 })

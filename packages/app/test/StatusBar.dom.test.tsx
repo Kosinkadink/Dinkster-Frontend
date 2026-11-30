@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { render } from 'solid-js/web'
 import { createSignal as solidSignal } from 'solid-js'
-import { asPromptId, type Signal } from '@dinkster/core'
+import { asPromptId, setLocale, type Signal } from '@dinkster/core'
 import type { ConnectionStatus, MemoryStatus, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppState } from '../src/app-state.js'
@@ -13,6 +13,7 @@ let app: AppState
 let dispose: (() => void) | undefined
 
 afterEach(() => {
+  setLocale('en')
   dispose?.(); app.dispose(); vi.restoreAllMocks(); document.body.replaceChildren(); localStorage.clear()
 })
 
@@ -36,7 +37,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   }
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={problem}
     setupStatus={setupStatus}
-    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined} transient={() => undefined}
+    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined}
     extensions={<span>Extension state</span>} openPanel={(id) => opened.push(id)} openRuns={() => opened.push('workflow')}
     openAppLog={() => opened.push('app-log')} />, root)
   expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
@@ -78,6 +79,25 @@ it('counts only the focused workflow and opens its explanatory panels without to
   status.set('disconnected')
   app.backendsTick.update((value) => value + 1)
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  setLocale('zh-CN')
+  for (const [state, words] of [
+    ['connecting', '\u6b63\u5728\u8fde\u63a5'],
+    ['reconnecting', '\u6b63\u5728\u91cd\u65b0\u8fde\u63a5'],
+    ['disconnected', '\u5df2\u65ad\u5f00\u8fde\u63a5'],
+    ['connected', '\u5df2\u8fde\u63a5'],
+  ] as const) {
+    status.set(state)
+    app.backendsTick.update((value) => value + 1)
+    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe(`\u672c\u5730: ${words}`)
+    if (state !== 'connected') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+  }
+  status.set('reconnecting')
+  app.backendsTick.update((value) => value + 1)
+  setLocale('fr-FR')
+  expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe('Local: reconnecting')
+  setLocale('en')
+  status.set('disconnected')
+  app.backendsTick.update((value) => value + 1)
   backend.schemaState.set({ status: 'loading' })
   for (const [state, words, dot] of [
     ['stopped', 'No engine is running', 'no-engine'],
@@ -115,7 +135,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={() => {}} openRuns={() => {}} openAppLog={open} />, root)
   const background = () => root.querySelector<HTMLButtonElement>('[data-testid="status-background"]')
   expect(background()).toBeNull()
@@ -214,7 +234,7 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => undefined} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={(id) => opened.push(id)} openRuns={() => {}} openAppLog={() => {}} />, root)
   await vi.waitFor(() => expect(root.querySelector('[data-testid="status-memory"]')).not.toBeNull())
   const memoryButton = root.querySelector<HTMLButtonElement>('[data-testid="status-memory"]')!

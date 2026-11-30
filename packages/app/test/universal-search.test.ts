@@ -83,7 +83,7 @@ describe('universal search model', () => {
     const rows = provider.query('grid', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
     const row = rows.find((item) => item.id === 'canvas.grid.visible')!
     runSearchAction(app, row.action)
-    expect(app.modalPanel.get()).not.toBe('settings')
+    expect(app.modalPanel.get()).toBe('settings')
     expect(app.settingsOpenRequest.get()).toEqual({ category: 'canvas.grid', id: 'canvas.grid.visible' })
     expect((provider.query('recent activations', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]).some((item) => item.id === SEARCH_RECENTS_SETTING)).toBe(false)
     dispose.forEach((fn) => fn())
@@ -109,7 +109,7 @@ describe('universal search model', () => {
     expect(await provider.query('', context)).toEqual([])
     expect(listLibrary).not.toHaveBeenCalled()
     const rows = await provider.query('portrait', context) as readonly SearchResult[]
-    expect(listLibrary).toHaveBeenCalledWith({ scope: 'local', query: 'portrait', label: 'workflow', limit: 20 })
+    expect(listLibrary).toHaveBeenCalledWith({ scope: 'local', project: 'default', query: 'portrait', label: 'workflow', limit: 20 })
     expect(rows.map((item) => [item.title, item.detail])).toEqual([['Portrait upscale', 'clients/acme'], ['Portrait base', undefined]])
     expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score)
     expect(await runSearchAction(app, rows[1]!.action)).toBe(true)

@@ -52,6 +52,9 @@ import {
   sha256Hex,
   graphFeaturesFromDinksterWire,
   mergeableTypesFromDinksterWire,
+  typeOwnersFromDinksterWire,
+  typeDisplayNamesForCatalog,
+  typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
   uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
@@ -367,6 +370,18 @@ export interface RuntimeSettings {
     readonly available: readonly string[]
   }
   readonly settings: Readonly<Record<string, RuntimeSettingSection>>
+}
+
+export type SecretScope = 'account' | 'deployment'
+
+/** Authorized presence only; credential values never come back from the host. */
+export interface SecretPresence {
+  readonly name: string
+  readonly set: boolean
+  readonly source: SecretScope | null
+  readonly fallback: boolean
+  /** Only the authenticated host decides whether this caller can set deployment values. */
+  readonly canManageDeployment: boolean
 }
 
 export interface PackSettingSchema {
@@ -981,6 +996,9 @@ export interface MountDescriptor {
   readonly kind?: string
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
+  readonly folderSize?:
+    | { readonly status: 'available'; readonly bytes: number; readonly folder: string }
+    | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
   readonly saveError?: string
@@ -1038,7 +1056,7 @@ export interface ModelSettings {
 
 export interface ModelSettingsState {
   readonly settings: ModelSettings
-  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace })[]
+  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
@@ -1069,7 +1087,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const facts = value['locations'].map((raw: unknown) => {
     const parsed = location(raw)
     if (!record(raw) || !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) ||
-      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean') return invalid()
+      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean' ||
+      (raw['readError'] !== undefined && typeof raw['readError'] !== 'string')) return invalid()
     const configured = locations.find((row) => row.id === parsed.id)
     if (configured === undefined || configured.path !== parsed.path || configured.mode !== parsed.mode ||
       configured.visibility !== parsed.visibility || configured.kind !== parsed.kind) return invalid()
@@ -1083,7 +1102,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       else return invalid()
     }
     return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'],
-      ...(measured === undefined ? {} : { space: measured }) }
+      ...(measured === undefined ? {} : { space: measured }),
+      ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
   if (facts.length !== locations.length || new Set(facts.map((row) => row.id)).size !== facts.length) return invalid()
   const hiddenModels = value['hiddenModels'] ?? []
@@ -1555,6 +1575,7 @@ function decodeAccountStatus(value: unknown): AccountStatus {
 export interface LibraryRecord {
   readonly id: string
   readonly scope: string
+  readonly project?: string
   readonly name: string
   /** blake3:<64 hex> content digest; the bytes live at /api/assets/{digest}. */
   readonly digest: string
@@ -2471,6 +2492,63 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/settings`)
     if (!res.ok) throw new RuntimeSettingsError(res.status, undefined)
     return await res.json() as RuntimeSettings
+  }
+
+  async fetchSecretNames(): Promise<{ names: readonly string[]; canManageDeployment: boolean }> {
+    try {
+      const response = await this.fetchFn(`${this.baseUrl}/api/secrets`, { cache: 'no-store', redirect: 'error' })
+      if (!response.ok) throw new Error()
+      const raw: unknown = await response.json()
+      if (!record(raw) || !requiredAndOptionalKeys(raw, ['names', 'canManageDeployment'], []) ||
+        typeof raw['canManageDeployment'] !== 'boolean' || !Array.isArray(raw['names']) ||
+        !raw['names'].every((name: unknown) => typeof name === 'string' && name.length <= 128 && /^[A-Za-z_]/.test(name) && !/[^A-Za-z0-9_.-]/.test(name))) throw new Error()
+      return { names: raw['names'] as string[], canManageDeployment: raw['canManageDeployment'] }
+    } catch {
+      throw new Error('Cannot access secret. Try again')
+    }
+  }
+
+  /** Presence is never cached: it belongs to the current host and signed-in account. */
+  async fetchSecretPresence(name: string, signal?: AbortSignal): Promise<SecretPresence> {
+    return this.requestSecret(name, '', { method: 'GET', ...(signal === undefined ? {} : { signal }) })
+  }
+
+  async saveSecret(name: string, value: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
+    return this.requestSecret(name, '', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value, scope }),
+    })
+  }
+
+  async removeSecret(name: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
+    return this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+  }
+
+  private async requestSecret(name: string, query: string, init: RequestInit): Promise<SecretPresence> {
+    if (name.length > 128 || !/^[A-Za-z_]/.test(name) || /[^A-Za-z0-9_.-]/.test(name)) {
+      throw new Error('Choose a secret name')
+    }
+    try {
+      init.signal?.throwIfAborted()
+      const response = await this.fetchFn(`${this.baseUrl}/api/secrets/${encodeURIComponent(name)}${query}`, {
+        ...init, cache: 'no-store', redirect: 'error',
+      })
+      if (!response.ok) throw new Error()
+      const raw: unknown = await response.json()
+      init.signal?.throwIfAborted()
+      if (!record(raw) || !requiredAndOptionalKeys(raw, ['name', 'set', 'source', 'fallback'], ['canManageDeployment'])
+        || (raw['canManageDeployment'] !== undefined && typeof raw['canManageDeployment'] !== 'boolean')
+        || raw['name'] !== name || typeof raw['set'] !== 'boolean' || typeof raw['fallback'] !== 'boolean'
+        || (raw['source'] !== null && raw['source'] !== 'account' && raw['source'] !== 'deployment')
+        || raw['set'] !== (raw['source'] !== null) || (raw['fallback'] && raw['source'] !== 'account')) {
+        throw new Error()
+      }
+      return { name, set: raw['set'], source: raw['source'], fallback: raw['fallback'], canManageDeployment: raw['canManageDeployment'] === true }
+    } catch {
+      // Neither backend error bodies nor transport exceptions may reflect a submitted value.
+      throw new Error('Cannot access secret. Try again')
+    }
   }
 
   async fetchPackSettings(packId: string): Promise<PackSettings> {
@@ -3880,6 +3958,14 @@ export class DinksterConnection {
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
+      const folderSize = row['folderSize']
+      const size = typeof folderSize === 'object' && folderSize !== null
+        ? folderSize as Record<string, unknown> : undefined
+      const validSize = folderSize === undefined || (size !== undefined && (
+        size['status'] === 'available'
+          ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
+            typeof size['folder'] === 'string' && size['folder'] !== ''
+          : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
         ? scanProgress as Record<string, unknown>
@@ -3898,7 +3984,7 @@ export class DinksterConnection {
         (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
         (row['source'] === undefined || typeof row['source'] === 'string') &&
-        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validProgress
+        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
     })
     if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
@@ -4113,8 +4199,11 @@ export class DinksterConnection {
     }) : []
   }
 
-  async fetchAssetMetadata(digest: string): Promise<unknown | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/metadata`)
+  async fetchAssetMetadata(digest: string, options?: { readonly scope: string; readonly signal?: AbortSignal }): Promise<unknown | undefined> {
+    options?.signal?.throwIfAborted()
+    const query = options === undefined ? '' : `?${new URLSearchParams({ scope: options.scope })}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/metadata${query}`,
+      options === undefined ? undefined : { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
     if (res.status === 404 || res.status === 415 || res.status === 501) return undefined
     if (!res.ok) throw await requestFailure(res)
     return res.json()
@@ -4588,6 +4677,8 @@ export class DinksterConnection {
     readonly mediaType: string
     readonly labels?: readonly string[]
     readonly folder?: string
+    /** The project the record belongs to; the engine records it for workflow documents. */
+    readonly project?: string
   }): Promise<LibraryRecord> {
     const res = await this.fetchFn(`${this.baseUrl}/api/library`, {
       method: 'POST',
@@ -4628,6 +4719,17 @@ export class DinksterConnection {
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('PATCH /api/library: malformed response')
     return { ok: true, record: payload }
+  }
+
+  /** Remove a record; the bytes it pointed at are not touched. False when it was already gone. */
+  async deleteLibraryRecord(id: string, scope: string): Promise<boolean> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/api/library/${encodeURIComponent(id)}?scope=${encodeURIComponent(scope)}`,
+      { method: 'DELETE' },
+    )
+    if (res.status === 404) return false
+    if (!res.ok) throw new Error(`DELETE /api/library/${id} failed: ${res.status}`)
+    return true
   }
 
   // -- Persistent execution history (GET/DELETE /api/history) ---------------
@@ -4951,12 +5053,17 @@ export function buildDinksterRegistry(
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
   const uploadLimits = uploadLimitsFromDinksterWire(raw)
+  const packs = packsFromDinksterWire(raw)
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
+  const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.
   const epoch =
     typeof raw.epoch === 'number' && Number.isInteger(raw.epoch) && raw.epoch > 0 ? raw.epoch : undefined
   const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames,
+    ...(typeAcceptance === undefined ? {} : { typeAcceptance: () => typeAcceptance }),
   })
   return {
     connection,
@@ -4964,7 +5071,8 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
-    packs: packsFromDinksterWire(raw),
+    packs,
+    typeDisplayNames,
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
@@ -4994,7 +5102,7 @@ function schemaIdentityWithoutWidgetPresentation(
   const multiComboWidget = record['type'] === 'MULTI_COMBO'
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, entry]) =>
-      key === 'hasDocs' ||
+      key === 'hasDocs' || key === 'typeOwners' ||
       (record['role'] === 'input' && key === 'socketless') ||
       (record['role'] === 'input' &&
         (key === 'acceptsStorage' ||

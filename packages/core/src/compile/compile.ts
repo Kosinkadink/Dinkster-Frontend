@@ -132,6 +132,7 @@ import type {
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
+import { solveOccurrenceTypes } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
 // ---------------------------------------------------------------------------
@@ -160,7 +161,9 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
       return derived.schema
     },
     {
-      ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole })
+      ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+      ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
+      ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }
   )
   return resolve
@@ -312,6 +315,8 @@ export interface CompileInput {
    * field passes on its default.
    */
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
+  /** The same authorized held file facts used when drawing automatic fields. */
+  readonly fileFacts?: ElaborateOptions['fileFacts']
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -893,6 +898,7 @@ function compileImpl(
     const e = elaborateInterface(schema, state, connectivity, {
       promoteGhosts: false, nodeId,
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
+      ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -1836,11 +1842,13 @@ function compileImpl(
   }
 
   const solvedTypeCache = new Map<string, ReturnType<typeof solveGraphTypes>>()
-  const solvedTypesOf = (graphId: string): ReturnType<typeof solveGraphTypes> | undefined => {
-    const graph = doc.graphs[graphId]
-    if (graph === undefined) return undefined
-    let solved = solvedTypeCache.get(graphId)
-    if (!solved) solvedTypeCache.set(graphId, (solved = solveGraphTypes(graph, resolve, { resolveNode: (node) => resolveNode(graph.id, node) })))
+  const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
+    const key = JSON.stringify([graphId, instancePath])
+    let solved = solvedTypeCache.get(key)
+    if (!solved) {
+      solved = solveOccurrenceTypes(doc, resolve, graphId, instancePath)
+      if (solved) solvedTypeCache.set(key, solved)
+    }
     return solved
   }
   /**
@@ -1852,7 +1860,7 @@ function compileImpl(
   const primitiveValueTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
     if (!emitTypedLiterals || input.spec.type.kind !== 'variable' || parseTypedLiteralWire(value) !== undefined) return undefined
     if (!fn.elab.outputs.some((output) => output.spec.knownValue?.input === input.spec.id)) return undefined
-    const bound = solvedTypesOf(fn.graphId)?.portTypeOf(fn.node.id, 'input', input.address.port)
+    const bound = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'input', input.address.port)
     return bound === undefined ? undefined : canonicalTypeIdOf(bound)
   }
 
@@ -1998,6 +2006,7 @@ function compileImpl(
     const inputs = tappedInputs(path, defId, nodeId, inputId, sink)
     if (inputs === 'muted') return 'muted'
     if (!inputs || inputs.length === 0) return undefined
+    if (inputs.some((entry) => entry.input.spec.secret === true)) return undefined
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
@@ -2126,6 +2135,9 @@ function compileImpl(
             { anchor: anchorOf(path, link.from.node) }))
         } else if (!tapped && !givesNothing) {
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
+          continue
+        } else if (tapped && tapped !== 'muted' && tapped.some((entry) => entry.input.spec.secret === true)) {
+          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', { anchor: anchorOf(path, link.from.node) }))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
@@ -2954,7 +2966,6 @@ function compileImpl(
       : { node: localRuntimeId(outputs[0]!.src.runtimeId, region), output }
   }
   const validationContext = new Map<string, DinksterGraphValidationNode>()
-  const solvedTypes = new Map(Object.values(doc.graphs).map((graph) => [graph.id, solvedTypesOf(graph.id)!]))
   const nativeTypes = new Map<string, TypeExpr>()
   const resolvingNativeTypes = new Set<string>()
   const nativeInputType = (fn: FlatNode, key: string): TypeExpr | undefined => {
@@ -2996,7 +3007,7 @@ function compileImpl(
       type = inner === undefined ? undefined : role?.kind === 'flatten' || role?.kind === 'last' || role?.kind === 'state' ? inner : { kind: 'list', element: inner }
     } else {
       const items = [
-        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional })),
+        ...fn.elab.inputs.map((input, i) => ({ kind: 'input' as const, id: `input_${i}`, type: input.spec.type, optional: input.spec.optional, ...(input.spec.acceptsList ? { acceptsList: true as const } : {}) })),
         ...fn.elab.outputs.map((item, i) => ({ kind: 'output' as const, id: `output_${i}`, type: item.spec.type })),
       ]
       const schema = { ...resolveNode(fn.graphId, fn.node)!, body: items }
@@ -3005,7 +3016,9 @@ function compileImpl(
         return type ? [{ type, to: { node: fn.node.id, port: `input_${i}` as PortRef['port'] } }] : []
       })
       const graph = { ...doc.graphs[fn.graphId]!, nodes: { [fn.node.id]: fn.node }, links: {}, nets: {}, reroutes: {} }
-      type = solveGraphTypes(graph, () => schema, { projectedInputs }).portTypeOf(fn.node.id, 'output', `output_${fn.elab.outputs.indexOf(output)}`)
+      const nativeResolve: SchemaResolver = Object.assign(() => schema,
+        resolve.typeAcceptance === undefined ? {} : { typeAcceptance: resolve.typeAcceptance })
+      type = solveGraphTypes(graph, nativeResolve, { projectedInputs }).portTypeOf(fn.node.id, 'output', `output_${fn.elab.outputs.indexOf(output)}`)
     }
     resolvingNativeTypes.delete(key)
     if (type) nativeTypes.set(key, type)
@@ -3042,7 +3055,7 @@ function compileImpl(
     for (const output of fn.elab.outputs) {
       if (output.wireable === false) continue
       const outputId = nativeOutputId(fn.runtimeId, output)
-      const solved = solvedTypes.get(fn.graphId)?.portTypeOf(fn.node.id, 'output', output.address.port)
+      const solved = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'output', output.address.port)
       const native = nativeOutputType(fn.runtimeId, fn.elab.outputs.filter((item) => item.wireable !== false).indexOf(output))
       outputTypes[outputId] = output.spec.type.kind === 'variable' && selectorOutputType !== undefined
         ? selectorOutputType
@@ -3134,23 +3147,29 @@ function compileImpl(
     return { nodes }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
-  if (dinksterGraph !== undefined) {
-    diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
-    // The engine refuses a node whose inputs bring types its one type
-    // variable cannot match; refuse it here before anything is submitted. A
-    // Switch whose pick compiled to a stored value is lowered away by the
-    // server, so only a linked pick counts.
-    for (const fn of flat.values()) {
-      if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
-      if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
-      for (const conflict of solvedTypes.get(fn.graphId)?.diagnostics ?? []) {
-        if (conflict.code !== 'solve.varConflict' || conflict.severity !== 'error' || conflict.data?.['node'] !== fn.node.id) continue
-        diags.push(diag('error', 'compile', 'compile.typeVariableConflict', conflict.message, {
-          anchor: { occurrence: fn.occ, ...(conflict.anchor?.port !== undefined ? { port: conflict.anchor.port } : {}) },
+  if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
+  // A stored Switch pick is lowered away by the server, so only a linked
+  // pick counts. Refuse incompatible inputs only on included occurrences.
+  for (const fn of flat.values()) {
+    if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
+    if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
+    for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
+      if (conflict.code === 'solve.linkMismatch' && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
+        diags.push(diag('error', 'compile', 'compile.inputTypeMismatch', conflict.message, {
+          ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
+          anchor: { occurrence: fn.occ, port: conflict.anchor.port },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),
           ...(conflict.data === undefined ? {} : { data: conflict.data }),
         }))
+        continue
       }
+      if (dinksterGraph === undefined || conflict.code !== 'solve.varConflict' || conflict.severity !== 'error' || conflict.data?.['node'] !== fn.node.id) continue
+      diags.push(diag('error', 'compile', 'compile.typeVariableConflict', conflict.message, {
+        ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
+        anchor: { occurrence: fn.occ, ...(conflict.anchor?.port !== undefined ? { port: conflict.anchor.port } : {}) },
+        ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),
+        ...(conflict.data === undefined ? {} : { data: conflict.data }),
+      }))
     }
   }
   if (diags.some((diagnostic) => diagnostic.severity === 'error')) {

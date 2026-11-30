@@ -18,7 +18,6 @@ export type MarkdownBlock =
   | { readonly kind: 'quote'; readonly children: readonly MarkdownBlock[] }
   | { readonly kind: 'table'; readonly head: readonly (readonly MarkdownInline[])[]; readonly rows: readonly (readonly (readonly MarkdownInline[])[])[] }
   | { readonly kind: 'media'; readonly asset: string; readonly poster?: string; readonly caption?: string }
-  | { readonly kind: 'template'; readonly template: string; readonly caption?: string; readonly source: string }
 
 const SAFE_LINK = /^(?:https:|mailto:|dinkster:)/i
 const ASSET_PATH = /^assets\/(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^?#]+$/
@@ -149,24 +148,6 @@ const mediaBlock = (lines: readonly string[]): MarkdownBlock | undefined => {
   }
 }
 
-const templateBlock = (lines: readonly string[]): MarkdownBlock | undefined => {
-  const values: Record<string, string> = {}
-  for (const line of lines) {
-    if (line.trim() === '') continue
-    const match = /^\s*(template|caption)\s*=\s*"([^"\r\n]*)"\s*$/.exec(line)
-    if (match === null || values[match[1]!] !== undefined) return undefined
-    values[match[1]!] = match[2]!
-  }
-  const template = values['template']
-  if (template === undefined || !/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(template)) return undefined
-  return {
-    kind: 'template',
-    template,
-    ...(values['caption'] !== undefined ? { caption: values['caption'] } : {}),
-    source: lines.join('\n'),
-  }
-}
-
 const parseList = (
   lines: readonly string[],
   startIndex: number,
@@ -218,8 +199,7 @@ export function parseMarkdown(markdown: string): readonly MarkdownBlock[] {
       if (closed) index += 1
       const language = fence[1] || undefined
       const media = language === 'dinkster-media' && closed ? mediaBlock(content) : undefined
-      const template = language === 'dinkster-example' && closed ? templateBlock(content) : undefined
-      blocks.push(media ?? template ?? { kind: 'code', ...(language !== undefined ? { language } : {}), text: content.join('\n') })
+      blocks.push(media ?? { kind: 'code', ...(language !== undefined ? { language } : {}), text: content.join('\n') })
       continue
     }
     const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)

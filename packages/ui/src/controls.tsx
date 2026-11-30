@@ -324,7 +324,7 @@ export function ProductTextButton(
       data-role={local.intent ?? 'neutral'}
     >
       <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel>
+      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
     </button>
   )
 }
@@ -555,7 +555,7 @@ export function ProductRadio(
 }
 
 export function ProductField(props: (
-  | { label: string; layout?: 'inline' }
+  | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
 ) & {
   description?: string

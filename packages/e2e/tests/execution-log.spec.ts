@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath } from './evidence-output.js'
 
 const proofDir = process.env['DINKSTER_EXECUTION_LOG_PROOF_DIR']
@@ -18,13 +18,13 @@ interface Seed {
 }
 
 /** Open a workflow, register a run, and feed it log events plus one error report. */
-async function seedRun(page: Page): Promise<Seed> {
+async function seedRun(page: Page, workflowName = 'Execution log proof'): Promise<Seed> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'execution-log-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  const seed = await page.evaluate(async () => {
+  const seed = await page.evaluate(async (workflowName) => {
     const bridge = window.__dinksterTest!
     bridge.app.registerSchemas([
       {
@@ -45,7 +45,7 @@ async function seedRun(page: Page): Promise<Seed> {
     ])
     const diagnostics = (await bridge.app.openDocument(
       bridge.syntheticWorkflow({ chains: 1, chainLength: 4, reroutes: false }),
-      'Execution log proof',
+      workflowName,
     ))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     const tab = bridge.app.activeTab()!
@@ -58,7 +58,7 @@ async function seedRun(page: Page): Promise<Seed> {
     }
     const compiled = app.compileTabCached(tab)
     if (compiled === undefined || !compiled.ok) throw new Error(`compile failed: ${JSON.stringify(compiled)}`)
-    app.store.register(execution as never, compiled.artifact, Date.now())
+    app.store.register(execution as never, compiled.artifact, Date.now(), { workflowName })
     const base = Date.now()
     const apply = (event: Record<string, unknown>): void => bridge.app.store.apply(event as never)
     apply({ kind: 'started', execution, timestamp: base })
@@ -86,13 +86,32 @@ async function seedRun(page: Page): Promise<Seed> {
       },
     })
     return { execution, firstNode: nodeIds[0]!, lastNode: nodeIds[2]! }
-  })
+  }, workflowName)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab !== undefined && 'status' in tab.store
   })
   return seed
 }
+
+test('run name returns in full when the Log has room again', async ({ page }) => {
+  const name = 'Northern observatory calibration and photogrammetry expedition - final copper-wing panorama'
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await seedRun(page, name)
+  await page.getByTestId('bottom-panel-toggle').click()
+  await page.getByTestId('log-scope').click()
+  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  const label = page.locator('.execution-log-run-label .dinkster-middle-text')
+  await expect(label).toHaveText(name)
+  const suffix = await page.locator('.execution-log-run-label > span:last-child').innerText()
+  await page.setViewportSize({ width: 760, height: 1000 })
+  await expect(label).toHaveText(/^Northern.*\.\.\..*panorama$/)
+  await expect(label).toHaveAttribute('data-tooltip-label', name)
+  await expect(page.locator('.execution-log-run-label > span:last-child')).toHaveText(suffix)
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await expect(label).toHaveText(name)
+  await expect(label).not.toHaveAttribute('data-tooltip-label')
+})
 
 test('execution log panel shows live records and changes mounted chrome locale', async ({ page, request }) => {
   let objectInfoRequests = 0
@@ -126,17 +145,19 @@ test('execution log panel shows live records and changes mounted chrome locale',
     await page.screenshot({ path: join(proofDir, '01-execution-log-panel.png'), animations: 'disabled', fullPage: true })
   }
 
-  // Hiding info keeps the warning and the diagnostic-backed error row.
-  await page.getByTestId('execution-log-level-info').click()
-  await expect(rows).toHaveCount(2)
+  // Warnings and errors each select their own records, including diagnostics.
+  await page.getByTestId('execution-log-level-warning').click()
+  await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toHaveAttribute('data-level', 'warning')
-  await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
+  await page.getByTestId('execution-log-level-error').click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.nth(0)).toHaveAttribute('data-level', 'error')
   if (proofDir) {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.mouse.move(1000, 80)
     await page.screenshot({ path: join(proofDir, '02-level-filter.png'), animations: 'disabled', fullPage: true })
   }
-  await page.getByTestId('execution-log-level-info').click()
+  await page.getByTestId('execution-log-level-all').click()
   await expect(rows).toHaveCount(4)
 
   // Node filter narrows to one node's records, log and error alike.
@@ -177,10 +198,10 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toContainText('CUDA out of memory while decoding latents')
   await expect(rows.nth(0)).toHaveAttribute('data-origin', 'stdout')
   await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
-  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', `[Knoten ${seed.lastNode} auf Leinwand zeigen]`)
+  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', /auf Leinwand zeigen\]/)
   await page.getByTestId('execution-log-run-select').click()
-  await expect(page.getByRole('option').filter({ hasText: seed.execution.prompt }))
-    .toHaveText(`[${seed.execution.prompt} :: [STATUS-FEHLER]]`)
+  await expect(page.getByRole('option').first()).toContainText('[STATUS-FEHLER]')
+  await expect(page.getByRole('listbox', { name: '[Lauf]', exact: true })).not.toContainText(seed.execution.prompt)
   await page.keyboard.press('Escape')
   await settlePaint(page)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)

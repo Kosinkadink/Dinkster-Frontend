@@ -8,7 +8,9 @@ import { CollectionPanel } from '../src/CollectionPanel.js'
 import { boardBlueprintsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
-const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
+const settle = async (): Promise<void> => {
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-busy')).toBe('false'))
+}
 
 afterEach(() => document.body.replaceChildren())
 
@@ -46,7 +48,7 @@ describe('CollectionPanel grouped rows', () => {
       dispose = render(() => <CollectionPanel sources={[source]} />, root)
       await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull())
       expect(root.textContent).toContain('Moon pack')
-      expect(root.textContent).toContain('Could not load Blueprints.')
+      expect(root.textContent).toContain('Could not load blueprints')
       failed = false
       root.querySelector<HTMLButtonElement>('[data-testid="collection-retry"]')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain('Moon saved'))
@@ -71,7 +73,7 @@ describe('CollectionPanel grouped rows', () => {
       start: (entry, event, owner) => event.dataTransfer!.setData('text/plain', `${owner}:${entry.id}`),
     }} />, root)
     try {
-      await flush()
+      await settle()
       const picture = root.querySelector<HTMLElement>('[data-entry="picture"]')!
       const folder = root.querySelector<HTMLElement>('[data-entry="folder"]')!
       expect(picture.getAttribute('draggable')).toBe('true')
@@ -106,16 +108,16 @@ describe('CollectionPanel grouped rows', () => {
     document.body.append(root)
     render(() => <CollectionPanel sources={[source]} refreshTick={tick}
       entryContent={(entry) => <details><summary>{entry().title}</summary>Result details</details>} />, root)
-    await flush()
+    await settle()
     root.querySelector('details')!.open = true
     title = 'Updated result'
     setTick(1)
-    await flush()
+    await settle()
     expect(root.querySelector('summary')!.textContent).toBe('Updated result')
     expect(root.querySelector('details')!.open).toBe(true)
     owner = 'backend-b'
     setTick(2)
-    await flush()
+    await settle()
     expect(root.querySelector('details')!.open).toBe(false)
   })
 
@@ -131,12 +133,12 @@ describe('CollectionPanel grouped rows', () => {
     document.body.append(root)
     render(() => <CollectionPanel sources={[source]} refreshTick={tick}
       entryContent={(entry) => <details><summary>{entry().title}</summary>Result details</details>} />, root)
-    await flush()
+    await settle()
     root.querySelector<HTMLButtonElement>('[data-testid="collection-expand"]')!.click()
     const old = () => root.querySelector<HTMLDetailsElement>('[data-entry="old"] details')!
     old().open = true
     setTick(1)
-    await flush()
+    await settle()
     expect(old().open).toBe(true)
   })
 
@@ -160,7 +162,7 @@ describe('CollectionPanel grouped rows', () => {
     const root = document.createElement('div')
     document.body.append(root)
     render(() => <CollectionPanel sources={[source]} onActivate={(_source, entry) => activate(entry.id)} />, root)
-    await flush()
+    await settle()
 
     expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1)
     expect(root.textContent).toContain('x2')
@@ -174,7 +176,7 @@ describe('CollectionPanel grouped rows', () => {
     const firstChild = root.querySelector<HTMLElement>('[data-entry="new"]')!
     parent.focus()
     parent.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-    await flush()
+    await settle()
     expect(document.activeElement).toBe(firstChild)
     expect(firstChild.tabIndex).toBe(0)
     firstChild.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -195,7 +197,7 @@ describe('CollectionPanel grouped rows', () => {
     const root = document.createElement('div')
     document.body.append(root)
     render(() => <CollectionPanel sources={[source]} onAction={(_source, entry, id) => action(entry.id, id)} />, root)
-    await flush()
+    await settle()
 
     root.querySelector<HTMLElement>('[data-entry="run-1"]')!.click()
     const remove = root.querySelector<HTMLButtonElement>('[data-action="delete"]')!

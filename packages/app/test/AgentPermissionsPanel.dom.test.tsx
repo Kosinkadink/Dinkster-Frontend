@@ -2,8 +2,8 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, registerCatalog, setLocale } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
+import { asConnectionId, createSignal, registerCatalog, setLocale } from '@dinkster/core'
+import { DinksterConnection, PrincipalsError, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
 import { AgentPermissionsPanel } from '../src/AgentPermissionsPanel.js'
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
@@ -14,8 +14,9 @@ const agent = (overrides: Partial<PrincipalSummary> = {}): PrincipalSummary => (
   ...overrides,
 })
 
-function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, updatePrincipalPermissions = vi.fn()) {
+function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, updatePrincipalPermissions = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => ({ ...agent().categories, ...changes }))) {
   const connection = {
+    principalGeneration: createSignal(0),
     fetchPrincipals: vi.fn(fetchPrincipals), updatePrincipalPermissions,
     mintDelegation: vi.fn(async () => ({ token: 'test-delegation', id: 'd1', expiresAt: 123 })),
     fetchDelegations: vi.fn(async (): Promise<readonly Delegation[]> => []),
@@ -34,6 +35,117 @@ afterEach(() => {
 })
 
 describe('AgentPermissionsPanel', () => {
+  it('ignores clipboard completion and failure after its principal or token changes', async () => {
+    const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
+    const { root, connection, unmount } = mount(async () => [self])
+    const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
+    try {
+      await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+      for (const replacePrincipal of [false, true]) {
+        for (const failCopy of [false, true]) {
+          button('Create delegation').click()
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeDefined())
+          await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+          let resolve!: () => void
+          let reject!: (error: Error) => void
+          vi.spyOn(navigator.clipboard, 'writeText').mockImplementationOnce(() => new Promise<void>((done, fail) => { resolve = done; reject = fail }))
+          button('Copy delegation token').click()
+          if (replacePrincipal) {
+            connection.principalGeneration.set(connection.principalGeneration.get() + 1)
+            await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+          }
+          const replacement = replacePrincipal ? 'test-delegation' : `replacement-${failCopy}`
+          connection.mintDelegation.mockResolvedValueOnce({ token: replacement, id: 'next', expiresAt: 456 })
+          button('Create delegation').click()
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeDefined())
+          if (failCopy) reject(new Error('clipboard failed'))
+          else resolve()
+          await flush()
+          expect(button('Copy delegation token')).toBeDefined()
+          expect(root.textContent).not.toContain('Clipboard unavailable.')
+          const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce()
+          button('Copy delegation token').click()
+          expect(write).toHaveBeenLastCalledWith(replacement)
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeUndefined())
+          vi.restoreAllMocks()
+        }
+      }
+    } finally { unmount() }
+  })
+
+  it('waits for delegations before the first answer and retains drafts through failed rereads without publishing an old principal', async () => {
+    let answer!: (value: readonly Delegation[]) => void
+    let fail!: (error: Error) => void
+    const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
+    const { root, connection, unmount } = mount(async () => [self])
+    connection.fetchDelegations.mockImplementation(() => new Promise((resolve, reject) => { answer = resolve; fail = reject }))
+    const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
+    try {
+      await flush()
+      expect(root.querySelector('[data-testid="connect-agent"]')).toBeNull()
+      const delegation: Delegation = { id: 'first', displayName: 'Known delegation', kind: 'agent', scope: 'shared', sessionId: null }
+      answer([delegation])
+      await vi.waitFor(() => expect(root.textContent).toContain('Known delegation'))
+      const initial = root.querySelector('section')!.textContent
+      await flush()
+      expect(root.querySelector('section')!.textContent).toBe(initial)
+      const name = root.querySelector<HTMLInputElement>('#delegate-name')!
+      name.value = 'Keep my draft'
+      name.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      name.focus()
+      let finishPermission!: (categories: Readonly<Record<string, boolean>>) => void
+      connection.updatePrincipalPermissions.mockImplementationOnce(() => new Promise((resolve) => { finishPermission = resolve }))
+      root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+      await flush()
+      button('Create delegation').click()
+      await flush()
+      answer([delegation])
+      await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+      expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('true')
+      finishPermission({ edit: true, execute: true })
+      await flush()
+      expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('true')
+      button('Create delegation').click()
+      await flush()
+      fail(new Error('unreachable'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      expect(root.textContent).toContain('Known delegation')
+      expect(root.querySelector('#delegate-name')).toBe(name)
+      expect(name.value).toBe('Keep my draft')
+      expect(document.activeElement).toBe(name)
+      button('Try again').click()
+      await flush()
+      const oldAnswer = answer
+      connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: true } })])
+      connection.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('new-agent'))
+      oldAnswer([{ ...delegation, displayName: 'Old private delegation' }])
+      await flush()
+      expect(root.textContent).not.toContain('Old private delegation')
+      expect(root.textContent).not.toContain('Known delegation')
+      expect(root.querySelector('#delegate-name')).toBeNull()
+      connection.updatePrincipalPermissions.mockImplementationOnce(() => new Promise((resolve) => { finishPermission = resolve }))
+      root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+      await flush()
+      root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+      connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: false } })])
+      connection.principalGeneration.set(2)
+      await vi.waitFor(() => expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false'))
+      finishPermission({ execute: true })
+      await flush()
+      expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+      for (const status of [401, 403, 503]) {
+        connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(status))
+        connection.principalGeneration.set(status)
+        await flush()
+        await vi.waitFor(() => expect(root.textContent).toContain(status === 503
+          ? 'Could not load agent permissions' : 'You do not have access to agent permissions.'))
+        expect(button('Try again') !== undefined).toBe(status === 503)
+        expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
+      }
+    } finally { unmount() }
+  })
+
   it('updates mounted labels without translating principal data or changing the mint request', async () => {
     registerCatalog('de-DE', {
       'agentPermissions.aria.panel': '[Rechte: {backend}]',
@@ -103,6 +215,7 @@ describe('AgentPermissionsPanel', () => {
     expect(connection.revokeDelegation).toHaveBeenCalledWith('d1')
     expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(0)
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    await flush()
     expect(connection.updatePrincipalPermissions).toHaveBeenCalledWith('user-one', { execute: true })
   })
 
@@ -122,35 +235,62 @@ describe('AgentPermissionsPanel', () => {
     expect(root.textContent).toContain('future')
   })
 
-  it('PUTs only the changed category and replaces categories from the response', async () => {
-    let finish!: (categories: Readonly<Record<string, boolean>>) => void
-    const update = vi.fn(() => new Promise<Readonly<Record<string, boolean>>>((resolve) => { finish = resolve }))
-    const { root } = mount(async () => [agent(), agent({ principalId: 'agent-two' })], update)
+  it('keeps permission toggles usable during saves and stores the last category choices', async () => {
+    let finish!: () => void
+    const held = new Promise<void>((resolve) => { finish = resolve })
+    let stored: Readonly<Record<string, boolean>> = { execute: false, queue: false }
+    const update = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => {
+      await held
+      stored = { ...stored, ...changes }
+      return stored
+    })
+    const { root } = mount(async () => [agent({ categories: { edit: true, execute: false, queue: false } }), agent({ principalId: 'agent-two' })], update)
     await flush()
     const rows = root.querySelectorAll('[data-testid="agent-permissions-row"]')
     const execute = rows[0]!.querySelector<HTMLButtonElement>('[data-category="execute"]')!
     execute.click()
-    expect(update).toHaveBeenCalledWith('agent-one', { execute: true })
-    expect([...rows[0]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => control.disabled)).toBe(true)
-    expect([...rows[1]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
-    finish({ execute: true, queue: false })
     await flush()
+    expect(update).toHaveBeenCalledWith('agent-one', { execute: true })
+    expect([...root.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
+    expect([...rows[1]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
+    root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-category="queue"]')!.click()
+    finish()
+    await vi.waitFor(() => expect(stored).toEqual({ execute: false, queue: true }))
 
     const updatedRows = root.querySelectorAll('[data-testid="agent-permissions-row"]')
     expect(updatedRows[0]!.querySelector('[data-category="edit"]')).toBeNull()
-    expect(updatedRows[0]!.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(updatedRows[0]!.querySelector('[data-category="queue"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(updatedRows[0]!.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(updatedRows[0]!.querySelector('[data-category="queue"]')?.getAttribute('aria-checked')).toBe('true')
     expect(updatedRows[1]!.querySelector('[data-category="edit"]')).not.toBeNull()
   })
 
   it('keeps old values and shows a row error when the PUT fails', async () => {
-    const { root } = mount(async () => [agent()], vi.fn(async () => { throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503) }))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored = agent().categories
+    let refuseExecution = true
+    const update = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => {
+      await held
+      if (changes.execute === true && refuseExecution) throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503)
+      stored = { ...stored, ...changes }
+      return stored
+    })
+    const { root } = mount(async () => [agent()], update)
     await flush()
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-category="edit"]')!.click()
+    release()
+    await vi.waitFor(() => expect(stored.edit).toBe(false))
     await flush()
 
     expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(stored.edit).toBe(false)
     expect(root.querySelector<HTMLButtonElement>('[data-category="execute"]')?.disabled).toBe(false)
     expect(root.querySelector('[data-testid="agent-permissions-error"]')?.textContent).toBe('Permissions could not be saved. The engine reported an error.')
+    refuseExecution = false
+    root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    await vi.waitFor(() => expect(stored.execute).toBe(true))
+    expect(root.querySelector('[data-testid="agent-permissions-error"]')).toBeNull()
   })
 })

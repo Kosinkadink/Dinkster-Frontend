@@ -23,7 +23,7 @@ async function openPicker(page: Page): Promise<void> {
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 
-test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ page, request }, info) => {
+test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ context, page, request }, info) => {
   const response = await request.post(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/assets?scope=local&name=workflow-presence-${Date.now()}.bin`, {
     headers: { 'Content-Type': 'application/octet-stream' }, data: Buffer.from('workflow presence fixture'),
   })
@@ -62,13 +62,17 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
     .filter((entry) => entry.code === 'asset.availability.missing').map((entry) => entry.code))).toEqual(['asset.availability.missing'])
   await openRailPanel(page, 'Problems')
-  const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'is missing on' })
+  const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
   await expect(problem).toHaveCount(1)
   await expect(problem).toContainText(missing.name)
-  await expect(problem).toContainText('g0/absent/file [1]')
-  await problem.locator('summary').click()
-  await expect(problem).toContainText('Original workstation')
-  await expect(problem).toContainText('/recorded/location/workflow-presence.bin')
+  // Where the asset was recorded is bug-report detail: Copy details carries it, the line does not.
+  await expect(problem).not.toContainText('/recorded/location/workflow-presence.bin')
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await problem.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details' }).click()
+  const details = await page.evaluate(() => navigator.clipboard.readText())
+  expect(details).toContain('Original workstation')
+  expect(details).toContain('/recorded/location/workflow-presence.bin')
   for (const width of [1440, 600]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(problem).toBeVisible()
@@ -163,14 +167,13 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
       expect(row!.inputId).toBe('choice.file')
     }
     await openRailPanel(page, 'Problems')
-    const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'is missing on' })
+    const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
     if (state === 'inactive') await expect.poll(() => finishPlan !== undefined).toBe(true)
-    await problem.locator('summary').click()
     if (state === 'inactive') {
       await finishPlan!()
-      await expect(page.getByTestId('problems-panel')).toContainText('workflow.requirementsUnavailable')
-      await expect(problem).toHaveJSProperty('open', true)
+      await expect(page.getByTestId('problems-panel')).toContainText('Workflow requirement plan unavailable.')
+      await expect(problem).toHaveCount(1)
     }
     await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
     await expect(page.getByTestId('gesture-refusal-toast')).toContainText('This stored asset has no editable ASSET row')

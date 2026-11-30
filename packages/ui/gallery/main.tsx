@@ -74,10 +74,12 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductPanelMessage,
   ProductProgress,
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPathInput,
   ProductRadio,
   ProductSection,
   ProductSegmented,
@@ -121,14 +123,19 @@ import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
+import { SecretsGallery } from './secrets.js'
+import { LogGallery } from './log.js'
+import { FolderBrowserGallery } from './folder-browser.js'
 import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
+import { ToastGallery } from './toasts.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
   { label: 'Buttons and fields', href: '#controls', icon: MousePointer },
   { label: 'Forms', href: '#forms', icon: User },
+  { label: 'Choose folder', href: '#choose-folder', icon: LayoutList },
   { label: 'Lists and tables', href: '#lists', icon: LayoutList },
   { label: 'Menus and messages', href: '#messages', icon: Bell },
   { label: 'Confirmations', href: '#confirmations', icon: CircleAlert },
@@ -256,12 +263,16 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#choose-folder'
+            ? 'Choose folder'
             : route() === '#dropdowns'
             ? 'Dropdowns'
             : route().endsWith('field-alignment')
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#toasts'
+            ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
             : (navigation.find((item) => item.href === route())?.label ??
@@ -297,6 +308,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#settings-section'}>
               <SettingsSectionGallery />
+            </Match>
+            <Match when={route() === '#choose-folder'}>
+              <FolderBrowserGallery />
             </Match>
             <Match when={route() === '#page-loading'}>
               <PageLoadingGallery activity={activity()} />
@@ -369,10 +383,10 @@ function Gallery() {
                     {(attributes) => <ProductSelect {...attributes} value={formMount()} onChange={setFormMount}
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
-                  <ProductField label="Folder" layout="inline"
+                  <ProductField label="Folder" layout="responsive"
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
-                    {(attributes) => <ProductTextInput {...attributes} value={formFolder()}
+                    {(attributes) => <ProductPathInput {...attributes} value={formFolder()}
                       onInput={(event) => setFormFolder(event.currentTarget.value)} />}
                   </ProductField>
                   <ProductField layout="self-labeled">
@@ -380,6 +394,16 @@ function Gallery() {
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
                 </ProductPanel>
+              </Section>
+              <Section title="Divided source rows" components="ProductField, ProductPathInput">
+                <div class="dinkster-stack" data-divided>
+                  <ProductField label="Folder" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="/work/source" />
+                  }</ProductField>
+                  <ProductField label="Git address" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="https://example.com/source.git" />
+                  }</ProductField>
+                </div>
               </Section>
               <Section title="Progress" components="ProductProgress">
                 <For each={[
@@ -586,6 +610,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#models'}>
               <ModelsGallery />
+            </Match>
+            <Match when={route() === '#log'}>
+              <LogGallery />
             </Match>
             <Match when={route() === '#run-controls'}>
               <Section title="Run controls" components="RunActivityControl, WorkflowQueueControl, RunRow, RunSection, ProductCancelButton">
@@ -831,6 +858,12 @@ function Gallery() {
                     <ProductSelect {...attributes} options={[{ value: 'read', label: 'Read only' }, { value: 'disabled', label: 'Unavailable', disabled: true }, { value: 'mint', label: 'Mint only' }]} />
                   )}
                 </ProductField>
+                <ProductField label="Editable choice">
+                  {(attributes) => (
+                    <ProductSelect {...attributes} editable placeholder="Choose or type a name"
+                      options={[{ value: 'caption-service', label: 'caption-service' }, { value: 'caption-service-work', label: 'caption-service-work' }, { value: 'image-host', label: 'image-host' }]} />
+                  )}
+                </ProductField>
                 <ProductField label="Unavailable choice">
                   {(attributes) => (
                     <ProductSelect {...attributes} disabled options={[{ value: 'read', label: 'Read only' }]} />
@@ -865,6 +898,7 @@ function Gallery() {
                 />
               </Section>
             </Match>
+            <Match when={route() === '#secrets'}><SecretsGallery /></Match>
             <Match when={route() === '#forms'}>
               <span class="dinkster-metadata dinkster-mono">ProductForm</span>
               <ProductNotice>
@@ -976,7 +1010,9 @@ function Gallery() {
                   const colors = canvasTypePaintForTheme(theme).typeColors
                   return <div class="dinkster-panel dinkster-stack" data-theme={theme}>
                     <h3 class="dinkster-heading">{theme === 'dark' ? 'Dark' : 'Light'}</h3>
-                    <ProductCountStrip label={`Model kinds, ${theme}`} segments={[
+                    <For each={['All sizes known', 'One size unavailable', 'No sizes known']}>{(state) => <div class="dinkster-stack">
+                    <h4 class="dinkster-heading">{state}</h4>
+                    <ProductCountStrip label={`Model kinds, ${theme}, ${state}`} segments={[
                       { label: 'LoRAs', count: 38, kind: 'model/lora' },
                       { label: 'Checkpoints', count: 12, kind: 'model/checkpoint' },
                       { label: 'ControlNet', count: 9, kind: 'model/controlnet' },
@@ -984,7 +1020,17 @@ function Gallery() {
                       { label: 'VAEs', count: 4, kind: 'model/vae' },
                       { label: 'Upscalers', count: 3, kind: 'model/upscaler' },
                       { label: 'Other', count: 1, kind: 'other' },
-                    ].map((segment) => ({ ...segment, color: Object.hasOwn(modelKindColorMap, segment.kind) ? colors[modelKindColorMap[segment.kind]!]! : semanticTokensForTheme(theme).text.muted }))} />
+                    ].map((segment, index) => {
+                      const bytes = [16, 64, 9, 6, 4, 3, 1][index]! * 1024 ** 3
+                      return { ...segment,
+                        ...(state === 'No sizes known' ? {} : {
+                          weight: state === 'One size unavailable' && index === 0 ? 0 : bytes,
+                          value: state === 'One size unavailable' && index === 0 ? `${segment.count} models` : formatByteSize(bytes),
+                        }),
+                        color: Object.hasOwn(modelKindColorMap, segment.kind) ? colors[modelKindColorMap[segment.kind]!]! : semanticTokensForTheme(theme).text.muted,
+                      }
+                    })} />
+                    </div>}</For>
                   </div>
                 }}</For>
               </Section>
@@ -1170,6 +1216,16 @@ function Gallery() {
                   rows={[]}
                 />
               </Section>
+              <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
+                <ProductPanelMessage message="No packs installed" />
+              </Section>
+            </Match>
+            <Match when={route() === '#toasts'}>
+              <Section title="Toast stack" components="ProductToastStack, ProductFixesNotice">
+                <ToastGallery />
+              </Section>
             </Match>
             <Match when={route() === '#messages'}>
               <Section
@@ -1234,6 +1290,7 @@ function Gallery() {
                 title="Messages"
                 components="ProductNotice, ProductErrorBanner, ProductToast, ProductField"
               >
+                <ProductLink href="#toasts">Toast stack examples</ProductLink>
                 <ProductNotice>
                   This is a standing page notice. It has no dismiss action.
                 </ProductNotice>
@@ -1429,6 +1486,7 @@ function Gallery() {
         <ProductConfirmationDialog
           title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : 'Remove "Studio B"?'}
           pending={pending()}
+          pendingMessage={confirmationCase() === 'working' ? 'Working...' : undefined}
             consequence={confirmationCase() === 'several' ? 'Two of them have unsaved changes, which will be lost.' : confirmationCase() === 'safe' ? 'The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place.' : 'Studio B and its saved access tokens are removed from this project. No files are deleted.'}
             actionLabel={confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
             intent={confirmationCase() === 'safe' ? 'add' : 'remove'}
@@ -1857,7 +1915,7 @@ function GalleryRoot() {
   createEffect(() => {
     document.documentElement.dataset.density = route().startsWith('#site-')
       ? 'site'
-      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) &&
+      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment', '#choose-folder'].includes(route()) &&
           narrow()
         ? 'site'
         : 'app'

@@ -131,6 +131,217 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('evaluates each output lazily over held primitives and the current member order', () => {
+    const schema: NodeSchema = {
+      ...intSchema,
+      type: 'FormulaNode',
+      mirrorBindings: {
+        held: { input: 'value', shape: 'scalar', members: false },
+        items: { input: 'values', shape: 'list', members: true },
+        missing: { input: 'unknown', shape: 'scalar', members: false },
+      },
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+        { kind: 'input', id: 'unknown', type: { kind: 'wildcard' }, optional: true },
+        { kind: 'group', id: 'values',
+          value: { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+          keys: { kind: 'named', names: ['a', 'b', 'c'] }, grows: 'button', minMembers: 0,
+        },
+        { ...output('held', 'STRING'), mirror: { formula: 'held' } },
+        { ...output('list', 'STRING'), mirror: { formula: 'items' } },
+        { ...output('unknown', 'STRING'), mirror: { formula: 'missing' } },
+        { ...output('lazy', 'INT'), mirror: { formula: '42 if True else missing' } },
+      ],
+    }
+    const preview = (value: unknown, keys: string[] = ['b', 'a']) => deriveMirrorEstimates(graph({
+      id: 'g0', nodes: { f: node('f', schema.type, { value, 'values.a': false, 'values.b': 7, 'values.c': 'removed' }, keys) },
+    }), () => schema).get('f')?.outputs
+    expect(preview(null)).toEqual({ held: null, list: [7, false], lazy: 42 })
+    expect(preview('text', ['a', 'b'])).toEqual({ held: 'text', list: [false, 7], lazy: 42 })
+    expect(preview([1, null, true], [])).toEqual({ list: [], lazy: 42 })
+    expect(preview({ asset: 'opaque' })).toEqual({ list: [7, false], lazy: 42 })
+    const linked = graph({ id: 'g0', nodes: {
+      f: node('f', schema.type), producer: node('producer', 'IntNode'),
+    }, links: { l: link('l', port('producer', 'out'), port('f', 'value')) } })
+    const resolve = (type: string) => type === schema.type ? schema : intSchema
+    expect(deriveMirrorEstimates(linked, resolve).get('f')?.outputs).toEqual({ list: [], lazy: 42 })
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => null }).get('f')?.outputs).toEqual({ held: null, list: [], lazy: 42 })
+
+    const memberSchema: NodeSchema = { ...schema,
+      mirrorBindings: { held: { input: 'values.value', shape: 'scalar', members: false } },
+      body: [{ kind: 'group', id: 'values',
+        keys: { kind: 'named', names: ['a', 'b', 'c'] }, grows: 'button', minMembers: 0,
+        member: [
+          { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+          { ...output('result', 'STRING'), mirror: { formula: 'str(held) + ":" + key() + ":" + str(index())' } },
+        ],
+      }],
+    }
+    expect(deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+      f: node('f', memberSchema.type, { 'values.a.value': false, 'values.b.value': 7, 'values.c.value': 'removed' }, ['b', 'a']),
+    } }), () => memberSchema).get('f')?.outputs).toEqual({
+      'values.b.result': '7:b:0', 'values.a.result': 'False:a:1',
+    })
+
+    const producer: NodeSchema = { ...intSchema, type: 'GroupedProducer', body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a'] },
+      grows: 'button', minMembers: 0,
+      member: [output('float', 'FLOAT'), output('int', 'INT')],
+    }] }
+    const consumer: NodeSchema = { ...intSchema, type: 'Consumer',
+      mirrorBindings: { held: { input: 'steps', shape: 'scalar', members: false } },
+      body: [intSchema.body[0]!,
+        { ...output('ordinary', 'INT'), mirror: { formula: 'steps * 2' } },
+        { ...output('text', 'STRING'), mirror: { formula: 'str(held)' } },
+      ],
+    }
+    const driven = graph({ id: 'g0', nodes: {
+      producer: node('producer', producer.type, {}, ['a']), f: node('f', consumer.type, { steps: 9 }),
+    }, links: { l: link('l', port('producer', 'values.a.float'), port('f', 'steps')) } })
+    const resolveDriven = (type: string) => type === producer.type ? producer : consumer
+    expect(deriveMirrorEstimates(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14 })
+    const integerDriven = { ...driven, links: { l: link('l', port('producer', 'values.a.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14, text: '7' })
+    const removedDriven = { ...driven, links: { l: link('l', port('producer', 'values.removed.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
+    const floatIdentity: NodeSchema = { ...knownIntSchema, type: 'KnownFloatNode', body: [
+      { ...intSchema.body[0]!, type: { kind: 'concrete', name: 'FLOAT' } } as NodeSchema['body'][number],
+      { ...output('out', 'FLOAT'), knownValue: { input: 'steps' } },
+    ] }
+    for (const from of [port('literal', 'out'), tap('literal', 'steps')]) {
+      const literalDriven = graph({ id: 'g0', nodes: {
+        literal: node('literal', floatIdentity.type, { steps: 7 }), f: node('f', consumer.type),
+      }, links: { l: link('l', from, port('f', 'steps')) } })
+      expect(deriveMirrorEstimates(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
+        .get('f')?.outputs).toEqual({ ordinary: 14 })
+    }
+
+    const counted: NodeSchema = { ...intSchema, type: 'Counted',
+      mirrorBindings: {
+        held: { input: 'values.value', shape: 'scalar', members: false },
+        items: { input: 'values.value', shape: 'list', members: true },
+      },
+      body: [
+        { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] },
+          grows: { count: 'count' }, minMembers: 1, maxMembers: 2,
+          member: [
+            { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: true },
+            { ...output('result', 'INT'), mirror: { formula: 'held' } },
+          ],
+        },
+        { ...output('list', 'STRING'), mirror: { formula: 'items' } },
+        { ...output('lazy', 'INT'), mirror: { formula: '42' } },
+      ],
+    }
+    const countPreview = (count?: number) => deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+      f: node('f', counted.type, { ...(count === undefined ? {} : { count }), 'values.a.value': 5, 'values.b.value': 11 }),
+    } }), () => counted).get('f')?.outputs
+    expect(countPreview(0)).toEqual({ list: [], lazy: 42 })
+    expect(countPreview(1)).toEqual({ 'values.a.result': 5, list: [5], lazy: 42 })
+    expect(countPreview(2)).toEqual({ 'values.a.result': 5, 'values.b.result': 11, list: [5, 11], lazy: 42 })
+    for (const count of [undefined, -1, 1.5, 3]) expect(countPreview(count)).toEqual({ lazy: 42 })
+  })
+
+  it('keeps portable arithmetic previews but abstains only for evaluated floating-point sums', () => {
+    const schema = mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 3 })
+    const preview = (expression: string, a: number | boolean = 7) => deriveMirrorEstimates(graph({
+      id: 'g0',
+      nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a']) },
+    }), () => schema).get('math')
+
+    expect(preview('21 * 2')?.outputs).toEqual({ float: 42, int: 42, boolean: true })
+    expect(preview('sum(a, 2)')?.outputs.int).toBe(9)
+    expect(preview('sum(values)', false)?.outputs.int).toBe(0)
+    expect(preview('sum(9007199254740992, 1) - 9007199254740992')?.outputs.int).toBe(1)
+    expect(preview('a / 2', -7)?.outputs.float).toBe(-3.5)
+    expect(preview('sum(a, 2)', 0.5)).toBeUndefined()
+    expect(preview('sum(values)', 0.5)).toBeUndefined()
+    expect(preview('sum(1e16, 1, -1e16)')).toBeUndefined()
+    expect(preview('sum(1e16, 3, -1e16)')).toBeUndefined()
+    expect(preview('sum(0.0, 1)')).toBeUndefined()
+    expect(preview('42 if True else sum(1.0, 2)')?.outputs.int).toBe(42)
+    expect(preview('int("ff", 16)')?.outputs.int).toBe(255)
+    expect(preview('a +')?.error).toBe('ends too early')
+
+    const producer: NodeSchema = { ...intSchema, type: 'FloatNode', body: [output('out', 'FLOAT')] }
+    const linked = graph({ id: 'g0', nodes: {
+      src: node('src', producer.type), math: node('math', schema.type, { expression: 'sum(a, 2)' }, ['a']),
+    }, links: { l1: link('l1', port('src', 'out'), member('math', 'a')) } })
+    const resolve = (type: string) => type === producer.type ? producer : schema
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 1 }).get('math')).toBeUndefined()
+    ;(linked.nodes['math']!.values as Record<string, unknown>)['expression'] = 'sum(a, a, 1, -a, -a)'
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 4503599627370496 }).get('math')).toBeUndefined()
+  })
+
+  it('previews current Math Expression outputs only from the inputs the expression needs', () => {
+    const schema: NodeSchema = {
+      ...mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 2 }),
+      body: [
+        ...mathSchema().body.slice(0, 2),
+        output('FLOAT', 'FLOAT'), output('INT', 'INT'), output('BOOL', 'BOOLEAN'),
+      ],
+    }
+    const preview = (expression: string, a = -7) => deriveMirrorEstimates(graph({
+      id: 'g0',
+      nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a', 'b']) },
+    }), () => schema).get('math')
+
+    expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
+    expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('sum(1e16, 1, -1e16)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('sum(1e16, 3, -1e16)')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('sum(1e16, -1e16, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('int()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('float()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('round(2.5, None)')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('int("12")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
+    expect(preview('int("1" + "2")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
+    expect(preview('int("3" * 2)')).toEqual({ outputs: { FLOAT: 33, INT: 33, BOOL: true } })
+    expect(preview('int(2 * "3")')).toEqual({ outputs: { FLOAT: 33, INT: 33, BOOL: true } })
+    expect(preview('float("1" + ".25")')).toEqual({ outputs: { FLOAT: 1.25, INT: 1, BOOL: true } })
+    expect(preview('1 if "3" * -2 == "" else 0')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if "3" * False == "" else 0')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('float("\u0661\u0662")')).toBeUndefined()
+    expect(preview('int("3" * 5000)')).toBeUndefined()
+    expect(preview('int("3" * 2.0)')).toEqual({ outputs: {}, error: 'String repetition requires an integer count' })
+    expect(preview('int("12"[-1])')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('int(min("31"))')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('int(max("3", "12"))')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('int("ff", 16)')).toEqual({ outputs: { FLOAT: 255, INT: 255, BOOL: true } })
+    expect(preview('int("101", 2)')).toEqual({ outputs: { FLOAT: 5, INT: 5, BOOL: true } })
+    expect(preview('int("-0x_10", 0)')).toEqual({ outputs: { FLOAT: -16, INT: -16, BOOL: true } })
+    expect(preview('int("0b1", 16)')).toEqual({ outputs: { FLOAT: 177, INT: 177, BOOL: true } })
+    expect(preview('int("010", 0)')).toEqual({ outputs: {}, error: 'Cannot convert string to int' })
+    expect(preview('1 if "x" == "x" else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if "x" == 1 else 2')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('1 if "ab" < "ac" <= "ad" else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if None != 0 else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview("float(' -3.5e1 ')")).toEqual({ outputs: { FLOAT: -35, INT: -35, BOOL: true } })
+    expect(preview('float("3.5")')).toEqual({ outputs: { FLOAT: 3.5, INT: 3, BOOL: true } })
+    expect(preview('int("-1_234")')).toEqual({ outputs: { FLOAT: -1234, INT: -1234, BOOL: true } })
+    expect(preview('int("3.5")')).toEqual({ outputs: {}, error: 'Cannot convert string to int' })
+    expect(preview('float("0x10")')).toEqual({ outputs: {}, error: 'Cannot convert string to float' })
+    expect(preview('int("\\x31")')).toBeUndefined()
+    expect(preview('None or 3')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('not None')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if True else clamp(a, 0, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1**5000')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('not values')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('values[False]')).toEqual({ outputs: { FLOAT: -7, INT: -7, BOOL: true } })
+    expect(preview('values[True]')).toBeUndefined()
+    expect(preview('a + b')).toBeUndefined()
+    expect(preview('sum(values)')).toBeUndefined()
+    expect(preview('a', 9007199254740992)).toBeUndefined()
+    expect(preview('min(a)')).toEqual({ outputs: {}, error: 'Invalid expression: function min requires a sequence or multiple arguments' })
+    expect(preview('a +')).toEqual({ outputs: {}, error: 'ends too early' })
+    expect(preview('a + )')).toEqual({ outputs: {}, error: 'cannot read ")" here' })
+    expect(preview('1 else 2')).toEqual({ outputs: {}, error: 'cannot read "else" here' })
+    expect(preview('clamp(a, 0, 1)')).toEqual({ outputs: {}, error: "Unknown function 'clamp'" })
+  })
+
   it('computes all three scalar outputs from primitive literals', () => {
     const def = graph({
       id: 'g0',

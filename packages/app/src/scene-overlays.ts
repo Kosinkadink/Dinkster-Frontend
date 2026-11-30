@@ -37,6 +37,7 @@ import {
   type Scene,
 } from '@dinkster/canvas'
 import {
+  analyzeSelectionExecution,
   asNodeId,
   asPortId,
   boundaryItems,
@@ -46,11 +47,14 @@ import {
   deriveMirrorEstimates,
   documentPrimitiveResolver,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
   isDeprecated,
+  isMathExpressionGrammar,
   outputsOf,
   parseOccurrenceKey,
   primitiveOf,
+  supportsFormulaMirror,
   supportsOutputRepresentation,
   withPrimitiveValue,
   effectiveWidgetDefault,
@@ -90,7 +94,7 @@ import {
   type PreviewSource,
   type SelectedPreviewAsset,
 } from './node-previews.js'
-import type { NodeProblemMap } from './problem-display.js'
+import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
@@ -450,6 +454,7 @@ export interface SceneOverlayModel {
   readonly blockedByNode: ReadonlyMap<string, string>
   /** Runtime expansion child counts projected onto their visible parent nodes. */
   readonly expandedByNode: ReadonlyMap<string, number>
+  readonly nodeProblems: NodeProblemMap
   readonly rowProblems: RowProblemMap
   /** Nodes whose problems from the run have lost their color: changed since it (run-problem-standing.ts). */
   readonly lastRunNodes: ReadonlySet<string>
@@ -683,6 +688,8 @@ export function deriveSceneOverlays(args: {
   readonly graphId: string
   readonly doc: WorkflowDocument | undefined
   readonly def: GraphDef | undefined
+  /** Nodes with unstored editor values in this display-only definition. */
+  readonly draftNodes?: ReadonlySet<string>
   /** Undefined means navigation provenance is untrustworthy: never guess. */
   readonly instancePath: readonly string[] | undefined
   /** Frozen tab: the document is the execution's snapshot. */
@@ -956,10 +963,13 @@ export function deriveSceneOverlays(args: {
     args.def?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
   const anyMirrorsOn = args.mirrorPreviews === true ||
     (args.def !== undefined && Object.values(args.def.nodes).some((n) => n.mirrorPreviews === true))
+  const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
+    ? analyzeSelectionExecution(args.def, args.draftNodes).downstream
+    : new Set<string>()
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
-    runtimeIdsOf: ownRuntimeIds,
+    runtimeIdsOf: (nodeId: string) => draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? [],
     exactProducer: args.exactProducer,
     retainedRuntimeIds: args.retainedRuntimeIds,
     ...(exec?.artifact?.provenance.outputAliases !== undefined
@@ -977,6 +987,18 @@ export function deriveSceneOverlays(args: {
           producerValue: currentProducerValue,
         })
       : undefined
+
+  const nodeProblems: Record<string, readonly NodeProblemLine[]> = { ...args.nodeProblems }
+  for (const [nodeId, estimate] of estimates ?? []) {
+    const node = args.def?.nodes[nodeId]
+    const schema = node === undefined ? undefined : args.resolveSchema?.(node.type)
+    if (estimate.error === undefined || !isMathExpressionGrammar(schema?.mirror?.grammarVersion) || args.draftNodes?.has(nodeId)) continue
+    const diagnostic = diag('error', 'schema', 'expression.invalid', estimate.error, {
+      refs: [{ graphId: args.graphId, nodeId, portId: 'expression', valueKey: 'expression', direction: 'input' }],
+    })
+    nodeProblems[nodeId] = [...(nodeProblems[nodeId] ?? []), { kind: 'error', diagnostic, row: 'expression' }]
+    rowProblems[nodeId] = { ...rowProblems[nodeId], expression: 'error' }
+  }
 
   const derived = deriveCompanions({
     def: args.def,
@@ -1002,7 +1024,7 @@ export function deriveSceneOverlays(args: {
     const expanded = expandedByNode.get(n.id)
     if (expanded !== undefined) list.push(executionExpandedBadge(expanded))
     // Execution errors own their runtime tab; warnings still belong to Problems.
-    const problemLines = (args.nodeProblems?.[n.id] ?? []).filter((line) =>
+    const problemLines = (nodeProblems[n.id] ?? []).filter((line) =>
       !(line.kind === 'error' && (runErrorsByNode.has(n.id) || lastRunNodes.has(n.id)) && line.diagnostic.origin === 'runtime'))
     const errorLines = problemLines.filter((line) => line.kind === 'error')
     const warningLines = problemLines.filter((line) => line.kind === 'warning')
@@ -1083,10 +1105,38 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
-    const hasCurrentOutput = estimate !== undefined && schema !== undefined && outputsOf(schema).some((output) =>
+    if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
+      const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
+      const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
+      const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
+      // Reserve one result row while typing, including when its value is unknown.
+      // Runtime and locally computed results use the same ordinary text surface.
+      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      continue
+    }
+    if (schema !== undefined && supportsFormulaMirror(schema)) {
+      const nodeInterface = n.elaborated ?? (args.def === undefined ? undefined : elaborateInterface(
+        schema, n.node, buildGraphConnectivity(args.def)(asNodeId(n.id)), { promoteGhosts: false, nodeId: asNodeId(n.id) },
+      ))
+      const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
+        .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const lines = outputs.flatMap((output) => {
+        const recorded = currentProducerValue(n.id, output.address.port)
+        const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
+        if (value === undefined) return []
+        const text = companionText(value)
+        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+      })
+      if (lines.length > 0 || !args.frozen && nodeMirrorsOn(n.id)) outputTexts[n.id] = { text: lines.join('\n') }
+      continue
+    }
+    const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       currentProducerValue(n.id, output.id) !== undefined)
+    const replacesText = !args.frozen && nodeMirrorsOn(n.id) && schema?.mirror?.kind === 'expression' &&
+      draftAffected.has(n.id)
+    if (replacesText) delete outputTexts[n.id]
     if (
-      surface.preview === undefined && surface.text === undefined &&
+      surface.preview === undefined && (surface.text === undefined || replacesText) &&
       estimate !== undefined && !hasCurrentOutput
     ) {
       if (estimate.error !== undefined) {
@@ -1195,6 +1245,7 @@ export function deriveSceneOverlays(args: {
     runErrorsByNode,
     blockedByNode,
     expandedByNode,
+    nodeProblems,
     rowProblems,
     lastRunNodes,
     previews,

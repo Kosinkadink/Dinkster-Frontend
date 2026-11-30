@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest'
 import { asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, type GraphDef, type InputSpec, type Json, type NodeSchema, type OutputSpec, type TypeExpr, type WidgetRegistry, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { appViewQueueScope, appViewQueueTargetOptions, buildParamRows, buildPreviewRows, previewRuntimeMapping, type ParamRow } from '../src/app-view-rows.js'
+import { FileFacts } from '../src/file-facts.js'
+import { workflowAssetOccurrences } from '../src/workflow-asset-locations.js'
 
 const IMAGE: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
 
@@ -54,6 +56,7 @@ const resolve = (type: string): NodeSchema | undefined => schemas[type]
 
 function doc(g: {
   values?: Record<string, Json>
+  dynamic?: GraphDef['nodes'][string]['dynamic']
   links?: GraphDef['links']
   nets?: GraphDef['nets']
   exposed?: Json
@@ -70,7 +73,7 @@ function doc(g: {
         name: 'g',
         nodes: {
           src: { id: asNodeId('src'), type: 'Src', values: {} },
-          sink: { id: asNodeId('sink'), type: 'Sink', values: g.values ?? {} },
+          sink: { id: asNodeId('sink'), type: 'Sink', values: g.values ?? {}, ...(g.dynamic === undefined ? {} : { dynamic: g.dynamic }) },
           preview: { id: asNodeId('preview'), type: 'Preview', values: g.values ?? {} },
           dyn: { id: asNodeId('dyn'), type: 'Slot', values: {} },
         },
@@ -127,6 +130,41 @@ describe('buildParamRows', () => {
       (type) => type === 'Sink' ? automatic : resolve(type),
     )
     expect(live(rows[0]!).value).toBe(42)
+  })
+
+  it('shows held decoded file answers after loading, and unknown defaults after authority is retired', async () => {
+    const asset = (letter: string) => ({ digest: `blake3:${letter.repeat(64)}`, name: 'wrong.txt', size: 1, mediaType: 'application/octet-stream', virtualPath: '' })
+    const image = asset('a'), video = asset('b'), audio = asset('c'), text = asset('d')
+    const answers = new Map([
+      [image.digest, { width: 13 }], [video.digest, { frames: 7, fps: 25 }],
+      [audio.digest, { duration: 0.3 }], [text.digest, {}],
+    ])
+    const provider = new FileFacts(async (digest) => ({ digest, metadata: { facts: answers.get(digest) } }))
+    provider.reset(true)
+    const automatic = schemaOf('Sink', [
+      { kind: 'group', id: 'images', keys: { kind: 'named', names: ['first'] }, minMembers: 1, grows: 'link',
+        member: [
+          input('image', { type: { kind: 'concrete', name: 'ASSET' }, widget: { widgetType: 'ASSET', options: {}, default: image } }),
+          input('width', { type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: -1 }, automatic: { formula: 'width(image)' } }),
+        ] },
+      ...['video', 'audio', 'text'].map((id) => input(id, {
+        type: { kind: 'concrete', name: 'ASSET' }, widget: { widgetType: 'ASSET', options: {}, default: null },
+      })),
+      ...[['count', 'frames(video)', 'INT'], ['rate', 'fps(video)', 'FLOAT'],
+        ['seconds', 'duration(audio)', 'FLOAT'], ['unknown', 'width(text)', 'INT']].map(([id, formula, name]) => input(id!, {
+          type: { kind: 'concrete', name: name! }, widget: { widgetType: name!, options: {}, default: -1 }, automatic: { formula: formula! },
+        })),
+    ])
+    const document = doc({ values: { video, audio, text }, dynamic: { images: { members: ['first'] } },
+      exposed: ['images.first.width', 'count', 'rate', 'seconds', 'unknown'].map((id) => entry('sink', id)) })
+    const resolveAutomatic = (type: string) => type === 'Sink' ? automatic : resolve(type)
+    const rows = () => buildParamRows(document, resolveAutomatic, undefined, provider.read)
+    expect(rows().map((row) => live(row).value)).toEqual([-1, -1, -1, -1, -1])
+    await Promise.all(workflowAssetOccurrences(document, resolveAutomatic).map(({ asset }) => provider.ensure(asset.digest)))
+    expect(rows().map((row) => live(row).value)).toEqual([13, 7, 25, 0.3, -1])
+    expect(live(rows()[4]!).item.automatic).toMatchObject({ state: 'default', reason: 'unknown' })
+    provider.reset(false)
+    expect(rows().map((row) => live(row).value)).toEqual([-1, -1, -1, -1, -1])
   })
 
   it('shows an automatic lookup field at the answer the editor holds, and its default before one arrives', () => {

@@ -10,6 +10,7 @@ import {
 import { Check, ChevronLeft, ChevronRight, CircleAlert } from 'lucide-solid'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { createListPointer } from './list-pointer.js'
 import {
   CanvasRowField,
   canvasSideLayout,
@@ -248,6 +249,7 @@ export function CanvasRowList(
   let entries!: HTMLDivElement
   let actions: HTMLDivElement | undefined
   let reported = -1
+  const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
     props.onHeadingSize?.({ width: heading.offsetWidth, height: (root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0 })
@@ -291,7 +293,9 @@ export function CanvasRowList(
   createEffect(() => {
     const index = props.highlight
     void props.options
+    pointer.shouldReveal()
     queueMicrotask(() => {
+      if (!pointer.shouldReveal()) return
       const scroller = body?.dataset['scroll'] === 'whole' ? body : entries
       const element = index === undefined ? undefined : document.getElementById(optionId(index))
       if (!scroller || !element) return
@@ -307,7 +311,7 @@ export function CanvasRowList(
   createEffect(() => {
     if (!input) return
     const index = props.highlight
-    if (index === undefined || props.options[index] === undefined) input.removeAttribute('aria-activedescendant')
+    if (!pointer.visible() || index === undefined || props.options[index] === undefined) input.removeAttribute('aria-activedescendant')
     else input.setAttribute('aria-activedescendant', optionId(index))
   })
   const action = (item: CanvasListAction) => (
@@ -358,13 +362,18 @@ export function CanvasRowList(
   // pauses; with none, it stands where the options would be.
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (
-    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}>
+    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
+      onWheel={pointer.wheel}
+      onPointerLeave={pointer.leave}
+      onPointerDown={pointer.wheel}
+      onScroll={() => pointer.scroll(body)}>
       <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
       <Show when={!statusBelow() && props.status}>{(current) => statusLine(current(), true)}</Show>
       <div
         ref={(element) => (entries = element)}
         id={listboxId}
         class="dinkster-canvas-list-entries"
+        onScroll={() => pointer.scroll(entries)}
         role="listbox"
         aria-label={`${props.inputLabel} options`}
       >
@@ -375,14 +384,14 @@ export function CanvasRowList(
               id={optionId(index())}
               class="dinkster-canvas-list-option"
               role="option"
-              aria-selected={props.highlight === index()}
+              aria-selected={pointer.visible() && props.highlight === index()}
               aria-disabled={option.disabled === true}
               data-kind={option.kind ?? 'option'}
-              data-active={props.highlight === index()}
+              data-active={pointer.visible() && props.highlight === index()}
               data-saved={option.saved === true}
               data-detail={option.detail !== undefined}
               onPointerDown={(event) => event.preventDefault()}
-              onPointerMove={() => { if (props.highlight !== index()) props.onHighlight?.(index()) }}
+              onPointerMove={(event) => { if (props.frozen !== true && option.disabled !== true) pointer.move(event, index()) }}
               onClick={() => { if (props.frozen !== true && option.disabled !== true) props.onPick?.(index()) }}
             >
               <Show when={option.kind === 'back'}>
@@ -435,7 +444,7 @@ export function CanvasRowList(
       label={props.label}
       value={props.query}
       onInput={(text) => props.onQuery(text)}
-      {...(props.onKeyDown === undefined ? {} : { onKeyDown: props.onKeyDown })}
+      onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}
       inputLabel={props.inputLabel}
       placeholder={props.placeholder ?? 'Filter options'}
       inputRef={(element) => {

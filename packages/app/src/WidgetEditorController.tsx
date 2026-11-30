@@ -166,6 +166,7 @@ export interface WidgetEditorState {
     readonly recordSelectionDepth?: number
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
+    readonly optional?: true
     /** A seed's after-run mode. */
     readonly controllerMode?: 'fixed' | 'increment' | 'decrement' | 'randomize'
     /** The field's switchable looks and where its choice is kept, when it has two or more. */
@@ -212,6 +213,8 @@ export interface WidgetEditorProps {
   ed: WidgetEditorState
   /** Main canvas viewport, sampled once to place a newly opened popover. */
   viewport: () => { x: number; y: number; scale: number }
+  /** Display-only draft; undefined retracts it without changing the document. */
+  previewValue?: (value: Json | undefined) => void
   /** Puts the keyboard on a row of the node with nothing open, as after Enter. */
   focusRow?: (from: { readonly nodeId: string; readonly valueKey: string }) => void
   /** Opens the next (1) or previous (-1) row of the same node that Tab stops on. */
@@ -236,7 +239,7 @@ export interface WidgetEditorImplementationProps {
   commitPending: () => boolean
   commitError: () => string | undefined
   editor: WidgetEditorProps
-  header: Component<{ type: string }>
+  header: Component<{ type?: string; label?: string }>
   popoverStyle: JSX.CSSProperties
 }
 
@@ -396,14 +399,16 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     ? ed.spec?.widgetType ?? 'JSON'
     : canonicalTypeIdOf(ed.declaredType) ?? ed.spec?.widgetType ?? 'JSON')
   const pillStyle = { color: contrastingTextColor(pillBackground), background: pillBackground }
-  const EditorHeader = (headerProps: { type: string }) => {
+  const EditorHeader = (headerProps: { type?: string; label?: string }) => {
     return (
       <>
       <header class="widget-editor-header" data-testid="widget-editor-header">
-        <span data-testid="widget-editor-label">{ed.label}</span>
-        <span class="widget-editor-header-actions">
-          <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
-        </span>
+        <span data-testid="widget-editor-label">{headerProps.label ?? ed.label}</span>
+        <Show when={headerProps.type}>
+          <span class="widget-editor-header-actions">
+            <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
+          </span>
+        </Show>
       </header>
       <Show when={wiredWrite}>{(row) => <ProductNotice tone="info" testId="widget-write-wired">{message('widgetEditor.writeWired', { row: row() })}</ProductNotice>}</Show>
       <Show when={props.modal === undefined && commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>

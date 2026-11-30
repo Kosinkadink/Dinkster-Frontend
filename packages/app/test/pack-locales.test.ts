@@ -16,6 +16,12 @@ const schema: NodeSchema = {
   pack: 'demo-pack',
   isOutputNode: false,
   searchTerms: ['base-term'],
+  validate: [
+    { check: { formula: 'color == "red"' }, message: 'Choose red, not blue.', fixLabel: 'Use red',
+      fix: [{ step: 'set', field: 'color', value: { value: 'red' } }] },
+    { check: { formula: 'true' }, message: 'No translation.', fixLabel: 'Keep the declared label', fix: [] },
+    { check: { formula: 'true' }, message: 'toString', fix: [] },
+  ],
   body: [
     {
       kind: 'input',
@@ -86,6 +92,12 @@ describe('pack locale catalogs', () => {
     expect(() => decodePackLocaleCatalog({ guides: { guide: { title: 'Title', extra: true } } }))
       .toThrow('must contain only title')
     expect(() => decodePackLocaleCatalog({ searchTerms: { node: [] } })).toThrow('non-empty array')
+    for (const messages of [{ '': 'Empty source' }, { Text: '' }, { Text: 7 }, []]) {
+      expect(() => decodePackLocaleCatalog({ nodes: { node: { messages } } })).toThrow()
+    }
+    const source = 'A declared message can contain punctuation, spaces, and more than sixty-four characters.'
+    expect(decodePackLocaleCatalog({ nodes: { node: { messages: { [source]: 'Translated' } } } })
+      .nodes?.['node']?.messages?.[source]).toBe('Translated')
   })
 
   it('orders exact, base, related, and English catalogs without duplicate fetches', () => {
@@ -98,6 +110,7 @@ describe('pack locale catalogs', () => {
     const preferred = decodePackLocaleCatalog({
       nodes: { 'demo.paint': {
         displayName: 'Malen',
+        messages: { 'Choose red, not blue.': 'Rot statt Blau verwenden.' },
         inputs: {
           color: { displayName: 'Farbe' },
           caption: { displayName: 'Bildtext', doc: 'Beschriftung' },
@@ -111,6 +124,7 @@ describe('pack locale catalogs', () => {
     const fallback = decodePackLocaleCatalog({
       nodes: { 'demo.paint': {
         description: 'Fallback description',
+        messages: { 'Choose red, not blue.': 'Wrong fallback', 'Use red': 'Rot verwenden' },
         inputs: { color: { doc: 'Fallback color help' } },
         outputs: { image: { doc: 'Fallback image help' } },
         combos: { color: { blue: 'Blau' } },
@@ -136,6 +150,11 @@ describe('pack locale catalogs', () => {
     expect(group.kind === 'group' ? group.value : undefined).toMatchObject({ displayName: 'Bildtext', tooltip: 'Beschriftung' })
     expect(image).toMatchObject({ displayName: 'Bild', tooltip: 'Fallback image help' })
     expect(translated.searchTerms).toEqual(['malen', 'base-term'])
+    expect(translated.validate).toEqual([
+      { ...schema.validate![0], message: 'Rot statt Blau verwenden.', fixLabel: 'Rot verwenden' },
+      schema.validate![1], schema.validate![2],
+    ])
+    expect(schema.validate![0]).toMatchObject({ message: 'Choose red, not blue.', fixLabel: 'Use red' })
     expect(localized.packs?.get('demo-pack')?.blueprints?.[0]).toMatchObject({
       id: 'starter', name: 'Start', description: 'Fallback blueprint', digest: 'sha256:raw',
     })

@@ -64,9 +64,9 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   const changes: Json[] = []
   const dispose = render(() => <SaveTargetSpace value={undefined} wired={false}
     parts={{
-      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive', declared: null,
+      mount: { value: mode() === 'mount-unknown' ? undefined : 'archive',
         wired: mode() === 'mount-unknown', readOnly: false, disabled: false },
-      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name', declared: 'declared/name',
+      name: { value: mode() === 'name-wired' ? 'arriving/name' : 'stored/name',
         wired: mode() === 'name-wired', readOnly: mode() === 'readOnly', disabled: mode() === 'disabled' },
     }}
     fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
@@ -75,22 +75,16 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
   try {
     const name = document.querySelector('input')!
     const mount = document.querySelector('button')!
-    const reset = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to default')!
     await vi.waitFor(() => expect(mount.textContent).toContain('archive'))
     expect(name.value).toBe('arriving/name')
     expect(name.readOnly).toBe(true)
-    reset().click()
-    expect(name.value).toBe('arriving/name')
-    expect(mount.textContent).toContain('Project default')
-    mount.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }]))
     setMode('mount-unknown')
     expect(mount.textContent).toContain('Not known yet')
     expect(name.value).toBe('stored/name')
     expect(name.readOnly).toBe(false)
     name.value = 'new/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
     name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await vi.waitFor(() => expect(changes).toEqual([{ mount: null }, { prefix: 'new/name' }]))
+    await vi.waitFor(() => expect(changes).toEqual([{ prefix: 'new/name' }]))
     for (const state of ['readOnly', 'disabled'] as const) {
       setMode('mount-unknown')
       name.value = 'discard/name'; name.dispatchEvent(new Event('input', { bubbles: true }))
@@ -99,7 +93,7 @@ it('edits only unwired mapped Save parts and discards a draft when that part bec
       expect(name.readOnly).toBe(true)
       name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await Promise.resolve()
-      expect(changes).toHaveLength(2)
+      expect(changes).toHaveLength(1)
     }
   } finally { dispose() }
 })
@@ -144,14 +138,14 @@ it('drops an open Save target draft when access changes and keeps its stored nam
   } finally { dispose() }
 })
 
-it('keeps mount recovery and declared-default reset inside the Save target editor without changing a wired target', async () => {
+it('keeps mount recovery inside the Save target editor without changing a wired target', async () => {
   const root = document.createElement('div'); document.body.append(root)
   const [wired, setWired] = createSolidSignal(false)
   const [requestState, setRequestState] = createSolidSignal(0)
   const [value, setValue] = createSolidSignal<Json>({ mount: 'usb1', prefix: 'shots/shot_042' })
   const commit = vi.fn(async () => true)
   const dispose = render(() => <SaveTargetSpace value={value()} wired={wired()}
-    declared={{ prefix: 'ComfyUI' }} help="Relative name only"
+    help="Relative name only"
     fetchMounts={async () => {
       requestState()
       return { activeOutputMount: 'output', mountChangesAllowed: false,
@@ -180,13 +174,6 @@ it('keeps mount recovery and declared-default reset inside the Save target edito
     expect(root.querySelector('input')!.value).toBe('shots/shot_042')
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
-    expect(button('Reset to default')).toBeDefined()
-    button('Reset to default')!.focus()
-    const resetKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    button('Reset to default')!.dispatchEvent(resetKey)
-    expect(resetKey.defaultPrevented).toBe(false)
-    button('Reset to default')!.click()
-    expect(root.querySelector('input')!.value).toBe('ComfyUI')
     expect(button('Reset to default')).toBeUndefined()
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
@@ -362,64 +349,6 @@ it('bounds an expanded Step plot without changing extreme source points', () => 
   } finally { dispose() }
 })
 
-it.each([false, true])('edits structured save destinations with writable grants and optional=%s', async (optional) => {
-  const schema = parseDinksterSchema('SaveTargetFixture', { body: [
-    { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] }, required: !optional, widget: { type: 'SAVE_TARGET', suffix: '.pgm' } },
-  ] }).schema!
-  const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [] }], links: [] }, () => schema)
-  const store = new DocumentStore(imported.document!, coreCommandRegistry())
-  const tab = { store } as unknown as Tab
-  const registry = createWidgetRegistry()
-  const app = { widgetRegistry: registry, widgetRegistryForTab: () => registry,
-    registryForTab: () => ({ resolve: () => schema }),
-    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ outputMount: 'archive', mounts: [
-      { id: 'archive', mode: 'readwrite', state: 'ready' },
-      { id: 'reference', mode: 'read', state: 'ready' },
-      { id: 'offline', mode: 'readwrite', state: 'missing' },
-      { id: 'denied', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
-    ] }) } }),
-    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
-  } as unknown as AppState
-  const root = document.createElement('div'); document.body.append(root)
-  const open = () => render(() => <WidgetEditor app={app} ed={{
-    tab, graphId: 'g0', target: { kind: 'input', nodeId: 'n1', valueKey: 'target' }, label: 'Destination',
-    spec: inputsOf(schema)[0]!.widget, multiline: false, initial: store.doc.graphs.g0!.nodes.n1!.values.target ?? null,
-    rect: { x: 0, y: 0, width: 180, height: 24 },
-  }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-  let dispose = open()
-  await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')!.textContent).toContain('archive'))
-  ;(root.querySelector('[role="combobox"]') as HTMLButtonElement).click()
-  expect(Array.from(document.querySelectorAll('[role="option"]')).map((entry) => entry.textContent)).toEqual(['archive'])
-  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
-  const before = store.doc.graphs.g0!.nodes.n1!.values
-  const prefix = root.querySelector<HTMLInputElement>('#save-target-prefix')!
-  expect(prefix.getAttribute('aria-labelledby')).toBeTruthy()
-  expect(root.textContent).toContain('numbering and .pgm')
-  const apply = Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply destination')!
-  for (const value of ['', '/absolute', 'a//b', '.', 'a/../b', 'a/./b', 'a\\b', 'a/']) {
-    prefix.value = value; prefix.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(apply.disabled, value).toBe(true)
-  }
-  prefix.value = 'nested/frame'; prefix.dispatchEvent(new Event('input', { bubbles: true }))
-  expect(apply.disabled).toBe(false)
-  expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual(before)
-  apply.click()
-  await vi.waitFor(() => expect(store.doc.graphs.g0!.nodes.n1!.values.target).toEqual({ mount: 'archive', prefix: 'nested/frame' }))
-  expect(store.undo()).toBe(true)
-  expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual(before)
-  expect(Array.from(root.querySelectorAll('button')).some((button) => button.textContent === 'Clear destination')).toBe(optional)
-  dispose()
-  if (optional) {
-    store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'target', value: { mount: 'archive', prefix: 'old' } } })
-    dispose = open()
-    Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Clear destination')!.click()
-    await vi.waitFor(() => expect(store.doc.graphs.g0!.nodes.n1!.values.target).toBeNull())
-    expect(store.undo()).toBe(true)
-    expect(store.doc.graphs.g0!.nodes.n1!.values.target).toEqual({ mount: 'archive', prefix: 'old' })
-    dispose()
-  }
-})
-
 it.each([
   { node: 'dinkster.video.video_trim', id: 'trim', feature: 'trim', stored: { trim: { start_time: 2, duration: 3 } },
     shown: { 'video-trim-start-seconds': '2', 'video-trim-duration-seconds': '3' } },
@@ -585,7 +514,7 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   const app = {
     widgetRegistry: registry,
     widgetRegistryForTab: () => registry,
-    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ mounts: [
+    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ outputMount: 'archive', mounts: [
       { id: 'archive', mode: 'readwrite', state: 'ready' },
       { id: 'reference', mode: 'read', state: 'ready' },
       { id: 'offline', mode: 'readwrite', state: 'missing' },
@@ -603,9 +532,18 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   let dispose = open()
   await Promise.resolve(); await Promise.resolve()
   const choice = root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-choice"]')!
-  expect(choice.textContent).toContain('Default output mount')
+  expect(root.querySelector('[data-testid="widget-editor-label"]')?.textContent).toBe('Save folder')
+  expect(root.querySelector('[data-testid="widget-editor-type"]')).toBeNull()
+  expect(root.textContent).toContain('Save to')
+  expect(choice.textContent).toContain('Default output folder')
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
   choice.click()
-  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output mount', 'archive'])
+  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
+  choice.click()
+  ;(document.querySelector('[data-option-id=""]') as HTMLElement).click()
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
+  choice.click()
   ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
   expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual({ filename_prefix: 'frames/session', mount: null })
   root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-apply"]')!.click()
@@ -621,6 +559,22 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('archive')
   expect(store.doc.graphs.g0!.nodes.n1!.values.filename_prefix).toBe('frames/session')
+  dispose()
+  store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mount', value: 'offline' } })
+  dispose = open()
+  await Promise.resolve(); await Promise.resolve()
+  const missing = root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-choice"]')!
+  expect(missing.textContent).toContain('offline')
+  expect(root.textContent).toContain('This folder is not available')
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
+  expect(root.querySelector('[disabled], [aria-disabled="true"]')).toBeNull()
+  missing.click()
+  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
+  root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-apply"]')!.click()
+  expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('archive')
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('offline')
   dispose()
 })
 

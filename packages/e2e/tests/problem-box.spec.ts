@@ -144,8 +144,24 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
   expect(overlaps(boxRect, nodes.node)).toBe(false)
   for (const pin of nodes.pins) expect(overlaps(boxRect, pin)).toBe(false)
 
-  // Zoomed out past the tabs, the open box is not drawn; it returns with them.
+  // Panning to either edge moves the box inside the canvas without squeezing it.
   const viewport = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
+  for (const edge of ['right', 'left'] as const) {
+    await page.evaluate((edge) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'gen')!
+      const width = document.querySelector('[data-testid=graph-canvas]')!.clientWidth
+      renderer.setViewport({ ...renderer.getViewport(), x: (edge === 'right' ? width - 50 : -80) - node.x })
+    }, edge)
+    await expect.poll(async () => {
+      const bounds = await box.boundingBox()
+      const canvas = await page.getByTestId('graph-canvas').boundingBox()
+      return bounds !== null && canvas !== null && bounds.x >= canvas.x + 16
+        && bounds.x + bounds.width <= canvas.x + canvas.width - 16
+    }).toBe(true)
+    expect((await box.boundingBox())!.width).toBeCloseTo(rect!.width, 0)
+  }
+  await page.evaluate((viewport) => window.__dinksterTest!.renderer!.setViewport(viewport), viewport)
   await page.evaluate(() => {
     window.__dinksterTest!.app.settings.set('canvas.detailMode', 'fixed')
     window.__dinksterTest!.app.settings.set('canvas.detailMinPercent', 50)
@@ -157,7 +173,7 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
 
   // One list behind the tab, the box and Problems: 2 + 1 causes.
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel').locator('details.problem')).toHaveCount(3)
+  await expect(page.getByTestId('problems-panel').getByTestId('problem-box-line')).toHaveCount(3)
 
   // A minimized node keeps every problem's tab, including a field check on a
   // row it no longer draws.
@@ -367,10 +383,69 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
-      await expect(storage.getByRole('heading', { name: 'Models', exact: true })).toBeVisible()
+      await expect(storage.getByRole('heading', { name: 'Model folders', exact: true })).toBeVisible()
     }
     await page.screenshot({ path: test.info().outputPath(`${status}-settings.png`) })
     expect(writes.filter((path) => !['/api/models/presence', '/api/workflows/plan'].includes(path))).toEqual([])
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   })
 }
+
+test('a long declared fix wraps inside a narrow Problems panel and stays one working action', async ({ page }) => {
+  const label = 'Reset the width to the largest tile this upscaler supports'
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'long-rule-fix-fixture', schemaWire: 2 },
+    nodes: { RuleSized: { displayName: 'Tiled upscaler', body: [
+      { kind: 'input', id: 'w', required: true, type: { kind: 'concrete', types: ['INT'] }, default: 3, widget: { type: 'NUMBER', min: 0 } },
+    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less',
+      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label }] } },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'long-rule-fix', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { r: { id: 'r', type: 'RuleSized', values: { w: 9 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { r: { position: { x: 120, y: 120 } } } } } },
+    }, 'Long rule fix')
+    app.settings.set('shell.layout.right.width', 300)
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  const action = panel.getByRole('button', { name: label, exact: true })
+  await expect(action).toBeVisible()
+  // Nothing in the panel is wider than the panel, and the label wraps onto more than one line.
+  await expect.poll(() => panel.evaluate((root) => {
+    const right = root.getBoundingClientRect().right
+    return root.scrollWidth <= root.clientWidth &&
+      Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
+        .every((element) => element.getBoundingClientRect().right <= right + 0.5)
+  })).toBe(true)
+  const lines = await action.evaluate((button) => {
+    const range = document.createRange()
+    range.selectNodeContents(button)
+    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size
+  })
+  expect(lines).toBeGreaterThan(1)
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toBeInViewport()
+  const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)
+  // The keyboard reaches the wrapped action and applies the fix without moving the selection.
+  await action.focus()
+  await expect(action).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(values).toEqual({ w: 6 })
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual({ w: 9 })
+  // A pointer on the label's last wrapped line is on the action too.
+  const box = await action.evaluate((button) => {
+    const rects = Array.from(button.querySelectorAll('span')).flatMap((span) => Array.from(span.getClientRects()))
+    const last = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
+    return { x: last.left + Math.min(8, last.width / 2), y: last.top + last.height / 2 }
+  })
+  await page.mouse.click(box.x, box.y)
+  await expect.poll(values).toEqual({ w: 6 })
+})

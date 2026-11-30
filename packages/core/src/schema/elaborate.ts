@@ -350,6 +350,8 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** The declared scope of this output's presentation formula. */
+  readonly mirrorContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -586,13 +588,15 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
 export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
 
 export interface ElaboratedInterface {
-  /** Ordered as the body declares; members appear in their stored order at their group's place. */
+  /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
   /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
+  /** Display-only member order; unresolved or over-cap counts have no entry. */
+  readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -729,6 +733,14 @@ export interface ElaborateOptions {
    */
   readonly lookupAnswers?: (lookup: string, args: readonly Json[]) => LookupAnswerState | undefined
   /**
+   * Already-authorized decoded answers held for the node's target engine,
+   * keyed by digest. Reading here must not start requests; an absent answer
+   * leaves its facts unknown. The host owns loading and failure diagnostics.
+   * JSON numbers for dimensions and frame counts become formula integers;
+   * rates and durations stay decimals, including integral rates and durations.
+   */
+  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
    * when its `visible` is false.
@@ -810,6 +822,8 @@ interface Scope {
   readonly ghost: boolean
   /** Inside an option or variant that is not chosen (dormant census only). */
   readonly dormant: boolean
+  /** A parent count is unresolved or exceeds the visible member cap. */
+  readonly mirrorUnavailable?: true
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1015,6 +1029,7 @@ function elaboratePass(
   /** Flattened ids of state rows, which a formula reads but the user does not edit as fields. */
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
+  const mirrorMembers: Record<string, string[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1377,7 +1392,7 @@ function elaboratePass(
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
     const sizes = new Map<string, number>()
-    for (const name of names.assets) for (const fact of ['filename', 'kind']) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
       if (unknown.has(name)) return undefined
       const constant = fixed.get(name)
       const path = where.get(name)
@@ -1386,6 +1401,14 @@ function elaboratePass(
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       if (!isAssetRefValue(value)) return undefined
       if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
+      if (fact !== 'kind') {
+        const numeric = options.fileFacts?.(value.digest)?.[fact]
+        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
+        if (fact === 'width' || fact === 'height' || fact === 'frames') {
+          return Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined
+        }
+        return numeric
+      }
       if (value.mediaType === '') return undefined
       const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
       return kind === 'model' ? '3d' : kind ?? 'file'
@@ -1488,10 +1511,15 @@ function elaboratePass(
     return outcome.kind === 'value' && typeof outcome.value === type ? outcome.value as string | boolean : undefined
   }
 
-  /** A label: its literal or its formula's answer, else the id. */
+  /** Explicit labels stay authored; raw names are lowercase words, not stored ids. */
   const labelOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
     const label = answer(value, scope, 'string')
-    return label === undefined || label === '' ? id : label
+    return label === undefined || label === '' ? id.replaceAll('_', ' ').toLowerCase() : label
+  }
+
+  const headingOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
+    const label = labelOf(value, id, scope)
+    return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
   /**
@@ -1710,7 +1738,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,
@@ -1772,7 +1800,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -1786,6 +1814,7 @@ function elaboratePass(
         ...(scope.typeMember !== undefined ? { type: scopeType(row.type, scope.typeMember) } : {}),
       },
       ...common(scope),
+      ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
@@ -1943,13 +1972,13 @@ function elaboratePass(
       depth--
       return
     }
-    const label = answer(row.displayName, scope, 'string') || undefined
+    const label = headingOf(row.displayName, row.id, scope)
     if (!scope.hidden) push({
       kind: 'section',
       spec: {
         kind: 'section',
         id,
-        ...(label !== undefined ? { displayName: label } : {}),
+        displayName: label,
         ...(row.collapsedByDefault ? { collapsedByDefault: true } : {}),
         ...(row.openName === false ? { openName: false as const } : {}),
       },
@@ -1991,9 +2020,9 @@ function elaboratePass(
       })
       if (outcome.kind === 'value' && typeof outcome.value === 'string' && outcome.value !== '') return outcome.value
     }
-    if (group.keys.kind === 'named') return key
+    if (group.keys.kind === 'named') return labelOf(undefined, key, scope)
     const number = String(position + 1)
-    return group.keys.prefix === '' ? number : `${group.keys.prefix} ${number}`
+    return group.keys.prefix === '' ? number : `${labelOf(undefined, group.keys.prefix, scope)} ${number}`
   }
 
   const group = (row: GroupSpec, path: string, scope: Scope): void => {
@@ -2006,7 +2035,7 @@ function elaboratePass(
         id: groupBoxKey(path),
         box: 'group',
         construct: path,
-        label: literalText(row.displayName) ?? row.id,
+        label: headingOf(row.displayName, row.id, scope),
         ...(row.grows === 'button' ? { byHand: true as const } : {}),
         ...(row.maxMembers !== undefined ? { maxMembers: row.maxMembers } : {}),
         ...(row.reorderable === true && typeof row.grows === 'string' ? { reorderable: true as const } : {}),
@@ -2027,6 +2056,7 @@ function elaboratePass(
     const grows = row.grows
     let keys: string[]
     let storedCount: number
+    let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
@@ -2034,6 +2064,7 @@ function elaboratePass(
     if (typeof grows === 'object' && 'count' in grows) {
       const outcome = evaluate(grows.count, scope)
       const value = outcome.kind === 'value' ? outcome.value : undefined
+      mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
       let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
       count = Math.min(count, limit)
       keys = []
@@ -2064,6 +2095,9 @@ function elaboratePass(
     if (membersVisited + keys.length > budget.maxMembers) {
       exhaust('elab.budget.members', `group members exceed ${budget.maxMembers}; elaboration stopped`)
       return
+    }
+    if (mirrorAvailable && !scope.ghost && !scope.dormant && scope.kept === undefined) {
+      mirrorMembers[path] = [...keys]
     }
 
     const holdsOutput = memberRowsOf(row).some(function holds(item: OptionRow): boolean {
@@ -2098,6 +2132,9 @@ function elaboratePass(
       ...(row.keys.kind === 'numbered' ? { seq: keyPosition(row.keys, members.at(-1)!)! + 1 } : {}),
     })
 
+    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string' && schema.selector?.group !== path
+      ? new Map<string, ElaboratedItem[]>() : undefined
+    const membersStart = items.length
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
     /** Emit one member; returns whether it is in use (a stored value or a wire). */
     const member = (position: number, key: string, ghost: boolean, dormant = false): boolean => {
@@ -2110,6 +2147,7 @@ function elaboratePass(
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
+        ...(!mirrorAvailable ? { mirrorUnavailable: true as const } : {}),
         ...(dormant && !census ? { kept: 'Outside the current count. Its wire gives nothing.' } : {}),
         origin: { kind: 'member', construct: path, ordinal: position, key, ...(ghost ? { ghost: true } : {}) },
         ancestry: [...scope.ancestry, {
@@ -2147,7 +2185,7 @@ function elaboratePass(
             id: `member:${path}.${key}`,
             box: 'member',
             construct: path,
-            label,
+            label: label.charAt(0).toUpperCase() + label.slice(1),
             member: key,
             ordinal: position,
             ...(ghost ? { ghost: true as const } : {}),
@@ -2169,6 +2207,7 @@ function elaboratePass(
           ...boxed(scope),
         })
       }
+      namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
         (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
@@ -2221,6 +2260,12 @@ function elaboratePass(
     for (const [index, key] of offered.entries()) {
       if (halted) return
       member(storedCount + index, key, true)
+    }
+    // Reorder complete member chunks only after emission, preserving stored
+    // ordinals, formula evaluation order and the spare's materialization frames.
+    if (namedItems && row.keys.kind === 'named') {
+      items.splice(membersStart, items.length - membersStart,
+        ...row.keys.names.flatMap((key) => namedItems.get(key) ?? []))
     }
     if (grows === 'button' && !scope.ghost && !scope.hidden && storedCount + offered.length < limit) {
       const key = fresh()
@@ -2379,7 +2424,7 @@ function elaboratePass(
           id: `option:${path}`,
           box: 'option',
           construct: path,
-          label: option.label ?? option.key,
+          label: headingOf(option.label, option.key, scope),
           ...boxed(scope),
         }, fill)
       } else {
@@ -2871,6 +2916,7 @@ function elaboratePass(
       outputs: chunkSafe.outputs,
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
+    ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

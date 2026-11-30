@@ -2,10 +2,11 @@ import { createEffect, createMemo, createSignal as createSolidSignal, For, onCle
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
 import { ProductModelList, ProductTextButton, ProductTextInput, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
-import { failureMessage } from '../request-failure.js'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import { Check, RotateCw, X } from 'lucide-solid'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
+import { ProductPanelMessage } from '@dinkster/ui'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
@@ -401,7 +402,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       }).catch((reason: unknown) => {
         if (!live) return
         setAssetSources(local)
-        setMountDiscoveryError(failureMessage(reason, 'Folders could not be loaded.'))
+        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders').message)
         void loadLogicalModels(local)
       })
     }
@@ -793,8 +794,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   <Icon icon={RotateCw} /> Refresh
                 </ProductButton>
               </Show>
-              <Show when={assetSourcesError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+              <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+              <Show when={mountDiscoveryError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
@@ -826,7 +827,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                           folder={folder()} navigate={navigate} recursive={recursive()} setRecursive={setRecursive}
                           mode={mode()} setMode={setMode} firstLoadFailed={firstLoadFailed()} />}
                     entryContent={(entry) => <AssetEntryContent entry={entry()} />}
-                    toolbarActions={<ProductSelect testId="asset-sort-select"
+                    toolbarActions={() => <ProductSelect testId="asset-sort-select"
                       ariaLabel={message('assets.order.label')} selectedId={sort()}
                       options={(['newest', 'name', 'path'] as const).map((value) => ({ id: value, label: message(`assets.order.${value}`), value }))}
                       onSelect={(option) => setSort(option.value)} />}

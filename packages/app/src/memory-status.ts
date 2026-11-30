@@ -33,15 +33,15 @@ export class MemoryStatusController {
         this.detailGeneration++
         this.accept(status, false)
       }),
-      connection.status.subscribe((state) => { if (state !== 'connected') this.request(false) }),
+      connection.status.subscribe((state) => { if (state !== 'connected') this.refresh() }),
     ]
-    this.request(false)
+    this.refresh()
     this.pollTimer = this.every(() => {
-      if (this.connection.status.get() !== 'connected' || this.now() - this.lastPushAt > 6000) this.request(false)
+      if (this.connection.status.get() !== 'connected' || this.now() - this.lastPushAt > 6000) this.refresh()
     }, 5000)
   }
 
-  private request(details: boolean): void {
+  refresh(details = false): void {
     const requestGeneration = details ? ++this.detailRequestGeneration : ++this.baseRequestGeneration
     const pushVersion = this.pushVersion
     const detailGeneration = this.detailGeneration
@@ -60,8 +60,8 @@ export class MemoryStatusController {
     if (expanded) this.expanded.add(consumer)
     else this.expanded.delete(consumer)
     if (this.expanded.size > 0) {
-      this.request(true)
-      if (this.detailTimer === undefined) this.detailTimer = this.every(() => this.request(true), 10000)
+      this.refresh(true)
+      if (this.detailTimer === undefined) this.detailTimer = this.every(() => this.refresh(true), 10000)
     } else if (this.detailTimer !== undefined) {
       this.stopTimer(this.detailTimer)
       this.detailTimer = undefined
@@ -71,7 +71,7 @@ export class MemoryStatusController {
   refreshDetails(): void {
     if (this.expanded.size === 0) return
     this.detailGeneration++
-    this.request(true)
+    this.refresh(true)
   }
 
   dispose(): void {

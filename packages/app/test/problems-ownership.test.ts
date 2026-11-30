@@ -10,6 +10,7 @@ import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Ta
 import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { deriveProblemProjection } from '../src/problem-display.js'
+import { buildParamRows } from '../src/app-view-rows.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const nodesPayload: DinksterNodesPayload = {
@@ -536,6 +537,50 @@ describe('workflow asset presence', () => {
       n0: { ...CHAIN_DOC.graphs.g0.nodes.n0, values: { a: first, b: [other, first] } },
     }, links: {} } },
   }
+
+  it('retires a known formula fact when the library changes and records the new refusal', async () => {
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    const schema: NodeSchema = {
+      type: 'ImageWidth', displayName: 'Image width', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: -1 }, automatic: { formula: 'width(image)' } },
+      ],
+    }
+    backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
+      schemas: new Map([[schema.type, schema]]) })
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: first.digest, status: 'available' }])
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockResolvedValue({
+      digest: first.digest, metadata: { facts: { width: 13 } },
+    })
+    await app.openDocument({ ...CHAIN_DOC, lineage: 'file-facts-library', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
+      nodes: { n0: { id: 'n0', type: schema.type, values: { image: first } } }, links: {},
+    } }, ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'width' }] } }, 'Image width')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const width = () => {
+      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, undefined, backend.fileFacts.read)[0]!
+      if (row.kind !== 'live') throw new Error('expected live width row')
+      return row.value
+    }
+    await vi.waitFor(() => expect(width()).toBe(13))
+    const denied = deferred<never>()
+    metadata.mockReturnValue(denied.promise)
+    backend.connection.ingest({ type: 'library_changed' })
+    expect(width()).toBe(-1)
+    denied.reject(new Error('This file is no longer readable in this library.'))
+    await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
+      owner: tab.id, code: 'asset.facts.failed',
+      message: 'portrait.png: This file is no longer readable in this library.',
+      refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
+    })))
+    expect(width()).toBe(-1)
+  })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {
     const { backend } = (await nativeSetup())

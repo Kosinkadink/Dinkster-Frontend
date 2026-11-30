@@ -1,6 +1,79 @@
 import { expect, test } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
 
+test('a sandbox refusal opens its installation without changing settings and hides navigation when unavailable', async ({ page }) => {
+  const root = '/installs/Nightly'
+  const reason = { code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }
+  let status: Record<string, unknown> = { protocol: 1, role: 'home', state: 'failed', open: { root, engine: 'main' }, reason }
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/supervisor/')) writes.push(request.url())
+  })
+  await page.route('**/supervisor/**', (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/supervisor/status') return route.fulfill({ json: status })
+    if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
+      installations: [{ root: '/installs/Stable' }, { root }],
+    } })
+    if (url.pathname.endsWith('/facts')) return route.fulfill({ json: {
+      root: url.searchParams.get('root'), host: { kind: 'local' }, current: 1,
+      build: { version: '0.0.19', variant: 'linux-cpu', label: 'CPU only' }, engines: [],
+    } })
+    if (url.pathname.endsWith('/history')) return route.fulfill({ json: { current: null, history: [] } })
+    if (url.pathname.endsWith('/space')) return route.fulfill({ json: { space: { allocatedBytes: 0, store: null } } })
+    if (url.pathname.endsWith('/usage')) return route.fulfill({ json: { projects: null } })
+    if (url.pathname.endsWith('/sandbox/readiness')) return route.fulfill({ json: { sandboxPacks: true, available: false, detail: reason.detail } })
+    if (url.pathname.endsWith('/packs')) return route.fulfill({ json: { available: true, packs: [] } })
+    return route.fulfill({ json: { activeJob: null } })
+  })
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/projects/default') return route.fulfill({ json: { project: {
+      id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    } } })
+    if (path === '/api/nodes') return route.fulfill({ json: {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'navigation-test', schemaWire: 2 }, nodes: {},
+    } })
+    return route.fulfill({ json: {} })
+  })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/?dinksterProject=default')
+  const openReason = async () => {
+    await page.getByTestId('engine-failed').click()
+    return page.locator('.engine-run-reason')
+  }
+  let popover = await openReason()
+  const action = popover.getByRole('button', { name: 'Open installation', exact: true })
+  await expect(action).toBeFocused()
+  await expect(popover.getByRole('button')).toHaveText(['Open installation', 'Restart engine', 'Show log'])
+  await page.screenshot({ path: evidencePath('issue-1606', 'sandbox-refusal.png') })
+  await action.click()
+  await expect(page.getByTestId('projects-place-installations')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('heading', { name: 'Nightly', exact: true })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Nightly/ })).toHaveAttribute('aria-selected', 'true')
+  await page.screenshot({ path: evidencePath('issue-1606', 'opened-installation.png') })
+  await page.setViewportSize({ width: 600, height: 800 })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Nightly', exact: true })).toBeVisible()
+  await page.screenshot({ path: evidencePath('issue-1606', 'opened-installation-narrow.png') })
+  expect(writes).toEqual([])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  status = { ...status, reason: undefined, detail: 'engine exited with code 3' }
+  await page.goto('/?dinksterProject=default')
+  popover = await openReason()
+  await expect(popover.getByRole('button', { name: 'Open installation', exact: true })).toHaveCount(0)
+  await expect(popover.getByRole('button')).toHaveText(['Restart engine', 'Show log'])
+
+  status = { protocol: 1, state: 'ready' }
+  await page.goto('/')
+  await expect(page.locator('.canvas-stage').first()).toBeVisible()
+  status = { protocol: 1, state: 'failed', open: { root, engine: 'main' }, reason }
+  popover = await openReason()
+  await expect(popover.getByRole('button', { name: 'Open installation', exact: true })).toHaveCount(0)
+  await expect(popover.getByRole('button')).toHaveText(['Restart engine', 'Show log'])
+})
+
 test('project opening distinguishes unanswered Dinkster from an installation start failure', async ({ page }) => {
   const project = { id: 'scene-outage', name: 'Mountain lanterns', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   const root = '/installs/nightly'
@@ -188,6 +261,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
       const project = projects.find((project) => path === `/api/projects/${project.id}`)
       if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
       if (project && state !== 'starting') return route.fulfill({ json: { project } })
+      if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
+        { principalId: 'local', kind: 'person', categories: {}, self: true },
+      ] })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })
@@ -196,7 +272,7 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.addInitScript(() => {
       const names: string[] = []
       new MutationObserver(() => {
-        if (!document.querySelector('[data-testid="app-shell-editor"] [data-testid="learn-toggle"]')) return
+        if (!document.querySelector('[data-testid="app-shell-editor"] [data-testid="library-toggle"]')) return
         const name = document.querySelector('[data-testid="app-shell-editor"] .dinkster-project-name')?.textContent ?? ''
         if (names.at(-1) !== name) names.push(name)
         document.documentElement.dataset.editorProjectNames = JSON.stringify(names)
@@ -213,7 +289,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.screenshot({ path: evidencePath('issue-1424', 'cold-open-named.png') })
 
     state = 'ready'
-    await expect(page.getByTestId('engine-run-control')).toBeHidden({ timeout: 7000 })
+    await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
+    await expect(page.locator('.engine-run-starting')).toHaveCount(0)
+    await expect(page.getByTestId('queue-button')).toBeVisible()
     await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
     await page.locator('.dinkster-project-name').click()
     await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
@@ -366,7 +444,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   } } }))
   await page.addInitScript(() => {
     const firstShell = new MutationObserver(() => {
-      if (!document.querySelector('[data-testid="learn-toggle"]')) return
+      if (!document.querySelector('[data-testid="library-toggle"]')) return
       document.documentElement.dataset.firstProjectName = document.querySelector('.dinkster-project-name')?.textContent ?? ''
       firstShell.disconnect()
     })
@@ -375,7 +453,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
 
   await page.goto('/?dinksterProject=default')
   await expect(page.locator('html')).toHaveAttribute('data-first-project-name', 'Bookshop diorama')
-  await expect(page.getByTestId('learn-toggle')).toBeVisible()
+  await expect(page.getByTestId('library-toggle')).toBeVisible()
   const connection = page.getByTestId('status-connection')
   await expect(connection).toHaveAttribute('data-state', 'no-engine')
   await expect(connection).toHaveAttribute('aria-label', 'Local: No engine is running')
@@ -394,7 +472,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(page.getByTestId('engine-run-control')).toContainText('Starting engine')
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
-  await expect(page.getByTestId('learn-toggle')).toBeVisible()
+  await expect(page.getByTestId('library-toggle')).toBeVisible()
   await expect(connection).toContainText('Dinkster is starting...')
   await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
 })

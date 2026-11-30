@@ -29,7 +29,6 @@ type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
 
 export interface SaveTargetPart {
   readonly value: Json | undefined
-  readonly declared: Json | undefined
   readonly wired: boolean
   readonly readOnly: boolean
   readonly disabled: boolean
@@ -125,7 +124,7 @@ function saveTargetParts(node: {
     const stored = node.node?.values?.[id]
     return {
       value: wired ? wires.carried(node.id, id) : stored !== undefined ? stored : input?.derivedValue !== undefined ? input.derivedValue : input?.automatic?.value ?? declared,
-      declared, wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
+      wired, readOnly: input?.readOnly === true, disabled: input?.disabled === true,
     }
   }
   return { mount: part(mountId), name: part(nameId) }
@@ -188,6 +187,7 @@ export function NodeEditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly canvas: HTMLCanvasElement
+  readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
   /** The canvas paints the node at a dragged picture height, and stores it when the drag ends. */
   readonly pictureHeight: {
     readonly preview: (height: number | undefined) => void
@@ -203,9 +203,14 @@ export function NodeEditorSpaceOverlay(props: {
   const shown = () => dragged() ?? stored()
   const grown = () => shown() - stored()
   let drag: { readonly pointerId: number; readonly y: number; readonly height: number } | undefined
+  let typingAtContextPress: boolean | undefined
   const resizeBar = (event: Event): HTMLElement | undefined =>
     event.target instanceof Element ? event.target.closest<HTMLElement>('.dinkster-canvas-editor-resize') ?? undefined : undefined
   const press = (event: PointerEvent): void => {
+    if (event.button === 2 && props.saveTargetMenu !== undefined) {
+      const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
+      typingAtContextPress = field !== null && field === document.activeElement
+    }
     const bar = resizeBar(event)
     if (bar === undefined || event.button !== 0 || props.item.row.picture === undefined) return
     event.preventDefault()
@@ -252,8 +257,17 @@ export function NodeEditorSpaceOverlay(props: {
   }
   const forwardContextMenu = (event: MouseEvent): void => {
     const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
-    if (field === document.activeElement && field !== null && !field.matches(':disabled, [readonly]') &&
+    const typing = props.saveTargetMenu === undefined ? field === document.activeElement : typingAtContextPress ?? field === document.activeElement
+    typingAtContextPress = undefined
+    if (typing && field !== null && !field.matches(':disabled, [readonly]') &&
         (!(field instanceof HTMLInputElement) || ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(field.type))) return
+    if (props.saveTargetMenu !== undefined) {
+      event.preventDefault()
+      event.stopPropagation()
+      const part = event.target instanceof Element ? event.target.closest('[data-save-target-part]')?.getAttribute('data-save-target-part') : undefined
+      props.saveTargetMenu(event, part === 'mount' || part === 'name' ? part : undefined)
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     props.canvas.dispatchEvent(new MouseEvent('contextmenu', {
@@ -295,7 +309,6 @@ export function SaveTargetSpace(props: {
   readonly wired: boolean
   readonly readOnly?: boolean
   readonly disabled?: boolean
-  readonly declared?: Json
   readonly help?: string
   readonly measured?: (height: number) => void
   readonly preview?: (value: Json | undefined) => void
@@ -385,12 +398,6 @@ export function SaveTargetSpace(props: {
     }}>{message(failed() ? 'saveTargetWidget.failedShort' : mountStops() ? 'saveTargetWidget.noDefaultShort'
       : mountGone() ? 'saveTargetWidget.missingShort' : 'saveTargetWidget.noMountsShort', mountWords())}</CanvasEditorNote>
   </Show>
-  const defaultTarget = () => isSaveTarget(props.declared) || isProjectDefaultTarget(props.declared) ? props.declared : undefined
-  const differs = () => {
-    if (props.parts !== undefined) return !prefixBlocked() && prefix() !== props.parts.name.declared || !mountBlocked() && mount() !== props.parts.mount.declared
-    const value = defaultTarget()
-    return value !== undefined && (prefix() !== value.prefix || mount() !== (isSaveTarget(value) ? value.mount : null))
-  }
   const store = async (): Promise<boolean> => {
     if (props.wired || blocked() || pending()) return false
     if (props.parts !== undefined) {
@@ -486,19 +493,6 @@ export function SaveTargetSpace(props: {
       onPick={pick}
       mountProblem={mountNote}
       {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
-      {...(!props.wired && !blocked() && differs() ? {
-        reset: { label: message('saveTargetWidget.reset'), onClick: () => {
-          prefixInput?.focus()
-          if (props.parts !== undefined) {
-            if (!mountBlocked()) setMount(typeof props.parts.mount.declared === 'string' ? props.parts.mount.declared : null)
-            if (!prefixBlocked()) setPrefix(typeof props.parts.name.declared === 'string' ? props.parts.name.declared : '')
-          } else {
-            const value = defaultTarget()!
-            setMount(isSaveTarget(value) ? value.mount : null)
-            setPrefix(value.prefix)
-          }
-        } },
-      } : {})}
       mountRef={(element) => { mountButton = element }}
       prefixRef={(element) => {
         prefixInput = element

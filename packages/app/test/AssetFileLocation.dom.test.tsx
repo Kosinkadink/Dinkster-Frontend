@@ -7,7 +7,7 @@ import type { AssetLocation } from '@dinkster/client'
 import { desktopBridge, resolveDroppedAsset, type DinksterDesktopBridge } from '../src/desktop-bridge.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
-afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks() })
+afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('exact asset location actions', () => {
 
@@ -52,6 +52,51 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(reveal()?.hasAttribute('aria-haspopup')).toBe(false))
       reveal().click()
       await vi.waitFor(() => expect(revealFile).toHaveBeenLastCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'default' }, { storage: 'vault' }))
+    } finally { dispose() }
+  })
+
+  it.each([true, false])('adds a storage mount using browser choice or a typed path with places available: %s', async (available) => {
+    vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/folders/places')
+      ? { places: available ? [{ kind: 'home', name: 'Home', path: '/home/user', freeBytes: null }] : [] }
+      : { path: '/data/models', parent: '/data', folders: [] })))
+    let finishMount!: () => void
+    const addMount = vi.fn(() => new Promise<never>((resolve) => { finishMount = () => resolve({} as never) }))
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <MountFolderForm variant="storage" connection={{ addMount }} backendUrl="" />, root)
+    const button = (name: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === name)
+    try {
+      if (available) {
+        await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+        button('Choose folder')!.click()
+        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
+        ;[...document.querySelectorAll('dialog button')].find((node) => node.textContent === 'Cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+        expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('')
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
+        expect(addMount).not.toHaveBeenCalled()
+        await vi.waitFor(() => expect(button('Choose folder')!.disabled).toBe(false))
+        button('Choose folder')!.click()
+        await vi.waitFor(() => expect(button('Choose this folder')?.disabled).toBe(false))
+        button('Choose this folder')!.click()
+        await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+        expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
+      } else {
+        await vi.waitFor(() => expect(button('Choose folder')).toBeUndefined())
+        const input = root.querySelector<HTMLInputElement>('input')!
+        input.value = '/data/models'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input')!.value).toBe('/data/models'))
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(addMount).toHaveBeenCalledWith('models', '/data/models', 'readwrite', expect.objectContaining({ shared: false })))
+      expect(button('Add mount')!.getAttribute('aria-busy')).toBe('true')
+      expect(button('Add mount')!.getAttribute('aria-disabled')).toBe('true')
+      root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      expect(addMount).toHaveBeenCalledTimes(1)
+      finishMount()
+      await vi.waitFor(() => expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true'))
     } finally { dispose() }
   })
 

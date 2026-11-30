@@ -7,7 +7,7 @@
  * shows. Badges are pure view state; they never touch the document.
  */
 
-import type { NodeProgress, NodeRunState } from '@dinkster/core'
+import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
 import type { Scene, SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
@@ -123,7 +123,7 @@ export const executionExpandedBadge = (childCount: number): NodeBadge => ({
 /** Bottom tab counting the node's warning log records this run. */
 export const logWarningBadge = (count: number): NodeBadge => ({
   id: 'core.log.warning',
-  glyph: count > 1 ? `Warning ${count}` : 'Warning',
+  glyph: t('nodeBadge.warning', { count }),
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
@@ -162,7 +162,7 @@ export const PROBLEM_ERROR_BADGE: NodeBadge = {
 export const UNAVAILABLE_BADGE: NodeBadge = { ...PROBLEM_ERROR_BADGE, glyph: 'Unavailable', icon: 'unplug' }
 export const PROBLEM_WARNING_BADGE: NodeBadge = {
   id: 'core.problem.warning',
-  glyph: 'Warning',
+  get glyph() { return t('nodeBadge.warning', { count: 1 }) },
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
@@ -170,7 +170,8 @@ export const PROBLEM_WARNING_BADGE: NodeBadge = {
 /** A problem tab that counts the separate causes behind it. */
 export const problemBadge = (base: NodeBadge, count: number): NodeBadge => ({
   ...base,
-  glyph: count > 1 ? `${base.glyph} ${count}` : base.glyph,
+  glyph: base.id === 'core.problem.warning' ? t('nodeBadge.warning', { count })
+    : count > 1 ? `${base.glyph} ${count}` : base.glyph,
 })
 /** A media conversion that lost or reinterpreted data at one pin this run. */
 export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
@@ -377,8 +378,8 @@ const PROBLEM_BOX = canvasPaintTokens.badge.tab.problemBox
 
 /**
  * Where the box hangs, in canvas-pane px (the canvas element's own px): below the node and its tabs, its
- * left edge under the node's, so it never covers the node, its pins or its wires. The box is as wide as
- * its longest line needs, at least its row of tabs and at most a limit set by the screen, not by the node
+ * preferred left edge under the node's; the view moves it inside the pane's horizontal margins.
+ * The box is as wide as its longest line needs, at least its row of tabs and at most a limit set by the screen, not by the node
  * or the zoom: its widest, or the canvas pane's width less a margin at each side when that is smaller.
  * Longer lines wrap there. Undefined while the zoom is too low for tabs: the box returns with them.
  */

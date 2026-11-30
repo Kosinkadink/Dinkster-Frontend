@@ -1,6 +1,6 @@
 import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { buildDinksterRegistry } from '@dinkster/client'
+import { buildDinksterRegistry, type ConnectionStatus } from '@dinkster/client'
 import nodesPayload from '../../core/fixtures/dinkster-nodes.json'
 import { Images } from 'lucide-solid'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { App } from '../src/App.js'
 import { ASSET_DRAG_TYPE } from '../src/asset-browser/drag.js'
 import * as boardMedia from '../src/board-media.js'
 import { setPanelOpen } from '../src/panel-location.js'
-import { BOARD_MEDIA_TYPE, asPromptId, boundaryOf, emptyBoard, exposedKey, loadDocument } from '@dinkster/core'
+import { BOARD_MEDIA_TYPE, asPromptId, boundaryOf, emptyBoard, exposedKey, loadDocument, type Signal } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { runSearchAction } from '../src/universal-search.js'
 import {
@@ -146,7 +146,7 @@ describe('page tab host', () => {
 })
 
 describe('app page tabs', () => {
-  it('opens Settings once and applies later search requests to the existing page without changing workflow tabs', async () => {
+  it('opens Settings as a dialog, pins it once, and sends later search requests to its tab', async () => {
     const app = createWorkflowApp()
     const workflows = app.tabs.get()
     const root = document.createElement('div')
@@ -155,18 +155,26 @@ describe('app page tabs', () => {
     try {
       app.commands.get('settings.open')!.run()
       await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).not.toBeNull())
-      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
-      expect(root.querySelector('[aria-modal="true"]')).toBeNull()
+      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(0)
+      expect(root.querySelector('[aria-modal="true"]')).not.toBeNull()
       app.commands.get('settings.open')!.run()
-      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
+      expect(root.querySelectorAll('[data-modal="settings"]')).toHaveLength(1)
       runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'canvas.grid', id: 'canvas.grid.visible' } })
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-canvas.grid.visible'))
+      root.querySelector<HTMLButtonElement>('[aria-label="Open as tab"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-modal="settings"]')).toBeNull())
+      app.pages.setActiveId(workflows[0]!.id)
       runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'search', id: 'search.registryUrl' } })
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-search.registryUrl'))
       expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
       expect(app.tabs.get()).toBe(workflows)
       expect(app.activeTabId.get()).toBe('page:settings')
       const search = root.querySelector<HTMLInputElement>('.dinkster-search-input')!
+      search.value = 'canvas.detailMinPercent'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).toBeNull()
+      app.settings.set('canvas.detailMode', 'fixed')
+      expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).not.toBeNull()
       for (const definition of app.settings.list()) {
         if (['keybindings.overrides', 'search.recentActivations', 'shell.dock.layout'].includes(definition.id)) continue
         search.value = definition.id
@@ -181,6 +189,9 @@ describe('app page tabs', () => {
       app.pages.close('page:settings')
       await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).toBeNull())
       expect(app.activeTab()).toBeDefined()
+      for (const tab of app.tabs.get()) app.closeTab(tab.id)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(root.querySelector('[data-modal="settings"]')).not.toBeNull())
     } finally {
       dispose()
       app.dispose()
@@ -230,6 +241,8 @@ describe('app page tabs', () => {
     document.body.append(root)
     let dispose = () => {}
     const backend = app.backends.get()[0]!
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
     const earlier = emptyBoard()
     const later = emptyBoard()
@@ -286,6 +299,7 @@ describe('app page tabs', () => {
     let dispose = () => {}
     const backend = app.addBackend('http://board-library:8000', 'Board library', false, 'dinkster')!
     backend.registry.set(app.registry.get())
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
     vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
     const board = { ...emptyBoard(), order: ['note'], items: { note: {
       id: 'note', kind: 'note' as const, text: 'Library reference text', rect: { x: 35, y: 70, width: 180, height: 90 },
@@ -300,6 +314,7 @@ describe('app page tabs', () => {
     const workflow = app.tabs.get()[0]!
     app.setTabTarget(workflow.id, backend.id)
     app.disconnectBackend(backend)
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     const workflows = app.tabs.get()
     try {
       expect(app.settings.get('features.board.enabled')).toBe(true)
