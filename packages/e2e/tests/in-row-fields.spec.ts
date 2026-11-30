@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): Promise<{ x: number; y: number }> {
@@ -138,6 +138,7 @@ test('wired number rows and open editor facts keep the declared step without cha
 })
 
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
+  await mockProjectPacks(page)
   await openSampler(page, undefined, true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
@@ -249,6 +250,11 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
 
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    app.flushPersistTabs(true)
+  })
   await openMixed(page)
   for (const key of ['steps', 'prefix', 'sampler']) {
     const point = await rowPoint(page, 'n1', key)
@@ -668,8 +674,8 @@ for (const access of ['readOnly', 'disabled'] as const) {
     })
     const wired = await rowPoint(page, 'n1', 'steps')
     await page.mouse.click(wired.x, wired.y)
-    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.0.')
-    await expect(page.getByTestId('row-focus')).toContainText('Stored 24.0, used again when the wire is removed.')
+    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.')
+    await expect(page.getByTestId('row-focus')).toContainText('Stored 24, used again when the wire is removed.')
     await expect(page.getByTestId('row-focus')).toContainText(reason)
     await expect(page.getByTestId('row-focus')).not.toContainText('How many denoising steps to run.')
     await expect(page.getByTestId('row-focus')).not.toContainText('Default')
@@ -1209,14 +1215,14 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   await page.locator('.dinkster-canvas-side-link', { hasText: '20' }).click()
   await expect.poll(() => value(page, 'steps')).toBe(20)
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
-  // Text with a line break opens in the multiline editor.
+  // A single-line row retains its line breaks in a one-row textarea.
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'prefix', value: 'a\nb' } })
   })
   const prefix = await rowPoint(page, 'n1', 'prefix')
   await page.mouse.click(prefix.x, prefix.y)
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeVisible()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toHaveValue('a\nb')
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
   await page.keyboard.press('Escape')
   // Tab onto a row below the canvas edge pans just enough.
@@ -1225,7 +1231,7 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   const cfg = await rowPoint(page, 'n1', 'cfg')
   await page.mouse.click(cfg.x, cfg.y)
   await page.keyboard.press('Tab')
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeFocused()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('denoise')
   await page.keyboard.press('Tab')

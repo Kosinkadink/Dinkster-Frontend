@@ -5,9 +5,9 @@
  * running. Opening a project goes through the shell, which writes the opening
  * line and the failure the page draws.
  */
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
+import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Server, Workflow } from 'lucide-solid'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -48,7 +48,6 @@ import {
   ProductTextInput,
   ProductTile,
   ProductTileGrid,
-  ProductWindowAction,
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '@dinkster/ui'
@@ -297,7 +296,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const settings = new SettingsRegistry()
   registerAppSettings(settings)
   const commands = new CommandRegistry()
-  const keybindings = new KeybindingRegistry(settings)
+  const keybindings = new KeybindingRegistry(settings, commands)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsRequest, setSettingsRequest] = createSignal<{ readonly category: string; readonly id: string }>()
   let settingsView: SettingsViewState | undefined
@@ -401,17 +400,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         title={message('shell.applicationControls')}
         platform="linux"
         brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
-        search={
-          // Search needs an open project's catalog; until the page has its own, it says so.
-          <ProductWindowAction
-            label={message('projects.unavailable.search')}
-            labelContent={message('command.search.open')}
-            icon={Search}
-            aria-disabled="true"
-            data-testid="topbar-search"
-            data-tooltip-label={message('projects.unavailable.search')}
-          />
-        }
+        search={<></>}
         actions={<></>}
       />
       <div class="body">
@@ -556,7 +545,7 @@ export function ProjectsView(props: {
       props.source.listOutputs(project.id, OUTPUT_LIMIT).catch(() => null),
       props.source.usage(project.id).catch(() => undefined),
       props.source.definitions(project.id).catch(() => undefined),
-      props.source.needs(project.id).catch(() => null),
+      props.source.needs(project.id).catch(() => { throw new Error(message('projects.detail.failed')) }),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
       [workflow.digest, await props.source.workflowDocument(workflow.digest).catch(() => undefined)] as const,
@@ -564,10 +553,9 @@ export function ProjectsView(props: {
     return { project, workflows, outputs, usage, definitions, documents, needs }
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
-  createEffect(() => {
-    const project = selected()
-    if (project) void projectDetail.load(() => readDetail(project))
-  })
+  createEffect(on(selected, (project) => {
+    if (project) void projectDetail.load(() => readDetail(project), { retainValue: projectDetail.value()?.project.id === project.id })
+  }))
 
   const when = (at: number) => {
     locale()
@@ -740,6 +728,7 @@ export function ProjectsView(props: {
         loadingLabel={message('projects.detail.loading')}
         arrival="fade"
         known={<>
+        <Show when={data()} fallback={<ProductProjectHeader title={project().name} />}>
         <ProductProjectHeader
           title={project().name}
           subtitle={time() === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time()!) })}
@@ -840,6 +829,7 @@ export function ProjectsView(props: {
           title={message('projects.workflows.title')}
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
+        </Show>
         </>}
       >
         <div class="projects-page-detail">
@@ -1203,9 +1193,9 @@ export function ProjectsView(props: {
     </>
   )
 
-  const setupInstructions = () => (
+  const setupInstructions = createMemo(() => firstRun() ? (
     <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={() => void rereadPage()} />
-  )
+  ) : undefined)
   const setup = () => (
       <div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
@@ -1215,8 +1205,6 @@ export function ProjectsView(props: {
         {setupInstructions()}
       </div>
   )
-  const displayed = createMemo(() => live()?.some((project) => project.id === projectDetail.value()?.project.id) ? projectDetail.value()?.project : selected())
-
   return (
     <div class="projects-page-content" data-testid="projects-content">
     <Show when={!pickingTemplate() || !newProject()} fallback={
@@ -1287,10 +1275,10 @@ export function ProjectsView(props: {
       >
         <Show when={!newProject()} fallback={newProjectForm()}>
           <Show
-            when={displayed()?.id}
+            when={selected()?.id}
             keyed
           >
-            {(_id) => detail(() => displayed()!)}
+            {(_id) => detail(() => selected()!)}
           </Show>
         </Show>
       </ProductProjectsView>

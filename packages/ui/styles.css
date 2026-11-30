@@ -1163,6 +1163,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-mark + .dinkster-canvas-field-input { margin-left: 0; min-width: 0; }
 .dinkster-canvas-field-mark { position: relative; display: grid; place-items: center; flex: none; margin-left: auto; padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2) 0 var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
 .dinkster-canvas-field-input { position: relative; flex: 0 1 auto; field-sizing: content; min-width: var(--dinkster-space-24); margin-left: auto; height: 100%; padding: 0 calc(var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; }
+.dinkster-canvas-field .dinkster-input[data-density='canvas'] { position: relative; flex: 1; field-sizing: fixed; min-width: 0; min-height: 0; height: var(--dinkster-type-canvas-line); margin-left: auto; margin-bottom: calc(2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; resize: none; white-space: pre; scrollbar-width: none; box-shadow: none; }
+.dinkster-canvas-field textarea[data-density='canvas']::-webkit-scrollbar { display: none; }
 /* The open field's outline marks its focus; the input draws no ring of its own. */
 .dinkster-canvas-field .dinkster-canvas-field-input:focus-visible { outline: 0; }
 .dinkster-canvas-field-row[data-steppers='false'] .dinkster-canvas-field-input { padding-right: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); }
@@ -1258,6 +1260,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-representation { margin-top: var(--dinkster-space-4); padding-top: var(--dinkster-space-4); border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); pointer-events: auto; }
 .dinkster-canvas-side-representation:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .dinkster-canvas-side-representation-line[data-open='true'] { visibility: hidden; }
+.dinkster-canvas-side-representation-line .dinkster-canvas-closed-row-value { padding-left: var(--dinkster-space-12); }
 .dinkster-canvas-side-representation-list { position: absolute; z-index: 11; transform-origin: top left; pointer-events: auto; }
 .dinkster-canvas-side-representation-note { grid-column: 1 / -1; margin: var(--dinkster-space-4) 0 0; color: var(--dinkster-text-secondary); }
 /* A panel hung under or over an open field, such as a color picker: one shape with the field and no line where they meet. */
@@ -2667,6 +2670,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label { position: relative; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label::before { position: absolute; top: calc((var(--dinkster-type-body-line) - 6px) / 2); left: calc(-1 * var(--dinkster-space-12)); width: 6px; height: 6px; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-accent-foreground); content: ''; }
 .dinkster-setting-control { display: flex; align-items: center; justify-content: end; gap: var(--dinkster-space-12); min-width: 0; max-width: 320px; }
+.dinkster-setting-row:has(.dinkster-shortcut-bindings) .dinkster-setting-control { align-items: baseline; max-width: 60cqi; width: auto; flex-wrap: wrap; }
+.dinkster-shortcut-bindings { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: end; gap: var(--dinkster-space-8); min-width: 0; padding-left: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
+.dinkster-shortcut-bindings > [data-add-shortcut] { position: absolute; left: 0; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; color: var(--dinkster-text-secondary); }
+.dinkster-setting-row:is(:hover, :focus-within) [data-add-shortcut] { opacity: 1; pointer-events: auto; }
+.dinkster-shortcut-bindings > [data-add-shortcut]:hover { background: var(--dinkster-interaction-hover); }
 .dinkster-setting-control > :is(.dinkster-input, .dinkster-select, .dinkster-stack) { width: 160px; }
 .dinkster-settings :is(.dinkster-input, .dinkster-button) { min-height: var(--dinkster-control-compact-height); padding-block: var(--dinkster-space-4); }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; max-width: none; justify-content: start; }
@@ -2709,6 +2717,10 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-setting-copy { max-width: 100%; }
   .dinkster-setting-control { flex-wrap: wrap; width: 160px; max-width: 100%; }
   .dinkster-setting-control > .dinkster-text-button { order: 1; margin-left: auto; }
+  .dinkster-setting-row:has(.dinkster-shortcut-bindings) { grid-template-columns: minmax(0, 1fr); }
+  .dinkster-setting-row:has(.dinkster-shortcut-bindings) .dinkster-setting-control { width: 100%; max-width: 100%; justify-content: start; }
+  .dinkster-shortcut-bindings { justify-content: start; padding-left: 0; }
+  .dinkster-dialog .dinkster-shortcut-bindings > [data-add-shortcut], .dinkster-shortcut-bindings > [data-add-shortcut] { left: calc(-1 * var(--dinkster-space-16)); width: var(--dinkster-space-16); max-width: var(--dinkster-space-16); }
   .dinkster-setting-row:has(.dinkster-switch) > .dinkster-setting-control { width: auto; }
   .dinkster-setting-row[data-full-width='true'] > .dinkster-setting-control { width: 100%; }
 }
