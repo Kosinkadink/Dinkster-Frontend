@@ -177,9 +177,7 @@ jobs:
         timeout-minutes: 3
         run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - name: Build and validate site screenshots
-        run: pnpm --filter @dinkster/site build && pnpm --filter @dinkster/site exec playwright test --repeat-each=10 --trace=retain-on-failure
-        env:
-          DEBUG: pw:browser
+        run: pnpm --filter @dinkster/site test:browser
       - name: Validate production screenshots
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts
         env:
