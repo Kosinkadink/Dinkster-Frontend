@@ -40,7 +40,7 @@ export function ProductShortcutBindings(props: {
 }) {
   const capture = (index: number, keys: () => string | undefined = () => undefined) => <ProductShortcutCapture
     id={index === 0 ? props.id : `${props.id}-${index}`}
-    aria-label={props.shortcutLabel(keys() ?? props.noneLabel)} aria-describedby={props.describedBy}
+    aria-label={props.shortcutLabel(props.recordingIndex === index ? props.pendingKeys || props.recordingLabel : keys() ?? props.noneLabel)} aria-describedby={props.describedBy}
     keys={keys()} recording={props.recordingIndex === index} pendingKeys={props.pendingKeys}
     noneLabel={props.noneLabel} recordingLabel={props.recordingLabel} cancelLabel={props.cancelLabel}
     onClick={() => props.onRecord(index)} />
@@ -53,6 +53,7 @@ export function ProductShortcutBindings(props: {
       {capture(props.combos.length)}
     </Show>
     <ProductButton id={props.combos.length === 0 && props.recordingIndex === undefined ? props.id : undefined}
+      aria-label={`${props.addLabel}: ${props.shortcutLabel(props.noneLabel)}`}
       intent="add" disabled={props.recordingIndex === props.combos.length} onClick={() => props.onRecord(props.combos.length)}>{props.addLabel}</ProductButton>
   </div>
 }

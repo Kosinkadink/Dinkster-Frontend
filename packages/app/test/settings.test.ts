@@ -148,6 +148,38 @@ describe('settings registry', () => {
 
 describe('keybindings', () => {
   const event = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, ...over }) as KeyboardEvent
+  it('keeps independently customized or cleared legacy shortcuts when commands merge', () => {
+    for (const [command, alternate, primary, secondary] of [
+      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
+      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
+    ] as const) {
+      for (const [overrides, expected] of [
+        [{ [alternate]: 'alt+x' }, [primary, 'alt+x']],
+        [{ [command]: 'alt+p' }, ['alt+p', secondary]],
+        [{ [command]: null, [alternate]: 'alt+x' }, ['alt+x']],
+        [{ [command]: 'alt+p', [alternate]: null }, ['alt+p']],
+        [{ [command]: null, [alternate]: null }, []],
+      ] as const) {
+        const store = storage()
+        const settings = new SettingsRegistry(store)
+        const keys = new KeybindingRegistry(settings)
+        keys.register({ command, combo: primary, additionalCombos: [secondary] })
+        settings.set('keybindings.overrides', JSON.stringify(overrides))
+        expect(keys.combos(command)).toEqual(expected)
+        if (expected.some((combo) => combo === 'alt+x')) expect(keys.match(event('x', { altKey: true }))).toBe(command)
+        keys.set(command, ['alt+q'])
+        const restored = new KeybindingRegistry(new SettingsRegistry(store))
+        restored.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(restored.combos(command)).toEqual(['alt+q'])
+        restored.set(command, null)
+        const cleared = new KeybindingRegistry(new SettingsRegistry(store))
+        cleared.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(cleared.combos(command)).toEqual([])
+        cleared.reset(command)
+        expect(cleared.combos(command)).toEqual([primary, secondary])
+      }
+    }
+  })
   it('dispatches each binding and preserves the other binding across edits, removal and reload', () => {
     const store = storage()
     const keys = new KeybindingRegistry(new SettingsRegistry(store))

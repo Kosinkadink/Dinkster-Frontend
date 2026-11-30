@@ -307,6 +307,20 @@ export class KeybindingRegistry {
       const values = JSON.parse(raw) as Record<string, string | readonly string[] | null>
       for (const [id, combo] of Object.entries(values)) this.overridesCache.set(id, combo)
     } catch { /* malformed legacy override is equivalent to no overrides */ }
+    // Old commands stored each alternate independently, including unbound slots.
+    for (const [command, alternate, primaryDefault, alternateDefault] of [
+      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
+      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
+    ] as const) {
+      const primary = this.overridesCache.get(command)
+      if (!Array.isArray(primary) && (primary !== undefined || this.overridesCache.has(alternate))) {
+        const secondary = this.overridesCache.get(alternate)
+        const slots = (value: string | readonly string[] | null | undefined, fallback: string): readonly string[] =>
+          value === null ? [] : value === undefined ? [fallback] : typeof value === 'string' ? [value] : value
+        this.overridesCache.set(command, [...new Set([...slots(primary, primaryDefault), ...slots(secondary, alternateDefault)].map(normalizeCombo))])
+      }
+      this.overridesCache.delete(alternate)
+    }
     return this.overridesCache
   }
   register(binding: KeybindingDefinition): () => void {
@@ -328,11 +342,10 @@ export class KeybindingRegistry {
   defaultCombo(command: string): string | undefined { return this.defaults.get(command)?.combo }
   defaultCombos(command: string): readonly string[] {
     const definition = this.defaults.get(command)
-    return definition === undefined ? [] : [definition.combo, ...(definition.additionalCombos ?? [])]
+    return definition === undefined ? [] : [definition.combo, ...(definition.additionalCombos ?? [])].filter(Boolean)
   }
   set(command: string, combo: string | readonly string[] | null): void {
-    this.overrides().set(command, combo === null ? null : typeof combo === 'string'
-      ? normalizeCombo(combo) : [...new Set(combo.map(normalizeCombo))])
+    this.overrides().set(command, [...new Set((combo === null ? [] : typeof combo === 'string' ? [combo] : combo).map(normalizeCombo).filter(Boolean))])
     this.save()
   }
   reset(command: string): void { this.overrides().delete(command); this.save() }
