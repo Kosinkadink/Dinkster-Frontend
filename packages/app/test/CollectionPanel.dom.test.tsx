@@ -278,7 +278,7 @@ describe('CollectionPanel folder navigation', () => {
     failed = true
     status = 403
     refresh(2)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('You do not have access.'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access'))
     expect(root.querySelector('[data-testid="collection-retry"]')).toBeNull()
     expect(root.querySelector('[data-entry="complete"]')).not.toBeNull()
     expect(root.textContent).not.toContain('private engine failure')

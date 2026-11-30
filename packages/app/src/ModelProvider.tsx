@@ -117,7 +117,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={refresh} /> : undefined} />}</Show>
     <Show when={error()}><ProductNotice tone="error">{message('modelProvider.error')} <ProductIconButton icon={X} label={message('modelProvider.dismiss')} onClick={() => setError(false)} /></ProductNotice></Show>
     <ProductNotice tone="info">{message('modelProvider.privacy')}</ProductNotice>
-    <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
+    <Show when={status() && !loadError()}><p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p></Show>
     <Show when={flow()}>{(current) => <>
       <ProductNotice tone="info">{message('modelProvider.pending')}</ProductNotice>
       <Show when={current().method === 'device'}><div class="dinkster-stack"><span class="dinkster-description">{message('modelProvider.code')}</span><code class="dinkster-mono">{current().method === 'device' ? (current() as Extract<ModelProviderSignIn, { method: 'device' }>).userCode : ''}</code></div></Show>

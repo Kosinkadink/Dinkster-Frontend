@@ -28,6 +28,58 @@ afterEach(() => {
 })
 
 describe('BackendsPanel', () => {
+  it('confirms running or queued engine work, cancels safely and restarts an idle engine immediately', async () => {
+    const { app, root } = mount()
+    const backend = app.backends.get()[0]!
+    if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
+    backend.supervisor.set({ protocol: 1, state: 'ready' })
+    let queue = { running: ['another-browser-job'], queued: 0 }
+    const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
+      devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
+    }))
+    const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(undefined)
+    const pressRestart = () => root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.click()
+    const confirmation = () => document.querySelector<HTMLDialogElement>('dialog')
+
+    pressRestart()
+    await flush()
+    expect(confirmation()?.textContent).toContain('Restart the engine?')
+    expect(confirmation()?.textContent).toContain('The running workflow stops and is not resumed.')
+    expect([...confirmation()!.querySelectorAll('.dinkster-confirmation-actions button')].map((row) => row.textContent)).toEqual(['Cancel', 'Restart engine'])
+    expect(restart).not.toHaveBeenCalled()
+    button(confirmation()!, 'Cancel').click()
+    expect(confirmation()).toBeNull()
+    expect(restart).not.toHaveBeenCalled()
+
+    queue = { running: [], queued: 2 }
+    pressRestart()
+    await flush()
+    expect(confirmation()).not.toBeNull()
+    expect(restart).not.toHaveBeenCalled()
+    button(confirmation()!, 'Restart engine').click()
+    await flush()
+    expect(restart).toHaveBeenCalledExactlyOnceWith(backend)
+    expect(confirmation()).toBeNull()
+
+    queue = { running: [], queued: 0 }
+    pressRestart()
+    await flush()
+    expect(restart).toHaveBeenCalledTimes(2)
+    expect(confirmation()).toBeNull()
+
+    await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.disabled).toBe(false))
+    workState.mockRejectedValueOnce(new Error('Work state could not be read'))
+    pressRestart()
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('The action could not be completed.'))
+    expect(restart).toHaveBeenCalledTimes(2)
+
+    backend.supervisor.set({ protocol: 1, state: 'stopped' })
+    pressRestart()
+    await flush()
+    expect(restart).toHaveBeenCalledTimes(3)
+    expect(confirmation()).toBeNull()
+  })
+
   it('shows a compact server list, opens facts on demand and retries a failed node type read', async () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!

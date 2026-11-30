@@ -66,7 +66,7 @@ export function ProjectImportDialog(props: {
       setSelected((previous) => items.some((item) => item.id === previous) ? previous : items[0]?.id ?? '')
       setProjectsReady(true)
     }, (cause: unknown) => {
-      if (!controller.signal.aborted) { setError(pageLoadFailure(cause, message('projectImport.readFailed'))); setLoading(false) }
+      if (!controller.signal.aborted) { setError(pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project'))); setLoading(false) }
     })
   })
 
@@ -98,7 +98,7 @@ export function ProjectImportDialog(props: {
           } while (cursor !== undefined)
           setRecords(items)
         } catch (cause) {
-          if (current) setError(pageLoadFailure(cause, message('projectImport.readFailed')))
+          if (current) setError(pageLoadFailure(cause, message('projectImport.readFailed'), message('request.access.project')))
         } finally {
           if (current) setLoading(false)
         }
@@ -122,6 +122,7 @@ export function ProjectImportDialog(props: {
   }
 
   return <div class="project-import" data-testid="project-import">
+    <Show when={projectsReady()}>
     <div class="project-import-controls">
       <ProductSelect options={projects().map((project) => ({ id: project.id, label: project.name, value: project.id }))}
         selectedId={selected()} ariaLabel={message('projectImport.project')}
@@ -133,6 +134,7 @@ export function ProjectImportDialog(props: {
           onInput={(event) => setQuery(event.currentTarget.value)} />
       </div>
     </div>
+    </Show>
     <div class="project-import-results" aria-busy={loading()}>
       <Show when={!error()} fallback={<ProductPanelMessage tone="error" message={error()?.message}
         action={error()?.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setRetry((value) => value + 1)} /> : undefined} />}>

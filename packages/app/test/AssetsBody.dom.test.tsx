@@ -497,7 +497,7 @@ describe('Assets dock body', () => {
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
       expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
       setCurrent(stubConnection({ listMounts: async () => { throw new RequestFailure('GET', '/api/mounts/settings', 403, 'private mount diagnostic') } }))
-      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('You do not have access.'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toBe('You do not have access to assets'))
       expect(root.querySelector('[data-testid="assets-error"] button')).toBeNull()
       expect(root.textContent).not.toContain('private mount diagnostic')
       expect(root.textContent).not.toContain('No assets yet')
