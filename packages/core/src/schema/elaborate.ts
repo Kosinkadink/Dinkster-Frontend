@@ -2410,7 +2410,7 @@ function elaboratePass(
           id: `option:${path}`,
           box: 'option',
           construct: path,
-          label: option.label ?? option.key,
+          label: headingOf(option.label, option.key, scope),
           ...boxed(scope),
         }, fill)
       } else {

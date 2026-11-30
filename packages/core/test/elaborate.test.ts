@@ -160,6 +160,11 @@ describe('static schemas', () => {
     const records = elaborateInterface(schemaOf([recordGroup('layers')]), noState)
     expect(records.items.find((i) => i.kind === 'box' && i.box === 'member')).toMatchObject({ label: 'Item 1' })
     expect(elabInputsOf(records)[0]).toMatchObject({ ownLabel: 'image', spec: { displayName: 'item 1 image' } })
+    const choice = elaborateInterface(schemaOf([choiceOf('output_mode', [
+      { key: 'body_mesh', rows: [intInput('noise_seed')] },
+    ])]), noState)
+    expect(choice.items.find((i) => i.kind === 'box' && i.box === 'option')).toMatchObject({ label: 'Body mesh' })
+    expect(elabInputsOf(choice)[0]).toMatchObject({ spec: { displayName: 'output mode', widget: { options: { options: ['body_mesh'] } } } })
   })
 
   it('elaborates a static schema unchanged, in declared order', () => {
