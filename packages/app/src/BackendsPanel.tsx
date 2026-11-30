@@ -222,7 +222,7 @@ export function BackendsPanel(props: {
       <Show when={connections.custody()}><ProductField controlId="backend-token" label={message('connectionProfiles.label.accessToken')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-token" data-testid="profile-token-input" type="password" autocomplete="off" value={token()} disabled={discovering()} onInput={(event) => setToken(event.currentTarget.value)} />
       </ProductField></Show>
-      <div class="product-action-buttons">
+      <div class="dinkster-actions">
         <ProductButton disabled={discovering()} onClick={() => { setAdding(false); setUrl(''); setName(''); setToken(''); setAddError('') }}>{message('common.cancel')}</ProductButton>
         <ProductButton data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
       </div>
