@@ -1764,7 +1764,8 @@ function elaboratePass(
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
     if (spec.widget?.placeholder !== undefined) {
       const hint = answer(spec.widget.placeholder, lookupScope, 'string')
-      spec = { ...spec, widget: { ...spec.widget, options: { ...spec.widget.options, ...(hint === undefined ? {} : { placeholder: hint }) } } }
+      // Empty suppresses the multiline view's ordinary label-as-hint default.
+      spec = { ...spec, widget: { ...spec.widget, options: { ...spec.widget.options, placeholder: hint ?? '' } } }
     }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.

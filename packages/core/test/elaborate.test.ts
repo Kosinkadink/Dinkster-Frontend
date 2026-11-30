@@ -1401,7 +1401,7 @@ describe('formula properties', () => {
       expect(result.items.find((item) => item.kind === 'button')).toMatchObject({ label: 'Describe the picture' })
     }
     const absent = run("'Describe the ' + subject", undefined, true)
-    expect(absent.prompt.spec.widget!.options['placeholder']).toBeUndefined()
+    expect(absent.prompt.spec.widget!.options['placeholder']).toBe('')
     expect(absent.prompt.spec.displayName).toBe('prompt')
     expect(absent.result.titleSuffix).toBeUndefined()
     expect(run('str(1 // 0)', '').prompt.spec.widget!.options['placeholder']).toBe('')

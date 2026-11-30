@@ -106,6 +106,7 @@ export const APP_VIEW_MOBILE_BREAKPOINT = 640
 function AppViewStringInput(props: {
   readonly value: string
   readonly multiline: boolean
+  readonly placeholder?: string | undefined
   readonly ariaLabelledBy: string
   readonly onCommit: (value: string, stillWanted: () => boolean) => Promise<boolean>
   readonly onRevert: () => void
@@ -169,6 +170,7 @@ function AppViewStringInput(props: {
     ? <SharedProductTextArea
         data-testid="app-view-text"
         aria-labelledby={props.ariaLabelledBy}
+        placeholder={props.placeholder}
         value={draft()}
         readOnly={pending()}
         aria-busy={pending()}
@@ -182,6 +184,7 @@ function AppViewStringInput(props: {
         data-testid="app-view-text"
         type="text"
         aria-labelledby={props.ariaLabelledBy}
+        placeholder={props.placeholder}
         value={draft()}
         readOnly={pending()}
         aria-busy={pending()}
@@ -366,6 +369,7 @@ export function ExposedParameterInput(props: {
   const stringValue = () => typeof props.row.value === 'string' ? props.row.value : ''
   const numberValue = () => typeof props.row.value === 'number' || isCanonicalUnsafeInteger(props.row.value) ? props.row.value : ''
   return <Switch fallback={<AppViewStringInput value={stringValue()} multiline={spec().options['multiline'] === true}
+    placeholder={typeof spec().options['placeholder'] === 'string' ? spec().options['placeholder'] as string : undefined}
     ariaLabelledBy={props.labelId} onCommit={props.onCommit} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />}>
     <Match when={isListParameter(props.row)}>
       <AppViewStringInput value={Array.isArray(props.row.value) ? (props.row.value as Json[]).map((item) => String(item)).join('\n') : ''} multiline ariaLabelledBy={props.labelId}

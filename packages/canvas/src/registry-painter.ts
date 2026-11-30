@@ -657,9 +657,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             ctx.font = `italic ${ctx.font}`
           }
           const multilineAvailableWidth = Math.max(0, zoneWidth - multilineTextInset - multilinePadding)
-          // Native schemas carry the input label separately from WidgetSpec;
-          // use it when the placeholder-marked view has no display_name.
-          const texts = wrapText(ctx, placeholder && run === '' ? row.label : run, multilineAvailableWidth)
+          // Native schemas carry the label separately; an explicit empty hint suppresses it.
+          const texts = wrapText(ctx, placeholder && run === '' && typeof row.spec.options['placeholder'] !== 'string' ? row.label : run, multilineAvailableWidth)
           const firstVisualRow = ty + multilineExtraRows
           multilineExtraRows += texts.length - 1
           multilineVisualRows = Math.max(multilineVisualRows, firstVisualRow + texts.length)
