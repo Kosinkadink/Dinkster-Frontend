@@ -1829,14 +1829,14 @@ export function App(props: {
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
       <Show when={!pageInFront()}>
-      <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
-        <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
-          options={(['workflow', 'all'] as const).map((scope) => ({
-            value: scope,
-            label: message(`runs.scope.${scope}`),
-          }))}
-          onChange={(scope) => setRunScope(scope)} />
-      </div>
+        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+          <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
+            options={(['workflow', 'all'] as const).map((scope) => ({
+              value: scope,
+              label: message(`runs.scope.${scope}`),
+            }))}
+            onChange={(scope) => setRunScope(scope)} />
+        </div>
       </Show>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">

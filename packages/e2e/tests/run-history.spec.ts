@@ -491,7 +491,7 @@ test('runs lingering through a backend switch can never clear the incoming backe
 
 test('with a page tab in front Runs shows all workflows, and the earlier choice returns on the workflow tab', async ({ page }) => {
   const jobId = await queueAndComplete(page)
-  await page.evaluate(() => (window.__dinksterTest!.app.commands.get('workflow.new') as { run(): void }).run())
+  await page.evaluate(() => (window.__dinksterTest!.app.commands.get('workflow.new') as { id: string; run(): void }).run())
   await openRailPanel(page, 'Runs')
   const scope = page.getByTestId('runs-scope')
   const thisWorkflow = scope.getByRole('radio', { name: 'This workflow', exact: true })
@@ -501,7 +501,7 @@ test('with a page tab in front Runs shows all workflows, and the earlier choice 
   const boardTab = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     app.settings.set('features.board.enabled', true)
-    ;(app.commands.get('board.new') as { run(): void }).run()
+    ;(app.commands.get('board.new') as { id: string; run(): void }).run()
     return app.activeTabId.get()
   })
   await expect(page.locator('.board-page-canvas')).toBeVisible()
