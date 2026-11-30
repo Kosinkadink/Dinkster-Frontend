@@ -5,6 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
+import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -24,6 +25,7 @@ import {
   analyzeSelectionExecution,
   asConnectionId,
   asLineageId,
+  blueprintFromSubgraph,
   asNodeId,
   asPortId,
   asPromptId,
@@ -879,6 +881,8 @@ export const WORKFLOW_MEDIA_TYPE = 'application/x-dinkster-workflow+json'
  * Workflows collection - list-then-filter would break the paging contract.
  */
 export const WORKFLOW_LABEL = 'workflow'
+/** Label stamped on saved blueprint records; search and the Library list by it. */
+export const BLUEPRINT_LABEL = 'blueprint'
 
 /** Filesystem-safe stem used by local workflow downloads. */
 export function workflowExportFilename(title: string): string {
@@ -2729,6 +2733,7 @@ export class AppState {
   readonly nodeCatalogSetupRequested = createSignal(false)
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(undefined)
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
+  readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
   private readonly projectNeedsChecks = new WeakMap<Backend, object>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
@@ -3264,6 +3269,8 @@ export class AppState {
    * rebinding per backend). Same pattern as CanvasHost's docTick.
    */
   readonly backendsTick: Signal<number> = createSignal(0)
+  /** Ticks when this window saves, renames or removes a saved blueprint, so lists of them read again. */
+  readonly savedBlueprintsTick: Signal<number> = createSignal(0)
   /** Confirmed-deleted history rows stay out of run lists without clearing canvas results. */
   readonly hiddenHistoryExecutions: Signal<ReadonlySet<string>> = createSignal(new Set<string>())
 
@@ -8863,6 +8870,105 @@ export class AppState {
       this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
       return false
     }
+  }
+
+  /**
+   * Save one subgraph node of a tab as a blueprint in this window's project:
+   * a detached body (blueprintFromSubgraph) uploaded by digest and recorded
+   * in the library under BLUEPRINT_LABEL. Nothing links the saved body back
+   * to the subgraph. Failures land in Problems.
+   */
+  async saveSubgraphAsBlueprint(tabId: string, graphId: string, nodeId: string): Promise<boolean> {
+    const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
+    if (!tab) return false
+    const backend = this.backendForTab(tab)
+    if (backend.protocol !== 'dinkster') {
+      this.showTransientStatus(`Saving a blueprint requires a Dinkster backend; ${backend.label} uses the ComfyUI protocol`)
+      return false
+    }
+    const built = blueprintFromSubgraph(this.stampedDocumentOf(tab), graphId, nodeId,
+      asLineageId(`blueprint-${Date.now()}-${++newWorkflowOrdinal}`))
+    if (!built.ok) {
+      this.reportProblems(tab.id, built.diagnostics)
+      return false
+    }
+    const name = built.document.meta?.title ?? 'Blueprint'
+    const project = activeProjectId()
+    try {
+      const digest = await backend.connection.uploadAsset(JSON.stringify(built.document))
+      await backend.connection.createLibraryRecord({
+        scope: LIBRARY_SCOPE,
+        name,
+        digest,
+        mediaType: WORKFLOW_MEDIA_TYPE,
+        labels: [BLUEPRINT_LABEL],
+        project,
+      })
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(t('blueprint.saved'), {
+        subject: { icon: BlueprintIcon, name },
+        action: {
+          label: t('blueprint.showInLibrary'),
+          onSelect: () => {
+            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(tab.id)
+            this.blueprintLibraryRequest.set({})
+            this.modalPanel.set('')
+            setPanelOpen(this.panels, this.dock, 'library', 'left', true)
+          },
+        },
+      })
+      return true
+    } catch (e) {
+      if (!this.tabs.get().includes(tab)) return false
+      this.reportProblems(tab.id, [
+        diag('error', 'validation', 'blueprint.saveFailed', `failed to save blueprint '${name}': ${e instanceof Error ? e.message : String(e)}`),
+      ])
+      this.showTransientStatus(`Saving blueprint ${name} failed on ${backend.label}`)
+      return false
+    }
+  }
+
+  /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
+  async renameSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    const trimmed = name.trim()
+    if (!backend || trimmed === '') return false
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const record = await backend.connection.getLibraryRecord(recordId, LIBRARY_SCOPE)
+        if (record === undefined) return false
+        if (record.name === trimmed) return true
+        const patched = await backend.connection.patchLibraryRecord(recordId, { scope: LIBRARY_SCOPE, revision: record.revision, name: trimmed })
+        if (patched.ok) {
+          this.savedBlueprintsChanged()
+          return true
+        }
+      }
+      throw new Error('the blueprint changed concurrently - rename it again')
+    } catch (e) {
+      this.showTransientStatus(`Could not rename blueprint: ${e instanceof Error ? e.message : String(e)}`)
+      return false
+    }
+  }
+
+  /** Remove a saved blueprint. Subgraphs placed from it are ordinary subgraphs and stay as they are. */
+  async removeSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    if (!backend) return false
+    try {
+      await backend.connection.deleteLibraryRecord(recordId, LIBRARY_SCOPE)
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(`Removed blueprint ${name}`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private savedBlueprintsChanged(): void {
+    this.savedBlueprintsTick.update((v) => v + 1)
+    this.backendsTick.update((v) => v + 1) // an open Blueprints collection re-pages
   }
 
   /**
