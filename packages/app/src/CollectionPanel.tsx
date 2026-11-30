@@ -895,7 +895,7 @@ export function CollectionPanel(props: {
       onKeyDown={keydown}
       onScroll={(event) => loadNearEnd(event.currentTarget)}
     >
-      <Show when={props.populatedTitle === undefined || items().length > 0 || query().trim() !== ''}>
+      <Show when={props.populatedTitle === undefined || items().length > 0 || query() !== ''}>
       <Show when={!firstLoadFailed() && props.populatedTitle}>{(title) => <h3 class="run-section-title">{title()}</h3>}</Show>
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
