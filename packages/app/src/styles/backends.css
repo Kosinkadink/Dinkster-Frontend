@@ -48,7 +48,9 @@
 .backend-toolbar { justify-content: space-between; }
 .backend-row-actions,
 .backend-row-destinations { flex-wrap: nowrap; gap: var(--dinkster-space-4); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
-.backend-row-destinations { margin-left: auto; }
+.backend-row-actions { flex-wrap: wrap; }
+.backend-row-actions > .dinkster-panel-message { flex-shrink: 0; }
+.backend-row-destinations { flex: none; margin-left: auto; }
 .backends-panel > .dinkster-list { flex: none; }
 .backends-panel .dinkster-row-heading { min-height: var(--dinkster-type-body-line); }
 .backends-panel .dinkster-row-action { width: var(--dinkster-type-body-line); }
