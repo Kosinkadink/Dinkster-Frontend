@@ -7,7 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
+import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Server, Workflow } from 'lucide-solid'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -48,7 +48,6 @@ import {
   ProductTextInput,
   ProductTile,
   ProductTileGrid,
-  ProductWindowAction,
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '@dinkster/ui'
@@ -343,17 +342,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         title={message('shell.applicationControls')}
         platform="linux"
         brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
-        search={
-          // Search needs an open project's catalog; until the page has its own, it says so.
-          <ProductWindowAction
-            label={message('projects.unavailable.search')}
-            labelContent={message('command.search.open')}
-            icon={Search}
-            aria-disabled="true"
-            data-testid="topbar-search"
-            data-tooltip-label={message('projects.unavailable.search')}
-          />
-        }
+        search={<></>}
         actions={<></>}
       />
       <div class="body">
