@@ -573,7 +573,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load the Library' : 'Could not load assets' })
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load packs' : 'Could not load assets' })
       await expect(state).not.toContainText('Engine not connected')
       await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
@@ -592,10 +592,22 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await expect(page.getByTestId('app-tooltip')).toBeHidden()
     await screenshot(page, `metadata-error-backends-${width}`)
   }
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.board.enabled', true))
+  await openDock(page, 'library-toggle')
+  const library = page.getByTestId('library-overlay')
+  for (const source of ['Models', 'Packs', 'Workflows', 'Blueprints', 'Boards']) {
+    await library.locator('.library-source-segmented label').filter({ hasText: new RegExp(`^${source}$`) }).click()
+    await expect(library.getByRole('alert')).toHaveText(`Could not load ${source.toLowerCase()} Try again`)
+    await page.screenshot({ path: testInfo.outputPath(`metadata-error-library-${source.toLowerCase()}-900.png`), animations: 'disabled' })
+  }
+  await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.board.enabled', false))
   recover = true
   await openDock(page, 'library-toggle')
   await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
+  await expect(library.getByRole('radio', { name: 'Workflows', exact: true })).toBeChecked()
+  await expect(library).toContainText('No saved workflows')
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -664,7 +676,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
     if (state === 'error') {
       const error = presentation.getByRole('alert')
-      await expect(error).toHaveText('Could not load Workflows. Try again')
+      await expect(error).toHaveText('Could not load workflows Try again')
       await expect(error.getByTestId('collection-retry')).toBeEnabled()
     }
     if (state === 'empty') {
@@ -702,7 +714,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openRail(page, 'Runs')
   await chooseRunScope(page, 'all')
   const runs = page.getByTestId('runs-panel')
-  await expect(runs.getByRole('alert')).toHaveText('Could not load Runs. Try again')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load runs Try again')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })

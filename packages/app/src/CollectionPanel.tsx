@@ -101,6 +101,7 @@ export function CollectionPanel(props: {
   readonly searchPriority?: 'toolbar' | 'primary'
   readonly searchLabel?: string
   readonly searchPlaceholder?: string
+  readonly errorMessage?: string
   readonly renderState?: (state: CollectionPanelState) => JSX.Element
   readonly entryFallback?: (entry: CollectionEntry) => JSX.Element
   /** An editor shown in place of an entry's title, such as while it is renamed; undefined shows the title. */
@@ -380,7 +381,7 @@ export function CollectionPanel(props: {
         if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(message('collection.state.failed', { source: source()?.label ?? '' }))
+        setError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' }))
       })
   }
 
@@ -734,7 +735,7 @@ export function CollectionPanel(props: {
       data-collection-state={stateProps.state.kind}
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
-        <ProductPanelMessage tone="error" message={message('collection.state.failed', { source: stateProps.state.sourceLabel })} action={
+        <ProductPanelMessage tone="error" message={props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={
           <ProductTextButton data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)} label={message('common.tryAgain')} />
         } />
       }>

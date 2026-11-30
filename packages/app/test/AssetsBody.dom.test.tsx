@@ -526,7 +526,7 @@ describe('Assets dock body', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
-    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load All assets.'))
+    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load assets'))
     expect(root.querySelector('[data-collection-state="error"]')?.textContent).not.toContain('local catalog unavailable')
     expect(root.querySelector('[role="alert"] [data-testid="collection-retry"]')).not.toBeNull()
     root.querySelector<HTMLElement>('[data-testid="asset-source-health"] summary')!.click()

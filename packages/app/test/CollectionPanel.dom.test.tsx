@@ -94,7 +94,7 @@ describe('CollectionPanel folder navigation', () => {
       renderState={() => <p>Custom empty state</p>} />, root)
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
     const banner = root.querySelector('[role="alert"]')!
-    expect(banner.textContent).toContain('Could not load Runs.')
+    expect(banner.textContent).toContain('Could not load runs')
     expect(root.textContent).not.toContain('private engine failure')
     expect(banner.querySelector('[data-testid="collection-retry"]')).not.toBeNull()
     expect(banner.querySelector('[aria-label="Dismiss error"]')).toBeNull()
@@ -225,7 +225,7 @@ describe('CollectionPanel folder navigation', () => {
     filterSelect.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     search.value = 'failure'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load RAW Source.'))
+    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load raw source'))
     expect(root.textContent).not.toContain('RAW backend refusal')
     unmount()
   })
@@ -272,7 +272,7 @@ describe('CollectionPanel folder navigation', () => {
     await vi.waitFor(() => expect(root.querySelector('[data-collection-state="no-match"]')).not.toBeNull())
     search.value = 'failure'
     search.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load All assets.'))
+    await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load all assets'))
     unmount()
   })
 

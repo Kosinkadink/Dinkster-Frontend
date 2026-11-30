@@ -312,6 +312,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               searchPriority="primary"
               searchLabel={message('assets.search')}
               searchPlaceholder={message('assets.search')}
+              errorMessage={message('panel.assetsLoadFailed')}
               renderState={(state) => assetState(state, message)}
               entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
               detailRail={(entry) => <AssetEntrySelection entry={entry} adapters={presentedAdapters()} backendId={props.backendId}
