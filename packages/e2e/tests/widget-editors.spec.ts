@@ -5,12 +5,16 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
-catalogTest('an unset optional number stays empty until zero is entered and sent to a run', async ({ page }) => {
+catalogTest('optional numeric bounds preserve zero, clear independently and show only genuine defaults', async ({ page }, testInfo) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'optional-number', schemaWire: 2 },
     nodes: { OptionalNumber: { displayName: 'Optional number', outputNode: true, body: [
       { kind: 'input', id: 'minimum', type: { kind: 'concrete', types: ['INT'] }, required: false,
         widget: { type: 'NUMBER', step: 1 } },
+      { kind: 'input', id: 'maximum', type: { kind: 'concrete', types: ['INT'] }, required: false,
+        widget: { type: 'NUMBER', step: 1 } },
+      { kind: 'input', id: 'step', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+      { kind: 'input', id: 'default', type: { kind: 'concrete', types: ['INT'] }, default: 0 },
     ] } },
   } }))
   await page.goto('/')
@@ -23,21 +27,56 @@ catalogTest('an unset optional number stays empty until zero is entered and sent
   await page.mouse.click(point.x, point.y)
   const field = page.locator('.widget-in-row-field input')
   await expect(field).toHaveValue('')
+  const side = page.locator('.dinkster-canvas-field-side')
+  await expect.soft(side).not.toContainText('default')
+  await page.screenshot({ path: testInfo.outputPath('bound-without-default.png') })
   await field.fill('0')
   await field.press('Enter')
   await expect(field).toHaveCount(0)
-  const inputs = await page.evaluate(() => {
+  const compiledInputs = () => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const result = app.compileTab(app.activeTab()!)
     if (!result?.ok) throw new Error('optional number compile failed')
     return result.artifact.prompt?.n1?.inputs
   })
-  expect(inputs).toEqual({ minimum: 0 })
+  expect(await compiledInputs()).toEqual({ minimum: 0, step: 1, default: 0 })
   await page.mouse.click(point.x, point.y)
   await expect(field).toHaveValue('0')
   await field.press('ArrowDown')
   await expect(field).toHaveValue('-1')
   await field.press('Escape')
+  const open = async (key: string) => {
+    const p = await nodeRowPoint(page, 'n1', key)
+    await page.mouse.click(p.x, p.y)
+    await expect(field).toHaveCount(1)
+  }
+  await open('maximum')
+  await expect.soft(side).not.toContainText('default')
+  await field.fill('10')
+  await field.press('Enter')
+  await expect(field).toHaveCount(0)
+  await open('minimum')
+  await field.fill('')
+  await field.press('Tab')
+  await expect.poll(compiledInputs).toEqual({ maximum: 10, step: 1, default: 0 })
+  await page.screenshot({ path: testInfo.outputPath('cleared-bound.png') })
+  await page.keyboard.press('Escape')
+  await open('maximum')
+  await field.fill('')
+  await page.getByTestId('graph-canvas').click({ position: { x: 800, y: 500 } })
+  await expect.poll(compiledInputs).toEqual({ step: 1, default: 0 })
+  await open('minimum')
+  await expect.soft(field).toHaveValue('')
+  await field.fill('0')
+  await field.press('Enter')
+  await expect(field).toHaveCount(0)
+  expect(await compiledInputs()).toEqual({ minimum: 0, step: 1, default: 0 })
+  for (const [key, value] of [['step', '1'], ['default', '0']] as const) {
+    await open(key)
+    await expect(field).toHaveValue(value)
+    await expect(side).toContainText('default')
+    await field.press('Escape')
+  }
 })
 
 catalogTest('a Slider with an overflowing range explains its Number fallback', async ({ page }, testInfo) => {
