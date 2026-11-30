@@ -1,0 +1,78 @@
+import type { ExecutionState } from '@dinkster/client'
+import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { requireBackendNodes } from './required-nodes.js'
+
+const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
+
+test('completed text previews preserve exact strings after running and reloading', async ({ page, request }, testInfo) => {
+  const catalog = await request.get(`${backend}/api/nodes`)
+  expect(catalog.ok()).toBe(true)
+  requireBackendNodes((await catalog.json()).nodes, [
+    'dinkster.utilities.primitive_float', 'dinkster.utilities.primitive_string', 'dinkster.utilities.preview_any',
+  ], testInfo)
+  const expected = {
+    decimal: '0.5019607843137255',
+    numeric: '000.5019607843137255',
+    json: '{ "value": [0.5019607843137255, true] }',
+  }
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.utilities.preview_any'),
+  )).toBe(true)
+  await page.evaluate(async (expected) => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    const ids = Object.keys(expected)
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'text-preview-live', root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'Text previews',
+        nodes: Object.fromEntries(ids.flatMap((id) => [
+          [`${id}Input`, {
+            id: `${id}Input`, type: `dinkster.utilities.primitive_${id === 'decimal' ? 'float' : 'string'}`,
+            values: { value: id === 'decimal' ? 0.5019607843137255 : expected[id as keyof typeof expected] },
+          }],
+          [id, { id, type: 'dinkster.utilities.preview_any', values: {} }],
+        ])),
+        links: Object.fromEntries(ids.map((id) => [`${id}Link`, {
+          id: `${id}Link`, from: { node: `${id}Input`, port: id === 'decimal' ? 'FLOAT' : 'STRING' }, to: { node: id, port: 'source' },
+        }])),
+        nets: {}, reroutes: {}, nextOrdinal: 7,
+      } },
+      view: { graphs: { g0: { nodes: Object.fromEntries(ids.flatMap((id, index) => [
+        [`${id}Input`, { position: { x: 40 + index * 360, y: 60 }, size: { width: 320, height: 140 } }],
+        [id, { position: { x: 40 + index * 360, y: 280 }, size: { width: 320, height: 250 } }],
+      ])) } } },
+    }, 'Text previews')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    await app.enableWorkspaceAuthority()
+    app.settings.set('execution.mirrorPreviews', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.9 })
+  }, expected)
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await page.getByTestId('queue-button').click()
+  await expect.poll(() => page.evaluate(() =>
+    [...window.__dinksterTest!.app.store.executions.get().values()].map((run) => run.status),
+  ), { timeout: 30_000 }).toContain('completed')
+  const recorded = await page.evaluate(() => {
+    const run = [...window.__dinksterTest!.app.store.executions.get().values()]
+      .find((run) => run.status === 'completed') as unknown as ExecutionState
+    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, run.nodes[id]?.outputs?.STRING?.value]))
+  })
+  expect(recorded).toEqual(expected)
+  await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
+  const rendered = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, {
+      text: renderer.getNodeOutputTexts()[id]?.text,
+      previewStatus: renderer.getNodePreviews()[id]?.status ?? null,
+    }]))
+  })
+  const expectedRendered = Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, previewStatus: null }]))
+  await expect.poll(rendered).toEqual(expectedRendered)
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await expect.poll(rendered).toEqual(expectedRendered)
+  await page.screenshot({ path: testInfo.outputPath('reloaded-text-previews.png') })
+})

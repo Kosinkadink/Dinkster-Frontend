@@ -1103,7 +1103,11 @@ export function deriveSceneOverlays(args: {
     if (surface.source !== undefined) previewSources[n.id] = surface.source
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
-    if (surface.text !== undefined) outputTexts[n.id] = surface.text
+    if (surface.text !== undefined) {
+      outputTexts[n.id] = surface.text
+      if (schema !== undefined && outputsOf(schema).some((output) =>
+        output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')) continue
+    }
     const estimate = estimates?.get(n.id)
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
