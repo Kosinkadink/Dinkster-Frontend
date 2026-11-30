@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
+const appCommand = process.env['DINKSTER_UI_BUILT'] === '1' ? 'exec vite' : 'dev'
 const devPort = Number(process.env['DINKSTER_E2E_PORT'] ?? '5199')
 if (!Number.isSafeInteger(devPort) || devPort < 1024 || devPort > 65535)
   throw new Error('DINKSTER_E2E_PORT must be a valid non-privileged port')
@@ -136,7 +137,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${devPort} --strictPort`,
+      command: `pnpm --filter @dinkster/app ${appCommand} --mode test --host 127.0.0.1 --port ${devPort} --strictPort`,
       url: `http://127.0.0.1:${devPort}`,
       reuseExistingServer: false,
       env: {
@@ -146,7 +147,7 @@ export default defineConfig({
       cwd: '../..',
     },
     {
-      command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${nativeFrontendPort} --strictPort`,
+      command: `pnpm --filter @dinkster/app ${appCommand} --mode test --host 127.0.0.1 --port ${nativeFrontendPort} --strictPort`,
       url: `http://127.0.0.1:${nativeFrontendPort}`,
       reuseExistingServer: false,
       env: {

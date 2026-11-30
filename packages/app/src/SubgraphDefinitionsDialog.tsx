@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
+import { ProductDisclosure } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -117,8 +118,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
               </ProductActionFooter>
             </Show>
           </section>
-          <details class="subgraph-retained-definitions">
-            <summary>Retained definitions ({current().retained.length})</summary>
+          <ProductDisclosure surface="retained-definitions" title={`Retained definitions (${current().retained.length})`}>
             <Show when={current().retained.length > 0} fallback={
               <ProductEmptyState title="No retained definitions" hint="No reusable subgraph definitions are reachable from the workflow root." />
             }>
@@ -138,7 +138,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                 }</For>
               </ul>
             </Show>
-          </details>
+          </ProductDisclosure>
         </>}}
       </Show>
     </div>

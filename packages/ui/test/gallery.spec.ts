@@ -178,6 +178,30 @@ test('stacked form values start on the same line in app and site densities', asy
   }
 })
 
+test('asset names keep both ends visible after the bundled font loads', async ({ page }) => {
+  let releaseFonts!: () => void
+  const fonts = new Promise<void>((resolve) => { releaseFonts = resolve })
+  await page.route('**/*.woff2', async (route) => { await fonts; await route.continue() })
+  try {
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto('/#controls', { waitUntil: 'domcontentloaded' })
+    const field = page.getByLabel('Long picture name', { exact: true })
+    await expect(field).toContainText('...')
+    expect(await page.evaluate(() => document.fonts.status)).toBe('loading')
+    releaseFonts()
+    await page.evaluate(() => document.fonts.ready)
+    await expect.poll(() => field.evaluate((element) => {
+      const text = element.querySelector('.dinkster-middle-text')!
+      const range = document.createRange()
+      range.selectNodeContents(text.firstElementChild!)
+      return range.getBoundingClientRect().width <= text.clientWidth
+    })).toBe(true)
+    await expect(field).toHaveText(/^A landscape .*\.\.\..*sunrise\.png$/)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await expect(field).toHaveText('A landscape overlooking the coast with mountains in the distance at sunrise.png')
+  } finally { releaseFonts() }
+})
+
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
   await page.goto('/#controls')
   await page.getByRole('textbox', { name: 'Display name', exact: true }).waitFor()
