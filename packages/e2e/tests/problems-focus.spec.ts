@@ -124,7 +124,7 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   await expect(warning).toHaveCount(1)
 })
 
-test('Problems shows each declared rule once per occurrence after Run and scene checks', async ({ page }) => {
+test('Problems shows each declared rule once per occurrence and edits its intended field', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
@@ -178,6 +178,32 @@ test('Problems shows each declared rule once per occurrence after Run and scene 
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
     await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
   }
+  const input = page.getByTestId('widget-editor').locator('input')
+  for (const [instance, block] of [['first', first], ['second', second]] as const) {
+    for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
+      for (const start of [root, instance === 'first' ? second : first]) {
+        await start.click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+        const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+        await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
+          .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+        await expect(input).toBeFocused()
+        await expect(input).toHaveValue(value)
+        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([instance])
+        expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+        await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
+        await page.screenshot({ path: evidencePath('problems-field-editor', `${instance}-${field}-${start === root ? 'root' : 'other'}.png`) })
+        await input.press('Escape')
+      }
+    }
+  }
+  await first.getByTestId('problem-box-line').filter({ hasText: 'w: Use a smaller even value' })
+    .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+  await expect(input).toBeFocused()
+  await input.fill('4')
+  await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['inner']!.nodes['target']!.values['w'])).toBe(4)
 })
 
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
