@@ -4,7 +4,7 @@ import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
-import type { TypeExpr } from '../schema/model.js'
+import { cardinalityOf, type TypeExpr } from '../schema/model.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -55,11 +55,12 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       const type = solved.result.portTypeOf(source.node, source.side, source.port)
       if (type === undefined) return []
       const projected = projectTypeThroughRegionInputs(document, link, type)
-      const listCount = projected === type ? solved.result.listCountOf(source.node, source.side, source.port) : undefined
+      const itemCount = projected === type ? solved.result.itemCountOf(source.node, source.side, source.port)
+        : cardinalityOf(projected) === 'scalar' ? 1 : undefined
       types.set(link.identity, projected)
       return !isPortEndpoint(link.to.endpoint) ? [] : [{
         type: projected,
-        ...(listCount === undefined ? {} : { listCount }),
+        ...(itemCount === undefined ? {} : { itemCount }),
         to: link.to.endpoint,
         label: `projected ${JSON.stringify(link.identity)}`,
         variableSource: solved.variableSources.get(source.node)!,
