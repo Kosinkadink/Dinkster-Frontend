@@ -885,7 +885,7 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-pack-id="render.pack"]')).not.toBeNull())
@@ -910,20 +910,96 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
-  it('shows a pack settings load failure without rendering controls', async () => {
+  it('retries pack reads without guessing controls and ignores old-client reads and queued saves', async () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
+    const [packs, setPacks] = createSignal([{ id: 'broken', displayName: 'Broken Pack' }])
+    const answer: PackSettings = {
+      packId: 'broken', displayName: 'Broken Pack',
+      schema: { type: 'object', additionalProperties: false, properties: {
+        enabled: { type: 'boolean', title: 'Enable pack', default: true },
+      }, required: ['enabled'] },
+      values: { enabled: true },
+    }
+    let resolveRead!: (value: PackSettings) => void
+    let rejectRead!: (cause: unknown) => void
+    let resolveSave!: (value: PackSettings) => void
+    const client = {
+      principalGeneration: coreSignal(0),
+      fetchPackSettings: vi.fn(() => new Promise<PackSettings>((resolve, reject) => { resolveRead = resolve; rejectRead = reject })),
+      updatePackSettings: vi.fn(() => new Promise<PackSettings>((resolve) => { resolveSave = resolve })),
+    }
+    const [currentClient, replaceClient] = createSignal(client)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{
-      client: {
-        fetchPackSettings: async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 503, 'pack is unavailable') },
-        updatePackSettings: async () => { throw new Error('unexpected update') },
-      },
-      packs: () => [{ id: 'broken', displayName: 'Broken Pack' }],
+      get client() { return currentClient() }, packs,
     }} />, root)
-    root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
-    await vi.waitFor(() => expect(root.querySelector('.pack-settings-status')?.textContent).toBe('The action could not be completed. pack is unavailable'))
-    expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
-    unmount()
+    try {
+      root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+      expect(root.textContent).not.toContain('Loading pack settings')
+      expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
+      rejectRead(new RequestFailure('GET', '/api/packs/test/settings', 503, 'pack is unavailable'))
+      const retry = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load pack settings'))
+      expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
+      retry().click()
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(2))
+      resolveRead(answer)
+      const toggle = () => root.querySelector<HTMLButtonElement>('[data-pack-setting-id="enabled"] [role="switch"]')!
+      await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
+      toggle().click()
+      await vi.waitFor(() => expect(client.updatePackSettings).toHaveBeenCalledTimes(1))
+      toggle().click()
+      const next = { principalGeneration: coreSignal(0), fetchPackSettings: vi.fn(async () => answer), updatePackSettings: vi.fn(async () => answer) }
+      replaceClient(next as typeof client)
+      await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
+      resolveSave({ ...answer, values: { enabled: false } })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      expect(client.updatePackSettings).toHaveBeenCalledTimes(1)
+      replaceClient(client)
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(3))
+      const oldRead = resolveRead
+      replaceClient(next as typeof client)
+      await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
+      oldRead({ ...answer, values: { enabled: false } })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      replaceClient(client)
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(4))
+      const previousPrincipalRead = resolveRead
+      client.principalGeneration.set(1)
+      await vi.waitFor(() => expect(client.fetchPackSettings).toHaveBeenCalledTimes(5))
+      expect(root.querySelector('[data-pack-setting-id]')).toBeNull()
+      resolveRead(answer)
+      await vi.waitFor(() => expect(toggle()?.getAttribute('aria-checked')).toBe('true'))
+      previousPrincipalRead({ ...answer, values: { enabled: false } })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      let releaseMiddle!: (value: PackSettings) => void
+      const together = {
+        principalGeneration: coreSignal(0),
+        fetchPackSettings: vi.fn((id: string) => id === 'middle'
+          ? new Promise<PackSettings>((resolve) => { releaseMiddle = resolve })
+          : Promise.resolve({ ...answer, packId: id })),
+        updatePackSettings: vi.fn(async () => answer),
+      }
+      setPacks(['first', 'middle', 'last'].map((id) => ({ id, displayName: `${id} pack` })))
+      replaceClient(together as typeof client)
+      await vi.waitFor(() => expect(together.fetchPackSettings).toHaveBeenCalledTimes(3))
+      await Promise.resolve(); await Promise.resolve()
+      expect(root.querySelector('[data-pack-id]')).toBeNull()
+      expect(root.textContent).not.toContain('first pack')
+      releaseMiddle({ ...answer, packId: 'middle', schema: { ...answer.schema, properties: {}, required: [] }, values: {} })
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(3))
+      expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
+      expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
+      together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
+      together.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))
+      expect(root.textContent?.match(/You do not have access to pack settings/g)).toHaveLength(1)
+      expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(0)
+      expect(retry()).toBeUndefined()
+    } finally { unmount() }
   })
 })

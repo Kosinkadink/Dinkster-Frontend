@@ -675,7 +675,7 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text follows schema step precision and retains trailing 0s. */
+/** FLOAT compact text keeps schema precision as its minimum, never hiding a nonzero value. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
   return formatWidgetValue(value, spec)
 }
@@ -816,11 +816,9 @@ export const markdownView: WidgetView<string> = {
 export const textView: WidgetView<string> = {
   ...makeCompactView<string>('core.text', 'STRING', 2),
   drawCompact(ctx, value, spec, state) {
-    const placeholder = value === ''
+    const placeholder = value === '' && typeof spec.options['placeholder'] === 'string'
     const lines = placeholder
-      ? [typeof spec.options['placeholder'] === 'string'
-          ? spec.options['placeholder']
-          : (spec.options['display_name'] as string | undefined) ?? '']
+      ? [spec.options['placeholder'] as string]
       : formatWidgetValue(value, spec).split('\n')
     ctx.rect(0, 0, 1, Math.max(2, lines.length), {
       role: 'widgetBackground', focused: state.focused, connected: state.connected,
@@ -885,7 +883,7 @@ function multiSelectLabels(value: readonly Json[], spec: WidgetSpec): string[] {
 }
 
 /**
- * List summaries use read-only number formatting, not the element's step.
+ * Read-only list items use number formatting without the element's step.
  * An empty string shows as "" so it cannot pass for a missing item.
  */
 const listItemText = (item: Json): string => typeof item === 'number'
@@ -902,7 +900,9 @@ export const listView: WidgetView<Json[]> = {
     }
     // `items` lets the painter show as many values as fit and count the
     // rest; `count` stands alone when not even the first one fits.
-    const items = value.map((item) => oneLine(listItemText(item)))
+    const items = value.map((item) => oneLine(typeof item === 'number'
+      ? spec.element !== undefined ? formatWidgetValue(item, spec.element) : formatReadOnlyValue(item)
+      : listItemText(item)))
     compactRow(ctx, label, items.join(', '), state, 'widget.edit', false,
       { items, count: t('widgetSummary.items', { count: value.length }) })
   },

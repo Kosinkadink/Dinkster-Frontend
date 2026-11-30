@@ -302,15 +302,23 @@ test('renders a local template thumbnail from owned bytes and cancels it when th
   await page.mouse.move(0, 0)
   await expect(newTabMenu).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
   await expect(newTabMenu).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const interactionFill = await page.evaluate(() => {
+    const probe = document.createElement('span')
+    document.body.append(probe)
+    probe.style.backgroundColor = 'var(--dinkster-interaction-hover)'
+    const hover = getComputedStyle(probe).backgroundColor
+    probe.style.backgroundColor = 'var(--dinkster-interaction-pressed)'
+    const pressed = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return { hover, pressed }
+  })
   await newTabMenu.hover()
-  await newTabMenu.evaluate(async (button) => { await Promise.all(button.getAnimations().map((animation) => animation.finished)) })
-  const hoverFill = await newTabMenu.evaluate((button) => getComputedStyle(button).backgroundColor)
-  expect(hoverFill).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(newTabMenu).toHaveCSS('background-color', interactionFill.hover)
   const beforeMenu = await page.getByRole('tab').count()
   await newTabMenu.click()
   await expect(page.getByRole('tab')).toHaveCount(beforeMenu)
   await page.mouse.move(0, 0)
-  await expect(newTabMenu).toHaveCSS('background-color', hoverFill)
+  await expect(newTabMenu).toHaveCSS('background-color', interactionFill.pressed)
   await expect(page.getByRole('menuitem').locator('.dinkster-menu-item-label')).toHaveText(['Blank workflow', 'From a template'])
   await expect(page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).locator('kbd')).toHaveText(['Alt+N'])
   await expect(page.getByRole('menuitem', { name: 'From a template', exact: true }).locator('kbd')).toHaveText(['Alt+T'])
@@ -359,7 +367,7 @@ test('renders a local template thumbnail from owned bytes and cancels it when th
   }, source)).toBe(true)
   empty = true
   await open.click()
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.')).toBeVisible()
+  await expect(gallery.getByText('No templates yet', { exact: true })).toBeVisible()
   await expect(gallery.locator('.dinkster-template-detail')).toHaveCount(0)
   await captureProof(page, 'templates-page-empty-integrated.png')
   await gallery.getByRole('button', { name: 'Blank workflow', exact: true }).click()
