@@ -16,10 +16,14 @@ it('browses other projects and keeps a refused row retryable until its copy comp
   let finish!: () => void
   let attempt = 0
   let failRead = true
+  let failProjects = true
   const dispose = render(() => <ProjectImportDialog project="Current" kind={kind} connection={{
-    listProjects: async (cursor) => cursor === undefined
-      ? { items: [project('Current', '2026-11-30'), project('Older', '2026-11-20')], cursor: 'next' }
-      : { items: [project('Recent', '2026-11-29'), { ...project('Deleted', '2026-11-30'), deleted: true }], cursor: null },
+    listProjects: async (cursor) => {
+      if (failProjects) { failProjects = false; throw new Error('Read refused') }
+      return cursor === undefined
+        ? { items: [project('Current', '2026-11-30'), project('Older', '2026-11-20')], cursor: 'next' }
+        : { items: [project('Recent', '2026-11-29'), { ...project('Deleted', '2026-11-30'), deleted: true }], cursor: null }
+    },
     listLibrary: async ({ project: id, query, cursor }) => {
       if (failRead) { failRead = false; throw new Error('Read refused') }
       return { records: id !== 'Recent' || query !== '' ? [] : [record(cursor ? 'Second tools' : 'First tools')], ...(id === 'Recent' && !query && !cursor ? { cursor: 'next' } : {}) }
@@ -30,6 +34,10 @@ it('browses other projects and keeps a refused row retryable until its copy comp
   }} />, root)
   const add = () => root.querySelector<HTMLButtonElement>('.dinkster-row button')!
   try {
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not load projects'))
+    expect(root.querySelector('[role="combobox"]')).toBeNull()
+    expect(root.querySelector('input[type="search"]')).toBeNull()
+    ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Could not read this project'))
     ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Second tools'))

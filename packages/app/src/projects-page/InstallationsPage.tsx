@@ -57,7 +57,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as { readonly projects: number | null }
     } catch (failure) {
-      throw pageLoadFailure(failure, message('installations.usageFailed'))
+      throw pageLoadFailure(failure, message('installations.usageFailed'), message('request.access.usage'))
     }
   }
   const refresh = () => { void usage.load(read) }
@@ -72,11 +72,11 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     return usage.error() || count == null ? undefined : message('installations.usedBy', { count })
   }
   return <>
+    <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
+      actions={props.actions} />
     <Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
         ? <ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /> : undefined} />}</Show>
-    <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
-      actions={props.actions} />
   </>
 }
 
@@ -324,6 +324,10 @@ export function InstallationsView(props: {
     onCleanup(() => globalThis.removeEventListener('focus', reread))
   })
 
+  const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
+    action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
+      ? <ProductTextButton label={message('common.tryAgain')} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }} /> : undefined} />}</Show>
+
   return <>
     <ProductProjectsView
       narrowPanel={page.error() && !page.value() || showSetup() || developing() || narrowDetail() ? 'detail' : 'list'}
@@ -353,9 +357,7 @@ export function InstallationsView(props: {
       </>}
     >
       <ProductPageLoad page={page} read={read} loadingLabel={message('installations.loading')} arrival="fade">
-        <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-          action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-            ? <ProductTextButton label={message('setup.retry')} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }} /> : undefined} />}</Show>
+        <Show when={!selected() || showSetup() || developing()}><JobsReadFailure /></Show>
         <Show when={engineError()}>{(error) => <ProductErrorBanner onDismiss={() => setEngineError(undefined)}>{error()}</ProductErrorBanner>}</Show>
         <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
@@ -369,7 +371,7 @@ export function InstallationsView(props: {
           }} />
         }>
           <Show when={developing()} keyed fallback={<Show when={selected()}>
-            {(installation) => <div class="projects-page-detail">
+            {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
                   actions={<Show when={actionsAvailable()}>
@@ -389,6 +391,7 @@ export function InstallationsView(props: {
                     <Show when={canStop(installation())}><ProductButton
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
+                <JobsReadFailure />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()} />
                 <InstallationSandbox root={root} engine={installation().engine}

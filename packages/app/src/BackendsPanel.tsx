@@ -10,6 +10,7 @@ import { ProductField, productFieldIds } from './ProductForm.js'
 import { ProductTextInput } from './ProductControls.js'
 import { useSignal } from './solid-adapter.js'
 import { failureMessage } from './request-failure.js'
+import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
 
 function BackendAddress(props: { readonly value: string }) {
   const address = createMemo(() => props.value.match(/^(https?:\/\/)(\[[^\]]+\]|[^/:]+)(:\d+)?(.*)$/i))
@@ -45,6 +46,9 @@ function BackendRow(props: {
   const [error, setError] = createSignal('')
   const [connectFailed, setConnectFailed] = createSignal(false)
   const [opened, setOpened] = createSignal(props.backend?.id === (props.activeBackendId ?? props.defaultBackend.id))
+  const [confirmRestart, setConfirmRestart] = createSignal(false)
+  let retired = false
+  onCleanup(() => { retired = true })
   const status = () => { props.tick(); return props.backend ? backendConnectionStatus(props.backend) : 'disconnected' }
   const connectionStatus = () => { props.tick(); return props.backend?.connection.status.get() ?? 'disconnected' }
   const registry = () => { props.tick(); return props.backend?.registry.get() }
@@ -68,6 +72,20 @@ function BackendRow(props: {
     if (!await props.connections.remove(props.url)) return
     if (backend && props.app.backends.get().includes(backend)) props.app.removeBackend(backend.id)
     props.onCancelRemove()
+  }
+  const restart = async (confirmed = false) => {
+    const backend = props.backend
+    if (!backend || backend.protocol !== 'dinkster') return
+    const principal = backend.connection.principalGeneration.get()
+    await perform(async () => {
+      if (!confirmed && backend.supervisor.get()?.state === 'ready') {
+        const hasWork = await engineHasRunningOrQueuedWork(backend.connection)
+        if (retired || !props.app.backends.get().includes(backend) || principal !== backend.connection.principalGeneration.get()) return
+        if (hasWork) { setConfirmRestart(true); return }
+      }
+      setConfirmRestart(false)
+      await props.app.restartEngine(backend)
+    })
   }
   const summary = () => {
     if (status() === 'connecting' || status() === 'reconnecting') return message(`backendsPanel.connection.${status()}`)
@@ -105,7 +123,7 @@ function BackendRow(props: {
               } />
             </Show>
             <Show when={props.backend} keyed>{(backend) => <>
-              <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.restartEngine(backend)) }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
+              <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void restart() }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
               <div class="backend-row-destinations">
                 <Show when={props.onOpenStorage}><ProductTextButton onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
                 <Show when={props.onOpenResources}><ProductTextButton onClick={() => props.onOpenResources?.(backend)} label={message('backendsPanel.resources')} /></Show>
@@ -113,6 +131,7 @@ function BackendRow(props: {
               </div>
             </>}</Show>
           </div>
+          <Show when={confirmRestart()}><EngineRestartConfirmation pending={busy()} onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
           <Show when={editingToken()}><ConnectionCredentialControls connections={props.connections} url={props.url} name={props.name} onClose={() => setEditingToken(false)} /></Show>
     </>}>
       <ProductConfirmation title={message('backendsPanel.removeTitle', { backend: props.name })} consequence={message('backendsPanel.removeNotice', { backend: props.name })}

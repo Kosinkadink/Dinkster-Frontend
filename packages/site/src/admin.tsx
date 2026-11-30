@@ -407,7 +407,7 @@ export function adminView(options: AdminOptions) {
             <Show
               when={loading()}
               fallback={
-                <>
+                <Show when={!loadError()}>
                   <Show when={section() === 'accounts'}>
                     <Show
                       when={editing()}
@@ -634,7 +634,7 @@ export function adminView(options: AdminOptions) {
                       Retry
                     </ProductButton>
                   </Show>
-                </>
+                </Show>
               }
             >
               <ProductLoading label="Loading administration" />
