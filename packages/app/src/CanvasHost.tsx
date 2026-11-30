@@ -1585,16 +1585,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   let editorPictureHeights: Pick<InteractionController, 'previewPictureHeight' | 'commitPictureHeight'> | undefined
   const [resizingNode, setResizingNode] = createSolidSignal<SceneNode>()
-  const liveEditorSpaces = createMemo(() => editorSpaces().map((item) => {
-    const node = resizingNode()
-    if (node?.id !== item.nodeId) return item
+  const [presentationNodes, setPresentationNodes] = createSolidSignal<ReadonlyMap<string, SceneNode>>(new Map())
+  let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1 })
+  const liveEditorSpaces = createMemo(() => editorSpaces().flatMap((item) => {
+    const resized = resizingNode()
+    const node = resized?.id === item.nodeId ? resized : presentationNodes().get(item.nodeId)
+    if (node === undefined) return []
     const row = node.layout.rows.find((row) => row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)
-    if (row?.kind !== 'editorSpace') return item
-    return {
+    if (row?.kind !== 'editorSpace') return []
+    const presentation = rowPresentationForPaint(node.id, row)
+    const top = Math.max(node.layout.headerHeight, presentation.clip?.y ?? node.layout.headerHeight)
+    const bottom = Math.min(node.layout.height, presentation.clip === undefined ? node.layout.height : presentation.clip.y + presentation.clip.height)
+    return [{
       ...item, row,
+      opacity: presentation.opacity,
+      clip: { x: 0, y: top, width: node.layout.width, height: Math.max(0, bottom - top) },
       node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
       space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
-    }
+    }]
   }))
   const editorSpaceByKey = createMemo(() => new Map(liveEditorSpaces().map((item) => [item.key, item])))
   /** Every node's box in the order the canvas draws them, so a later one is drawn in front. */
@@ -4047,6 +4055,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     setEditorViewport({ ...renderer.getViewport() })
     setCanvasClientRect(canvasEl.getBoundingClientRect())
     const unsubscribeEditorViewport = renderer.onViewportChange(() => setEditorViewport({ ...renderer.getViewport() }))
+    rowPresentationForPaint = (nodeId, row) => renderer.rowPresentationForPaint(nodeId, row)
+    const refreshPresentationNodes = () => {
+      const scene = renderer.getScene()
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs' && node.fields !== undefined)
+      const panelFace = panel === undefined ? undefined : boundaryFieldNode(panel)
+      setPresentationNodes(new Map([...scene.nodes.map((node) => renderer.nodeForPaint(node)),
+        ...(panelFace === undefined ? [] : [panelFace])].map((node) => [node.id, node])))
+    }
+    const unsubscribePresentation = renderer.onPresentationChange(refreshPresentationNodes)
     const unsubscribeDetailScale = renderer.onDetailMinScaleChange(setDetailMinScale)
     // A row edited in place is drawn by its field, so the canvas leaves it out.
     createEffect(() => {
@@ -5774,7 +5791,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
-      setEditorSpaces(editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires))
+      refreshPresentationNodes()
+      setEditorSpaces((previous) => {
+        const next = editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires)
+        const keys = new Set(next.map((item) => item.key))
+        return [...next, ...previous.filter((item) => !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
+          row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)).map((item) => ({ ...item, departing: true }))]
+      })
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
       setEditorSummaries(wiredEditorSummaries(renderer.getScene().nodes, editorWires, message('inNodeEditor.notKnown'),
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
@@ -7508,6 +7531,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       camera.dispose()
       minimap.dispose()
       unsubscribeEditorViewport()
+      unsubscribePresentation()
       unsubscribeDetailScale()
       unsubscribeTabViewport()
       flushViewport()

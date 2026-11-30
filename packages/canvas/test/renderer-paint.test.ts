@@ -343,6 +343,37 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('keeps a folding editor behind the moving row below it in both directions', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const scene = (unfolded: boolean) => createInNodeEditorScene(defaultTokens, measure,
+    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded } } } }, { x: 0, y: 0 })
+  try {
+    const open = scene(true)
+    const closed = scene(false)
+    for (const [from, to] of [[open, closed], [closed, open]] as const) {
+      renderer.setScene(from)
+      renderer.setScene(to, true)
+      now += 75
+      renderer.renderNow()
+      const node = renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'curve')!)
+      const editor = node.layout.rows.find((row) => row.kind === 'editorSpace')!
+      const following = node.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === 'count')!
+      const clip = renderer.rowPresentationForPaint(node.id, editor).clip!
+      expect(clip.y).toBe(editor.y)
+      expect(clip.height).toBeGreaterThan(0)
+      expect(clip.y + clip.height).toBeLessThanOrEqual(following.y)
+      expect(clip.height).toBeLessThan(editor.height)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)

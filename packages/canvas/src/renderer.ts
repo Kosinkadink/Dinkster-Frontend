@@ -1140,6 +1140,7 @@ export class CanvasRenderer {
       const newLinks = new Set(this.scene.links.map((link) => link.id))
       for (const id of this.wirePlacements.keys()) if (!newLinks.has(id)) this.wirePlacements.delete(id)
     }
+    this.updatePresentation()
     this.refreshDetailMinScale()
     this.refreshConnectivity()
     this.canvasLayerNodes = Object.freeze(this.scene.nodes.map((node) => Object.freeze({
@@ -1174,6 +1175,20 @@ export class CanvasRenderer {
   onSceneReplaced(listener: (scene: Scene) => void): () => void {
     this.sceneReplacedListeners.add(listener)
     return () => this.sceneReplacedListeners.delete(listener)
+  }
+
+  private readonly presentationListeners = new Set<() => void>()
+
+  /** Host-owned controls follow the same sampled geometry as canvas paint. */
+  onPresentationChange(listener: () => void): () => void {
+    this.presentationListeners.add(listener)
+    return () => this.presentationListeners.delete(listener)
+  }
+
+  rowPresentationForPaint(nodeId: string, row: LayoutRow): { opacity: number; clip?: { y: number; height: number } } {
+    const fold = this.foldPaint.get(nodeId)
+    const clip = fold?.rowClip.get(row)
+    return { opacity: fold?.rowOpacity.get(row) ?? 1, ...(clip === undefined ? {} : { clip }) }
   }
 
   private overlay: OverlayState = {}
@@ -1434,6 +1449,7 @@ export class CanvasRenderer {
       this.folds.clear()
       this.foldPaint.clear()
     }
+    for (const listener of this.presentationListeners) listener()
     this.invalidate()
   }
 
@@ -2371,6 +2387,7 @@ export class CanvasRenderer {
     if (this.rafId !== undefined) cancelAnimationFrame(this.rafId)
     this.rafId = undefined
     this.sceneReplacedListeners.clear()
+    this.presentationListeners.clear()
     this.viewportListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
@@ -2514,7 +2531,7 @@ export class CanvasRenderer {
     this.panelFieldValues = panelFieldValues
   }
 
-  private render(): void {
+  private updatePresentation(): void {
     this.paintTime = performance.now()
     this.foldPaint.clear()
     for (const [id, started] of this.placements) {
@@ -2527,6 +2544,11 @@ export class CanvasRenderer {
       if (this.paintTime - fold.started >= Math.max(productMotion.fold, productMotion.foldRowsDelay + productMotion.foldRows)) this.folds.delete(id)
       else this.foldPaint.set(id, foldForPaint(fold.from, fold.to, this.paintTime - fold.started, fold.initial))
     }
+  }
+
+  private render(): void {
+    const presenting = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0
+    this.updatePresentation()
     const ctx = this.canvas.getContext('2d')
     if (!ctx) return
     const dpr = globalThis.devicePixelRatio ?? 1
@@ -2592,6 +2614,7 @@ export class CanvasRenderer {
     this.drawPresence(ctx, scale)
     this.drawCanvasLayers('foreground', ctx, view, scale)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
+    if (presenting) for (const listener of this.presentationListeners) listener()
   }
 
   /** Full-scene repaints share the retained images' raster origins and alpha composition, not their candidate bins or pixels. */

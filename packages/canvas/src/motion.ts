@@ -70,6 +70,21 @@ export function foldForPaint(from: NodeLayout, to: NodeLayout, elapsed: number, 
     }
     return projected
   })
+  for (const row of rows) {
+    const key = rowMotionKey(row)
+    if (fromRows.has(key) && toRows.has(key)) continue
+    const source = toRows.has(key) ? to : from
+    const original = toRows.get(key) ?? fromRows.get(key)!
+    const following = source.rows.find((candidate) => candidate.y >= original.y + original.height &&
+      fromRows.has(rowMotionKey(candidate)) && toRows.has(rowMotionKey(candidate)))
+    if (following === undefined) continue
+    const edge = rows.find((candidate) => rowMotionKey(candidate) === rowMotionKey(following))?.y
+    if (edge === undefined) continue
+    const clip = rowClip.get(row)
+    const top = clip?.y ?? row.y
+    const bottom = Math.min(edge, clip === undefined ? row.y + row.height : clip.y + clip.height)
+    rowClip.set(row, { y: top, height: Math.max(0, bottom - top) })
+  }
   const arrows = new Map<string, number>([['node', mix(initial?.arrows.get('node') ?? (from.minimized ? 0 : 1), to.minimized ? 0 : 1)]])
   for (const row of rows) {
     if (row.kind !== 'section') continue

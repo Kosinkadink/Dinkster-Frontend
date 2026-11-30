@@ -41,6 +41,16 @@ describe('overlayClipStyle', () => {
       .toBe('path(evenodd, "M 0 0 H 200 V 100 H 0 Z M 150 0 H 200 V 80 H 150 Z")')
     expect(overlayClipStyle(rect, canvas)['clip-path']).toBe('inset(0px 0px 50px 0px)')
   })
+
+  it('clips an editor to a shrinking body without exposing disjoint covers', () => {
+    const bounds = { x: 120, y: 130, width: 140, height: 40 }
+    expect(overlayClipStyle(rect, canvas, [], bounds)['clip-path']).toBe('inset(30px 40px 80px 20px)')
+    expect(overlayClipStyle(rect, canvas, [
+      { x: 140, y: 140, width: 30, height: 70 },
+      { x: 280, y: 140, width: 40, height: 30 },
+    ], bounds)['clip-path']).toBe('path(evenodd, "M 20 30 H 160 V 70 H 20 Z M 40 40 H 70 V 70 H 40 Z")')
+    expect(overlayClipStyle(rect, canvas, [], { ...bounds, height: 0 })['clip-path']).toBe('inset(150px 200px)')
+  })
 })
 
 describe('boundedVisibleOverlayKeys', () => {
