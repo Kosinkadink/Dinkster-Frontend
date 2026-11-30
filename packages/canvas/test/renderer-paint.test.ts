@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -1941,6 +1941,62 @@ describe('node chrome paint on the live renderer', () => {
     expect(calls.some((call) => call.method === 'fillText' && call.args[0] === '+3 more')).toBe(true)
     expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'one' && call.fillStyle === defaultTokens.colors.companionUnproven)).toBe(true)
     expect(calls.some((call) => call.method === 'setLineDash' && JSON.stringify(call.args[0]) === '[1,2]')).toBe(true)
+  })
+
+  it('honors a schema without a Preview section while keeping ordinary previews and output data', () => {
+    const wire = { emitsPreviews: true, body: [
+      { kind: 'note', id: 'summary', text: 'Own result' },
+      { kind: 'output', id: 'result', type: { kind: 'concrete', types: ['STRING'] } },
+    ] }
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-section', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 1,
+        nodes: { n: { id: 'n', type: 'arbitrary', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: {} },
+    }).document!
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    for (const previewSection of [undefined, false, true]) {
+      const parsed = parseDinksterSchema('arbitrary', { ...wire, ...(previewSection === undefined ? {} : { previewSection }) })
+      expect(parsed.diagnostics).toEqual([])
+      for (const minimized of [false, true]) {
+        for (const folded of [false, true]) {
+          const scene = buildScene({
+            document: { ...document, view: { graphs: { g0: { nodes: { n: { collapsed: minimized, previewFolded: folded } } } } } },
+            graphId: 'g0', resolve: () => parsed.schema, tokens: defaultTokens, measure, widgetMeasure,
+          })
+          const baseHeight = nodeOf(scene, 'n').layout.height
+          for (const content of ['empty', 'text', 'image'] as const) {
+            renderer.setNodePreviews({})
+            renderer.setNodeOutputTexts({})
+            renderer.setScene(scene)
+            if (content === 'text') renderer.setNodeOutputTexts({ n: { text: 'Recorded result' } })
+            if (content === 'image') renderer.setNodePreviews({ n: { image: {} as CanvasImageSource, width: 320, height: 180 } })
+            calls.length = 0
+            renderer.renderNow()
+            const layout = nodeOf(renderer.getScene(), 'n').layout
+            if (previewSection === false) {
+              expect(layout.preview).toBeUndefined()
+              expect(layout.textOutput).toBeUndefined()
+              expect(layout.height).toBe(baseHeight)
+              expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Preview')).toBe(false)
+              if (!minimized) expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Own result')).toBe(true)
+            } else if (content !== 'empty' || !minimized) {
+              expect(layout.preview !== undefined || layout.textOutput !== undefined).toBe(true)
+              expect(layout.height).toBeGreaterThan(baseHeight)
+            }
+            if (content === 'text') expect(renderer.getNodeOutputTexts().n?.text).toBe('Recorded result')
+            if (content === 'image') expect(renderer.getNodePreviews().n?.width).toBe(320)
+          }
+        }
+      }
+    }
+    for (const previewSection of [null, 'false', 0, 1]) {
+      const parsed = parseDinksterSchema('arbitrary', { ...wire, previewSection })
+      expect(parsed.schema).toBeUndefined()
+      expect(parsed.diagnostics.some((diagnostic) => diagnostic.message.includes('previewSection must be a boolean'))).toBe(true)
+    }
+    renderer.dispose()
   })
 
   it('gives a node that can show a preview its caption row before, with and folded over a picture', () => {
