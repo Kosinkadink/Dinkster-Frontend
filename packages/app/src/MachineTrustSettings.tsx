@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductButton, ProductConfirmation, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch } from '@dinkster/ui'
+import { createPageLoad, ProductConfirmation, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 
@@ -112,10 +112,8 @@ export function MachineTrustSettings(props: {
                 <div class="machine-trust-locked">
                   <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
                   <Show when={machine().canStopTrust && stopping() !== machine().name}>
-                    <ProductButton intent="remove" disabled={saving() !== undefined}
-                      onClick={() => { setError(undefined); setStopping(machine().name) }}>
-                      {message('machineSettings.stop')}
-                    </ProductButton>
+                    <ProductTextButton intent="remove" label={message('machineSettings.stop')} disabled={saving() !== undefined}
+                      onClick={() => { setError(undefined); setStopping(machine().name) }} />
                   </Show>
                 </div>
               }>
@@ -126,7 +124,6 @@ export function MachineTrustSettings(props: {
             </ProductSettingRow>
             <Show when={stopping() === machine().name}>
               <ProductConfirmation surface="inherit"
-                title={message('machineSettings.stopTitle', { name: machine().name })}
                 consequence={message('machineSettings.stopConsequence', { name: machine().name })}
                 actionLabel={message('machineSettings.stop')} intent="remove"
                 pending={saving() === machine().name}
