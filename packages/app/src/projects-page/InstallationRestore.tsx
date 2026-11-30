@@ -263,5 +263,8 @@ export function InstallationRestore(props: {
         </Show>
       </>}
     </ProductPageLoad>
+    <Show when={!page.value()?.alternatives.length}>
+      <div class="dinkster-dialog-actions"><ProductButton disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
+    </Show>
   </ProductDialog>
 }
