@@ -160,6 +160,8 @@ jobs:
           DINKSTER_E2E_PORT: "15376"
       - name: Validate UI screenshots and interactions
         run: pnpm --filter @dinkster/ui test:browser
+      - name: Validate production startup over plain HTTP
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

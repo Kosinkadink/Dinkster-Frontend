@@ -5,6 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
+import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -24,9 +25,11 @@ import {
   analyzeSelectionExecution,
   asConnectionId,
   asLineageId,
+  blueprintFromSubgraph,
   asNodeId,
   asPortId,
   asPromptId,
+  uuidv4,
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
@@ -782,7 +785,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
 }
 
 const randomWorkspaceId = (prefix: string): string =>
-  `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`
+  `${prefix}-${uuidv4()}`
 
 const sharedBackendClientId = (): string => {
   // Scoped per project: backend jobs and event sockets are keyed by this id,
@@ -879,6 +882,8 @@ export const WORKFLOW_MEDIA_TYPE = 'application/x-dinkster-workflow+json'
  * Workflows collection - list-then-filter would break the paging contract.
  */
 export const WORKFLOW_LABEL = 'workflow'
+/** Label stamped on saved blueprint records; search and the Library list by it. */
+export const BLUEPRINT_LABEL = 'blueprint'
 
 /** Filesystem-safe stem used by local workflow downloads. */
 export function workflowExportFilename(title: string): string {
@@ -1285,6 +1290,7 @@ export interface DiagnosticFocusRequest {
   readonly anchor: DiagnosticAnchor
   /** Mark this field without opening its editor. */
   readonly focusRow?: string
+  readonly openField?: string
   readonly openAssetInput?: string
   readonly missingAssetDigest?: string
   /** The problem Show on canvas picked; the node's box opens on its line. */
@@ -2578,11 +2584,9 @@ export interface ProjectNeedsReview {
   readonly owned: () => boolean
 }
 
-/** A live socket alone does not make the backend's required HTTP metadata usable. */
+/** Metadata availability is reported separately from transport connectivity. */
 export function backendConnectionStatus(backend: Backend): ConnectionStatus {
-  const status = backend.connection.status.get()
-  if (status === 'connected' && backendMetadataError(backend) !== undefined) return 'disconnected'
-  return status
+  return backend.connection.status.get()
 }
 
 export function backendMetadataError(backend: Backend): string | undefined {
@@ -2729,6 +2733,7 @@ export class AppState {
   readonly nodeCatalogSetupRequested = createSignal(false)
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(undefined)
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
+  readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
   private readonly projectNeedsChecks = new WeakMap<Backend, object>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
@@ -2778,7 +2783,10 @@ export class AppState {
 
   openSettings(request?: { readonly category: string; readonly id: string }): void {
     this.settingsOpenRequest.set(request)
-    this.pages.open('settings')
+    if (this.pages.tabs().some((tab) => isPageTab(tab) && tab.pageId === 'settings')) {
+      this.modalPanel.set('')
+      this.pages.open('settings')
+    } else this.modalPanel.set('settings')
   }
 
   /**
@@ -3264,6 +3272,8 @@ export class AppState {
    * rebinding per backend). Same pattern as CanvasHost's docTick.
    */
   readonly backendsTick: Signal<number> = createSignal(0)
+  /** Ticks when this window saves, renames or removes a saved blueprint, so lists of them read again. */
+  readonly savedBlueprintsTick: Signal<number> = createSignal(0)
   /** Confirmed-deleted history rows stay out of run lists without clearing canvas results. */
   readonly hiddenHistoryExecutions: Signal<ReadonlySet<string>> = createSignal(new Set<string>())
 
@@ -3882,7 +3892,7 @@ export class AppState {
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
@@ -4130,7 +4140,7 @@ export class AppState {
       order.length === oldOrder.length && order.every((id, index) => oldOrder[index] === id) &&
       beforeActive === afterActive) return undefined
     return {
-      opId: `${this.workspaceActorId}-tabs-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+      opId: `${this.workspaceActorId}-tabs-${uuidv4()}`,
       actorId: this.workspaceActorId,
       sequence: this.workspaceMutationSequence++,
       baseRevision: this.workspaceCausalRevision,
@@ -7971,7 +7981,7 @@ export class AppState {
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
-      this.setSavedWorkflow(tab.id, { token: globalThis.crypto.randomUUID() })
+      this.setSavedWorkflow(tab.id, { token: uuidv4() })
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -8580,9 +8590,9 @@ export class AppState {
   private async acknowledgeSavedWorkflow(tab: Tab, record: LibraryRecord, baseUrl: string, sourceDigest: string, sourceTitle: string): Promise<void> {
     const previous = this.savedWorkflows.get(tab.id)
     const saved: WorkspaceSavedWorkflow = {
-      token: globalThis.crypto.randomUUID(), recordId: record.id, revision: record.revision, baseUrl,
+      token: uuidv4(), recordId: record.id, revision: record.revision, baseUrl,
       ownershipToken: previous?.recordId === record.id && previous.baseUrl === baseUrl
-        ? previous.ownershipToken! : globalThis.crypto.randomUUID(),
+        ? previous.ownershipToken! : uuidv4(),
       title: sourceTitle, sourceDigest,
     }
     this.setSavedWorkflow(tab.id, saved)
@@ -8643,7 +8653,7 @@ export class AppState {
       if (!available && ownsCached()) {
         // A removed or moved record must not be overwritten by a recovered draft.
         this.libraryLinks.delete(cached.id)
-        this.setSavedWorkflow(cached.id, { token: globalThis.crypto.randomUUID() })
+        this.setSavedWorkflow(cached.id, { token: uuidv4() })
         this.syncWorkspaceTabs()
         if (!dirty) {
           this.closeTab(cached.id)
@@ -8655,7 +8665,7 @@ export class AppState {
     if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
       this.markTabClean(tab.id)
       this.syncWorkspaceTabs()
@@ -8863,6 +8873,105 @@ export class AppState {
       this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
       return false
     }
+  }
+
+  /**
+   * Save one subgraph node of a tab as a blueprint in this window's project:
+   * a detached body (blueprintFromSubgraph) uploaded by digest and recorded
+   * in the library under BLUEPRINT_LABEL. Nothing links the saved body back
+   * to the subgraph. Failures land in Problems.
+   */
+  async saveSubgraphAsBlueprint(tabId: string, graphId: string, nodeId: string): Promise<boolean> {
+    const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
+    if (!tab) return false
+    const backend = this.backendForTab(tab)
+    if (backend.protocol !== 'dinkster') {
+      this.showTransientStatus(`Saving a blueprint requires a Dinkster backend; ${backend.label} uses the ComfyUI protocol`)
+      return false
+    }
+    const built = blueprintFromSubgraph(this.stampedDocumentOf(tab), graphId, nodeId,
+      asLineageId(`blueprint-${Date.now()}-${++newWorkflowOrdinal}`))
+    if (!built.ok) {
+      this.reportProblems(tab.id, built.diagnostics)
+      return false
+    }
+    const name = built.document.meta?.title ?? 'Blueprint'
+    const project = activeProjectId()
+    try {
+      const digest = await backend.connection.uploadAsset(JSON.stringify(built.document))
+      await backend.connection.createLibraryRecord({
+        scope: LIBRARY_SCOPE,
+        name,
+        digest,
+        mediaType: WORKFLOW_MEDIA_TYPE,
+        labels: [BLUEPRINT_LABEL],
+        project,
+      })
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(t('blueprint.saved'), {
+        subject: { icon: BlueprintIcon, name },
+        action: {
+          label: t('blueprint.showInLibrary'),
+          onSelect: () => {
+            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(tab.id)
+            this.blueprintLibraryRequest.set({})
+            this.modalPanel.set('')
+            setPanelOpen(this.panels, this.dock, 'library', 'left', true)
+          },
+        },
+      })
+      return true
+    } catch (e) {
+      if (!this.tabs.get().includes(tab)) return false
+      this.reportProblems(tab.id, [
+        diag('error', 'validation', 'blueprint.saveFailed', `failed to save blueprint '${name}': ${e instanceof Error ? e.message : String(e)}`),
+      ])
+      this.showTransientStatus(`Saving blueprint ${name} failed on ${backend.label}`)
+      return false
+    }
+  }
+
+  /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
+  async renameSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    const trimmed = name.trim()
+    if (!backend || trimmed === '') return false
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const record = await backend.connection.getLibraryRecord(recordId, LIBRARY_SCOPE)
+        if (record === undefined) return false
+        if (record.name === trimmed) return true
+        const patched = await backend.connection.patchLibraryRecord(recordId, { scope: LIBRARY_SCOPE, revision: record.revision, name: trimmed })
+        if (patched.ok) {
+          this.savedBlueprintsChanged()
+          return true
+        }
+      }
+      throw new Error('the blueprint changed concurrently - rename it again')
+    } catch (e) {
+      this.showTransientStatus(`Could not rename blueprint: ${e instanceof Error ? e.message : String(e)}`)
+      return false
+    }
+  }
+
+  /** Remove a saved blueprint. Subgraphs placed from it are ordinary subgraphs and stay as they are. */
+  async removeSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    if (!backend) return false
+    try {
+      await backend.connection.deleteLibraryRecord(recordId, LIBRARY_SCOPE)
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(`Removed blueprint ${name}`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private savedBlueprintsChanged(): void {
+    this.savedBlueprintsTick.update((v) => v + 1)
+    this.backendsTick.update((v) => v + 1) // an open Blueprints collection re-pages
   }
 
   /**

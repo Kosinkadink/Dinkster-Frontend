@@ -20,7 +20,7 @@ import {
   requestFailure,
   type FetchLike,
 } from '@dinkster/client'
-import { isValidActorId, type CollabConnection, type CollabDocumentKind, type CollabSessionDescriptor } from '@dinkster/core'
+import { isValidActorId, uuidv4, type CollabConnection, type CollabDocumentKind, type CollabSessionDescriptor } from '@dinkster/core'
 
 /**
  * Discovery scope for app-created shared sessions. Deliberately NOT the
@@ -41,11 +41,6 @@ const safeStorage = (): Pick<Storage, 'getItem' | 'setItem'> | undefined => {
   }
 }
 
-const mintActorId = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `a${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffffff).toString(36)}`
-
 /**
  * The tab's collab identity is retained across reloads in session storage.
  * The joint actorId pin ([A-Za-z0-9_-]+, never
@@ -60,7 +55,7 @@ export function stableActorId(storage = safeStorage()): string {
   } catch {
     // Unreadable storage: fall through to a session-only identity.
   }
-  const minted = mintActorId()
+  const minted = uuidv4()
   try {
     storage?.setItem(COLLAB_ACTOR_ID_KEY, minted)
   } catch {
@@ -111,7 +106,7 @@ export async function bindBrowserActor(baseUrl: string, sessionId: string, actor
     if (response.ok) return actorId
     const body = await response.clone().json().catch(() => null) as { error?: string } | null
     if (attempt === 0 && response.status === 409 && body?.error === 'actor-principal-mismatch') {
-      actorId = mintActorId()
+      actorId = uuidv4()
       try { safeStorage()?.setItem(COLLAB_ACTOR_ID_KEY, actorId) } catch { /* Session-only identity. */ }
       continue
     }
