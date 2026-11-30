@@ -68,7 +68,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   fail = true
   await open()
   await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Try again')
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')
   expect(await value()).toBe('datasets/portraits')
@@ -131,7 +131,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
   await open()
   await expect.poll(() => closedStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   expect(await value()).toEqual(asset)
   mode = 'ready'
@@ -153,7 +153,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   mode = 'stale'
   await open()
   await expect.poll(() => staleStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   mode = 'new'
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
