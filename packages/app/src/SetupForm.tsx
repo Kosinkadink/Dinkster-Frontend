@@ -116,6 +116,7 @@ export function SetupForm(props: {
     const counts = new Map<string, number>()
     for (const card of plan?.detectedCards ?? []) {
       if (!assigned?.includes(card.id) || (graphicsVendor() && (card.vendor ?? 'nvidia') !== graphicsVendor())) continue
+      if (!card.name) continue
       counts.set(card.name, (counts.get(card.name) ?? 0) + 1)
     }
     return [...counts].map(([name, count]) => count > 1 ? `${count} x ${name}` : name)
