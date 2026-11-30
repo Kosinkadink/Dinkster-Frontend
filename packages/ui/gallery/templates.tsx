@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import { Download } from 'lucide-solid'
 import { formatByteSize } from '@dinkster/core'
 import type { CanvasGalleryPage } from '../../canvas/gallery/fixtures.js'
@@ -13,6 +13,7 @@ import {
   ProductTemplateDownload,
   ProductTemplateTiles,
   ProductTemplatesPage,
+  createPageLoad,
   type ProductTemplateEntry,
   type ProductTemplateGroup,
 } from '../src/index.js'
@@ -239,6 +240,15 @@ export function TemplatesGallery(props: {
   initialSelection?: string | undefined
 } = {}) {
   const [state, setState] = createSignal<keyof typeof states>('ready')
+  const load = createMemo(() => {
+    const pending = state() === 'loading'
+    return untrack(() => {
+      const page = createPageLoad<boolean>()
+      const read = () => pending ? new Promise<boolean>(() => {}) : Promise.resolve(true)
+      void page.load(read)
+      return { page, read }
+    })
+  })
   const [group, setGroup] = createSignal('all')
   const [search, setSearch] = createSignal('')
   const [selected, setSelected] = createSignal(props.initialSelection ?? 'inpaint-a-region')
@@ -344,6 +354,7 @@ export function TemplatesGallery(props: {
     >
       <div class="dinkster-templates-frame dinkster-root" data-theme="dark">
         <ProductTemplatesPage
+          load={load()}
           title={props.onChoose ? 'Choose a template' : 'Templates'}
           groups={state() === 'loading' ? [] : groups()}
           group={group()}
@@ -368,7 +379,7 @@ export function TemplatesGallery(props: {
           }}
           onOpen={open}
           drawing={drawing}
-          loadingLabel="Loading templates"
+          loadingLabel="Loading templates..."
           empty={state() === 'empty'
             ? 'No templates yet. Packs you add can bring their own.'
             : 'No template matches. Try other words or another group.'}

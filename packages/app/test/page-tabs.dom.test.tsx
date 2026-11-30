@@ -146,7 +146,7 @@ describe('page tab host', () => {
 })
 
 describe('app page tabs', () => {
-  it('opens Settings once and applies later search requests to the existing page without changing workflow tabs', async () => {
+  it('opens Settings as a dialog, pins it once, and sends later search requests to its tab', async () => {
     const app = createWorkflowApp()
     const workflows = app.tabs.get()
     const root = document.createElement('div')
@@ -155,12 +155,15 @@ describe('app page tabs', () => {
     try {
       app.commands.get('settings.open')!.run()
       await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).not.toBeNull())
-      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
-      expect(root.querySelector('[aria-modal="true"]')).toBeNull()
+      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(0)
+      expect(root.querySelector('[aria-modal="true"]')).not.toBeNull()
       app.commands.get('settings.open')!.run()
-      expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
+      expect(root.querySelectorAll('[data-modal="settings"]')).toHaveLength(1)
       runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'canvas.grid', id: 'canvas.grid.visible' } })
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-canvas.grid.visible'))
+      root.querySelector<HTMLButtonElement>('[aria-label="Open as tab"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-modal="settings"]')).toBeNull())
+      app.pages.setActiveId(workflows[0]!.id)
       runSearchAction(app, { kind: 'host', action: 'settings.open', params: { category: 'search', id: 'search.registryUrl' } })
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('setting-search.registryUrl'))
       expect(app.pages.tabs().filter((tab) => tab.id === 'page:settings')).toHaveLength(1)
@@ -181,6 +184,9 @@ describe('app page tabs', () => {
       app.pages.close('page:settings')
       await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).toBeNull())
       expect(app.activeTab()).toBeDefined()
+      for (const tab of app.tabs.get()) app.closeTab(tab.id)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(root.querySelector('[data-modal="settings"]')).not.toBeNull())
     } finally {
       dispose()
       app.dispose()

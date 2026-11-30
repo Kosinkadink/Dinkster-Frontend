@@ -6,6 +6,11 @@ test('a narrow page returns from a template to the search and blank workflow', a
   await page.goto('/#templates')
   const search = page.getByRole('searchbox', { name: 'Search templates' })
   const tiles = page.getByRole('listbox', { name: 'Templates' })
+  await expect(tiles).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 1000 })
+  const column = page.locator('.dinkster-templates-main').first()
+  await expect.poll(() => column.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.setViewportSize({ width: 800, height: 1000 })
   await search.fill('inpaint')
   await tiles.getByRole('option', { name: /Inpaint a region/ }).click()
   await expect(page.getByRole('heading', { name: 'Inpaint a region', exact: true })).toBeVisible()
@@ -135,7 +140,7 @@ test('a tile shows what is left to download, then how far it is, and a template 
   await expect(needs.locator('.dinkster-template-model-state')).toHaveText(['Here', 'Missing', 'Missing'])
 
   // The switch shows the workflow in place of the result.
-  const view = page.locator('.dinkster-template-detail > .dinkster-template-picture')
+  const view = page.locator('.dinkster-template-detail .dinkster-template-picture')
   await expect(view.locator('img')).toHaveCount(1)
   await page.getByRole('tab', { name: 'Workflow' }).click()
   await expect(view.locator('canvas')).toHaveCount(1)

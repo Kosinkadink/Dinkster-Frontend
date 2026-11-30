@@ -317,11 +317,6 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { assets: [] } })
   } else if (path.endsWith('/api/templates')) {
     await route.fulfill({ json: { templates: [] } })
-  } else if (path.endsWith('/api/docs')) {
-    await route.fulfill({ json: { docs: [{
-      pack: 'guide-fixture', kind: 'guide', id: 'read-a-guide', defaultLocale: 'en',
-      locales: { en: { title: 'Read a guide', summary: 'Learn from a connected pack.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-    }] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
   } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
@@ -568,7 +563,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'disconnected')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
+  await expect(page.locator('.status-catalog')).toHaveText('Node types unavailable')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status
@@ -1293,7 +1289,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
     }
   }
-  await expect(gallery.getByText('Loading starter templates...', { exact: true })).toBeVisible()
+  await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
   await capture('loading')
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
@@ -1302,16 +1298,16 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
-  await expect(gallery.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+  await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   await capture('error')
   mode = 'settings-error'
-  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
   await expect(gallery).not.toContainText('GET /api/models/settings')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
   mode = 'empty'
-  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toBeVisible()
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await capture('empty')

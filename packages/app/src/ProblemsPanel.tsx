@@ -2,10 +2,10 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 import { ChevronRight } from 'lucide-solid'
 import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
-import { problemBoxLines, type ProblemBoxRow } from './problem-box.js'
+import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
-import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState } from './app-state.js'
+import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
 import { groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { failureMessage } from './request-failure.js'
@@ -19,7 +19,8 @@ import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
 
-export function activateProblem(app: AppState, diagnostic: Diagnostic, openAssetInput?: string): void {
+export function activateProblem(app: AppState, diagnostic: Diagnostic,
+  editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
   const target = diagnosticFocusTarget(app.tabs.get(), app.activeTabId.get(), diagnostic)
   if (!target || !diagnostic.anchor) return
   app.activeTabId.set(target.tab.id)
@@ -27,8 +28,8 @@ export function activateProblem(app: AppState, diagnostic: Diagnostic, openAsset
     tab: target.tab,
     anchor: diagnostic.anchor,
     diagnostic,
-    ...(openAssetInput === undefined ? {} : { openAssetInput }),
-    ...(openAssetInput !== undefined && typeof diagnostic.data?.['digest'] === 'string'
+    ...editor,
+    ...(editor.openAssetInput !== undefined && typeof diagnostic.data?.['digest'] === 'string'
       ? { missingAssetDigest: diagnostic.data['digest'] } : {}),
     ...(diagnostic.anchor.occurrence === undefined ? { portInstancePath: target.plan.instancePath } : {}),
   })
@@ -233,6 +234,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             key: item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port,
             name: item.spec.displayName ?? item.spec.id,
             field: item.kind === 'input' && item.spec.widget !== undefined,
+            ...(item.kind === 'input' && item.spec.secret === true ? { secret: true } : {}),
           })
         }
       }
@@ -300,7 +302,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         onAction={(block, line, action) => {
           const group = groups().find((candidate) => candidate.key === block.key)
           const problem = group?.lines.find((candidate) => candidate.diagnostic.data?.['problemFixKey'] === line.key ||
-            JSON.stringify([candidate.row ?? null, candidate.diagnostic.code, candidate.diagnostic.message]) === line.key)
+            problemBoxLineKey(candidate) === line.key)
           if (group === undefined || problem === undefined) return
           if (action === 'apply-problem-fix') {
             const fix = props.fixes?.forProblem(problem.diagnostic)
@@ -312,7 +314,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (tab === undefined) return
           if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
-          else activateProblem(props.app, diagnostic, action === 'edit-field' ? line.row : diagnostic.data?.['input'] as string | undefined)
+          else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
+            activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
+          } else {
+            const input = diagnostic.data?.['input']
+            activateProblem(props.app, diagnostic, typeof input === 'string' ? { openAssetInput: input } : {})
+          }
         }} />
       <Show when={missingPacks().length > 0}>
         <section class="problems-group imported-packs-report" data-testid="imported-packs-report" data-severity="warning">

@@ -284,6 +284,8 @@ export interface SceneNode {
   readonly fieldRows?: readonly LayoutRow[]
   /** Schema declares live previews or an output intended for preview. */
   readonly previewCapable?: true
+  /** A declared body editor is the open node's preview. */
+  readonly previewInBody?: true
   /** Declared final preview is sound rather than a picture. */
   readonly audioPreview?: true
   /** The open node's preview is folded to its caption row. */
@@ -1429,6 +1431,9 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(fieldRows !== undefined ? { fieldRows } : {}),
       ...(schema !== undefined && hasPreviewSurface(schema)
         ? { previewCapable: true as const }
+        : {}),
+      ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
+        ? { previewInBody: true as const }
         : {}),
       ...(schema !== undefined && outputsOf(schema).some((output) => output.preview === true) &&
         outputsOf(schema).filter((output) => output.preview === true).every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')

@@ -96,10 +96,97 @@ describe('Template collection', () => {
 })
 
 describe('TemplatesPage', () => {
+  it('waits for folder settings before drawing the catalog answer', async () => {
+    const app = new AppState()
+    const backend = app.libraryBackend()!
+    backend.templatesEnabled.set(true)
+    let refresh!: () => void
+    vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
+      refresh = listener
+      return () => {}
+    })
+    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [
+      { pack: 'native', id: 'starter', name: 'Coordinated starter', digest: 'sha256:a' },
+    ] })
+    const settings = {
+      settings: { version: 1 as const, locations: [], downloadLocation: null },
+      locations: [], revision: 'r1', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    }
+    let answer!: (value: typeof settings) => void
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
+      onBlank={() => {}} onOpenStorage={() => {}} />, host)
+    try {
+      await vi.waitFor(() => expect(host.textContent).toContain('Loading templates...'))
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[data-group="all"]')).toBeNull()
+      expect(host.querySelector('.dinkster-skeleton')).toBeNull()
+      const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+      search.focus()
+      answer(settings)
+      await vi.waitFor(() => expect(host.textContent).toContain('Coordinated starter'))
+      expect(document.activeElement).toBe(search)
+      expect(host.querySelector('[data-group="all"]')?.textContent).toContain('1')
+      let failRefresh!: (reason: Error) => void
+      vi.mocked(backend.connection.fetchModelSettings).mockReturnValueOnce(new Promise((_, reject) => { failRefresh = reject }))
+      refresh()
+      await vi.waitFor(() => expect(failRefresh).toBeDefined())
+      expect(host.textContent).toContain('Coordinated starter')
+      expect(document.activeElement).toBe(search)
+      failRefresh(new Error('Refresh unavailable'))
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
+      expect(host.textContent).toContain('Coordinated starter')
+      expect(document.activeElement).toBe(search)
+      vi.mocked(backend.connection.fetchModelSettings).mockResolvedValueOnce(settings)
+      vi.mocked(backend.connection.listTemplates).mockResolvedValueOnce({ templates: [
+        { pack: 'native', id: 'replacement', name: 'Replacement starter', digest: 'sha256:b' },
+      ] })
+      ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
+      await vi.waitFor(() => expect(host.textContent).toContain('Replacement starter'))
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('input[type="search"]')).toBe(search)
+      let staleAnswer!: (value: typeof settings) => void
+      vi.mocked(backend.connection.fetchModelSettings).mockReturnValueOnce(new Promise((resolve) => { staleAnswer = resolve }))
+      refresh()
+      await vi.waitFor(() => expect(staleAnswer).toBeDefined())
+      const other = app.addBackend('http://templates-other.test', 'Other', false, 'dinkster', false)!
+      if (other.protocol !== 'dinkster') throw new Error('Expected native backend')
+      other.templatesEnabled.set(true)
+      vi.spyOn(other.connection, 'listTemplates').mockResolvedValue({ templates: [
+        { pack: 'native', id: 'other', name: 'Other engine starter', digest: 'sha256:c' },
+      ] })
+      let otherAnswer!: (value: typeof settings) => void
+      vi.spyOn(other.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { otherAnswer = resolve }))
+      vi.spyOn(other.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+      app.setTabTarget(app.activeTab()!.id, other.id)
+      await vi.waitFor(() => expect(otherAnswer).toBeDefined())
+      expect(host.textContent).not.toContain('Replacement starter')
+      expect(host.textContent).not.toContain('Other engine starter')
+      otherAnswer(settings)
+      await vi.waitFor(() => expect(host.textContent).toContain('Other engine starter'))
+      staleAnswer(settings)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(host.textContent).toContain('Other engine starter')
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('input[type="search"]')).toBe(search)
+    } finally { dispose(); app.dispose() }
+  })
+
   it('selects without opening, searches across groups and opens with missing models', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
     backend.templatesEnabled.set(true)
+    let refresh!: () => void
+    vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
+      refresh = listener
+      return () => {}
+    })
     backend.registry.set(buildDinksterRegistry(backend.id, {
       schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       dinkster: { version: 'test', schemaWire: 2 },
@@ -205,6 +292,23 @@ describe('TemplatesPage', () => {
       await vi.waitFor(() => expect(options('Templates')).toHaveLength(1))
       button('Use template').click()
       await vi.waitFor(() => expect(host.querySelector('output')?.textContent).toBe('Image starter'))
+      const replacement = { ...vae, digest: `blake3:${'e'.repeat(64)}` }
+      vi.mocked(backend.connection.fetchTemplateBody).mockResolvedValue({ ...workflow, graphs: {
+        [workflow.root]: { ...workflow.graphs[workflow.root]!, nodes: {
+          loader: { id: asNodeId('loader'), type: schema.type, values: { base: 'Base', vae: replacement, repeated: replacement } },
+        } },
+      } })
+      vi.mocked(backend.connection.listTemplates).mockResolvedValue({ templates: [
+        { pack: 'native', id: 'image', name: 'Updated image starter', digest: 'sha256:updated', family: 'SD 1.5', assets: ['base', 'vae'] },
+      ] })
+      enter(host.querySelector<HTMLInputElement>('input[type="search"]')!, '')
+      refresh()
+      await vi.waitFor(() => expect(options('Templates')[0]?.textContent).toContain('Updated image starter'))
+      button('Download 1 model2 MB').click()
+      await vi.waitFor(() => expect(app.assetConsent.get()?.models?.map((model) => model.requirement)).toEqual([
+        { name: 'Base', kind: 'model/checkpoint' },
+        { name: 'VAE', kind: 'model/vae', asset: replacement },
+      ]))
       backend.templatesEnabled.set(false)
       await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).toBeNull())
     } finally { dispose(); app.dispose() }
@@ -249,7 +353,7 @@ describe('TemplatesPage', () => {
         expect(host.querySelector('.dinkster-template-detail')).toBeNull()
         expect(host.querySelector('input[type="search"]')).not.toBeNull()
         failure = next
-        ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
+        ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Try again')!.click()
       }
       await vi.waitFor(() => expect(host.textContent).toContain('No model folder yet'))
       expect(host.querySelector('form')).toBeNull()
