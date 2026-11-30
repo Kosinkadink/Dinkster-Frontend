@@ -145,6 +145,13 @@ export function NodePalette(props: {
   widgetRegistry: WidgetRegistry
   typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
+  replacement?: {
+    readonly losses: (entry: PaletteEntry) => readonly {
+      readonly label: string
+      readonly color?: string
+      readonly shape?: 'circle' | 'diamond'
+    }[]
+  } | undefined
   bounds: () => { left: number; top: number; width: number; height: number }
   onCommit: (entry: PaletteEntry) => void
   onHelp?: (entry: PaletteEntry) => void
@@ -174,6 +181,7 @@ export function NodePalette(props: {
   const matches = createMemo(() => {
     const filters = parseSearchFilters(query())
     const pool = entries().filter((entry) => {
+      if (props.replacement !== undefined && (entry.schema === undefined || entry.install !== undefined || entry.kind === 'utility' || entry.kind === 'blueprint')) return false
       const drop = props.anchor.linkDrop
       if (drop !== undefined && !paletteEntryMatchesLinkDrop(entry, drop)) return false
       const splice = props.anchor.splice
@@ -206,6 +214,7 @@ export function NodePalette(props: {
     })
     if (filters.text !== '') return rankSearch(filters.text, pool, (entry) => entry.fields, { limit: 200, nameOf: (entry) => entry.name })
     const recent = recentFirst(pool, (entry) => entry.type, props.recentTypes(), entries().length)
+    if (props.replacement !== undefined) return recent.sort((a, b) => Number(props.replacement!.losses(a).length > 0) - Number(props.replacement!.losses(b).length > 0))
     const suggested = props.anchor.linkDrop === undefined ? undefined : props.anchor.suggestedNode?.type
     return suggested === undefined ? recent : [
       ...recent.filter((entry) => entry.type === suggested),
@@ -220,11 +229,14 @@ export function NodePalette(props: {
         paletteEntryIdentity(entry, duplicates()).visible ?? searchPlace(entry.category)
     return {
       key: `entry:${entry.type}`, title: entry.name, detail,
+      ...(props.replacement === undefined || props.replacement.losses(entry).length === 0 ? {} : {
+        status: message('palette.replace.lossCount', { count: props.replacement.losses(entry).length }),
+      }),
       icon: entry.kind === 'blueprint' ? BlueprintIcon : entry.kind === 'utility' ? Wrench : PanelTop,
       ...(entry.install === undefined ? {} : { detailIcon: Download }),
     }
   }
-  const browsing = () => query().trim() === '' && category() === undefined && props.anchor.linkDrop === undefined && props.anchor.splice === undefined && requirements().length === 0
+  const browsing = () => props.replacement === undefined && query().trim() === '' && category() === undefined && props.anchor.linkDrop === undefined && props.anchor.splice === undefined && requirements().length === 0
   const groups = createMemo((): readonly ProductSearchGroup[] => {
     if (!browsing()) return [{ key: 'matches', label: category() === undefined ? message('palette.kind.nodes') :
       category() === '' ? message('palette.category.uncategorized') : searchPlace(category()!), count: matches().length, rows: matches().map(row) }]
@@ -257,7 +269,7 @@ export function NodePalette(props: {
     const entry = matches().find((item) => `entry:${item.type}` === key)
     if (entry !== undefined) props.onCommit(entry)
   }
-  const kinds = () => [
+  const kinds = () => props.replacement !== undefined ? [] : [
     { id: 'all', label: message('search.kind.all') },
     ...(['node', 'blueprint', 'utility', 'subgraph'] as const).filter((id) => id !== 'subgraph' || entries().some((entry) => entry.kind === id))
       .map((id) => ({ id, label: message(`palette.kind.${id === 'node' ? 'nodes' : id === 'blueprint' ? 'blueprints' : id === 'utility' ? 'utilities' : 'subgraphs'}`) })),
@@ -329,7 +341,7 @@ export function NodePalette(props: {
   createEffect(() => { props.bounds(); queueMicrotask(place) })
   return <Portal><div class="dinkster-root palette-layer node-palette-layer" data-testid="palette-backdrop">
     <div class="node-palette search-dialog" data-testid="node-palette" role="dialog" aria-modal="true"
-      aria-label={message(props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
+      aria-label={message(props.replacement !== undefined ? 'palette.replace.action' : props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
       data-link-drop={props.anchor.linkDrop?.seeking}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.key !== 'Tab') return
@@ -373,12 +385,16 @@ export function NodePalette(props: {
         empty={{ title: message('palette.empty.title'), detail: message(query().trim() === '' ? 'palette.empty.filters' : 'palette.empty.query') }}
         hints={[
           { keys: ['Up', 'Down'], label: message('search.hint.move') },
-          { keys: ['Enter'], label: message(selected()?.install !== undefined ? 'search.hint.install' : selectedKey()?.startsWith('category:') ? 'search.hint.open' : 'search.hint.placeNode') },
-          ...(props.catalogRecovery === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
+          { keys: ['Enter'], label: message(props.replacement !== undefined ? 'palette.replace.hint' : selected()?.install !== undefined ? 'search.hint.install' : selectedKey()?.startsWith('category:') ? 'search.hint.open' : 'search.hint.placeNode') },
+          ...(props.catalogRecovery === undefined && props.replacement === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
           { keys: ['Esc'], label: message('search.hint.close') },
         ]}
         preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
+            {...(props.replacement === undefined ? {} : { losses: {
+              label: message('palette.replace.loses'), wires: props.replacement.losses(entry()),
+              moreLabel: (count: number) => message('palette.replace.more', { count }),
+            } })}
             {...(entry().description === undefined ? {} : { description: entry().description! })}
             place={[searchPlace(entry().category), entry().pack].filter(Boolean).join(' - ')}
             flags={[

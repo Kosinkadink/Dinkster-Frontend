@@ -21,6 +21,8 @@ import {
   createRegistryPainter,
   widgetValueText,
   defaultTokens,
+  presentedType,
+  sceneEndId,
   hitTest,
   InteractionController,
   boundaryFieldNode,
@@ -183,6 +185,8 @@ import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
+import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
+import { cardinalityOf } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
 import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
@@ -2519,6 +2523,47 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // (query, highlight, filters, clamping) lives in NodePalette and dies
   // with it when the anchor clears.
   const [palette, setPalette] = createSolidSignal<PaletteAnchor | undefined>(undefined)
+  const [replacement, setReplacement] = createSolidSignal<{
+    readonly tab: Tab
+    readonly graphId: string
+    readonly document: WorkflowDocument
+    readonly nodeIds: ReadonlySet<string>
+    readonly scene: Scene
+    readonly anchor: PaletteAnchor
+    readonly pathKey: string
+    readonly plans: Map<NodeSchema, ReturnType<typeof replacementSlotMappings>>
+  }>()
+  let commitReplacement: (entry: PaletteEntry) => void = () => {}
+  const replacementPlan = (entry: PaletteEntry) => {
+    const owner = replacement()
+    if (owner === undefined || entry.schema === undefined) return undefined
+    let plan = owner.plans.get(entry.schema)
+    if (plan === undefined) {
+      plan = replacementSlotMappings(owner.scene, owner.nodeIds, entry.schema)
+      owner.plans.set(entry.schema, plan)
+    }
+    return plan
+  }
+  const replacementLosses = (entry: PaletteEntry) => {
+    const owner = replacement()
+    return replacementPlan(entry)?.losses.map((wire) => {
+      const incoming = owner!.nodeIds.has(sceneEndId(wire.to))
+      const local = incoming ? wire.to : wire.from
+      const remote = incoming ? wire.from : wire.to
+      const port = local.kind === 'port' ? local.port : local.kind === 'widgetTap' ? local.input : ''
+      const item = owner!.scene.nodes.find((node) => node.id === sceneEndId(local))?.elaborated?.items.find(
+        (item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port,
+      )
+      const slot = item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : port
+      const node = owner!.scene.nodes.find((node) => node.id === sceneEndId(remote))?.layout.title ??
+        (remote.kind === 'boundary' ? message(remote.side === 'inputs' ? 'palette.ports.inputs' : 'palette.ports.outputs') : sceneEndId(remote))
+      const type = incoming ? wire.fromType : wire.toType ?? wire.fromType
+      const paint = type === undefined ? undefined : presentedType(defaultTokens, type)
+      return { label: message(incoming ? 'palette.replace.incoming' : 'palette.replace.outgoing', { slot, node }),
+        ...(paint === undefined ? {} : { color: paint.color }),
+        shape: type !== undefined && cardinalityOf(type) === 'list' ? 'diamond' as const : 'circle' as const }
+    }) ?? []
+  }
   const searchCatalog = useSignal(props.app.searchCatalog)
   createEffect(on(() => palette() !== undefined, (open) => {
     if (open) props.app.searchCatalogRequests.set(props.app.searchCatalogRequests.get() + 1)
@@ -2706,6 +2751,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const closePalette = (): void => {
     const restoreCanvasFocus = palette() !== undefined
+    setReplacement(undefined)
     setPalette(undefined) // NodePalette unmounts; its ephemerals die with it
     clearPaletteGhost() // any pending noodle dies with its palette
     if (restoreCanvasFocus) queueMicrotask(() => canvasEl.focus())
@@ -3358,6 +3404,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tab.execution === undefined,
           props.app.engineOffReason(tab, message),
         ),
+        ...((target.kind === 'node' ? menuNodeIds : target.kind === 'canvas' ? ctx.selection.nodes : []).length === 0 ? [] : [{
+          group: '14-replace',
+          items: [{
+            id: 'core.node.replace',
+            label: message('palette.replace.action'),
+            disabled: tab.execution !== undefined,
+            action: { kind: 'host' as const, action: 'replaceSelection', params: {
+              nodeIds: target.kind === 'node' ? menuNodeIds : ctx.selection.nodes,
+            } },
+          }],
+        }]),
         ...selectionLifecycleMenuGroups(target, {
           group: '15-subgraph-lifecycle',
           items: [
@@ -4205,6 +4262,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     resizeObserver?.observe(canvasEl)
 
     function openPaletteAt(worldX: number, worldY: number, linkDrop?: LinkDropContext): void {
+      setReplacement(undefined)
       const vp = renderer.getViewport()
       const tab = activeTab()
       const suggestedNode = tab && linkDrop && fieldDropPrimitive(tab, linkDrop)
@@ -4220,6 +4278,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
     }
     openSplicePalette = (context): void => {
+      setReplacement(undefined)
       const vp = renderer.getViewport()
       const inputType = canonicalTypeIdOf(context.fromType)
       const outputType = canonicalTypeIdOf(context.toType)
@@ -4387,6 +4446,35 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, m.graphId, nodeId)
       },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
+      replaceSelection: (params, m) => {
+        if (refuseFrozenEdit() || !params || typeof params !== 'object' || Array.isArray(params)) return
+        const selected = (params as JsonObject).nodeIds
+        if (!Array.isArray(selected)) return
+        const nodeIds = new Set(selected.filter((id): id is string => typeof id === 'string' && m.tab.store.doc.graphs[m.graphId]?.nodes[id] !== undefined))
+        if (nodeIds.size === 0) return
+        const graph = m.tab.store.doc.graphs[m.graphId]!
+        if (['inputs', 'outputs'].some((side) => boundaryItems(graph.boundary, side as 'inputs' | 'outputs').some(
+          (item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.kind === 'construct' && nodeIds.has(binding.node)),
+        ))) {
+          showGestureRefusal([diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))])
+          return
+        }
+        const scene = renderer.getScene()
+        const nodes = scene.nodes.filter((node) => nodeIds.has(node.id))
+        if (nodes.length !== nodeIds.size) return
+        const viewport = renderer.getViewport()
+        const anchor = {
+          x: m.worldX * viewport.scale + viewport.x,
+          y: m.worldY * viewport.scale + viewport.y,
+          worldX: Math.min(...nodes.map((node) => node.x)),
+          worldY: Math.min(...nodes.map((node) => node.y)),
+          ...replacementSearchRequirements(scene, nodeIds),
+        }
+        controller.setSelection([...nodeIds])
+        setReplacement({ tab: m.tab, graphId: m.graphId, document: m.tab.store.doc, nodeIds, scene, anchor,
+          pathKey: (viewInstancePath(m.tab) ?? []).join('/'), plans: new Map() })
+        setPalette(anchor)
+      },
       deleteSelection: () => deleteSelection(),
       queueSelection: (params) => {
         const tab = activeTab()
@@ -4669,6 +4757,40 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } finally {
         target.dispose()
       }
+    }
+
+    commitReplacement = (entry): void => {
+      const owner = replacement()
+      const plan = replacementPlan(entry)
+      const schema = entry.schema
+      if (owner === undefined || plan === undefined || schema === undefined) return
+      const { tab, graphId, nodeIds } = owner
+      const valid = activeTab() === tab && tab.execution === undefined && currentGraphId(tab) === graphId &&
+        tab.store.doc === owner.document && palette() === owner.anchor &&
+        (viewInstancePath(tab) ?? []).join('/') === owner.pathKey &&
+        paletteEntries().some((candidate) => candidate.type === entry.type && candidate.schema !== undefined && placementSchemaKey(candidate.schema) === placementSchemaKey(schema))
+      closePalette()
+      if (!valid) return
+      const graph = tab.store.doc.graphs[graphId]!
+      const nodeId = tab.store.predictedNodeId(graphId)
+      if (nodeId === undefined) return
+      const target = captureLifecycleTarget(tab, graphId)
+      const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
+        { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
+      void Promise.resolve(props.app.dispatchEditTo(tab, invocation, logGestureRefusal)).then((outcome) => {
+        if (!outcome.ok) {
+          if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+          return
+        }
+        target.selectNodes([nodeId])
+        const revision = tab.store.revision
+        if (plan.losses.length > 0) props.app.showTransientStatus(message('palette.replace.removed', { count: plan.losses.length }), {
+          tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
+            if (tab.store.revision === revision && tab.store.undo() && activeTab() === tab && currentGraphId(tab) === graphId &&
+              (viewInstancePath(tab) ?? []).join('/') === owner.pathKey) controller.setSelection([...nodeIds])
+          } },
+        })
+      }).finally(target.dispose)
     }
 
     paletteCommit = (entry: PaletteEntry, placement?: PaletteAnchor): void => {
@@ -8451,6 +8573,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         {(p) => (
           <NodePalette
             anchor={p()}
+            replacement={replacement() === undefined ? undefined : { losses: replacementLosses }}
             entries={paletteEntries}
             recentTypes={recentNodeTypes}
             widgetRegistry={widgetRegistry()}
@@ -8460,7 +8583,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               : undefined}
             bounds={() => canvasClientRect()}
             onCommit={async (entry) => {
-              if (entry.install !== undefined) {
+              if (replacement() !== undefined) commitReplacement(entry)
+              else if (entry.install !== undefined) {
                 const anchor = palette()
                 if (await runSearchAction(props.app, entry.install) && palette() === anchor) closePalette()
               } else paletteCommit(entry)

@@ -31,7 +31,9 @@ function fixture(
   nodes: Record<string, string>,
   links: readonly { readonly id: string; readonly from: unknown; readonly to: unknown }[],
   extra: Record<string, unknown> = {},
+  documentExtra: Record<string, unknown> = {},
 ) {
+  const { graphs: additionalGraphs, ...documentFields } = documentExtra
   const loaded = loadDocument({
     format: 'dinkster-workflow',
     formatVersion: 1,
@@ -48,8 +50,10 @@ function fixture(
         links: Object.fromEntries(links.map((wire) => [wire.id, wire])),
         ...extra,
       },
+      ...(additionalGraphs as Record<string, unknown>),
     },
     view: { graphs: { g0: { nodes: { old: { position: { x: 80, y: 130 } } } } } },
+    ...documentFields,
   })
   expect(loaded.diagnostics).toEqual([])
   const document = loaded.document!
@@ -85,6 +89,55 @@ function fixture(
 }
 
 describe('replace a node or selection', () => {
+  it('refuses an occurrence-owned node atomically without leaving a fresh node or an undo step', () => {
+    const source = schema('source', [output('image', 'IMAGE')])
+    const old = schema('old', [input('image', 'IMAGE'), output('image', 'IMAGE')])
+    const target = schema('target', old.body)
+    const test = fixture(
+      [source, old, target],
+      { source: 'source', old: 'old', sink: 'old' },
+      [link('incoming', 'source', 'image', 'old', 'image')],
+      {},
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: {} } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+        occurrenceTopologies: {
+          instance: {
+            owner: { instancePath: [], node: 'instance' },
+            bodyGraph: 'g0',
+            links: {
+              local: {
+                id: 'local',
+                from: { kind: 'body', endpoint: { node: 'old', port: 'image' } },
+                to: { kind: 'body', endpoint: { node: 'sink', port: 'image' } },
+              },
+            },
+            nextOrdinal: 1,
+          },
+        },
+      },
+    )
+    const selection = new Set(['old'])
+    const plan = replacementSlotMappings(test.scene(test.document), selection, target)
+    const outcome = test.store.dispatch(
+      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan),
+    )
+    expect(outcome.ok).toBe(false)
+    expect(outcome.diagnostics.map((item) => item.code)).toContain('occurrence.topology.definitionReferenced')
+    expect(test.store.doc).toEqual(test.document)
+    expect(test.store.undo()).toBe(false)
+  })
+
   it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {
     const source = schema('source', [output('out', 'IMAGE')])
     const sink = schema('sink', [input('in', 'IMAGE')])

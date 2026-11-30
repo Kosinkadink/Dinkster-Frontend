@@ -27,6 +27,7 @@ const mount = (entries: () => PaletteEntry[], options: {
   anchor?: PaletteAnchor; recent?: readonly string[]; onCommit?: (entry: PaletteEntry) => void; onHelp?: (entry: PaletteEntry) => void
   onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }; catalogRecovery?: () => JSX.Element
   typeDisplayNames?: TypeDisplayNames
+  replacement?: Parameters<typeof NodePalette>[0]['replacement']
 } = {}) => {
   const root = document.createElement('div')
   document.body.append(root)
@@ -38,6 +39,7 @@ const mount = (entries: () => PaletteEntry[], options: {
     bounds={() => ({ left: 0, top: 0, ...(options.bounds ?? { width: 800, height: 600 }) })} onCommit={options.onCommit ?? (() => {})}
     catalogRecovery={catalogRecovery()}
     typeDisplayNames={options.typeDisplayNames}
+    replacement={options.replacement}
     {...(options.onHelp === undefined ? {} : { onHelp: options.onHelp })}
     onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />
   }, root)
@@ -51,6 +53,25 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('lists lossless replacements first while keeping lossy results immediately choosable with named losses', () => {
+    const lossy = entry('lossy', 'Lossy image')
+    const lossless = entry('lossless', 'Lossless image')
+    const commit = vi.fn()
+    const view = mount(() => [lossy, lossless], {
+      recent: ['lossy'], onCommit: commit,
+      replacement: { losses: (candidate) => candidate.type === 'lossy' ? [{ label: 'detail from Load Detail' }] : [] },
+    })
+    try {
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:lossless', 'entry:lossy'])
+      expect(rows(view.root)[0]!.textContent).not.toContain('loses')
+      expect(rows(view.root)[1]!.textContent).toContain('loses 1 wire')
+      key(view.input, 'ArrowDown')
+      expect(document.body.querySelector('[data-testid="search-preview"]')!.textContent).toContain('detail from Load Detail')
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledWith(lossy)
+    } finally { view.dispose() }
+  })
+
   it('presets replacement search from single-node and selection boundary wires, not internal wires', () => {
     const first = entry('first', 'First', 'Test', 'IMAGE', 'LATENT')
     const second = entry('second', 'Second', 'Test', 'LATENT', 'STRING')
