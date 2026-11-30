@@ -330,6 +330,14 @@ try {
       await capture("model-right-selected");
       const details = editor.getByTestId("logical-model-variant-details");
       await expect(details.locator("details")).not.toHaveAttribute("open");
+      assert.deepEqual(
+        await details.locator("summary").evaluate((summary) => ({
+          marker: getComputedStyle(summary).listStyleType,
+          chevron: getComputedStyle(summary.querySelector(".dinkster-icon"))
+            .display,
+        })),
+        { marker: "none", chevron: "block" },
+      );
       await details.locator("summary").click();
       await expect(details.locator("details")).toHaveAttribute("open");
       await capture("model-details-open");
@@ -373,6 +381,10 @@ try {
       await expect(editor.getByRole("alert")).toHaveCount(0);
       await search.fill("shared");
       await search.focus();
+      assert.equal(
+        await search.evaluate((input) => getComputedStyle(input).outlineStyle),
+        "none",
+      );
       await capture("model-search-refresh");
       await editor.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editor).toBeHidden();
