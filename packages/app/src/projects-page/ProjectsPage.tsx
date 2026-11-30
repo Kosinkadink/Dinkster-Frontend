@@ -686,8 +686,10 @@ export function ProjectsView(props: {
         ? count > 0 ? message('projects.packs.atLeast', { count }) : message('projects.packs.unknown')
         : count > 0 ? message('projects.packs.needed', { count }) : message('projects.packs.none')
       return {
-        value: value + (added.size > 0 ? message('projects.packs.added', { count: added.size }) : ''),
-        unchecked: unchecked > 0 ? message(count > 0 ? 'projects.packs.uncheckedYet' : 'projects.packs.unchecked', { count: unchecked }) : '',
+        value: unchecked > 0 && count === 0 && added.size > 0
+          ? message('projects.packs.addedOnly', { count: added.size })
+          : value + (added.size > 0 ? message('projects.packs.added', { count: added.size }) : ''),
+        unchecked: unchecked > 0 ? message('projects.packs.uncheckedYet', { count: unchecked }) : '',
         names: [...required, ...added].sort().join('\n'),
       }
     })
