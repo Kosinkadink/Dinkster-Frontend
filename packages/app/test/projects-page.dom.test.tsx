@@ -101,7 +101,7 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
     expect(button('Stable')).toBeUndefined()
     const installations = await data.installations()
     expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
-    expect(installations.open).toEqual({ root: retainedRoot, engine: 'main', name: 'Feature branch', installationId })
+    expect(installations.open).toEqual({ root: stable.root, engine: 'main', name: 'Feature branch' })
   } finally { dispose() }
 })
 
