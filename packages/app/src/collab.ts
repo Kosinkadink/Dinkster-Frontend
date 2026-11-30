@@ -106,7 +106,7 @@ export async function bindBrowserActor(baseUrl: string, sessionId: string, actor
     if (response.ok) return actorId
     const body = await response.clone().json().catch(() => null) as { error?: string } | null
     if (attempt === 0 && response.status === 409 && body?.error === 'actor-principal-mismatch') {
-      actorId = mintActorId()
+      actorId = uuidv4()
       try { safeStorage()?.setItem(COLLAB_ACTOR_ID_KEY, actorId) } catch { /* Session-only identity. */ }
       continue
     }
