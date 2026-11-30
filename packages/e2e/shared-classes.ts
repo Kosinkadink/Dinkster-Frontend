@@ -192,6 +192,7 @@ export function watchSharedClasses(
     Object.defineProperty(prototype, 'innerHTML', {
       ...descriptor,
       set(this: Element | ShadowRoot, value: string) {
+        scan(this)
         descriptor.set!.call(this, value)
         scan(this)
       },
@@ -199,6 +200,33 @@ export function watchSharedClasses(
     restore.push(() =>
       Object.defineProperty(prototype, 'innerHTML', descriptor),
     )
+    for (const method of ['setHTML', 'setHTMLUnsafe']) {
+      const parser = Object.getOwnPropertyDescriptor(prototype, method)
+      if (!parser) continue
+      Object.defineProperty(prototype, method, {
+        ...parser,
+        value: function (this: Element | ShadowRoot, ...args: unknown[]) {
+          scan(this)
+          const result = Reflect.apply(parser.value, this, args)
+          scan(this)
+          return result
+        },
+      })
+      restore.push(() => Object.defineProperty(prototype, method, parser))
+    }
+  }
+  for (const method of ['parseHTML', 'parseHTMLUnsafe']) {
+    const parser = Object.getOwnPropertyDescriptor(Document, method)
+    if (!parser) continue
+    Object.defineProperty(Document, method, {
+      ...parser,
+      value: function (this: typeof Document, ...args: unknown[]) {
+        const parsed = Reflect.apply(parser.value, this, args) as Document
+        observe(parsed)
+        return parsed
+      },
+    })
+    restore.push(() => Object.defineProperty(Document, method, parser))
   }
   const outerHTML = Object.getOwnPropertyDescriptor(
     Element.prototype,
@@ -207,6 +235,7 @@ export function watchSharedClasses(
   Object.defineProperty(Element.prototype, 'outerHTML', {
     ...outerHTML,
     set(this: Element, value: string) {
+      scan(this)
       const parent = this.parentNode
       outerHTML.set!.call(this, value)
       if (parent) scan(parent)
