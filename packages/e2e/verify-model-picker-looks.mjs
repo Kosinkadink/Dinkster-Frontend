@@ -6,6 +6,7 @@ import { chromium, expect } from "@playwright/test";
 const frontend = process.env.DINKSTER_MODEL_LOOKS_FRONTEND;
 const artifacts = process.env.DINKSTER_MODEL_LOOKS_ARTIFACTS;
 const errorsOnly = process.env.DINKSTER_MODEL_LOOKS_ERRORS_ONLY === "1";
+const runsOnly = process.env.DINKSTER_MODEL_LOOKS_RUNS_ONLY === "1";
 assert.ok(frontend && artifacts);
 assert.equal(new URL(frontend).hostname, "127.0.0.1");
 assert.ok(!["3639", "5199", "8765"].includes(new URL(frontend).port));
@@ -41,6 +42,7 @@ const mounts = ["left", "right"].map((id) => ({
 const result = {
   controlledCatalog: true,
   errorsOnly,
+  runsOnly,
   completed: false,
   captures: [],
   requests: [],
@@ -49,6 +51,7 @@ const result = {
   clipboard: [],
   searchBounds: [],
   libraryBounds: [],
+  runsSearchBounds: [],
 };
 const browser = await chromium.launch({ headless: true });
 try {
@@ -91,6 +94,11 @@ try {
     await page.route("**/api/assets/catalog*", (route) =>
       route.fulfill({ json: { assets: [] } }),
     );
+    await page.route("**/api/history?*", (route) => route.fulfill({ json: { records: [{
+      runId: "controlled-garden-run", scope: "local", clientId: "controlled-browser", jobId: "controlled-garden-job",
+      state: "completed", priority: 0, submittedAt: Date.now() - 600000, startedAt: Date.now() - 599000,
+      finishedAt: Date.now() - 570000, executed: 3, cached: 1, skipped: 0, workflowName: "Garden render",
+    }] } }));
     await page.route("**/api/models/settings*", (route) => {
       const locations = mounts.map(({ id }) => ({
         id,
@@ -227,6 +235,7 @@ try {
       });
       if (await needs.isVisible())
         await needs.getByRole("button", { name: "Close", exact: true }).click();
+      if (!runsOnly) {
       await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))));
       await page.waitForFunction(() => {
         const renderer = window.__dinksterTest.renderer;
@@ -510,6 +519,31 @@ try {
       await expect(list.locator(".dinkster-models .dinkster-row-main")).toHaveCount(1);
       await expect(list.locator(".dinkster-models")).not.toContainText("versions");
       await capture("library-one-version");
+      }
+      await page.evaluate(() => {
+        const app = window.__dinksterTest.app;
+        app.dock.setOpen("left", false);
+        app.dock.activate("right", "runs");
+        app.dock.setOpen("right", true);
+      });
+      const runs = page.getByTestId("runs-panel");
+      await runs.getByTestId("runs-scope").locator("label").filter({ hasText: /^All workflows$/ }).click();
+      const runsSearch = runs.getByRole("combobox", { name: "Search runs", exact: true });
+      await expect(runsSearch).toBeVisible();
+      await expect(runs.getByTestId("collection-entry")).toHaveCount(1);
+      await runsSearch.blur();
+      await capture("runs-search-rest");
+      const runsRest = await runsSearch.locator("..").boundingBox();
+      await runsSearch.focus();
+      await capture("runs-search-focus");
+      const runsFocus = await runsSearch.locator("..").boundingBox();
+      await runsSearch.fill("no-such-run");
+      await expect(runs.getByTestId("collection-empty")).toHaveText("No matches");
+      await capture("runs-no-match");
+      const runsFilled = await runsSearch.locator("..").boundingBox();
+      assert.deepEqual(runsFocus, runsRest);
+      assert.deepEqual(runsFilled, runsRest);
+      result.runsSearchBounds.push({ width: viewport.width, runsRest, runsFocus, runsFilled });
     } catch (error) {
       await capture("model-failure").catch(() => {});
       throw error;
