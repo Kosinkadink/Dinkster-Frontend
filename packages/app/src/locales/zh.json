@@ -2625,6 +2625,7 @@
   "setup.graphics.system.windows": "Windows",
   "setup.graphics.system.linux": "Linux",
   "setup.graphics.system.macos": "macOS",
+  "setup.graphics.driverRequirement": "需要 {minimum} 或更新版本的 {vendor} 驱动程序。",
   "setup.graphics.warning.driver-too-old": "{name}: 需要 {minimum} 或更新版本的 {vendor} 驱动程序。",
   "setup.graphics.warning.driver-too-old-known": "{name}: 需要 {minimum} 或更新版本的 {vendor} 驱动程序，当前版本为 {driver}。",
   "setup.graphics.warning.detection-tool-missing": "{name}: 缺少 {tool}，因此无法检查其驱动程序。",

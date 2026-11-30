@@ -2629,6 +2629,7 @@
   "setup.graphics.system.windows": "Windows",
   "setup.graphics.system.linux": "Linux",
   "setup.graphics.system.macos": "macOS",
+  "setup.graphics.driverRequirement": "Needs {vendor} driver {minimum} or newer.",
   "setup.graphics.warning.driver-too-old": "{name}: needs {vendor} driver {minimum} or newer.",
   "setup.graphics.warning.driver-too-old-known": "{name}: needs {vendor} driver {minimum} or newer, has {driver}.",
   "setup.graphics.warning.detection-tool-missing": "{name}: {tool} is missing, so its driver cannot be checked.",
