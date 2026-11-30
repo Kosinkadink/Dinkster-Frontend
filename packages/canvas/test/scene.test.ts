@@ -356,7 +356,7 @@ describe('buildScene', () => {
     expect(failing).toHaveLength(1)
     expect(failing[0]!.severity).toBe('warning')
     expect(failing[0]!.anchor).toEqual({ port: { node: 'n0', port: 'batch_size' } })
-    expect(failing[0]!.message).toBe('Could not work out batch_size. Using the default, 1.')
+    expect(failing[0]!.message).toBe('Could not work out batch size. Using the default, 1.')
     expect(warnings(sceneWith({ width: 64, height: 64, batch_size: 2 }))).toHaveLength(0)
   })
 

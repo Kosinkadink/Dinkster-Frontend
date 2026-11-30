@@ -2185,7 +2185,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     const baseSchema: NodeSchema = {
       type: nodeType,
-      displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType,
+      displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
       category: typeof wire.category === 'string' ? wire.category : '',
       ...(typeof wire.editorRole === 'string' && wire.editorRole !== '' ? { editorRole: wire.editorRole } : {}),
       ...(typeof wire.pack === 'string' && wire.pack !== '' ? { pack: wire.pack } : {}),

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
 import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
-import { failureMessage, failureReason } from './request-failure.js'
+import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 
 export function LibraryStorageSettings(props: {
@@ -34,7 +34,7 @@ export function LibraryStorageSettings(props: {
         ])
         return { modelSettings, status, readingRequest: request, storageRequest: storage }
       } catch (cause) {
-        throw new Error(failureMessage(cause, message('storageSettings.loadFailed')))
+        throw pageLoadFailure(cause, message('storageSettings.loadFailed'))
       }
     }
     return { page, read }

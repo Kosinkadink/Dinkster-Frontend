@@ -1,6 +1,7 @@
 import { decodeSearchHostAction, nodeSearchFields, rankSearch, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
 import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState } from './app-state.js'
 import { RemoteNodeCatalog, type CatalogNode } from './node-catalog.js'
+import { activeProjectId } from './projects.js'
 import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview.js'
 import type { SettingsRegistry } from './settings.js'
 import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
@@ -96,7 +97,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
     { id: 'core.workflows', label: 'Workflows', priority: 20, async: true, query: async (q) => {
       const backend = app.libraryBackend()
       if (backend === undefined || q.trim() === '') return []
-      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, query: q, label: WORKFLOW_LABEL, limit: 20 })
+      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project: activeProjectId(), query: q, label: WORKFLOW_LABEL, limit: 20 })
       // The engine ranks the query; keep its order.
       return page.records.map((record, index) => ({
         id: record.id,

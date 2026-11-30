@@ -3,10 +3,12 @@ import { localCollectionSource, type Json } from '@dinkster/core'
 import type { AssetSelectionOption, DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
-import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
+import { ProductActionFooter } from '../ProductForm.js'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { SearchState } from '../SearchSurface.js'
-import { failureMessage } from '../request-failure.js'
+import { pageLoadFailure } from '../request-failure.js'
+import { useAppMessage } from '../locale.js'
 
 export function AssetSelectionEditor(props: {
   readonly connection: Pick<DinksterConnection, 'listAssetSelections'>
@@ -18,8 +20,9 @@ export function AssetSelectionEditor(props: {
   readonly authority?: (() => unknown) | undefined
   readonly project?: string | undefined
 }) {
+  const message = useAppMessage()
   const [options, setOptions] = createSignal<readonly AssetSelectionOption[]>()
-  const [error, setError] = createSignal<string>()
+  const [error, setError] = createSignal<PageLoadError>()
   const [selected, setSelected] = createSignal(typeof props.initial === 'string' ? props.initial : undefined)
   const [loadedAuthority, setLoadedAuthority] = createSignal<unknown>()
   let request: AbortController | undefined
@@ -39,7 +42,7 @@ export function AssetSelectionEditor(props: {
         setOptions(current)
       }
     } catch (reason) {
-      if (!abort.signal.aborted) setError(failureMessage(reason, 'Files could not be loaded.'))
+      if (!abort.signal.aborted) setError(pageLoadFailure(reason, message('panel.assetsLoadFailed')))
     }
   }
   createEffect(() => { void refresh() })
@@ -54,7 +57,8 @@ export function AssetSelectionEditor(props: {
     ? options()?.find((option) => option.name === selected()) : undefined
   return <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-selection-editor">
     <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
-    <Show when={error()}>{(message) => <ProductNotice tone="error">{message()}</ProductNotice>}</Show>
+    <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void refresh()} /> : undefined} />}</Show>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options">
         <Show when={options() !== undefined} fallback={

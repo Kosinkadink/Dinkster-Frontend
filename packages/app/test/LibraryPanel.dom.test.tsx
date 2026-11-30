@@ -163,11 +163,15 @@ describe('LibraryPanel', () => {
     vi.useFakeTimers()
     const digest = `blake3:${'a'.repeat(64)}`
     let published = false
+    let archiveUnavailable = false
+    let settingsDenied = false
     const locations = ['studio', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: [id], enabled: true, active: true }))
     const connection = new DinksterConnection({ id: asConnectionId('jobs'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/models/settings' && settingsDenied) return new Response('Private access diagnostic', { status: 403 })
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
       if (path === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
+      if (path.includes('/archive/') && archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
       if (path.endsWith('/entries')) return Response.json({ entries: path.includes('/studio/') || published ? [
         { name: 'alpha.safetensors', virtualPath: 'alpha.safetensors', digest: path.includes('/studio/') ? digest : `blake3:${'b'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
         ...(path.includes('/studio/') ? [{ name: 'zeta-alias.safetensors', virtualPath: 'mounts/studio/zeta-alias.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] : []),
@@ -257,6 +261,25 @@ describe('LibraryPanel', () => {
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All model folders')!.click()
       expect(row('alpha.safetensors').textContent).toContain('2 here')
       expect(row('alpha.safetensors').textContent).not.toContain('to download')
+      archiveUnavailable = true
+      jobs.set([{ ...downloading, status: 'completed' }, checking])
+      await vi.advanceTimersByTimeAsync(0)
+      const failure = root.querySelector<HTMLElement>('[role="alert"]')!
+      expect(failure.textContent).toBe('Could not load models Try again')
+      expect(root.textContent).not.toContain('Private folder diagnostic')
+      expect(row('alpha.safetensors').textContent).toContain('1 KB')
+      expect(row('alpha.safetensors').textContent).not.toContain('2 here')
+      archiveUnavailable = false
+      failure.querySelector('button')!.click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[role="alert"]')).toBeNull()
+      expect(row('alpha.safetensors').textContent).toContain('2 here')
+      settingsDenied = true
+      jobs.set([{ ...downloading, status: 'completed', jobId: 'completed-after-access-change' }, checking])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+      expect(root.querySelector('[role="alert"] button')).toBeNull()
+      expect(root.textContent).not.toContain('Private access diagnostic')
     } finally { dispose(); root.remove() }
   })
 

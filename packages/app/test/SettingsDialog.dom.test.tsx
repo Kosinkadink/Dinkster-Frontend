@@ -299,7 +299,7 @@ describe('SettingsDialog search', () => {
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
       button('Refresh').click()
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Accounting unavailable'))
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes Try again'))
       expect(reading()).toBe(mounted)
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
@@ -327,6 +327,11 @@ describe('SettingsDialog search', () => {
       finishStorage({ ...status, temporaryBytes: 197 })
       await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes'))
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 403))
+      button('Refresh').click()
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes. You do not have access.'))
+      expect(button('Try again')).toBeUndefined()
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes')
     } finally { unmount() }
   })
 

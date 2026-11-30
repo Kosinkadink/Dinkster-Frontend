@@ -185,13 +185,14 @@ describe('CollectionPanel folder navigation', () => {
   it('keeps recovery inside one error banner and retains rows only for a failed reload of that list', async () => {
     let failed = true
     let complete = false
+    let status = 503
     const [tick, refresh] = createSignal(0)
     const [recursive, setRecursive] = createSignal(true)
     const [sort, setSort] = createSignal<CollectionPageRequest['sort']>('newest')
     const source: CollectionSource = {
       id: 'runs', label: 'Runs',
       page: async () => {
-        if (failed) throw new Error('private engine failure')
+        if (failed) throw new RequestFailure('GET', '/api/runs', status, 'private engine failure')
         if (complete) return { items: [file('complete')], total: 1 }
         return { items: [file('first')], total: 3, cursor: 'more' }
       },
@@ -241,6 +242,13 @@ describe('CollectionPanel folder navigation', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="collection-retry"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-entry="complete"]')).not.toBeNull())
     expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+    failed = true
+    status = 403
+    refresh(2)
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('You do not have access.'))
+    expect(root.querySelector('[data-testid="collection-retry"]')).toBeNull()
+    expect(root.querySelector('[data-entry="complete"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('private engine failure')
     unmount()
   })
 

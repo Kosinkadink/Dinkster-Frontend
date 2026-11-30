@@ -8985,7 +8985,10 @@ export class AppState {
     if (!source || !source.project || source.project !== record.project || source.project === project || source.mediaType !== WORKFLOW_MEDIA_TYPE || !source.labels.includes(label)) throw new Error('Source document is unavailable')
     if (!stillCurrent()) throw new Error('Import destination changed')
     await backend.connection.createLibraryRecord({ scope: LIBRARY_SCOPE, project, name: source.name, digest: source.digest, mediaType: source.mediaType, labels: source.labels })
-    if (stillCurrent()) this.savedBlueprintsChanged()
+    if (stillCurrent()) {
+      if (label === BLUEPRINT_LABEL) this.savedBlueprintsChanged()
+      else this.backendsTick.update((v) => v + 1)
+    }
   }
 
   /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
