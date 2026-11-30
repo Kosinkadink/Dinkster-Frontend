@@ -371,7 +371,7 @@ export function StorageFolders(props: {
 
   return <div class="storage-folders" data-testid="storage-folders">
     <Show when={error() && !leaving()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
-    <Show when={loadError()}><ProductPanelMessage tone="error" message={message('panel.loadFailed')}
+    <Show when={loadError()}><ProductPanelMessage tone="error" message={message('panel.storageLoadFailed')}
       action={<ProductTextButton disabled={busy()} label={message('common.tryAgain')} onClick={() => { void load() }} />} /></Show>
     <Show when={settings()} fallback={<Show when={!loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>

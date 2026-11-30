@@ -296,7 +296,7 @@ export function LibraryModels(props: {
   const folderCount = () => new Set(visible().flatMap((model) => model.variants.flatMap((variant) => providersFor(variant).map((location) => location.id)))).size
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
-    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.loadFailed')} action={
+    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.modelsLoadFailed')} action={
       <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} />
     } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>

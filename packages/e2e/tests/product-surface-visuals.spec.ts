@@ -578,7 +578,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: 'Could not load this panel' })
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load the Library' : 'Could not load assets' })
       await expect(state).not.toContainText('Engine not connected')
       await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
@@ -719,7 +719,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'library-toggle')
   await library.locator('.library-source-segmented label').filter({ hasText: /^Models$/ }).click()
   const models = library.getByRole('region', { name: 'Models', exact: true })
-  await expect(models.getByRole('alert')).toHaveText('Could not load this panel Try again')
+  await expect(models.getByRole('alert')).toHaveText('Could not load models Try again')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
   await models.getByRole('button', { name: 'Try again', exact: true }).click()

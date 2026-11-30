@@ -1383,7 +1383,7 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
+  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly failureMessage: string; readonly inset?: boolean; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
     const [retrying, setRetrying] = createSolidSignal(false)
     const disconnected = () => {
       backendsTick()
@@ -1412,7 +1412,7 @@ export function App(props: {
       } finally { setRetrying(false) }
     }
     return <Show when={disconnected() || error()} fallback={props.children}>
-      <ProductEmptyState tone={disconnected() ? 'warning' : 'error'} title={message(disconnected() ? 'panel.engineNotConnected' : 'panel.loadFailed')} action={
+      <ProductEmptyState class={props.inset ? 'rail-panel-body' : undefined} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
     </Show>
@@ -1457,7 +1457,7 @@ export function App(props: {
     /> : undefined}}
   </Show>
   const LibraryBody = () => (
-    <BackendMetadataState backend={libraryModelsBackend}>
+    <BackendMetadataState backend={libraryModelsBackend} inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       modelsFocus={libraryModelsFocus()}
@@ -1509,7 +1509,7 @@ export function App(props: {
   const AssetsPanelBody = () => <Show when={backends().find((backend) => backend.id === assetsBackendId()) ?? activeBackend()} keyed>
     {(backend) => {
       return backend.protocol === 'dinkster'
-      ? <BackendMetadataState independentMounts><AssetsBody
+      ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
           connection={backend.connection}
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
@@ -1787,7 +1787,7 @@ export function App(props: {
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
         <h3 class="run-section-title">{message('runs.section.finished')}</h3>
-        <BackendMetadataState independentMounts>
+        <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
