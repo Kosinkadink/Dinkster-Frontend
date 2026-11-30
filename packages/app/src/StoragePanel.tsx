@@ -261,7 +261,7 @@ export function StorageFolders(props: {
   const readFailure = (folders: readonly string[], reason: string, ids: readonly string[]) => <ProductPanelMessage tone="warning"
     message={<>{reason}<Show when={folders.length}><br /><code class="dinkster-mono" dir="ltr">{folders.join(', ')}</code></Show></>}
     action={<ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
-      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id)))) }} />} />
+      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }} />} />
   const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
     {readFailure([], folderFailureMessage(mount.error), [mount.id])}
   </Show>

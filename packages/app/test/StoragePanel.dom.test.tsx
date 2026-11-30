@@ -208,6 +208,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
   retry(root.querySelector('[data-mount-id="archive"]')!)
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(0))
+  expect(root.textContent).not.toContain('Folder settings saved.')
   expect(root.querySelector('[data-mount-id="archive"]')).not.toBeNull()
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.textContent).toContain('This folder cannot be reached.')
