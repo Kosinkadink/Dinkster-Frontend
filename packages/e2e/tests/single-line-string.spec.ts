@@ -424,13 +424,22 @@ test('opening a text and leaving it without typing stores nothing, whatever line
   await open()
   await expect(editor).toHaveAttribute('data-editor-surface', 'in-row')
   await expect(editor.getByText('3 lines', { exact: true })).toBeVisible()
+  expect(await editor.locator('.dinkster-canvas-side-representation-line').evaluate((element) => {
+    const text = (selector: string) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.querySelector(selector)!)
+      return range.getBoundingClientRect()
+    }
+    return text('.dinkster-canvas-closed-row-value').left - text('.dinkster-canvas-field-label').right
+  })).toBeGreaterThanOrEqual(12)
   const field = editor.locator('textarea')
   await expect(field).toHaveValue('one\ntwo\nthree')
   await page.keyboard.press('Control+Home')
   await page.screenshot({ path: test.info().outputPath('single-line-open.png'), animations: 'disabled' })
   expect(await field.evaluate((element: HTMLTextAreaElement) => {
     const style = getComputedStyle(element)
-    return { rows: element.rows, scrollbar: style.scrollbarWidth, oneRow: element.clientHeight < element.scrollHeight }
+    return { rows: element.rows, scrollbar: style.scrollbarWidth,
+      oneRow: element.clientHeight < element.scrollHeight && element.clientHeight === parseFloat(style.lineHeight) }
   })).toEqual({ rows: 1, scrollbar: 'none', oneRow: true })
   await page.keyboard.press('Control+Home')
   await page.keyboard.press('ArrowDown')
