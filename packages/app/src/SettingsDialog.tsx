@@ -18,11 +18,11 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
-import { ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 
 export interface PackSettingsClient {
   fetchPackSettings(packId: string): Promise<PackSettings>
@@ -43,40 +43,63 @@ function PackSettingsPanel(props: {
   const [saving, setSaving] = createSignal(false)
   let writes = Promise.resolve()
   let revision = 0
+  let generation = 0
   let stored: PackSettings | undefined
-  onMount(() => {
-    void props.client.fetchPackSettings(props.packId).then((result) => { stored = result; setSettings(result) }).catch((cause: unknown) => {
-      setError(failureMessage(cause))
-    })
+  const load = createMemo(() => {
+    const client = props.client
+    const packId = props.packId
+    const page = createPageLoad<PackSettings>()
+    const read = async () => {
+      try { return await client.fetchPackSettings(packId) }
+      catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed')) }
+    }
+    return { client, packId, page, read }
+  })
+  createEffect(() => {
+    const owner = load()
+    generation++
+    writes = Promise.resolve()
+    stored = undefined
+    setSettings(undefined)
+    setSaving(false)
+    setError(undefined)
+    onCleanup(() => { generation++ })
+    void owner.page.load(owner.read)
+  })
+  createEffect(() => {
+    const answer = load().page.value()
+    if (answer) { stored = answer; setSettings(answer) }
   })
   const update = async (name: string, value: string | number | boolean): Promise<void> => {
     const current = settings()
     if (current === undefined) return
+    const owner = load()
+    const active = generation
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })
     setSaving(true)
     setError(undefined)
     writes = writes.then(async () => {
+      if (active !== generation) return
       try {
-        stored = await props.client.updatePackSettings(props.packId, next)
+        const saved = await owner.client.updatePackSettings(owner.packId, next)
+        if (active !== generation) return
+        stored = saved
         if (submitted === revision) setSettings(stored)
       } catch (cause) {
-        if (submitted === revision) {
+        if (active === generation && submitted === revision) {
           setSettings(stored)
           setError(failureMessage(cause))
         }
       } finally {
-        if (submitted === revision) setSaving(false)
+        if (active === generation && submitted === revision) setSaving(false)
       }
     })
     await writes
   }
-  return <Show when={settings()} fallback={
-    <p class="pack-settings-status" role="status">
-      {error() ?? message('settingsDialog.pack.loading')}
-    </p>
-  }>{(loaded) => <div class="pack-settings" data-pack-id={props.packId}>
+  return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
+    <Show when={settings()}>{(loaded) => <div class="pack-settings" data-pack-id={props.packId}>
     <p class="pack-settings-status" aria-live="polite">{saving() ? message('settingsDialog.pack.saving') : ''}</p>
     <Show when={error()}>{(text) => <p class="pack-settings-error" role="alert">{text()}</p>}</Show>
     <For each={loaded().schema.required}>{(name) => {
@@ -110,7 +133,7 @@ function PackSettingsPanel(props: {
         </Show>
       </ProductSettingRow></div>
     }}</For>
-  </div>}</Show>
+  </div>}</Show></ProductPageLoad>
 }
 
 export const automaticFixGroups = [
