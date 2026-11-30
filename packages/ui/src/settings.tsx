@@ -39,12 +39,17 @@ export function ProductShortcutBindings(props: {
   onRemove: (index: number) => void
 }) {
   let root!: HTMLDivElement
-  createEffect(() => {
+  createEffect<number | undefined>((previous) => {
     const index = props.recordingIndex
-    if (index === undefined) return
+    if (index === undefined && previous === undefined) return
     queueMicrotask(() => {
-      if (props.recordingIndex === index) root.querySelector<HTMLButtonElement>(`[data-shortcut-index="${index}"]`)?.focus()
+      if (!root.isConnected || props.recordingIndex !== index) return
+      if (index === undefined && document.activeElement !== document.body && !root.contains(document.activeElement)) return
+      const target = root.querySelector<HTMLButtonElement>(`[data-shortcut-index="${index ?? previous}"]`)
+        ?? root.querySelector<HTMLButtonElement>('[data-add-shortcut]')
+      target?.focus()
     })
+    return index
   })
   const capture = (index: number, keys: () => string | undefined = () => undefined) => <ProductShortcutCapture
     id={index === 0 ? props.id : `${props.id}-${index}`}
@@ -62,6 +67,7 @@ export function ProductShortcutBindings(props: {
       {capture(props.combos.length)}
     </Show>
     <ProductButton id={props.combos.length === 0 && props.recordingIndex === undefined ? props.id : undefined}
+      data-add-shortcut
       aria-label={`${props.addLabel}: ${props.shortcutLabel(props.noneLabel)}`}
       intent="add" disabled={props.recordingIndex === props.combos.length} onClick={() => props.onRecord(props.combos.length)}>{props.addLabel}</ProductButton>
   </div>

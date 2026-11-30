@@ -267,4 +267,22 @@ test('settings search and controls remain reachable in a narrow viewport', async
     }
   })
   expect(containment).toEqual({ contentFits: true, controlsFit: true, scrollTailFits: true, documentFits: true })
+  await dialog.getByRole('combobox', { name: 'Search settings', exact: true }).fill('edit.redo')
+  const redo = dialog.locator('[data-command-id="edit.redo"]')
+  await expect(redo.locator('kbd')).toHaveText(['Ctrl+Shift+Z', 'Ctrl+Y'])
+  if (proofDir) await dialog.screenshot({ path: join(proofDir, 'settings-shortcuts-narrow.png') })
+  await redo.locator('[data-shortcut-capture]').nth(1).click()
+  await page.keyboard.down('Control')
+  await expect(redo.locator('[data-recording="true"] kbd')).toHaveText('Ctrl')
+  if (proofDir) await dialog.screenshot({ path: join(proofDir, 'settings-shortcuts-narrow-recording.png') })
+  expect(await redo.evaluate((element) => {
+    const row = element.getBoundingClientRect()
+    return [...element.querySelectorAll('button')].every((button) => {
+      const box = button.getBoundingClientRect()
+      return box.left >= row.left && box.right <= row.right
+    })
+  })).toBe(true)
+  await page.keyboard.press('Escape')
+  await page.keyboard.up('Control')
+  await expect(redo.locator('kbd')).toHaveText(['Ctrl+Shift+Z', 'Ctrl+Y'])
 })
