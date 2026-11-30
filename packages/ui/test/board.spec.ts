@@ -100,9 +100,25 @@ test('card controls edit without dragging, menus dismiss, and removal is undoabl
   page,
 }) => {
   await page.goto('/#board-cards')
+  await page.clock.install()
   const card = page.locator('[data-board-item="workflow-1"]')
   const blueprint = page.locator('[data-board-item="blueprint-1"]')
   const original = (await card.boundingBox())!
+  const name = card.locator('.dinkster-board-card-name')
+  const tooltip = page.getByRole('tooltip')
+  await expect(name).not.toHaveAttribute('title')
+  await name.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(0)
+  await name.evaluate((element) => { element.style.maxWidth = '80px' })
+  await page.mouse.move(0, 0)
+  await name.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText('Diner establishing shot')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await name.evaluate((element) => { element.style.maxWidth = '' })
+  await page.mouse.move(0, 0)
   await card
     .getByRole('textbox', { name: 'Prompt', exact: true })
     .fill('Morning light')

@@ -206,7 +206,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   const focusedElement = () => document.activeElement === keyboardFocused ? keyboardFocused : undefined
   const hasOpenSurface = (element: HTMLElement) => element.matches('[aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]')
   const hasVisibleLabel = (element: HTMLElement) => {
-    const label = element.querySelector<HTMLElement>('[data-tooltip-visible-label]')
+    const label = element.matches('[data-tooltip-visible-label]') ? element : element.querySelector<HTMLElement>('[data-tooltip-visible-label]')
     if (label === null || label.textContent?.trim() !== element.dataset['tooltipLabel']) return false
     // Compact window actions clip their label to a 1px box.
     const rect = label.getBoundingClientRect()
