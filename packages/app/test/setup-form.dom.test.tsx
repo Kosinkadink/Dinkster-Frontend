@@ -336,6 +336,38 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
 })
 
 it.each([
+  { source: 'kernel', minimum: '6.12', installed: '6.11', requirement: 'Linux kernel 6.12 or newer', update: 'Update Linux' },
+  { source: 'kernel', minimum: undefined, installed: '6.11', requirement: 'a newer Linux kernel', update: 'Update Linux' },
+  { source: 'module', minimum: undefined, installed: '99.2', requirement: 'a newer AMD driver', update: 'Update or repair the graphics driver' },
+  { source: undefined, minimum: '32.0', installed: '31.2', requirement: 'AMD driver 32.0 or newer', update: 'Update or repair the graphics driver' },
+] as const)('names the compared version in AMD warnings for $source with minimum $minimum', async ({ source, minimum, installed, requirement, update }) => {
+  vi.useFakeTimers()
+  const card = { id: '0', name: 'Radeon test board', vendor: 'amd' as const, reason: 'driver-too-old' as const, driver: installed,
+    ...(source ? { driverSource: source } : {}), ...(minimum ? { minimumDriver: minimum } : {}) }
+  let selected: string | null = null
+  vi.stubGlobal('fetch', async (url: string) => {
+    selected = new URL(url, location.href).searchParams.get('variant')
+    return answer({ plan: { ...plan, variant: selected, graphicsVendor: selected === 'linux-nvidia' ? 'nvidia' : null,
+      buildLabel: selected === 'linux-nvidia' ? 'NVIDIA graphics' : selected ? 'CPU only' : null,
+      unusableCards: [card] }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${card.name}: needs ${requirement}`)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update}, then check again.`)
+  if (minimum) expect(document.body.textContent).toContain(`has ${installed}.`)
+  else expect(document.body.textContent).not.toContain(installed)
+  button('Use CPU only').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update} and check again to use the card.`)
+  button('Change build').click()
+  await vi.advanceTimersByTimeAsync(0)
+  button('NVIDIA graphicsNeeds NVIDIA driver 580 or newer.').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain(`Not used: ${card.name}. Needs ${requirement}.`)
+})
+
+it.each([
   { reason: 'driver-too-old', driver: '1.18.40195', warning: 'Needs Intel driver 1.18.40196 or newer.' },
   { reason: 'driver-too-old', driver: null, warning: 'Needs Intel driver 1.18.40196 or newer.' },
   { reason: 'detection-tool-failed', driver: null, warning: 'Intel Arc B570: libze_intel_gpu failed, so its driver cannot be checked.' },
