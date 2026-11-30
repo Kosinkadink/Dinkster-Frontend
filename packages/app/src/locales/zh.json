@@ -2467,7 +2467,6 @@
   "projects.restore.failed": "无法恢复 {project}。",
   "setup.editorTitle": "在此计算机上设置 Dinkster",
   "setup.loading": "正在检查此计算机",
-  "wsl.hostBusy": "请等待当前操作完成。",
   "wsl.checking": "正在检查 WSL2",
   "wsl.unavailable": "此计算机上的 WSL2 尚未就绪。",
   "wsl.prepareDescription": "WSL2 已就绪。Dinkster 在其中使用独立的私有 Linux 环境。",

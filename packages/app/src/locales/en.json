@@ -2471,7 +2471,6 @@
   "projects.restore.failed": "{project} could not be restored.",
   "setup.editorTitle": "Set up Dinkster on this computer",
   "setup.loading": "Checking this computer",
-  "wsl.hostBusy": "Wait for the current operation to finish.",
   "wsl.checking": "Checking WSL2",
   "wsl.unavailable": "WSL2 is not ready on this computer.",
   "wsl.prepareDescription": "WSL2 is ready. Dinkster keeps its own private Linux environment there.",

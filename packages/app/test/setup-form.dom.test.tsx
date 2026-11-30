@@ -88,7 +88,8 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Downloading Linux environment')
   expect(button('Set up')).toBeUndefined()
-  expect(document.querySelector<HTMLInputElement>('input[value="windows"]')!.disabled).toBe(true)
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelled')
@@ -124,7 +125,8 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   document.body.append(toolbar)
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
   expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Cancel').disabled).toBe(false)
@@ -219,6 +221,8 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   }
   const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
   button(action).click()
+  await vi.advanceTimersByTimeAsync(0)
+  if (operation === 'prepare') expect(document.body.textContent).not.toContain('WSL2 is ready.')
   remount()
   await vi.advanceTimersByTimeAsync(0)
   expect(button(action)).toBeUndefined()
@@ -229,6 +233,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
+    expect(document.body.textContent).not.toContain('WSL2 is ready.')
     button('Check again').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Set up')).toBeUndefined()
@@ -249,7 +254,8 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   remount()
   await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
-    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button(action)).toBeUndefined()
     expect(button('Set up')).toBeUndefined()
   } else {
@@ -268,7 +274,8 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   } else {
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
-    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button('Prepare Linux environment')).toBeUndefined()
     expect(document.querySelector('.setup-actions button')).toBeNull()
     expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')

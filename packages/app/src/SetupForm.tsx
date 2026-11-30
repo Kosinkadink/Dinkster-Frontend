@@ -202,21 +202,22 @@ export function SetupForm(props: {
           <ProductPanel fill="quiet">
           <div class="dinkster-stack">
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
-              { value: 'windows', label: 'Windows', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
-              { value: 'wsl', label: 'WSL2', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
-            ]} onChange={(value) => { void changeHost(value) }} /></div>
+            <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
+              <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
+                { value: 'windows', label: 'Windows' },
+                { value: 'wsl', label: 'WSL2' },
+              ]} onChange={(value) => { void changeHost(value) }} /></div>
+            </Show>
           }</ProductField></Show>
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
-            <Show when={preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
               <Show when={wslStatus()!.available} fallback={<>
                 <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
                 <p class="dinkster-description">{wslStatus()!.detail}</p>
                 <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div>
               </>}>
-                <p>{message('wsl.prepareDescription')}</p>
+                <Show when={!preparation.failedRead() && !preparation.unresolvedStart()}><p>{message('wsl.prepareDescription')}</p></Show>
                 <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
               </Show>
             </Show>
@@ -245,6 +246,7 @@ export function SetupForm(props: {
           }</ProductField>
           <Show when={isWsl()}><p class="dinkster-description">{message('wsl.folderDescription')}</p></Show>
           </Show>
+          <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
           </div>
           </ProductPanel>
           <Show when={hostReady()}>
