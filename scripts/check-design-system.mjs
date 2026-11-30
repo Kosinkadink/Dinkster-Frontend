@@ -660,7 +660,12 @@ export async function checkDesignSystem(args = []) {
                 line(node),
                 'DOM attribute names must be statically declared',
               )
-            else if (attributes.includes('class')) check(second, true)
+            else if (
+              attributes.some(
+                (attribute) => String(attribute).toLowerCase() === 'class',
+              )
+            )
+              check(second, true)
           }
           if (
             node.expression.expression &&
