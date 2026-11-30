@@ -22,6 +22,9 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   let mountRequired = false
   let operator = true
   let refused = false
+  let queued = 0
+  let running: string[] = []
+  let queueUnavailable = false
   let release!: () => void
   const restarted = new Promise<void>((resolve) => { release = resolve })
   const requests: string[] = []
@@ -30,6 +33,9 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     const request = new URL(url)
     if (request.pathname === '/api/mounts') return json({ mounts: [], mountChangesAllowed: true, restartRequired: mountRequired })
     if (request.pathname === '/api/mounts/locations') return json({ mounts: [] })
+    if (request.pathname === '/memory/status') return queueUnavailable ? json({}, 503) : json({
+      devices: {}, queue: { queued, running, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
+    })
     if (request.pathname === '/api/models/settings') return operator ? json({
       settings: { version: 1, locations: [location], downloadLocation: null },
       locations: [{ ...location, mounts: [], enabled: true, active: !required }], revision: 'saved', project: 'default',
@@ -56,21 +62,46 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   expect(action()).toBeNull()
   selected.supervisor.set({ protocol: 1, state: 'ready' })
   expect(action()?.textContent).toBe('Restart engine')
-  action()!.click(); action()!.click()
-  expect(action()?.disabled).toBe(true)
-  expect(requests).toEqual(['POST http://storage-restart.test'])
-  release()
-  await vi.waitFor(() => expect(action()?.disabled).toBe(false))
-  expect(notice()).not.toBeNull()
+  const dialog = () => document.querySelector('dialog')
+  const dialogButton = (label: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
+  for (const work of ['queued', 'running']) {
+    queued = work === 'queued' ? 1 : 0
+    running = work === 'running' ? ['another-client-workflow'] : []
+    action()!.click()
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('The running workflow stops and is not resumed.'))
+    expect(requests).toEqual([])
+    expect(dialog()?.textContent).toContain('Restart the engine?')
+    dialogButton('Cancel').click()
+    expect(dialog()).toBeNull()
+  }
   refused = true
   action()!.click()
+  await vi.waitFor(() => expect(dialog()).not.toBeNull())
+  dialogButton('Restart engine').click()
   await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
+  expect(notice()?.textContent).toContain('Could not restart the engine')
+  expect(action()?.textContent).toBe('Try again')
+  expect(requests).toEqual(['POST http://storage-restart.test'])
+  queued = 0; running = []; queueUnavailable = true
+  action()!.click()
+  await vi.waitFor(() => expect(action()?.textContent).toBe('Try again'))
+  expect(requests).toHaveLength(1)
+  refused = false; queueUnavailable = false
+  action()!.click()
+  expect(action()).toBeNull()
+  await vi.waitFor(() => expect(requests).toHaveLength(2))
+  status.set('reconnecting')
+  expect(notice()?.textContent).toContain('Restart the engine to use these folder changes')
+  expect(action()).toBeNull()
+  status.set('connected')
+  release()
+  await vi.waitFor(() => expect(app.logs.get().filter((row) => row.message === 'requesting engine restart')).toHaveLength(2))
   expect(notice()).not.toBeNull()
+  expect(action()).toBeNull()
   required = false
   status.set('reconnecting')
   status.set('connected')
-  await vi.waitFor(() => expect(root.querySelector('[data-model-location="empty"]')).not.toBeNull())
-  expect(notice()).toBeNull()
+  await vi.waitFor(() => expect(notice()).toBeNull())
   const row = root.querySelector('[data-model-location="empty"]')!
   expect(row.textContent).toContain('0 models')
   expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull()

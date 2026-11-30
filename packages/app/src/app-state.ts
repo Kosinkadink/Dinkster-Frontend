@@ -9822,24 +9822,25 @@ export class AppState {
   }
 
   /**
-   * POST /supervisor/engine/restart for a failed/stopped engine, then
+   * POST /supervisor/engine/restart for the selected engine, then
    * resume polling so the starting -> ready transition is narrated.
    */
-  async restartEngine(backend: Backend): Promise<void> {
-    if (backend.protocol !== 'dinkster') return
+  async restartEngine(backend: Backend): Promise<boolean> {
+    if (backend.protocol !== 'dinkster') return false
     this.log('info', backend.label, 'requesting engine restart')
     const result = await restartSupervisorEngine(backend.baseUrl, globalThis.fetch)
     // Removal and re-addition can reuse a ConnectionId. Exact object liveness
     // prevents the retired request from cancelling or polling the new backend.
-    if (!this.backends.get().includes(backend)) return
+    if (!this.backends.get().includes(backend)) return false
     if (!result.ok) {
       this.log('error', backend.label, `engine restart failed: ${result.error}`)
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'runtime', 'supervisor.restartFailed', `[${backend.label}] engine restart failed: ${result.error}`),
       ])
-      return
+      return false
     }
     this.superviseBackend(backend)
+    return true
   }
 
   /**

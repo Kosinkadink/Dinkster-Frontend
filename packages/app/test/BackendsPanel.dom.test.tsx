@@ -162,7 +162,7 @@ describe('BackendsPanel', () => {
     backend.schemaState.set({ status: 'error', message: 'raw.schema.failure' })
     backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'raw.engine.detail', engine: { exitCode: 2 } })
     let finish!: () => void
-    vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(true) }))
     const { root } = mount(app)
     button(root, 'Add backend').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
