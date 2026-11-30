@@ -23,7 +23,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
   if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
   if (state.kind === 'no-match') {
     const action = widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined
-    return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')} action={action} />
+    return <ProductEmptyState title={message('assets.state.noMatch.title')} action={action} />
   }
   return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
@@ -106,10 +106,9 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
 
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={outputUnconfigured()}>
-      <div data-testid="assets-output-unconfigured"><ProductNotice>
-        {message('assets.output.none')}{' '}
-        <ProductTextButton label={message('assets.storage.open')} onClick={() => props.onOpenStorage?.()} />
-      </ProductNotice></div>
+      <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
+        <ProductTextButton label={message('storagePanel.title')} onClick={() => props.onOpenStorage?.()} />
+      } />
     </Show>
     <Show when={discoveryError()}>
       <div data-testid="assets-error"><ProductErrorBanner onDismiss={() => setDiscoveryError(undefined)}>
@@ -140,6 +139,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         }}
         refreshTick={refreshTick} modeKey={VIEW_PREFERENCE_KEY} searchPriority="primary"
         searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
+        errorMessage={message('panel.assetsLoadFailed')}
         toolbarActions={<ProductSelect testId="asset-sort-select" ariaLabel={message('assets.order.label')} selectedId={sort()}
           options={(['newest', 'name', 'path'] as const).map((value) => ({ id: value, label: message(`assets.order.${value}`), value }))}
           onSelect={(option) => setSort(option.value)} />}

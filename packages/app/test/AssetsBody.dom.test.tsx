@@ -299,10 +299,10 @@ describe('Assets dock body', () => {
     const opened = vi.fn()
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" onOpenStorage={opened} />, root)
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('No output mount is configured.'))
+      await vi.waitFor(() => expect(root.textContent).toContain('No output mount configured'))
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       expect(document.querySelector('[data-option-id="mount:inputs"]')).not.toBeNull()
-      const links = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Open Storage')
+      const links = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Storage')
       expect(links).toHaveLength(1); links[0]!.click()
       expect(opened).toHaveBeenCalledOnce()
     } finally { dispose() }
@@ -376,7 +376,7 @@ describe('Assets dock body', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
-      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load All mounts.'))
+      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load assets'))
       expect(root.textContent).not.toContain('index unavailable')
       expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull()
       const source = root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!
@@ -384,7 +384,7 @@ describe('Assets dock body', () => {
       expect(root.querySelector('[role="tablist"]')).toBeNull()
       source.click()
       document.querySelector<HTMLElement>('[data-option-id="mount:broken"]')!.click()
-      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load broken.'))
+      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load assets'))
       expect(source.textContent).toContain('broken')
     }
     finally { dispose() }

@@ -189,6 +189,53 @@ describe('native open-time replacement', () => {
     expect(app.adjustmentNotices.get().has(app.activeTab()!.id)).toBe(false)
   })
 
+  it.each(['apply', 'ask'] as const)('uses newly decoded file limits with the %s correction policy and preserves undo', async (policy) => {
+    const backend = app.backends.get()[0]!
+    const asset = { digest: `blake3:${'d'.repeat(64)}`, name: 'wrong.txt', size: 42,
+      mediaType: 'application/octet-stream', virtualPath: '' }
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    let release!: (value: unknown) => void
+    let started!: () => void
+    const began = new Promise<void>((resolve) => { started = resolve })
+    vi.spyOn(backend.connection, 'fetchAssetMetadata').mockImplementation(async () => {
+      started()
+      return new Promise((resolve) => { release = resolve })
+    })
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: asset.digest, status: 'available' }])
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    backend.fileFacts.reset(true)
+    app.settings.set('automaticFixes.numberOutsideLimits', policy)
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', accept: ['image/*'] } },
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0, max: { formula: 'width(image)' }, step: 4 } },
+    ] } } }))
+    const source = document()
+    await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { image: asset, amount: 40 } },
+    } } } }, 'Decoded numeric limit')
+    const tab = app.activeTab()!
+    const amount = () => tab.store.doc.graphs.g0!.nodes.first!.values.amount
+    await began
+    expect(amount()).toBe(40)
+    expect(app.scanTabNumberFixes(tab)).toEqual([])
+    release({ digest: asset.digest, metadata: { facts: { width: 13, height: 7 } } })
+    await vi.waitFor(() => expect(backend.fileFacts.read(asset.digest)?.width).toBe(13))
+    if (policy === 'apply') {
+      await vi.waitFor(() => expect(amount()).toBe(12))
+      expect(app.adjustmentNotices.get().has(tab.id)).toBe(true)
+    } else {
+      await vi.waitFor(() => expect(app.scanTabNumberFixes(tab)).toHaveLength(1))
+      expect(amount()).toBe(40)
+      expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+      await app.problemFixes.apply(tab, app.problemFixes.scan(tab))
+      expect(amount()).toBe(12)
+    }
+    expect(tab.store.undo()).toBe(true)
+    expect(amount()).toBe(40)
+    expect(tab.store.canUndo).toBe(false)
+  })
+
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [

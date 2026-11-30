@@ -8,10 +8,7 @@
 }
 
 .extensions-panel-intro { margin-bottom: var(--dinkster-space-12); }
-.extensions-panel-intro h2,
-.extensions-panel-intro p { margin: 0; }
-.extensions-panel-intro h2 { font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }
-.extensions-panel-intro p { margin-top: var(--dinkster-space-4); color: var(--dinkster-text-secondary); }
+.extensions-panel-intro h2 { margin: 0; font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }
 .extension-pack-list,
 .extension-category-list { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 
@@ -112,4 +109,3 @@
 @media (pointer: coarse) {
   .extensions-panel .product-checkbox { min-width: 44px; min-height: 44px; touch-action: manipulation; }
 }
-

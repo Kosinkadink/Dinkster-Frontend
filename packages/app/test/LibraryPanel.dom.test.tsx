@@ -652,7 +652,6 @@ describe('LibraryPanel', () => {
     setLocale('de-DE')
     const transition = root.querySelector<HTMLElement>('[data-testid="library-source-transition"]')!
     expect(transition.textContent).toContain('[Lade templates]')
-    expect(transition.textContent).toContain('[Lese Templates von Studio backend.]')
     expect(transition.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('[Ergebnisse: Templates]')
     releaseTemplates({ items: [], total: 0 })
     dispose()
@@ -695,7 +694,6 @@ describe('LibraryPanel', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(tabs[1]))
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search templates')
     await vi.waitFor(() => expect(root.textContent).toContain('No templates available'))
-    expect(root.textContent).toContain('No workflow templates are available from Studio backend.')
     setBackendContext({ ...backend, status: 'disconnected' })
     await vi.waitFor(() => expect(root.querySelector('.library-backend-context')?.textContent).toContain('disconnected'))
     expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('templates')
@@ -800,7 +798,7 @@ describe('LibraryPanel', () => {
 
     const failed: CollectionSource = { id: 'templates', label: 'Templates', page: async () => { throw new RequestFailure('GET', '/api/templates', 503, 'catalog offline') } }
     const disposeFailed = render(() => <LibraryPanel backend={() => backend} sources={[failed]} />, root)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load Templates.'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load templates'))
     expect(root.querySelector('[data-testid="library-detail-rail"]')).toBeNull()
     expect(root.querySelector('[role="alert"] [data-testid="collection-retry"]')).not.toBeNull()
     expect(root.textContent).not.toContain('catalog offline')
@@ -808,7 +806,6 @@ describe('LibraryPanel', () => {
 
     const disposeHistory = render(() => <LibraryPanel backend={() => backend} sources={[source('history', 'History', [])]} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-collection-state="empty"]')?.textContent).toContain('No local execution snapshots'))
-    expect(root.textContent).toContain('backend acceptance')
     disposeHistory()
   })
 

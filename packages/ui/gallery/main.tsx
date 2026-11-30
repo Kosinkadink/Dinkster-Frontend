@@ -74,10 +74,12 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductPanelMessage,
   ProductProgress,
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPathInput,
   ProductRadio,
   ProductSection,
   ProductSegmented,
@@ -376,10 +378,10 @@ function Gallery() {
                     {(attributes) => <ProductSelect {...attributes} value={formMount()} onChange={setFormMount}
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
-                  <ProductField label="Folder" layout="inline"
+                  <ProductField label="Folder" layout="responsive"
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
-                    {(attributes) => <ProductTextInput {...attributes} value={formFolder()}
+                    {(attributes) => <ProductPathInput {...attributes} value={formFolder()}
                       onInput={(event) => setFormFolder(event.currentTarget.value)} />}
                   </ProductField>
                   <ProductField layout="self-labeled">
@@ -387,6 +389,16 @@ function Gallery() {
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
                 </ProductPanel>
+              </Section>
+              <Section title="Divided source rows" components="ProductField, ProductPathInput">
+                <div class="dinkster-stack" data-divided>
+                  <ProductField label="Folder" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="/work/source" />
+                  }</ProductField>
+                  <ProductField label="Git address" layout="responsive">{(attributes) =>
+                    <ProductPathInput {...attributes} value="https://example.com/source.git" />
+                  }</ProductField>
+                </div>
               </Section>
               <Section title="Progress" components="ProductProgress">
                 <For each={[
@@ -1198,6 +1210,11 @@ function Gallery() {
                   columns={[{ label: 'Package', cell: (row: string) => row }]}
                   rows={[]}
                 />
+              </Section>
+              <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
+                <ProductPanelMessage message="No packs installed" />
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>

@@ -9,7 +9,7 @@ import Star from 'lucide-solid/icons/star'
 import Lock from 'lucide-solid/icons/lock'
 import Plus from 'lucide-solid/icons/plus'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
-import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductErrorBanner, ProductField, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductErrorBanner, ProductField, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
@@ -41,11 +41,17 @@ export function StoragePanel(props: {
         onChange={setSelected} />
     </Show>
     <Show when={backend().protocol === 'dinkster' ? backend() as NativeBackend : undefined} keyed
-      fallback={<ProductNotice>{message('storagePanel.noFolders')}</ProductNotice>}>
-      {(native) => <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme={theme()}
+      fallback={<ProductPanelMessage message={message('storagePanel.noFolders')} />}>
+      {(native) => {
+        const status = useSignal(native.connection.status)
+        return <Show when={status() === 'connected'} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
+          action={<ProductTextButton label={message('common.tryAgain')} onClick={() => void props.app.startBackend(native)} />} />}>
+        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme={theme()}
         onFailure={(detail) => props.app.recordHostLog('error', 'Storage', detail)}
         focus={props.focusBackend?.id === native.id ? props.focusBackend : undefined} onOpenAssets={(id) => props.onOpenAssets(native, id)}
-        onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />}
+        onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />
+        </Show>
+      }}
     </Show>
   </section>
 }
@@ -64,6 +70,7 @@ export function StorageFolders(props: {
   const [locations, setLocations] = createSignal<MountLocations>()
   const [models, setModels] = createSignal<ModelSettingsState>()
   const [error, setError] = createSignal('')
+  const [loadError, setLoadError] = createSignal('')
   const [operatorNotice, setOperatorNotice] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders'>()
@@ -92,9 +99,9 @@ export function StorageFolders(props: {
       setLocations(paths.status === 'fulfilled' ? paths.value : undefined)
       setModels(modelState.status === 'fulfilled' ? modelState.value : undefined)
       setOperatorNotice(paths.status === 'rejected' || modelState.status === 'rejected')
-      setError('')
+      setLoadError('')
     } catch (cause) {
-      if (current()) setError(failureMessage(cause, message('request.storageLoadFailed')))
+      if (current()) setLoadError(failureMessage(cause, message('request.storageLoadFailed')))
     }
   }
   createEffect(() => {
@@ -105,6 +112,7 @@ export function StorageFolders(props: {
     setLocations(undefined)
     setModels(undefined)
     setError('')
+    setLoadError('')
     setOperatorNotice(false)
     setNotification(undefined)
     setBusy(false)
@@ -362,18 +370,20 @@ export function StorageFolders(props: {
     </Show>
 
   return <div class="storage-folders" data-testid="storage-folders">
-    <Show when={error() && !leaving()}><ProductErrorBanner onDismiss={() => setError('')}>{error()} <ProductButton disabled={busy()} onClick={() => { void load() }}>{message('projectFolders.refresh')}</ProductButton></ProductErrorBanner></Show>
-    <Show when={settings()} fallback={<Show when={!error()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
+    <Show when={error() && !leaving()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
+    <Show when={loadError()}><ProductPanelMessage tone="error" message={message('panel.storageLoadFailed')}
+      action={<ProductTextButton disabled={busy()} label={message('common.tryAgain')} onClick={() => { void load() }} />} /></Show>
+    <Show when={settings()} fallback={<Show when={!loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
       <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>
         <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
         <Show when={usedModels().length > 0}><ProductList label={message('storagePanel.models')} variant="grouped"><For each={usedModels()}>{modelRow}</For></ProductList></Show>
-        <Show when={usedModels().length === 0}><p class="dinkster-metadata">{message('storagePanel.noModels')}</p></Show>
+        <Show when={usedModels().length === 0}><ProductPanelMessage message={message('storagePanel.noModels')} /></Show>
         <div class="storage-group-heading"><h3>{message('storagePanel.folders')}</h3><Show when={settings()?.mountChangesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('folders')} label={message('storagePanel.add')} /></Show></div>
         <Show when={folders().length > 0}><ProductList label={message('storagePanel.folders')} variant="grouped"><For each={folders()}>{(mount) => folderRow(mount, true)}</For></ProductList></Show>
-        <Show when={folders().length === 0}><p class="dinkster-metadata">{message('storagePanel.noProjectFolders')}</p></Show>
+        <Show when={folders().length === 0}><ProductPanelMessage message={message('storagePanel.noProjectFolders')} /></Show>
         <Show when={unusedCount() > 0}><ProductDisclosure title={message('storagePanel.unused', { count: unusedCount() })}>
           <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="grouped"><For each={unusedModels()}>{modelRow}</For><For each={unusedFolders()}>{(mount) => folderRow(mount, false)}</For></ProductList>
         </ProductDisclosure></Show>

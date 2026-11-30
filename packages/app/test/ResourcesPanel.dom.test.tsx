@@ -42,7 +42,7 @@ it('rejects a base response superseded by push and details invalidated by closin
   controller.dispose()
 })
 
-it('ends initial loading after a telemetry failure, including after dismissal and recovery', async () => {
+it('ends initial loading after a telemetry failure and retries before recovery', async () => {
   let reject: ((reason: Error) => void) | undefined
   let push: ((next: MemoryStatus) => void) | undefined
   const connection = {
@@ -55,13 +55,14 @@ it('ends initial loading after a telemetry failure, including after dismissal an
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   expect(root.textContent).toContain('Loading resources...')
   reject!(new RequestFailure('GET', '/memory/status', 503, 'Telemetry unavailable.')); await flush()
-  expect(root.textContent).toContain('Telemetry unavailable.')
+  expect(root.textContent).toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(root.textContent).not.toContain('Telemetry unavailable.')
+  expect(root.textContent).toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
   push!(payload); await flush()
   expect(root.textContent).toContain('Measured GPU')
+  expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.textContent).not.toContain('Loading resources...')
   unmount()
 })

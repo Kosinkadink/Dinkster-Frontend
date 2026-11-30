@@ -178,6 +178,7 @@ import {
   type CompileArtifact,
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
+import { FileFacts } from './file-facts.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
@@ -193,6 +194,7 @@ import {
   probeSupervisorStatus,
   reconcileDinksterExecutions,
   restartSupervisorEngine,
+  requestWithDeadline,
   subscribeRequestFailures,
   type ConnectionStatus,
   type ModelDownloadJob,
@@ -2533,6 +2535,7 @@ interface BackendBase {
    * answer. Its partition follows the held schema epoch.
    */
   readonly lookups: LookupClient
+  readonly fileFacts: FileFacts
   /** Counts changes to what `lookups` holds, so views that show answers rebuild. */
   readonly lookupGeneration: Signal<number>
   /** Clear remote-choice authority after a schema/server generation change. */
@@ -3225,7 +3228,8 @@ export class AppState {
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])
   readonly logsDropped: Signal<number> = createSignal(0)
-  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests', failure.message), true)
+  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests',
+    failure.serverMessage === undefined ? failure.message : `${failure.message}: ${failure.serverMessage}`), true)
   /**
    * All connected backends; index 0 is the default (never removable). Most
    * users have exactly one and see none of the multi-backend chrome.
@@ -4768,6 +4772,7 @@ export class AppState {
 
   private refreshWorkflowAssets(tab: Tab): void {
     if (this.disposed || tab.execution) return
+    this.refreshWorkflowFileFacts(tab)
     this.refreshWorkflowModels(tab)
     const backend = this.backendForTab(tab)
     const occurrences = workflowAssetOccurrences(tab.store.doc)
@@ -4814,6 +4819,7 @@ export class AppState {
               occurrence: { instancePath: occurrence.instancePath.map(asNodeId), node: asNodeId(node) },
             } }),
             data: { name: asset.name, backend: backend.label, graph, node, input,
+              nodeMessage: `${asset.name} is missing on ${backend.label}.`,
               digest: asset.digest, virtualPath: asset.virtualPath, index,
               ...(model === undefined ? {} : { kind: model.kind }),
               ...(hint ? { lastKnownMachine: hint.machine, lastKnownPaths: [...hint.paths] } : {}) },
@@ -4833,6 +4839,28 @@ export class AppState {
       signal.addEventListener('abort', () => resolve(), { once: true })
       void observation.then(resolve, resolve)
     })
+  }
+
+  private refreshWorkflowFileFacts(tab: Tab): void {
+    const backend = this.backendForTab(tab)
+    const provider = backend.fileFacts
+    const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
+    if (backend.connection.status.get() === 'connected') {
+      for (const digest of new Set(occurrences.map(({ asset }) => asset.digest))) void provider.ensure(digest)
+    }
+    const diagnostics = occurrences.flatMap(({ graph, node, input, asset, instancePath }) => {
+      const reason = provider.reason(asset.digest)
+      return reason === undefined ? [] : [diag('warning', 'validation', 'asset.facts.failed', `${asset.name}: ${reason}`, {
+        refs: [{ graphId: graph, nodeId: node, valueKey: input, direction: 'input' }],
+        ...(instancePath === undefined ? {} : { anchor: {
+          occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) },
+        } }),
+      })]
+    })
+    const previous = this.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'asset.facts.failed')
+    if (JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
+      this.replaceProblems(tab.id, [...this.problems.get().filter((problem) => problem.owner === tab.id && problem.code !== 'asset.facts.failed'), ...diagnostics])
+    }
   }
 
   /** Rebind document watchers when a tab id starts naming a different session. */
@@ -5301,6 +5329,24 @@ export class AppState {
         registryStaticUrl: () => this.settings.get<string>('search.registryUrl'),
         keepSchemas: (payload) => void keepSchemas(baseUrl, project, payload),
       })
+      const fileFacts = new FileFacts((digest, signal) => connection.fetchAssetMetadata(digest, { scope: LIBRARY_SCOPE, signal }))
+      let previousFileFacts: ElaborateOptions['fileFacts'] = () => undefined
+      const disposeFileFacts = fileFacts.generation.subscribe(() => queueMicrotask(() => {
+        if (this.disposed || !this.backends.get().includes(nativeBackend)) return
+        lookupGeneration.update((value) => value + 1)
+        this.backendsTick.update((value) => value + 1)
+        const held = new Map<string, ReturnType<typeof fileFacts.read>>()
+        for (const tab of this.tabs.get()) {
+          if (tab.execution || this.backendForTab(tab) !== nativeBackend) continue
+          for (const { asset } of workflowAssetOccurrences(tab.store.doc, registry.get()?.resolve)) held.set(asset.digest, fileFacts.read(asset.digest))
+          if (this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') continue
+          const before = this.scanTabProblemFixes(tab, tab.store.doc, { fileFacts: previousFileFacts })
+          const fixes = this.scanTabProblemFixes(tab).filter((fix) => fix.kind === 'number' &&
+            !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
+          void this.applyProblemFixes(tab, fixes, true)
+        }
+        previousFileFacts = (digest) => held.get(digest)
+      }))
       // Epoch-gated registry refresh (schema_changed / composition_complete
       // pings are invalidations, never deltas). Coalesced: one fetch in
       // flight, newer targets fold in; skip entirely when the held table is
@@ -5483,6 +5529,7 @@ export class AppState {
         startRefresh('reconnect')
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
+        fileFacts.reset(status === 'connected')
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
@@ -5526,6 +5573,7 @@ export class AppState {
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
       const disposeLookupFiles = connection.onMountsChanged(() => {
+        fileFacts.reset()
         this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
@@ -5572,6 +5620,7 @@ export class AppState {
         ...base,
         protocol,
         connection,
+        fileFacts,
         refreshDiagnostics: () => refreshDiagnostics(),
         dispose: () => {
           compositionRequest += 1
@@ -5585,6 +5634,8 @@ export class AppState {
           disposeLookupChanges()
           disposeLookupFiles()
           disposeConnection()
+          disposeFileFacts()
+          fileFacts.reset(false)
           scopedClient.dispose()
           lookups.dispose()
         },
@@ -5957,16 +6008,18 @@ export class AppState {
   /** Every occurrence is checked: siblings can store different promoted values. */
   scanTabProblemFixes(tab: Tab, document = tab.store.doc, options: {
     readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
+    readonly fileFacts?: ElaborateOptions['fileFacts']
     readonly resolve?: SchemaResolver
     readonly keptOnly?: boolean
   } = {}): readonly StoredProblemFix[] {
     if (tab.execution || this.registryForTab(tab) === undefined || options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size) return []
-    const { lookupAnswers, resolve } = options
+    const { lookupAnswers, fileFacts, resolve } = options
     const fixes = new Map<string, StoredProblemFix>()
     // Keep definition-only causes: promoted fields can hide a definition's stored values.
     const occurrenceCauses = new Set<string>()
     for (const place of this.tabNodePlaces(tab, document)) {
-      const host = { ...createActionHost(this, undefined, place, resolve), ...(lookupAnswers === undefined ? {} : { lookupAnswers }) }
+      const host = { ...createActionHost(this, undefined, place, resolve), ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
+        ...(fileFacts === undefined ? {} : { fileFacts }) }
       for (const fix of [...storedNumberFixes(document, place, host), ...storedRuleFixes(document, place, host)]) {
         const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
         if (place.instancePath?.length) occurrenceCauses.add(cause)
@@ -9789,7 +9842,7 @@ export class AppState {
       ...(registry.graphFeatures ? { graphFeatures: registry.graphFeatures } : {}),
       // An automatic lookup field copied into another node passes on the
       // answer its row shows; a frozen view of a run calls no lookups.
-      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups) } : {}),
+      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read } : {}),
     }
   }
 
@@ -11032,10 +11085,14 @@ export class AppState {
         ...(registry.server === undefined ? {} : { server: registry.server }), frontendVersion: FRONTEND_VERSION,
       })
       if (stamp) document = { ...document, environment: stamp }
+      await requestWithDeadline(() => Promise.all([...new Set(workflowAssetOccurrences(document, resolve)
+        .map(({ asset }) => asset.digest))].map((digest) => backend.fileFacts.ensure(digest))), undefined, controller.signal)
+      if (!current()) return undefined
       const input: CompileInput = { document, revision: entry.session.revision, resolve, scope: { kind: 'full' },
         connection: backend.id, schemaHash: registry.hash,
         ...(registry.graphFeatures === undefined ? {} : { graphFeatures: registry.graphFeatures }),
-        lookupAnswers: lookupAnswersOf(backend.lookups), pickCandidate: ({ count }) => Math.floor(Math.random() * count),
+        lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read,
+        pickCandidate: ({ count }) => Math.floor(Math.random() * count),
       }
       let result = compile(input)
       if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))

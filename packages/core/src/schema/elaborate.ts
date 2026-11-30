@@ -586,7 +586,7 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
 export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
 
 export interface ElaboratedInterface {
-  /** Ordered as the body declares; members appear in their stored order at their group's place. */
+  /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
@@ -728,6 +728,14 @@ export interface ElaborateOptions {
    * lookups are not called, such as node search and registry previews.
    */
   readonly lookupAnswers?: (lookup: string, args: readonly Json[]) => LookupAnswerState | undefined
+  /**
+   * Already-authorized decoded answers held for the node's target engine,
+   * keyed by digest. Reading here must not start requests; an absent answer
+   * leaves its facts unknown. The host owns loading and failure diagnostics.
+   * JSON numbers for dimensions and frame counts become formula integers;
+   * rates and durations stay decimals, including integral rates and durations.
+   */
+  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -1377,7 +1385,7 @@ function elaboratePass(
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
     const sizes = new Map<string, number>()
-    for (const name of names.assets) for (const fact of ['filename', 'kind']) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
       if (unknown.has(name)) return undefined
       const constant = fixed.get(name)
       const path = where.get(name)
@@ -1386,6 +1394,14 @@ function elaboratePass(
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       if (!isAssetRefValue(value)) return undefined
       if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
+      if (fact !== 'kind') {
+        const numeric = options.fileFacts?.(value.digest)?.[fact]
+        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
+        if (fact === 'width' || fact === 'height' || fact === 'frames') {
+          return Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined
+        }
+        return numeric
+      }
       if (value.mediaType === '') return undefined
       const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
       return kind === 'model' ? '3d' : kind ?? 'file'
@@ -2098,6 +2114,9 @@ function elaboratePass(
       ...(row.keys.kind === 'numbered' ? { seq: keyPosition(row.keys, members.at(-1)!)! + 1 } : {}),
     })
 
+    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string' && schema.selector?.group !== path
+      ? new Map<string, ElaboratedItem[]>() : undefined
+    const membersStart = items.length
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
     /** Emit one member; returns whether it is in use (a stored value or a wire). */
     const member = (position: number, key: string, ghost: boolean, dormant = false): boolean => {
@@ -2169,6 +2188,7 @@ function elaboratePass(
           ...boxed(scope),
         })
       }
+      namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
         (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
@@ -2221,6 +2241,12 @@ function elaboratePass(
     for (const [index, key] of offered.entries()) {
       if (halted) return
       member(storedCount + index, key, true)
+    }
+    // Reorder complete member chunks only after emission, preserving stored
+    // ordinals, formula evaluation order and the spare's materialization frames.
+    if (namedItems && row.keys.kind === 'named') {
+      items.splice(membersStart, items.length - membersStart,
+        ...row.keys.names.flatMap((key) => namedItems.get(key) ?? []))
     }
     if (grows === 'button' && !scope.ghost && !scope.hidden && storedCount + offered.length < limit) {
       const key = fresh()
