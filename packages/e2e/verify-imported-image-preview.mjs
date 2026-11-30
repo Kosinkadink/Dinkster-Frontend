@@ -29,7 +29,6 @@ const result = {
   descriptor: asset,
   sourceSha256: transfer.sha256,
   expectedDimensions: { width, height },
-  cacheControl: "Asset fetches use no-store for diagnosis only",
   uploads: [],
   assetReads: [],
   failedRequests: [],
@@ -41,21 +40,6 @@ try {
   for (const viewport of [{ width: 390, height: 844 }]) {
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(30_000);
-    await page.addInitScript((digest) => {
-      const fetchAsset = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        const url = new URL(
-          input instanceof Request ? input.url : input,
-          location.href,
-        );
-        return fetchAsset(
-          input,
-          url.pathname === `/api/assets/${encodeURIComponent(digest)}`
-            ? { ...init, cache: "no-store" }
-            : init,
-        );
-      };
-    }, asset.digest);
     page.on("requestfailed", (request) => {
       result.failedRequests.push({
         viewport,

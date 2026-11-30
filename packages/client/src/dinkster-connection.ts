@@ -3786,7 +3786,10 @@ export class DinksterConnection {
 
   /** Fetch opaque asset bytes without corrupting images through text decoding. */
   async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, signal ? { signal } : undefined)
+    // Large binary previews must not depend on the browser's HTTP cache capacity.
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, {
+      cache: 'no-store', ...(signal ? { signal } : {}),
+    })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await requestFailure(res)
     return res.arrayBuffer()
