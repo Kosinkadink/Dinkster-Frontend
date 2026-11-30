@@ -165,7 +165,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   empty = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
   await settle()
-  expect(document.body.textContent).toContain('No recorded installation history')
+  expect(document.body.textContent).not.toContain('No recorded installation history')
+  expect(document.body.textContent).not.toContain('History')
   expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   unavailable = true
   globalThis.dispatchEvent(new Event('focus'))
@@ -296,7 +297,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain(nightly.root)
   expect(facts().textContent).toContain('NVIDIA graphics')
   expect(facts().textContent).toContain('WSL2')
-  expect(facts().textContent).toContain('Dinkster-Desktop')
+  expect(facts().textContent).toContain('WSL2 - private Linux disk')
   const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Copy Windows model folder')!
   expect(copyButton).toBeDefined()
   copyButton.click()
@@ -471,6 +472,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   expect(toggle().disabled).toBe(true)
+  expect(document.body.textContent).toContain('Off: packs run with your own access')
   expect(document.querySelector('details')?.textContent).toContain('bubblewrap is missing')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
@@ -480,7 +482,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('The engine did not answer.')
-  expect(document.body.textContent).toContain('Changes apply when the engine restarts.')
+  expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
+  expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -533,6 +536,13 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
   const input = () => dialog().querySelector('input')!
   const enter = (value: string) => { input().value = value; input().dispatchEvent(new Event('input', { bubbles: true })) }
+  const allow = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Allow')!
+  expect(allow.disabled).toBe(false)
+  allow.focus()
+  dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(document.activeElement).toBe(input())
+  expect(addresses).toHaveLength(2)
   enter('bad')
   dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await settle()
@@ -1334,12 +1344,13 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   try {
     await settle()
     if (operation === 'restart') {
-      expect(button(label)).toBeUndefined()
+      expect(button(label)!.disabled).toBe(false)
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
       expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
       document.querySelector<HTMLButtonElement>('.dinkster-toast button')!.click()
     }
+    expect(document.body.textContent).toContain('Changes apply when the engine restarts.')
     expect(button(label)!.disabled).toBe(false)
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
     expect(button(label)).toBeUndefined()
@@ -1380,7 +1391,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     if (operation === 'restart') {
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
-      expect(button(label)).toBeUndefined()
+      expect(button(label)!.disabled).toBe(false)
     }
   } finally { dispose() }
 })

@@ -101,7 +101,7 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
     <Show when={!control.busy() || control.failedRead() && !control.job()}><ProductTextButton label={message('wsl.copyModels')} disabled={props.disabled || control.failedRead()}
       onClick={() => { void control.start('copy-models') }} /></Show>
     <WslJobProgress control={control} />
-    <Show when={control.failedRead() && !dismissed()}><ProductErrorBanner onDismiss={() => setDismissed(true)}>{message('wsl.readFailed')}
+    <Show when={control.failedRead() && !dismissed()}><ProductErrorBanner onDismiss={() => setDismissed(true)}>{message('wsl.copyReadFailed')}
       <Show when={control.job()}><ProductTextButton label={message('setup.retry')} onClick={control.retry} /></Show>
     </ProductErrorBanner></Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />

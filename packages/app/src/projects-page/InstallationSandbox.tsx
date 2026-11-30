@@ -102,19 +102,14 @@ export function InstallationSandbox(props: {
                 disabled={changing() || readiness.pending() || Boolean(readiness.error()) || !status.available && !status.sandboxPacks}
                 onChange={(next) => { void change(next) }} />
               <span>{message('installations.sandbox.switch')}</span>
-              <Show when={status.available}><span class="dinkster-description">{message('installations.sandbox.available')}</span></Show>
             </div>
-            <Show when={!status.available} fallback={<p class="dinkster-description">{message('installations.sandbox.explanation')}</p>}>
+            <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
+            <Show when={!status.available}>
               <ProductNotice tone="warning">{message('installations.sandbox.unavailable')}</ProductNotice>
               <ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{status.detail}</p></ProductDisclosure>
               <ProductButton disabled={changing() || readiness.pending()} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton>
             </Show>
             <Show when={status.sandboxPacks}>
-              <div class="dinkster-actions">
-                <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
-                <Show when={props.onRestart}><ProductButton disabled={changing() || readiness.pending() || props.restartDisabled}
-                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton></Show>
-              </div>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
                 {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <ProductTable label={message('installations.sandbox.packs')} rows={rows} columns={[
@@ -130,6 +125,13 @@ export function InstallationSandbox(props: {
                   ]} />
                 </Show>}
               </ProductPageLoad>
+            </Show>
+            <Show when={props.onRestart}>
+              <div class="dinkster-installation-restart">
+                <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
+                <ProductButton disabled={changing() || readiness.pending() || props.restartDisabled}
+                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton>
+              </div>
             </Show>
           </div>}
         </ProductPageLoad>
@@ -153,6 +155,7 @@ function InternetAddresses(props: {
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
   const [removing, setRemoving] = createSignal<string>()
+  let addressInput!: HTMLInputElement
   const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
   const read = async () => {
     const response = await fetchRequest(path, { cache: 'no-store' })
@@ -200,13 +203,17 @@ function InternetAddresses(props: {
             onClick={() => setRemoving(row.address)} />} />}</For>
       </ProductList>}
     </ProductPageLoad>
-    <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void change('POST', address()) }}>
+    <form class="dinkster-stack" onSubmit={(event) => {
+      event.preventDefault()
+      if (!address().trim()) { addressInput.focus(); return }
+      void change('POST', address())
+    }}>
       <ProductField label={message('installations.sandbox.newAddress')} {...(fieldError() ? { error: fieldError()! } : {})}>
-        {(attributes) => <ProductTextInput {...attributes} value={address()} disabled={changing()}
+        {(attributes) => <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
           onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />}
       </ProductField>
-      <div class="dinkster-actions"><ProductButton type="submit" intent="add" fill="solid"
-        disabled={!address().trim() || changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton></div>
+      <div class="dinkster-actions"><ProductButton type="submit"
+        disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton></div>
     </form>
     </Show>
   </ProductDialog>

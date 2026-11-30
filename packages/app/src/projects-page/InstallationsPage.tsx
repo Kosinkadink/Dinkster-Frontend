@@ -119,9 +119,9 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
     return label === key ? message('installations.history.recorded', { version: entry.snapshot.engine.version }) : label
   }
 
-  return <ProductProjectSection title={message('installations.history.title')}>
-    <ProductPageLoad page={page} read={read} loadingLabel={message('installations.history.loading')}>
-      {(record) => <Show when={record.history.length} fallback={<Show when={!page.error()}><ProductEmptyState message={message('installations.history.empty')} /></Show>}>
+  return <ProductPageLoad page={page} read={read} loadingLabel={message('installations.history.loading')}>
+    {(record) => <Show when={record.history.length}>
+      <ProductProjectSection title={message('installations.history.title')}>
         <ProductList label={message('installations.history.title')}>
           <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
             description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
@@ -130,9 +130,9 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
               label={message('installations.restore.title')} disabled={props.disabled || page.pending() || Boolean(page.error())}
               onClick={() => props.onRestore(entry.id)} />} />}</For>
         </ProductList>
-      </Show>}
-    </ProductPageLoad>
-  </ProductProjectSection>
+      </ProductProjectSection>
+    </Show>}
+  </ProductPageLoad>
 }
 
 function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean }) {
@@ -191,7 +191,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder}>
           <ProductTextButton label={message('projects.facts.showInFolder')} disabled={openingFolder()} onClick={() => { void openFolder() }} />
         </Show> },
-        { label: message('installations.host'), value: facts.host.kind === 'wsl' ? 'WSL2' : message('resources.thisComputer'), detail: facts.host.distribution },
+        { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
         ...(facts.host.kind === 'wsl' && copyModels ? [{
           label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
           note: copyModels,
