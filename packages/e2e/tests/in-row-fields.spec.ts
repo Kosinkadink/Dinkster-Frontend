@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): Promise<{ x: number; y: number }> {
@@ -58,9 +58,7 @@ const openLabel = (page: Page) => page.locator('.widget-in-row-field input').get
 const field = (page: Page) => page.locator('.widget-in-row-field input')
 
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
-  await page.route('**/api/workflows/plan', (route) => route.fulfill({
-    json: { packs: [], assets: [], errors: [] },
-  }))
+  await mockProjectPacks(page)
   await openSampler(page, undefined, true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
