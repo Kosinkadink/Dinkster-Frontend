@@ -149,9 +149,10 @@ test.beforeEach(async ({ page }) => {
 test('imports independent workflows from another project without opening them or exposing foreign records', async ({ page }, testInfo) => {
   const suffix = Date.now().toString(36)
   const sourceProject = `source-${suffix}`
+  const sourceTitle = `Source studio ${suffix}`
   const destination = `destination-${suffix}`
   const name = `Imported workflow ${suffix}`
-  for (const [id, title] of [[sourceProject, 'Source studio'], [destination, 'Destination studio']]) {
+  for (const [id, title] of [[sourceProject, sourceTitle], [destination, `Destination studio ${suffix}`]]) {
     expect((await page.request.post(`${NATIVE_BACKEND}/api/projects`, { data: { id, name: title } })).ok()).toBe(true)
   }
   const template = await page.request.get(`${NATIVE_BACKEND}/api/packs/dinkster-nodes-dev/templates/node-features`)
@@ -180,7 +181,7 @@ test('imports independent workflows from another project without opening them or
   const dialog = page.getByRole('dialog', { name: 'Add workflows from another project' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('combobox', { name: 'Source project' }).click()
-  await page.getByRole('option', { name: 'Source studio', exact: true }).click()
+  await page.getByRole('option', { name: sourceTitle, exact: true }).click()
   const row = dialog.locator('.dinkster-row').filter({ hasText: name })
   await expect(row).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('workflow-import-list.png') })
@@ -200,7 +201,7 @@ test('imports independent workflows from another project without opening them or
   await page.keyboard.press('Escape')
   await open.first().click()
   await dialog.getByRole('combobox', { name: 'Source project' }).click()
-  await page.getByRole('option', { name: 'Source studio', exact: true }).click()
+  await page.getByRole('option', { name: sourceTitle, exact: true }).click()
   const copiedAgain = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/library' && answer.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
   const second = await (await copiedAgain).json() as { id: string }
