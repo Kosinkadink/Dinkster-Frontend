@@ -72,7 +72,7 @@ describe('ActivityLog', () => {
     const rows = [...root.querySelectorAll<HTMLElement>('.dinkster-log-row')]
     expect(log.getAttribute('aria-label')).toBe('Activity events')
     expect(rows.map((row) => row.querySelector('.dinkster-log-severity')?.textContent)).toEqual([undefined, 'Warning', 'Error'])
-    expect(rows[2]!.querySelector('.activity-log-time')?.textContent).toBe(new Date(entries[2]!.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))
+    expect(rows[2]!.querySelector('time')?.textContent).toBe(new Date(entries[2]!.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))
     expect(rows[2]!.querySelector('time')?.getAttribute('datetime')).toBe('2026-08-16T12:30:02.000Z')
     expect(rows[2]!.querySelector('.dinkster-log-source')?.textContent).toContain('Disconnected backend')
     expect(rows[2]!.querySelector('.dinkster-log-message')?.textContent).toContain('remains selectable')

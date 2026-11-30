@@ -107,13 +107,13 @@ it('counts only the focused workflow and opens its explanatory panels without to
     backend.supervisor.set({ protocol: 1, state })
     expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
     expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('data-state')).toBe(dot)
-    expect(root.querySelector('.status-catalog')).toBeNull()
+    expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
   }
   backend.supervisor.set({ protocol: 1, state: 'ready' })
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
-  expect(root.querySelector('.status-catalog')).toBeNull()
+  expect(root.querySelector('[data-testid="status-catalog"]')).toBeNull()
   status.set('connected')
-  expect(root.querySelector('.status-catalog')?.textContent).toContain('Loading schemas...')
+  expect(root.querySelector('[data-testid="status-catalog"]')?.textContent).toContain('Loading schemas...')
 })
 
 it('combines connected backend work, opens App log and withdraws stale work on disconnect', async () => {

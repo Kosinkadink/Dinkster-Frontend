@@ -1828,7 +1828,7 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+      <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
         <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
           options={(['workflow', 'all'] as const).map((scope) => ({
             value: scope,

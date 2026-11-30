@@ -65,7 +65,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
     <ModalSurface title={message('assetConsent.title')} ariaLabel={message('assetConsent.ariaLabel')}
       describedBy="asset-consent-intro" modalId="asset-consent" testId="asset-consent-dialog"
       dismissBlocked={request()?.busy === true} onRequestClose={cancel}>
-      <div ref={decisionEl} class="asset-decision asset-consent-decision" aria-busy={request()?.busy === true ? 'true' : 'false'}>
+      <div ref={decisionEl} class="asset-decision" aria-busy={request()?.busy === true ? 'true' : 'false'}>
         <section class="asset-decision-intro">
           <span class="asset-decision-eyebrow">{message('assetConsent.eyebrow')}</span>
           <p id="asset-consent-intro">{message('assetConsent.intro')}</p>
@@ -95,7 +95,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
                   </span>
                 </span>
                 <span class="asset-decision-tags"><Show when={asset.kind}><span class="asset-kind">{asset.kind}</span></Show><span>{asset.status}</span><Show when={display().size}>{(size) => <span>{size()}</span>}</Show></span>
-                <span class="asset-decision-fact asset-decision-digest"><span>{message('assetConsent.fact.digest')}</span><code>{asset.digest}</code></span>
+                <span class="asset-decision-fact"><span>{message('assetConsent.fact.digest')}</span><code>{asset.digest}</code></span>
                 <span id={detailId} class="asset-decision-source"><span>{message('assetConsent.fact.source')}</span><span class="asset-decision-source-details">{display().source}<For each={asset.sources}>{(source) => <code>{source}</code>}</For></span></span>
                 <Show when={asset.destination}>{(destination) => <span class="asset-decision-fact" data-testid="asset-consent-destination"><span>{message('assetConsent.fact.destination')}</span><code>{destination()}</code></span>}</Show>
                 <Show when={asset.detail}><small class="asset-decision-warning">{asset.detail}</small></Show>

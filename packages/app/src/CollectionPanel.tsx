@@ -909,7 +909,7 @@ export function CollectionPanel(props: {
       </Show>
 
       <Show when={error() !== undefined && visibleItems().length > 0}>
-        <div class="collection-continuation-error">
+        <div>
           <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>
       </Show>

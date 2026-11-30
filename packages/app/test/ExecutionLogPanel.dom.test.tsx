@@ -172,7 +172,7 @@ describe('executionLogRows', () => {
     const root = mount({ active })
     await flush()
     const row = rowsOf(root)[0]!
-    const time = row.querySelector('.execution-log-time')!.textContent
+    const time = row.querySelector('time')!.textContent
     send(3, 'a later ordinary line')
     for (let index = 1; index < 30; index++) send(index + 3, `${index}% |#  | <raw>`, { rewriteId: 'console-line' })
     send(9, 'stale replay', { rewriteId: 'console-line' })
@@ -181,7 +181,7 @@ describe('executionLogRows', () => {
     expect(rowsOf(root)).toHaveLength(2)
     expect(rowsOf(root)[0]).toBe(row)
     expect(row.querySelector('.execution-log-console')?.textContent).toBe('29% |#  | <raw>')
-    expect(row.querySelector('.execution-log-time')!.textContent).toBe(time)
+    expect(row.querySelector('time')!.textContent).toBe(time)
     expect(row.dataset['level']).toBe('info')
     expect(root.querySelector('[role="progressbar"]')).toBeNull()
     expect(store.get(ref)!.logsDropped).toBe(0)

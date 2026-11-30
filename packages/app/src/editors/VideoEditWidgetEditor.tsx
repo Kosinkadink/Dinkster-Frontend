@@ -52,7 +52,7 @@ const VideoEditImplementation: Component<WidgetEditorImplementationProps> = (pro
   }
 
   return <div
-    class="widget-editor widget-modal-editor video-edit-modal"
+    class="widget-editor widget-modal-editor"
     data-testid="widget-editor"
     data-editor-mode="VIDEO_EDIT"
     data-editor-surface="modal"

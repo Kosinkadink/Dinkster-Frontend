@@ -73,7 +73,7 @@ export function ProductListRow(props: {
       aria-selected={props.selected}
     >
       <Show when={props.leading !== undefined}>
-        <div class="product-list-row-leading">{props.leading}</div>
+        <div>{props.leading}</div>
       </Show>
       <div class="product-list-row-copy">
         <div class="product-list-row-primary">{props.primary}</div>

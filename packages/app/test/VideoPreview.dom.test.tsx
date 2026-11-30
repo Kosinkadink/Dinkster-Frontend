@@ -56,7 +56,7 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24')
-  expect(root.querySelector('.video-preview-frame')).not.toBeNull()
+  expect(root.querySelector('[data-testid="video-preview-frame"]')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame unknown')
@@ -88,7 +88,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   try {
     if (kind === 'frame') {
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
-      await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="video-preview-frame"]')).not.toBeNull())
     }
     const link = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
     expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')

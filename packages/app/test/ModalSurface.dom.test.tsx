@@ -1397,7 +1397,7 @@ describe('registered interactive widget expanded-editor integration', () => {
     field.value = '#abcdef'
     field.dispatchEvent(new InputEvent('input', { bubbles: true }))
     field.focus()
-    const cancelButton = mounted.root.querySelector<HTMLButtonElement>('.color-editor-footer button')!
+    const cancelButton = mounted.root.querySelector<HTMLButtonElement>('.product-action-footer button')!
     cancelButton.focus()
     expect(document.activeElement).toBe(cancelButton)
     expect(mounted.dispatchEditTo).not.toHaveBeenCalled()

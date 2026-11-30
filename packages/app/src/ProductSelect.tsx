@@ -297,7 +297,7 @@ export function ProductSelect<T>(props: {
           <div
             ref={listbox}
             id={listboxId}
-            class="product-select-listbox floating-surface dinkster-select-list"
+            class="floating-surface dinkster-select-list"
             data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
             onWheel={pointer.wheel}

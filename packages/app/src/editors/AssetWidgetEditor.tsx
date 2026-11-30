@@ -1002,7 +1002,6 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
               <button
                 ref={(element) => { assetUploadTrigger = element }}
                 type="button"
-                class="asset-upload-trigger"
                 data-testid="asset-upload-trigger"
                 aria-label={`Upload ${assetVocabulary().uploadSingular}`}
                 disabled={assetUploading() || usesLogicalModelSource()}

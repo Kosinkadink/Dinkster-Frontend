@@ -131,7 +131,7 @@ function PackSettingsPanel(props: {
     await writes
   }
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    <Show when={settings()}>{(loaded) => <div class="pack-settings" data-pack-id={load().packId}>
+    <Show when={settings()}>{(loaded) => <div data-pack-id={load().packId}>
     <Show when={loaded().schema.required.length === 0}><p class="pack-settings-status">{message('settingsDialog.pack.empty')}</p></Show>
     <p class="pack-settings-status" aria-live="polite">{saving() ? message('settingsDialog.pack.saving') : ''}</p>
     <Show when={error()}>{(text) => <p class="pack-settings-error" role="alert">{text()}</p>}</Show>

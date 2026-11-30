@@ -287,7 +287,7 @@ export function SetupForm(props: {
           }>
             {message(repairable() ? plan().variant ? 'setup.graphics.cpuRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
           </ProductNotice></Show>
-          <Show when={setup.job()}><div class="setup-job" role="status">
+          <Show when={setup.job()}><div data-testid="setup-job" role="status">
             <strong>{jobLine()}</strong>
             <Show when={setupJobActive(setup.job())}><ProductProgress label={progress() ?? jobLine()} value={progressValue()} /></Show>
             <Show when={setupJobActive(setup.job()) && progress()}><p class="dinkster-description">{progress()}</p></Show>

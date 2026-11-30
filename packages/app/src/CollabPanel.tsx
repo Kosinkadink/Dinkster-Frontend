@@ -415,7 +415,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                 <Show when={proposals().length > 0}>
                   <section class="collab-proposal-section" aria-labelledby="collab-proposals-heading" data-testid="collab-proposals">
                     <header><h4 id="collab-proposals-heading">Proposals</h4></header>
-                    <ul class="collab-proposals dinkster-list-rows">
+                    <ul class="dinkster-list-rows">
                       <For each={proposals()}>
                         {({ remote, proposal, key }) => {
                           const definition = () => {

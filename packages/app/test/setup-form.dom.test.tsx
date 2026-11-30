@@ -588,7 +588,7 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
   expect(document.querySelector('[role="alert"] button')).toBeNull()
   expect(document.querySelector('[role="alert"]')?.nextElementSibling).toBe(document.querySelector('.setup-actions'))
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
-  expect(document.querySelector('.setup-job')?.textContent).toBe('Setup could not finish')
+  expect(document.querySelector('[data-testid="setup-job"]')?.textContent).toBe('Setup could not finish')
   expect(button('Set up').disabled).toBe(false)
 })
 

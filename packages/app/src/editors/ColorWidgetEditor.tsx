@@ -75,10 +75,10 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
     <props.header type="COLOR" />
     <div class="color-saturation-value" data-testid="color-saturation-value" data-editor-interactive style={{ 'background-color': `hsl(${hue()} 100% 50%)` }} onPointerDown={pickSaturationValue} onPointerMove={pickSaturationValue} />
     <div class="color-hue" data-testid="color-hue" data-editor-interactive onPointerDown={pickHue} onPointerMove={pickHue} />
-    <ProductField controlId="color-editor-value" label="Color value" layout="compact" class="color-value-field" message={error()} messageTestId="color-error" invalid={error() !== undefined}>
+    <ProductField controlId="color-editor-value" label="Color value" layout="compact" message={error()} messageTestId="color-error" invalid={error() !== undefined}>
       <input id="color-editor-value" spellcheck={false} data-testid="color-text" aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} value={text()} ref={(el) => queueMicrotask(() => { el.focus(); el.select() })} onInput={(event) => { setText(event.currentTarget.value); setError(undefined) }} onKeyDown={(event) => { if (event.key === 'Enter') { if (event.isComposing) return; event.preventDefault(); commit() } }} />
     </ProductField>
-    <ProductActionFooter class="color-editor-footer">
+    <ProductActionFooter>
       <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</button>
       <button type="button" class="primary" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> Commit</button>
     </ProductActionFooter>
