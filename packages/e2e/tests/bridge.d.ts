@@ -339,6 +339,7 @@ interface DinksterTestBridge {
       get(id: string): { id: string } | undefined
       register(command: { id: string; label: string; run(payload?: import('@dinkster/core').Json): void; enabled?: () => boolean }): () => void
     }
+    searchRegistry: Pick<import('@dinkster/core').SearchRegistry, 'register'>
     menuRegistry: import('@dinkster/core').MenuRegistry
     flushPersistTabs(forceStage?: boolean): void
     graphViewport(tabId: string, graphId: string): { x: number; y: number; scale: number } | undefined

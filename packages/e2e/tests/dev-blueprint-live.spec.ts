@@ -88,6 +88,14 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await page.reload()
   await expect(canvas).toBeVisible()
   if (await library.isVisible()) await page.getByTestId('library-toggle').click()
+  const pendingProvider = await page.evaluateHandle(() => {
+    let complete: (() => void) | undefined
+    const dispose = window.__dinksterTest!.app.searchRegistry.register({
+      id: 'test.pending', label: 'Pending search', priority: -1000,
+      query: () => new Promise<never[]>((resolve) => { complete = () => resolve([]) }),
+    })
+    return { complete: () => complete?.(), dispose }
+  })
   await canvas.focus()
   await page.keyboard.press('Control+k')
   const search = page.getByTestId('universal-search-input')
@@ -96,8 +104,15 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await search.fill('Foreign tools only')
   await expect(page.locator('[data-group="core.blueprints"]').getByRole('option')).toHaveCount(0)
   await search.fill('Add blueprints from another project')
-  await page.locator('[data-group="core.commands"]').getByRole('option', { name: /Add blueprints from another project/ }).click()
+  const command = page.locator('[data-group="core.commands"]').getByRole('option', { name: /Add blueprints from another project/ })
+  await command.hover()
+  await expect(page.locator('[data-group="test.pending"]')).toContainText('Searching')
+  await page.mouse.down()
+  await pendingProvider.evaluate((provider) => provider.complete())
+  await expect(page.locator('[data-group="test.pending"]')).toHaveCount(0)
+  await page.mouse.up()
   await expect(page.getByTestId('project-import')).toBeVisible()
+  await pendingProvider.evaluate((provider) => provider.dispose())
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 1 }))
   await canvas.dblclick({ position: { x: 100, y: 150 } })
