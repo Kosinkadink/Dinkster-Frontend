@@ -1778,6 +1778,7 @@
   "settings.canvas.detailMode.automatic": "自动",
   "settings.canvas.detailMode.fixed": "低于固定缩放比例",
   "settings.canvas.grid.visible": "显示点网格",
+  "settings.canvas.textSpellcheck": "检查文本框中的拼写",
   "settings.canvas.minimap.bookmarks": "书签编号",
   "settings.canvas.minimap.errors": "错误",
   "settings.canvas.minimap.groups": "框架和组",

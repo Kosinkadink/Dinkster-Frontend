@@ -1763,6 +1763,7 @@
   "settings.canvas.detailMode.automatic": "Automatic",
   "settings.canvas.detailMode.fixed": "Fixed zoom",
   "settings.canvas.grid.visible": "Show dot grid",
+  "settings.canvas.textSpellcheck": "Check spelling in text boxes",
   "settings.canvas.minimap.bookmarks": "Bookmark numbers",
   "settings.canvas.minimap.errors": "Errors",
   "settings.canvas.minimap.groups": "Frames and groups",
