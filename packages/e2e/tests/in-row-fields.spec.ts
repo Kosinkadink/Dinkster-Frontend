@@ -57,6 +57,75 @@ const value = (page: Page, key: string) => page.evaluate((key) => window.__dinks
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 const field = (page: Page) => page.locator('.widget-in-row-field input')
 
+test('wired number rows and open editor facts keep the declared step without changing values', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'number-row-step', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const number = (type: string, step: number) => ({
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+          widget: { widgetType: 'FLOAT', options: { min: 0, max: 10, step }, default: 1 } },
+        { kind: 'output', id: 'FLOAT', type: { kind: 'concrete', name: 'FLOAT' }, knownValue: { input: 'value' } },
+      ],
+    })
+    app.registerSchemas([number('Float', 0.1), number('Fine Float', 0.05)] as never)
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'number-row-step', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        source: { id: 'source', type: 'Float', values: { value: 2 } },
+        sink: { id: 'sink', type: 'Float', values: { value: 0.5019607843137255 } },
+        facts: { id: 'facts', type: 'Fine Float', values: { value: 1 } },
+      }, links: { wire: { id: 'wire', from: { node: 'source', port: 'FLOAT' }, to: { node: 'sink', port: 'value' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 4 } },
+      view: { graphs: { g0: { nodes: {
+        source: { position: { x: 50, y: 100 } }, sink: { position: { x: 400, y: 100 } }, facts: { position: { x: 50, y: 350 } },
+      } } } },
+    } as never, 'Number rows')
+    window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
+  })
+  const paintedNumbers = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
+    const row = sink.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')!
+    const text: string[] = []
+    const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
+      const original = prototype.fillText
+      prototype.fillText = function (value, x, y, maxWidth) {
+        if (x >= sink.x && x <= sink.x + sink.layout.width && y >= sink.y + row.y && y <= sink.y + row.y + row.height) text.push(value)
+        return original.call(this, value, x, y, maxWidth)
+      }
+      return () => { prototype.fillText = original }
+    })
+    try {
+      renderer.invalidate()
+      renderer.renderNow()
+    } finally {
+      restore.forEach((reset) => reset())
+    }
+    return text
+  })
+  await expect.poll(paintedNumbers).toContain('2.0')
+  const facts = await rowPoint(page, 'facts', 'value')
+  await page.mouse.click(facts.x, facts.y)
+  await expect(field(page)).toHaveValue('1')
+  await page.screenshot({ path: testInfo.outputPath('number-row-facts-dark.png') })
+  await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.00')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.00 to 10.00')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('step0.05')
+  expect(await page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+    return { source: graph.nodes.source!.values.value, stored: graph.nodes.sink!.values.value, links: graph.links }
+  })).toEqual({ source: 2, stored: 0.5019607843137255, links: {
+    wire: { id: 'wire', from: { node: 'source', port: 'FLOAT' }, to: { node: 'sink', port: 'value' } },
+  } })
+})
+
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
   await openSampler(page, undefined, true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
