@@ -169,6 +169,23 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     text: getComputedStyle(element).color,
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
+
+  await openMixed(page)
+  for (const key of ['steps', 'prefix', 'sampler']) {
+    const point = await rowPoint(page, 'n1', key)
+    await page.mouse.click(point.x, point.y)
+    const input = field(page)
+    if (key === 'sampler') await input.fill('eu')
+    await input.press('ControlOrMeta+A')
+    expect(await input.evaluate((element) => ({
+      background: getComputedStyle(element, '::selection').backgroundColor,
+      color: getComputedStyle(element, '::selection').color,
+      text: getComputedStyle(element).color,
+    }))).toEqual(selection)
+    expect(await input.evaluate((element: HTMLInputElement) => element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0))).not.toBe('')
+    await page.screenshot({ path: testInfo.outputPath(`${key}-text-selection.png`) })
+    await input.press('Escape')
+  }
 })
 
 for (const [key, type, draft, stored, incoming] of [['steps', 'INT', '31', 20, 7], ['notes', 'STRING', 'unfinished text', 'first', 'arriving text']] as const) for (const known of [false, true]) {
