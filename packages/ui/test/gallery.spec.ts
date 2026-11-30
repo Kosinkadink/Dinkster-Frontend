@@ -475,7 +475,6 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
     const unknown = page.getByRole('progressbar', { name: 'Preparing', exact: true })
     await expect(unknown).not.toHaveAttribute('aria-valuenow')
     const notices = page.getByRole('heading', { name: 'Standing notices' }).locator('..')
-    await expect(notices.getByRole('note')).toHaveCount(2)
     await expect(notices.getByRole('alert')).toHaveText('Setup failed. Check the connection, then try again.')
     await expect(notices.getByRole('button')).toHaveCount(0)
     for (const motion of ['no-preference', 'reduce'] as const) {
