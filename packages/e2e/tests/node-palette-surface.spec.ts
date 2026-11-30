@@ -156,6 +156,15 @@ test('canvas search opens at the pointer with the global search surface and an a
   await expect(palette).toHaveCount(0)
   await expect(page.getByTestId('universal-search')).toHaveCount(0)
   await expect(canvas).toBeFocused()
+  await canvas.press('Shift+F10')
+  const addNode = page.getByRole('menuitem', { name: 'Add node...', exact: true })
+  await expect(addNode).toBeVisible()
+  await addNode.focus()
+  await page.keyboard.press('Enter')
+  await expect(palette).toBeVisible()
+  await expect(input).toBeFocused()
+  expect((await palette.boundingBox())!.width).toBe(globalWidth)
+  await capture(page, 'canvas-search-keyboard-context-menu')
 })
 
 test('palette insertion awaits acceptance without stealing newer selection or navigation', async ({ page }, testInfo) => {
