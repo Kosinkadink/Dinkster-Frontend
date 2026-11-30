@@ -343,6 +343,90 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('fades node, section and editor content during opening and finishes with the box', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const sectionScene = (kind: 'node' | 'section', closed: boolean) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'motion', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Motion', nextOrdinal: 2,
+        nodes: { n: { id: 'n', type: 'PSection', values: { steps: 20 } } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 0, y: 0 },
+        collapsed: kind === 'node' && closed,
+        sections: { sampling: { collapsed: kind === 'section' && closed } } } } } } },
+    } as never).document!
+    return buildScene({ document, graphId: 'g0', resolve: (type) => synthetic.get(type), tokens: defaultTokens, measure, widgetMeasure })
+  }
+  const editorScene = (closed: boolean) => createInNodeEditorScene(defaultTokens, measure,
+    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded: !closed } } } }, { x: 0, y: 0 })
+  const emptyShare = (node: SceneNode): number => {
+    const top = node.layout.headerHeight
+    const bottom = node.layout.height
+    const spans = node.layout.rows.flatMap((row) => {
+      const { opacity, clip } = renderer.rowPresentationForPaint(node.id, row)
+      if (opacity === 0) return []
+      const start = Math.max(top, row.y, clip?.y ?? top)
+      const end = Math.min(bottom, row.y + row.height, clip === undefined ? bottom : clip.y + clip.height)
+      return end <= start ? [] : [{ start, end }]
+    }).sort((a, b) => a.start - b.start)
+    let edge = top
+    let painted = 0
+    for (const { start, end } of spans) {
+      painted += Math.max(0, end - Math.max(start, edge))
+      edge = Math.max(edge, end)
+    }
+    return 1 - painted / (bottom - top)
+  }
+  try {
+    for (const kind of ['node', 'section', 'editor'] as const) {
+      const scene = (closed: boolean) => kind === 'editor' ? editorScene(closed) : sectionScene(kind, closed)
+      const open = scene(false)
+      const closed = scene(true)
+      renderer.setScene(open)
+      renderer.renderNow()
+      const settledEmptyShare = emptyShare(renderer.nodeForPaint(open.nodes[0]!))
+      renderer.setScene(closed)
+      const started = now
+      renderer.setScene(open, true)
+      for (const elapsed of [40, 60, 90, 180]) {
+        now = started + elapsed
+        calls.length = 0
+        renderer.renderNow()
+        const node = renderer.nodeForPaint(open.nodes[0]!)
+        const row = node.layout.rows.find((row) => kind === 'editor' ? row.kind === 'editorSpace' : row.kind === 'widget')!
+        const opacity = renderer.rowPresentationForPaint(node.id, row).opacity
+        const opening = (node.layout.height - closed.nodes[0]!.layout.height) /
+          (open.nodes[0]!.layout.height - closed.nodes[0]!.layout.height)
+        expect.soft(opacity, `${kind} at ${elapsed} ms`).toBeCloseTo(opening)
+        expect(row.y, kind).toBe(open.nodes[0]!.layout.rows.find((candidate) => candidate.kind === row.kind)!.y)
+        if (elapsed === 40 || elapsed === 60) {
+          expect.soft(opacity, kind).toBeGreaterThanOrEqual(elapsed === 40 ? 0.60 : 0.75)
+          expect.soft(emptyShare(node), kind).toBeLessThanOrEqual(settledEmptyShare + 0.05)
+        } else if (elapsed === 90) {
+          expect(opacity, kind).toBeGreaterThan(0)
+          expect(opacity, kind).toBeLessThan(1)
+        } else expect.soft(opacity, kind).toBe(1)
+        if (kind !== 'editor') {
+          const label = calls.find((call) => call.method === 'fillText' && String(call.args[0]).toLowerCase() === 'steps')!
+          expect(label.globalAlpha, kind).toBeCloseTo(opacity)
+        }
+      }
+      renderer.setScene(closed)
+      renderer.setReducedMotion(true)
+      renderer.setScene(open, true)
+      renderer.renderNow()
+      expect(renderer.nodeForPaint(open.nodes[0]!).layout.height, kind).toBe(open.nodes[0]!.layout.height)
+      renderer.setReducedMotion(false)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('keeps a folding editor behind the moving row below it in both directions', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
