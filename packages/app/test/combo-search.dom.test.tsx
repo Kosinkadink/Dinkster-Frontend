@@ -130,6 +130,7 @@ describe('combo search', () => {
     await flushMicrotasks()
     const control = mounted.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!
     expect(control).not.toBeNull()
+    expect(control.getAttribute('spellcheck')).toBe('false')
     for (const invalid of ['[null]', '[{}]', '[[1]]', '[1e999]', 'true', '[']) {
       control.value = invalid
       control.dispatchEvent(new InputEvent('input', { bubbles: true }))
