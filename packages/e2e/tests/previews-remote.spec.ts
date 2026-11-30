@@ -326,13 +326,13 @@ test('remote combo: blur does not commit or close the in-row list', async ({ pag
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('beta')
   await search.blur()
-  await expect(page.locator('[data-editor-surface="in-row-list"]')).toBeVisible()
+  await expect(search).toBeVisible()
   const value = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
   )
   expect(value).toBe('old.safetensors')
   await page.keyboard.press('Escape')
-  await expect(page.locator('[data-editor-surface="in-row-list"]')).not.toBeVisible()
+  await expect(search).not.toBeVisible()
 })
 
 test('a slow response for a closed remote editor never hijacks the next combo (stale-response race)', async ({ page }) => {
@@ -354,7 +354,7 @@ test('a slow response for a closed remote editor never hijacks the next combo (s
   const request = await requested
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
   const dropdown = page.locator('[data-editor-surface="in-row-list"][data-lookup="loading"]')
-  await expect(dropdown).toBeVisible()
+  await expect(dropdown.getByRole('combobox')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.mouse.click(...xy(await widgetPoint(page, 's0', 'mode')))
   const staticList = page.locator('[data-editor-surface="in-row-list"]')
