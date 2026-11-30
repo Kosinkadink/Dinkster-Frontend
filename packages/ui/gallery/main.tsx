@@ -74,6 +74,7 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductPanelMessage,
   ProductProgress,
   ProductProjectMenu,
   ProductPage,
@@ -1190,6 +1191,11 @@ function Gallery() {
                   columns={[{ label: 'Package', cell: (row: string) => row }]}
                   rows={[]}
                 />
+              </Section>
+              <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
+                <ProductPanelMessage message="No packs installed" />
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>
