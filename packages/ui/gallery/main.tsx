@@ -288,7 +288,7 @@ function Gallery() {
           fallback={<ProductLoading label="Loading selected page" />}
         >
           <Switch
-            fallback={<ProductPanelMessage message="Choose a gallery page." />}
+            fallback={<ProductPanelMessage message="Choose a gallery page" />}
           >
             <Match when={route() === '#color-input'}>
               <Section title="Color chooser" components="ProductColorInput, CanvasColorPicker, CanvasColorSquare">
