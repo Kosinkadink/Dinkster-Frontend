@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { ProductErrorBanner, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductErrorBanner, ProductIconButton, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { Grid2X2, List } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
 import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
@@ -87,7 +88,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   })
 
   const adapters = createMemo(() => [
-    mountAssetSource(props.connection, mounts().map((mount) => mount.id)),
+    ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id))]),
     ...mounts().map((mount) => mountAssetSource(props.connection, mount.id)),
   ])
   const sources = createMemo((): readonly CollectionSource[] => {
@@ -107,7 +108,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={outputUnconfigured()}>
       <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
-        <ProductTextButton label={message('storagePanel.title')} onClick={() => props.onOpenStorage?.()} />
+        <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
       } />
     </Show>
     <Show when={discoveryError()}>
@@ -152,36 +153,39 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
             untrack(() => select(`mount:${request.mountId}`))
           })
           createEffect(() => {
-            setWidenSearch(() => selectedId() === 'all-mounts' ? undefined : !recursive()
+            setWidenSearch(() => selectedId() === 'all-mounts' || recursive() && mounts().length === 1 ? undefined : !recursive()
               ? () => setRecursive(true) : () => { setRecursive(true); select('all-mounts') })
             setWiderLabel(selectedId() === 'all-mounts' ? undefined : message(!recursive() ? 'assets.search.subfolders' : 'assets.search.allMounts'))
           })
           return <>
           <nav class="asset-path" aria-label={message('collection.folder.ariaLabel')}>
+            <Show when={mounts().length !== 1} fallback={<Show when={folder() !== ''} fallback={<span class="asset-source-name">{mounts()[0]?.id}</span>}>
+              <ProductTextButton label={mounts()[0]?.id ?? ''} onClick={() => navigate('')} />
+            </Show>}>
             <ProductSelect class="asset-source-select" testId="asset-source-select" ariaLabel={message('assets.mounts.label')}
-              selectedId={selectedId()} options={sources().map((source) => ({ id: source.id, label: source.label, value: source.id }))}
+              selectedId={selectedId()} selectedLabel={sources().find((source) => source.id === selectedId())?.label}
+              options={sources().map((source) => {
+                const count = mounts().find((mount) => source.id === `mount:${mount.id}`)?.entryCount
+                return { id: source.id, label: `${source.label}${count === undefined ? '' : ` (${count})`}`, value: source.id }
+              })}
               onReselect={() => navigate('')}
               onSelect={(option) => { setRecursive(true); select(option.value) }} />
+            </Show>
             <div class="asset-path-segments"><For each={folder().split('/').filter(Boolean)}>{(part, index) => <>
               <span aria-hidden="true">/</span>
               <Show when={index() < folder().split('/').length - 1} fallback={<span aria-current="page">{part}</span>}>
                 <ProductTextButton label={part} onClick={() => navigate(folder().split('/').slice(0, index() + 1).join('/'))} />
               </Show>
             </>}</For></div>
-          </nav>
-          <div class="asset-view-controls">
             <Show when={selectedId() !== 'all-mounts'}>
               <ProductSegmented label={message('assets.depth.label')} value={String(recursive())} onChange={(value) => setRecursive(value === 'true')}
                 options={[{ value: 'false', label: message('assets.depth.this') }, { value: 'true', label: message('assets.depth.subfolders') }]} />
             </Show>
-            <div class="asset-view-switch">
-            <ProductSegmented label={message('assets.view.label')} value={mode()} onChange={(value) => setMode(value as 'list' | 'grid')}
-              options={[{ value: 'list', label: message('assets.view.names') }, { value: 'grid', label: message('assets.view.pictures') }]} />
+            <div class="asset-view-switch" role="group" aria-label={message('assets.view.label')}>
+              <ProductIconButton icon={List} label={message('assets.view.names')} aria-pressed={mode() === 'list'} onClick={() => setMode('list')} />
+              <ProductIconButton icon={Grid2X2} label={message('assets.view.pictures')} aria-pressed={mode() === 'grid'} onClick={() => setMode('grid')} />
             </div>
-          </div>
-          <p class="asset-scope" data-testid="asset-scope">{message(recursive() ? 'assets.scope.subfolders' : 'assets.scope.this', {
-            path: `${selectedId() === 'all-mounts' ? message('assets.mounts.all') : selectedId().slice('mount:'.length)}${folder() ? `/${folder()}` : ''}`,
-          })}</p>
+          </nav>
         </>}}
         renderState={(state) => assetState(loading() ? { ...state, kind: 'loading' } : state, message, widenSearch(), widerLabel())} entryContent={(entry) => <AssetEntryContent entry={entry()} />}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}

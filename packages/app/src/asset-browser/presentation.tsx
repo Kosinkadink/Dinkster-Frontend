@@ -41,6 +41,10 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
       </Show>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>
+    <Show when={assetItemOf(props.entry)?.virtualPath}>{(path) => <span class="asset-entry-folder"
+      title={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}>
+      {path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}
+    </span>}</Show>
     <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
       <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
     </Show>
