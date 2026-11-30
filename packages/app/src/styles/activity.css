@@ -209,7 +209,7 @@
 .imported-pack-status,
 .imported-packs-report code {
   color: var(--dinkster-text-secondary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 
 .region-iteration-inspector {
@@ -232,7 +232,7 @@
   gap: 3px;
   min-width: 0;
   color: var(--dinkster-text-secondary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 
 .region-iteration-inspector select {
@@ -243,7 +243,7 @@
 .region-iteration-summary,
 .region-iteration-identity {
   color: var(--dinkster-text-secondary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 
 .region-iteration-identity {
@@ -263,7 +263,7 @@
   gap: 6px;
   align-items: center;
   color: var(--dinkster-text-secondary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 
 .region-iteration-progress .dinkster-product-progress {
@@ -289,7 +289,7 @@
   grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
 }
 
 .region-iteration-value dt {
@@ -311,7 +311,7 @@
   margin-left: 6px;
   padding: 0 4px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: var(--dinkster-type-metadata-size);
   font-weight: var(--dinkster-weight-bold);
   line-height: 1;
   vertical-align: middle;
@@ -376,7 +376,7 @@
   padding-left: 8px;
   border-left: 2px solid var(--dinkster-border-subtle);
   color: var(--dinkster-text-primary);
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -399,7 +399,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
   color: var(--dinkster-danger-foreground);
   max-height: 200px;
   max-width: 100%;
@@ -446,7 +446,7 @@
 .engine-chip {
   padding: 1px 6px;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: var(--dinkster-type-metadata-size);
   background: var(--dinkster-surface-raised);
   color: var(--dinkster-warning-foreground);
 }
