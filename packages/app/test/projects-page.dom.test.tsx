@@ -395,6 +395,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
+  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
@@ -787,7 +788,8 @@ it.each([
   { required: ['a', 'b'], extra: [], unknown: 0, text: '2 needed by its workflows', names: 'a\nb' },
   { required: ['a', 'b'], extra: [], unknown: 2, text: 'At least 2 needed. 2 workflows not checked yet', names: 'a\nb' },
   { required: [], extra: [], unknown: 0, text: 'None needed', names: null },
-  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked', names: null },
+  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked yet', names: null },
+  { required: [], extra: ['c', 'd', 'c'], unknown: 1, text: '2 added. 1 workflow not checked yet', names: 'c\nd' },
   { required: [], extra: ['c'], unknown: 0, text: 'None needed, 1 added', names: 'c' },
 ])('shows project pack facts, not installation state: $text', async ({ required, extra, unknown, text, names }) => {
   render(() => <ProjectsView shell={shell()} source={{
