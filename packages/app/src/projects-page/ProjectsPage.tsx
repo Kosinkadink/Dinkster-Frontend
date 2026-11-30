@@ -704,17 +704,15 @@ export function ProjectsView(props: {
                           ]),
                     ]}
                   />
-                  <ProductButton
-                    fill="solid"
-                    aria-disabled={installation() ? undefined : 'true'}
-                    data-tooltip-label={installation() ? undefined : unavailable()}
-                    data-testid="projects-open"
-                    onClick={() => {
-                      if (installation()) open(project())
-                    }}
-                  >
-                    {here()?.failed !== undefined ? message('projects.action.tryAgain') : message('projects.action.open')}
-                  </ProductButton>
+                  <Show when={installation() && !firstRun()}>
+                    <ProductButton
+                      fill="solid"
+                      data-testid="projects-open"
+                      onClick={() => open(project())}
+                    >
+                      {here()?.failed !== undefined ? message('projects.action.tryAgain') : message('projects.action.open')}
+                    </ProductButton>
+                  </Show>
                 </>
               }
             >

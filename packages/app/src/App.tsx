@@ -12,7 +12,7 @@ import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
-import { BlueprintIcon } from '@dinkster/ui'
+import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
@@ -414,6 +414,7 @@ export function App(props: {
     props.desktopWindow?.layout ?? { windows: [browserWindowContext] },
   )
   onMount(() => {
+    reportProductEvent({ type: 'page-viewed', route: 'app' })
     const desktop = desktopBridge()
     if (desktop) {
       onCleanup(desktop.onWindowLayout(setManagedLayout))
@@ -3366,7 +3367,7 @@ export function App(props: {
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
-                          onRestart={() => app.restartEngine(app.backendForTab(tab()))}>{runButton()}</EngineRunControl>}
+                          onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
                       </Show>}
                       hideRunList={engineGate(tab())?.state === 'failed'}
                       onQueue={tab().execution === undefined ? () => { void app.queue(tab()) } : undefined}
