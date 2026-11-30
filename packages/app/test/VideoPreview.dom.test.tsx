@@ -28,6 +28,28 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
+it.each([
+  ['exact', 24, 24, '24 frames', 'Frame 0 of 24', '24 fps'],
+  ['header', 24, 23.976, '24 frames', 'Frame 0 of 24', '23.976 fps'],
+  ['estimated', 1, 24, 'about 1 frame', 'Frame 0 of about 1', '24 fps'],
+  [undefined, 24, 24, 'about 24 frames', 'Frame 0 of about 24', '24 fps'],
+] as const)('shows readable timing and frame counts for %s counts', async (frameCountKind, frameCount, fps, countText, frameText, rateText) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const { root } = mount({
+    duration: 65.9, fps, frameCount, ...(frameCountKind === undefined ? {} : { frameCountKind }),
+    index: 0, count: 1, canSelectFrame: true,
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' }),
+    select: async () => { throw new Error('No second video') },
+  })
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  expect(timing.textContent).toBe(`0:00 / 1:05 - ${countText} - ${rateText}`)
+  expect(root.querySelector('[aria-label="Play video"]')?.hasAttribute('data-tooltip-label')).toBe(false)
+  expect(timing.querySelector('[data-tooltip-label]')).toBeNull()
+  root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
+  await vi.waitFor(() => expect(timing.textContent).toBe(`0:00 / 1:05 - ${frameText} - ${rateText}`))
+})
+
 it('preserves pending and displayed indexed frames across equivalent media and autoplay refreshes', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -52,19 +74,19 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setPreferences({ ...preferences() })
   expect(next.getAttribute('aria-disabled')).toBe('true')
   frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24'))
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24')
   expect(root.querySelector('.video-preview-frame')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0.00s | 24 frames (exact)')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
   expect(root.querySelector('.video-preview-frame')).toBeNull()
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 / 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24'))
   setMedia({ ...media(), src: 'blob:replacement' })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0.00s | 24 frames (exact)')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
   expect(root.querySelector('.video-preview-frame')).toBeNull()
 })
 
