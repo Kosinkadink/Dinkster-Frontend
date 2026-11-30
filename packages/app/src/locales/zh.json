@@ -321,7 +321,7 @@
   "runs.activity": "{running} 个运行中, {waiting} 个排队中",
   "runs.search": "搜索运行记录",
   "runs.empty": "此工作流尚无运行记录",
-  "runs.stored.empty": "尚未存储已完成的运行记录",
+  "runs.stored.empty": "暂无运行",
   "runs.loading": "正在加载保留的输出...",
   "runs.loadError": "无法加载输出。",
   "collection.state.failed": "无法加载{source}",

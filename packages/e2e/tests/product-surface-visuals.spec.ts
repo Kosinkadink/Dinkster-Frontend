@@ -459,10 +459,11 @@ test('stored run outputs load only after selection and retain their original ide
   await chooseRunScope(page, 'workflow')
   await chooseRunScope(page, 'all')
   const empty = page.getByTestId('runs-panel').getByTestId('collection-empty')
-  await expect(empty).toHaveText('No finished runs are stored')
+  await expect(empty).toHaveText('No runs yet')
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-search')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-source-action')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByRole('heading', { name: 'Finished', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('stored-runs-empty.png'), animations: 'disabled' })
-  await page.getByTestId('runs-panel').getByTestId('collection-search').fill('absent run')
-  await expect(empty).toHaveText('No matches.')
 })
 
 test('App view and in-node value failures stay below their controls without notice blocks', async ({ page }, testInfo) => {

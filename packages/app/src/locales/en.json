@@ -308,7 +308,7 @@
   "runs.activity": "{running} running, {waiting} queued",
   "runs.search": "Search runs",
   "runs.empty": "No runs for this workflow",
-  "runs.stored.empty": "No finished runs are stored",
+  "runs.stored.empty": "No runs yet",
   "runs.loading": "Loading retained outputs...",
   "runs.loadError": "Could not load outputs.",
   "collection.state.failed": "Could not load {source}",
