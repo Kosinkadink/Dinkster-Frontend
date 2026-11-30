@@ -265,7 +265,8 @@ describe('LibraryPanel', () => {
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
       expect(failure.textContent).toBe('Could not load models Try again')
       expect(root.textContent).not.toContain('Private folder diagnostic')
-      expect(row('alpha.safetensors').textContent).toContain('1 here')
+      expect(row('alpha.safetensors').textContent).toContain('1 KB')
+      expect(row('alpha.safetensors').textContent).not.toContain('2 here')
       archiveUnavailable = false
       failure.querySelector('button')!.click()
       await vi.advanceTimersByTimeAsync(0)
