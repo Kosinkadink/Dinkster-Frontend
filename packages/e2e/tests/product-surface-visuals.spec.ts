@@ -38,6 +38,49 @@ const boot = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
 }
 
+test('side-panel content fades from its own edge and settles under reduced motion', async ({ page }) => {
+  await boot(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  for (const side of ['left', 'right'] as const) {
+    const toggle = (open: boolean) => page.evaluate(({ side, open }) => {
+      window.__dinksterTest!.app.dock.setOpen(side, open)
+    }, { side, open })
+    const content = page.getByTestId(`dock-zone-${side}`)
+    const sample = () => content.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { opacity: Number(style.opacity), offset: new DOMMatrix(style.transform).m41 }
+    })
+    await toggle(false)
+    await page.clock.runFor(240)
+    await toggle(true)
+    await page.clock.runFor(32)
+    const entering = await sample()
+    expect(entering.opacity).toBeGreaterThan(0)
+    expect(entering.opacity).toBeLessThan(1)
+    if (side === 'left') {
+      expect(entering.offset).toBeGreaterThan(-12)
+      expect(entering.offset).toBeLessThan(0)
+    } else {
+      expect(entering.offset).toBeGreaterThan(0)
+      expect(entering.offset).toBeLessThan(12)
+    }
+    await toggle(false)
+    expect(await sample()).toEqual(entering)
+    await page.clock.runFor(16)
+    expect((await sample()).opacity).toBeLessThan(entering.opacity)
+    await toggle(true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(sample).toEqual({ opacity: 1, offset: 0 })
+    await toggle(false)
+    await expect(content).toHaveCount(0)
+    await toggle(true)
+    expect(await sample()).toEqual({ opacity: 1, offset: 0 })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
 for (const theme of ['dark', 'light'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
     await page.addInitScript((selected) => {
