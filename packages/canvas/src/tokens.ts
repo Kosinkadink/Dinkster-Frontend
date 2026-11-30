@@ -3,7 +3,7 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
@@ -1297,21 +1297,21 @@ export function presentedType(
       ...(canonicalName !== undefined ? { canonicalName } : {}),
       label: 'COMBO',
       color: typeColor(tokens, 'COMBO'),
-      tooltip: 'COMBO (string with choices)',
+      tooltip: t('canvas.hover.type.combo'),
     }
   }
   if (type.kind === 'wildcard') {
     return {
       label: 'Any',
       color: tokens.colors.linkDefault,
-      tooltip: 'Any type; this port accepts values independently and does not determine other ports.',
+      tooltip: t('canvas.hover.type.any'),
     }
   }
   if (type.kind === 'variable' && (type.allowedTypes === undefined || type.allowedTypes.length === 0)) {
     return {
       label: type.templateId,
       color: tokens.colors.linkDefault,
-      tooltip: `Match type ${type.templateId}; every ${type.templateId} port on this node resolves together.`,
+      tooltip: t('canvas.hover.type.match', { variable: type.templateId }),
     }
   }
   const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))

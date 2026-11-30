@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import type { Json, WidgetKind, WidgetSpec } from '@dinkster/core'
 import { assetKind, intKind, listKind } from '@dinkster/widgets'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../src/widget-commit.js'
+import '../src/locale.js'
 
 const spec = (widgetType: string, options: Record<string, unknown> = {}): WidgetSpec => ({ widgetType, options })
 
