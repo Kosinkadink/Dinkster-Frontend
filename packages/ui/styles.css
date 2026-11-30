@@ -9,7 +9,7 @@
 }
 .dinkster-root *, .dinkster-root *::before, .dinkster-root *::after { box-sizing: border-box; }
 .dinkster-root :is(button, input, select, textarea) { font: inherit; }
-.dinkster-root :is(input, textarea, [contenteditable])::selection { background: var(--dinkster-surface-text-selection); color: var(--dinkster-text-primary); }
+:is(input, textarea, [contenteditable])::selection { background: var(--dinkster-surface-text-selection); color: var(--dinkster-text-primary); }
 .dinkster-root :is(button, input, select, textarea, a, summary, [tabindex]):focus-visible {
   outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus);
   outline-offset: calc(var(--dinkster-space-4) / 2);
