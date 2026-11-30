@@ -254,24 +254,42 @@ export function StorageFolders(props: {
       <span class="dinkster-metadata">{message('storagePanel.bytesRead', { done: bytes.received, total: bytes.total })}</span>
     </div></Show>
   }
+  const folderBytes = (mounts: readonly MountDescriptor[]) => {
+    const folders = new Set<string>()
+    const files = new Set<string>()
+    let total = 0
+    for (const mount of mounts) {
+      const size = mount.folderSize
+      if (mount.state !== 'ready' || size?.status !== 'available') return undefined
+      if (folders.has(size.folder)) continue
+      folders.add(size.folder)
+      total += size.bytes
+      for (const [file, bytes] of Object.entries(size.hardlinks ?? {})) {
+        if (files.has(file)) total -= bytes
+        else files.add(file)
+      }
+    }
+    return total
+  }
   const kinds = (ids: readonly string[]) => {
-    const result = new Map<string, { count: number | undefined; bytes: number | undefined; folders: Set<string> }>()
+    const result = new Map<string, { count: number | undefined; mounts: MountDescriptor[]; folders: Set<string> }>()
     for (const row of counts(ids)) {
       const size = row.state === 'ready' && row.folderSize?.status === 'available' ? row.folderSize : undefined
       if (row.entryCount === 0 && !size?.bytes) continue
       const kind = row.kind === 'model/upscale' ? 'model/upscaler'
         : row.kind && Object.hasOwn(modelKindColorMap, row.kind) ? row.kind : 'other'
-      const value = result.get(kind) ?? { count: 0, bytes: 0, folders: new Set<string>() }
+      const value = result.get(kind) ?? { count: 0, mounts: [], folders: new Set<string>() }
       result.set(kind, value)
       if (size && value.folders.has(size.folder)) continue
       if (size) value.folders.add(size.folder)
       value.count = row.entryCount === undefined || value.count === undefined ? undefined : value.count + row.entryCount
-      value.bytes = size === undefined || value.bytes === undefined ? undefined : value.bytes + size.bytes
+      value.mounts.push(row)
     }
-    const sized = [...result.values()].some((value) => value.bytes !== undefined)
+    const groups = [...result].map(([kind, value]) => ({ kind, count: value.count, bytes: folderBytes(value.mounts) }))
+    const sized = groups.some((value) => value.bytes !== undefined)
     const theme = props.theme ?? 'dark'
     const colors = canvasTypePaintForTheme(theme).typeColors
-    return [...result].flatMap(([kind, { count, bytes }]) => count === undefined && bytes === undefined ? [] : [{
+    return groups.flatMap(({ kind, count, bytes }) => count === undefined && bytes === undefined ? [] : [{
       kind, label: message(`storagePanel.kind.${kind.split('/').at(-1)}`), count: count ?? 0,
       ...(sized ? { weight: bytes ?? 0, value: bytes === undefined
         ? message('storagePanel.modelCount', { count: count! }) : formatByteSize(bytes) } : {}),
@@ -337,8 +355,7 @@ export function StorageFolders(props: {
       return count === undefined ? undefined : message('storagePanel.modelCount', { count })
     }
     if (mounts.length !== ids.length || mounts.some((mount) => mount.state !== 'ready' || mount.folderSize?.status !== 'available')) return undefined
-    const sizes = new Map(mounts.flatMap((mount) => mount.folderSize?.status === 'available' ? [[mount.folderSize.folder, mount.folderSize.bytes] as const] : []))
-    return formatByteSize([...sizes.values()].reduce((sum, bytes) => sum + bytes, 0))
+    return formatByteSize(folderBytes(mounts)!)
   }
   const removalQuestion = (id: string, model: boolean) => <ProductConfirmation
     title={message(leaving()?.saving ? 'storagePanel.stopSavingTitle' : 'projectFolders.removeTitle', { folder: id })}
