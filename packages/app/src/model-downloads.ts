@@ -44,7 +44,8 @@ export function modelDownloadTotals(rows: readonly ModelDownloadState[]) {
     })
   }
   const observations = [...filesystems.values()]
-  const shortage = observations.find((entry) => entry.bytes > entry.freeBytes)
+  const shortFilesystem = [...filesystems].find(([, entry]) => entry.bytes > entry.freeBytes)
+  const shortage = shortFilesystem && { ...shortFilesystem[1], filesystem: shortFilesystem[0] }
   return { count, bytes,
     freeBytes: unavailable || count === 0 ? undefined : observations.reduce((total, entry) => total + entry.freeBytes, 0),
     insufficient: shortage !== undefined,

@@ -7,6 +7,8 @@ import { ModelProvider } from './ModelProvider.js'
 import { modelDownloadTotals } from './model-downloads.js'
 
 const keyOf = (row: ModelConsentState): string => JSON.stringify([row.requirement.name, row.requirement.kind, row.requirement.asset?.digest])
+const folderLabel = (parent: string | undefined, root: string | undefined) =>
+  parent && root && (parent.startsWith(root + '/') || parent.startsWith(root + '\\')) ? parent.slice(root.length + 1) : parent
 
 function ModelSourceChoices(props: { readonly sources: readonly string[]; readonly name: string; readonly check: (source: string) => void }) {
   const message = useAppMessage()
@@ -44,6 +46,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     return locations().find((location) => current.length > 0 && current.every((selection) => location.mounts.includes(selection.mount)))?.id ??
       (current.length ? '' : settings()?.settings.downloadLocation ?? '')
   }
+  const location = () => locations().find((entry) => entry.id === locationId())
   const copyIdentity = async (revision: string, checksum: string) => {
     setCopyError('')
     try {
@@ -102,7 +105,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     ].filter(Boolean).join(' - ')
     const parent = selection?.destination.replace(/[\\/][^\\/]*$/, '')
     const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path.replace(/[\\/]+$/, '')
-    const folder = parent && root && (parent.startsWith(root + '/') || parent.startsWith(root + '\\')) ? parent.slice(root.length + 1) : parent
+    const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
     const action = (label: string, onClick: () => void) => ({ label: message(label), disabled: row.pending, onClick })
     const retry = action('modelDownloads.tryAgain', () => review(key))
@@ -165,11 +168,21 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   const totals = () => modelDownloadTotals(selected())
   const ready = () => models().length > 0 && models().every((row) => !row.pending && (row.plan?.status === 'local' || row.job?.status === 'completed'))
   const active = () => models().some((row) => row.queued || (row.job && !['completed', 'failed', 'cancelled'].includes(row.job.status)))
-  const footer = () => active() ? message('modelDownloads.keepGoing') : totals().count ?
-    message(totals().insufficient ? locations().length > 1 ? 'modelDownloads.insufficientOtherLocation' : 'modelDownloads.insufficient' : 'modelDownloads.total', {
-      folder: totals().shortage?.folder ?? '', size: formatByteSize(totals().shortage?.bytes ?? totals().bytes),
-      free: formatByteSize(totals().shortage?.freeBytes ?? totals().freeBytes ?? 0),
-    }) : rows().some((row) => row.state === 'needs') ? message('modelDownloads.nothing') : ''
+  const footer = () => {
+    if (active()) return message('modelDownloads.keepGoing')
+    const total = totals()
+    if (!total.count) return rows().some((row) => row.state === 'needs') ? message('modelDownloads.nothing') : ''
+    const space = location()?.space
+    const linked = total.shortage && space?.status === 'available' && total.shortage.filesystem !== space.filesystem
+    const key = total.insufficient
+      ? linked ? locations().length > 1 ? 'modelDownloads.insufficientLinkedOtherLocation' : 'modelDownloads.insufficientLinked'
+        : locations().length > 1 ? 'modelDownloads.insufficientOtherLocation' : 'modelDownloads.insufficient'
+      : 'modelDownloads.total'
+    return message(key, {
+      folder: folderLabel(total.shortage?.folder, location()?.path.replace(/[\\/]+$/, '')) ?? '',
+      size: formatByteSize(total.shortage?.bytes ?? total.bytes), free: formatByteSize(total.shortage?.freeBytes ?? total.freeBytes ?? 0),
+    })
+  }
   const remaining = () => rows().filter((row) => row.state !== 'ready').length
   const focusedRow = createMemo(() => props.request.focusedModel && models().every((row) =>
     !row.pending && (row.plan !== undefined || row.job !== undefined || row.error !== undefined))
@@ -177,11 +190,9 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   return <ProductDialog title={message('modelDownloads.title')} onDismiss={props.onClose} size="wide">
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
-        freeSpace: models().some((row) => row.pending) ? message('modelDownloads.lookingUp') : (() => {
-          const mounts = locations().find((location) => location.id === locationId())?.mounts ?? []
-          const plans = models().filter((row) => row.plan?.status === 'consent-required' && mounts.includes(row.plan.mount))
-          const observed = locations().find((location) => location.id === locationId())?.space
-          const space = modelDownloadTotals(plans).freeBytes ?? (observed?.status === 'available' ? observed.freeBytes : undefined)
+        freeSpace: (() => {
+          const observed = location()?.space
+          const space = observed?.status === 'available' ? observed.freeBytes : undefined
           return space === undefined ? message('modelDownloads.spaceUnknown') : message('modelDownloads.free', { size: formatByteSize(space) })
         })(),
         locations: locations().map((location) => ({ id: location.id, name: location.id, path: location.path,

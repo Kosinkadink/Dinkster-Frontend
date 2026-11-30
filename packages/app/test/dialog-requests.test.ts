@@ -94,14 +94,14 @@ describe('installAssetConsent ownership', () => {
       controller.ensure(requirements)
       spaces = [available('shared', 1100), available('shared', 1000), available('other', 10000)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: 11000, insufficient: true,
-        shortage: { folder: '/models/0', bytes: 1012, freeBytes: 1000 } })
+        shortage: { folder: '/models/0', bytes: 1012, freeBytes: 1000, filesystem: 'shared' } })
       await controller.download(requirements)
       expect(starts).toEqual([])
       spaces = [available('shared', 1012), available('shared', 1012), available('other', 37)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: 1049, insufficient: false })
       spaces = [available('shared', 0), { status: 'unavailable' }, undefined]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: undefined, insufficient: true,
-        shortage: { folder: '/models/0', bytes: 311, freeBytes: 0 } })
+        shortage: { folder: '/models/0', bytes: 311, freeBytes: 0, filesystem: 'shared' } })
       spaces = [{ status: 'unavailable' }, undefined, available('other', 37)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: undefined, insufficient: false })
       expect(modelDownloadTotals(controller.rows.get().slice(2))).toEqual({ count: 1, bytes: 37, freeBytes: 37, insufficient: false })
