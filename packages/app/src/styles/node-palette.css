@@ -2,10 +2,20 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  width: min(calc(var(--dinkster-space-32) * 30), calc(100% - var(--dinkster-space-16)));
   pointer-events: auto;
 }
 .node-palette > .dinkster-search { width: 100%; min-height: 0; max-height: inherit; }
+.node-palette .dinkster-search-row-title {
+  flex-shrink: 0;
+  max-width: calc(100% - var(--dinkster-space-16) - 2 * var(--dinkster-space-12));
+}
+.node-palette .dinkster-search-row-end { overflow: hidden; }
+.palette-layer.node-palette-layer {
+  position: fixed;
+  z-index: 30;
+  overflow: visible;
+  background: var(--dinkster-modal-backdrop);
+}
 
 .net-prompt {
   position: absolute;

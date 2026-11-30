@@ -234,6 +234,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             key: item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port,
             name: item.spec.displayName ?? item.spec.id,
             field: item.kind === 'input' && item.spec.widget !== undefined,
+            ...(item.kind === 'input' && item.spec.secret === true ? { secret: true } : {}),
           })
         }
       }
@@ -313,8 +314,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (tab === undefined) return
           if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
-          else if (action === 'edit-field') activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
-          else {
+          else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
+            activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })
+          } else {
             const input = diagnostic.data?.['input']
             activateProblem(props.app, diagnostic, typeof input === 'string' ? { openAssetInput: input } : {})
           }

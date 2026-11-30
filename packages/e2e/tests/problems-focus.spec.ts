@@ -161,8 +161,11 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       view: { graphs: {} },
     }, 'Repeated rule causes')
     await app.queue(app.activeTab()!)
-    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.root',
-      message: 'Root notice', refs: [{ graphId: 'root', nodeId: 'target' }] }])
+    app.reportProblems(app.activeTab()!.id, [
+      { severity: 'warning', origin: 'runtime', code: 'runtime.root',
+        message: 'Root notice', refs: [{ graphId: 'root', nodeId: 'target' }] },
+      { severity: 'info', origin: 'runtime', code: 'runtime.info', message: 'Workflow information' },
+    ])
   })
   const panel = page.getByTestId('problems-panel')
   const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
@@ -184,6 +187,17 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
     }
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
+    await expect(panel).toContainText('Workflow information')
+    const tabBadge = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]').getByTestId('panel-indicator')
+    const regionBadge = page.getByTestId('rail-toggle').getByTestId('panel-indicator')
+    for (const badge of [tabBadge, regionBadge]) {
+      await expect(badge.locator('[aria-hidden="true"]')).toHaveText('7')
+      await expect(badge).toHaveAttribute('data-severity', 'error')
+    }
+    await expect(page.getByTestId('status-problems')).toHaveText('7 problems')
+    await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
+    const refusal = page.locator('.dinkster-toast-message[data-kind="error"]').filter({ hasText: 'Run refused' })
+    await expect(refusal.locator('.dinkster-toast-detail')).toHaveText('7 problems')
     await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
   }
   const input = page.getByTestId('widget-editor').locator('input')

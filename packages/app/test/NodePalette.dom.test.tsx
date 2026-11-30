@@ -33,15 +33,16 @@ const mount = (entries: () => PaletteEntry[], options: {
     return <NodePalette entries={entries}
     anchor={options.anchor ?? { x: 80, y: 60, worldX: 10, worldY: 20 }}
     recentTypes={() => options.recent ?? []} widgetRegistry={{ kind: () => undefined, viewsFor: () => [] } as unknown as WidgetRegistry}
-    bounds={() => options.bounds ?? { width: 800, height: 600 }} onCommit={options.onCommit ?? (() => {})}
+    bounds={() => ({ left: 0, top: 0, ...(options.bounds ?? { width: 800, height: 600 }) })} onCommit={options.onCommit ?? (() => {})}
     catalogRecovery={catalogRecovery()}
     typeDisplayNames={options.typeDisplayNames}
     {...(options.onHelp === undefined ? {} : { onHelp: options.onHelp })}
     onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />
   }, root)
-  const input = root.querySelector<HTMLInputElement>('[role="combobox"]')!
+  const surface = document.body.querySelector<HTMLElement>('[data-testid="node-palette"]')!
+  const input = surface.querySelector<HTMLInputElement>('[role="combobox"]')!
   const search = (query: string) => { input.value = query; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
-  return { root, input, search, dispose }
+  return { root: surface.parentElement!, input, search, dispose }
 }
 const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="option"]')]
 const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')]

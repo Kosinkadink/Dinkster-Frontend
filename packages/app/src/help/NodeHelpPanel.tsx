@@ -101,7 +101,7 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
       })
       .catch((error: unknown) => {
         abort.abort()
-        if (generation === current) setState({ kind: 'error', message: failureMessage(error, message('learn.state.error')) })
+        if (generation === current) setState({ kind: 'error', message: failureMessage(error, message('nodeHelp.state.error')) })
       })
   })
 

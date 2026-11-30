@@ -92,6 +92,8 @@ export interface SemanticDesignTokens {
     readonly selected: string
     /** A canvas row's field while it is open for editing. */
     readonly fieldOpen: string
+    /** Selected text in any field, with its normal text color. */
+    readonly textSelection: string
   }
   /** The two squares of the pattern drawn under a color with opacity; nothing is written on them. */
   readonly checker: {
@@ -217,6 +219,7 @@ export const semanticTokensForTheme = (
       quiet: colors.bg.quiet,
       selected: colors.bg.hover,
       fieldOpen: colors.bg.fieldOpen,
+      textSelection: mixHex(colors.text.secondary, colors.bg.field, theme === 'dark' ? 0.32 : DIM_FILL_SHARE),
     },
     checker: { dark: '#8D97A1', light: '#E8E8E8' },
     text: {
@@ -392,6 +395,7 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-surface-quiet': semanticDesignTokens.surface.quiet,
     '--dinkster-surface-selected': semanticDesignTokens.surface.selected,
     '--dinkster-surface-field-open': semanticDesignTokens.surface.fieldOpen,
+    '--dinkster-surface-text-selection': semanticDesignTokens.surface.textSelection,
     '--dinkster-checker-dark': semanticDesignTokens.checker.dark,
     '--dinkster-checker-light': semanticDesignTokens.checker.light,
     '--dinkster-text-primary': semanticDesignTokens.text.primary,
