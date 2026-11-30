@@ -165,6 +165,55 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   expect(starts).toBe(2)
 })
 
+it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native start reply is lost', async (operation) => {
+  vi.useFakeTimers()
+  let starts = 0
+  const start = async () => { starts++; throw new Error('private native diagnostic') }
+  const native = {
+    locale: async () => 'en', info: async () => ({}),
+    wslStatus: async () => ({ available: true, ready: starts > 0 }),
+    wslProjectRoot: async () => '\\\\wsl.localhost\\private-dinkster\\home\\dinkster\\projects\\install',
+    prepareWsl: start, copyWslModels: start,
+    wslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
+    cancelWslJob: async (): Promise<WslJob> => { throw new Error('No job ID received') },
+  }
+  if (operation === 'prepare') {
+    const toolbar = document.createElement('div')
+    toolbar.className = 'dinkster-window-toolbar-host'
+    toolbar.dataset['platform'] = 'win32'
+    document.body.append(toolbar)
+    vi.stubGlobal('dinksterDesktop', native)
+    vi.stubGlobal('fetch', async (url: string) => url.includes('/supervisor/folders')
+      ? answer({ places: [] })
+      : answer({ plan: { ...plan, root: new URL(url, location.href).searchParams.get('root') ?? plan.root }, activeJob: null }))
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    document.querySelector<HTMLInputElement>('input[value="wsl"]')!.click()
+    await vi.advanceTimersByTimeAsync(0)
+  } else {
+    dispose = render(() => <WslModelCopy bridge={native} disabled={false} />, document.body)
+  }
+  const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
+  button(action).click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read the WSL2 operation')
+  expect(document.body.textContent).not.toContain('private native diagnostic')
+  if (operation === 'prepare') {
+    button('Check again').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Set up').disabled).toBe(true)
+    expect(button(action)).toBeUndefined()
+  } else {
+    expect(button(action).disabled).toBe(true)
+    button(action).click()
+  }
+  document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
+  await vi.advanceTimersByTimeAsync(750)
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
+  expect(starts).toBe(1)
+})
+
 it.each(['projects', 'editor'] as const)('shows only the reviewed build versions in Details on %s', async (surface) => {
   vi.useFakeTimers()
   let missing = false
