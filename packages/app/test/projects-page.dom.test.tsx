@@ -65,6 +65,33 @@ const project = (id: string, name: string, created: string, lastOpenedAt: string
 const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' }
 const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
 
+it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+    const path = new URL(String(input), 'http://localhost').pathname
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: stable.root, engine: 'worker' } })
+    if (path === '/supervisor/installations') return Response.json({ installations: [
+      { root: stable.root, name: 'Feature branch' }, { root: nightly.root },
+    ] })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  }))
+  const data = { ...source([project('p-valley', 'Valley', hoursAgo(1))]), installations: processSource().installations }
+  const navigation = shell()
+  const dispose = render(() => page === 'projects'
+    ? <ProjectsView shell={navigation} source={data} />
+    : <InstallationsView source={data} />, document.body)
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Feature branch'))
+    if (page === 'projects') {
+      button('Change')!.click()
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
+    } else {
+      expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
+    }
+    expect(button('Stable')).toBeUndefined()
+    expect((await data.installations()).open).toEqual({ root: stable.root, engine: 'worker', name: 'Feature branch' })
+  } finally { dispose() }
+})
+
 function source(projects: readonly LibraryProject[]): ProjectsSource {
   return {
     listProjects: async () => projects,

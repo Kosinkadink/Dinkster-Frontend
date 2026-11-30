@@ -254,9 +254,11 @@ export function processSource(connection: DinksterConnection = processConnection
         }),
       ]) as [
         { state?: EngineState; open?: { root: string; engine: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string }[] },
+        { installations?: readonly { root: string; name?: string }[] },
       ]
-      const named = (root: string, engine = 'main'): PageInstallation => ({ root, engine, name: folderName(root) })
+      const named = (root: string, engine = 'main'): PageInstallation => ({
+        root, engine, name: rows.installations?.find((row) => row.root === root)?.name?.trim() || folderName(root),
+      })
       const all = (rows.installations ?? []).map((row) => named(row.root))
       const open = status.open ? named(status.open.root, status.open.engine) : undefined
       if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
