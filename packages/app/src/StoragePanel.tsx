@@ -455,7 +455,7 @@ export function StorageFolders(props: {
       title={<strong>{location.id}</strong>}
       description={<span class="storage-folder-description"><FolderPath value={location.path} />
         <Show when={location.mode === 'read'}><span class="storage-folder-role"><ProductIcon icon={Lock} />{message('storagePanel.readOnly')}</span></Show>
-        <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show>
+        <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={location.space?.status === 'available' ? location.space : undefined}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
       </span>}
       trailing={<Show when={reading(counts(modelMounts()))} fallback={modelTotal(modelMounts())}>
         {(progress) => readingLabel(progress())}

@@ -12,6 +12,36 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
+  const locations = ['models', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'readwrite' as const, visibility: 'default-on' as const }))
+  let destination = 'models'
+  let available = true
+  let changed = () => {}
+  const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      const body = path === '/api/models/settings' ? {
+        settings: { version: 1, locations, downloadLocation: destination },
+        locations: locations.map((row, index) => ({ ...row, enabled: true, active: true, mounts: [],
+          space: available ? { status: 'available', filesystem: row.id, freeBytes: (index + 1) * 1024 ** 3 } : { status: 'unavailable' },
+        })), revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+      } : { mounts: [], mountChangesAllowed: true }
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    } })
+  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
+  await vi.waitFor(() => expect(row('models').textContent).toContain('Downloads land here - 1 GB free'))
+  expect(row('archive').textContent).not.toContain('free')
+  destination = 'archive'; changed()
+  await vi.waitFor(() => expect(row('archive').textContent).toContain('Downloads land here - 2 GB free'))
+  expect(row('models').textContent).not.toContain('free')
+  available = false; changed()
+  await vi.waitFor(() => expect(row('archive').textContent).not.toContain('free'))
+  expect(row('archive').textContent).toContain('Downloads land here')
+})
+
 it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {
   const app = new AppState()
   const active = app.backends.get()[0]!
