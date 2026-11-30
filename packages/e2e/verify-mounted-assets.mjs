@@ -7,6 +7,7 @@ const origin = process.env.DINKSTER_ASSETS_FRONTEND
 const artifacts = process.env.DINKSTER_ASSETS_ARTIFACTS
 const remaining = process.env.DINKSTER_ASSETS_REMAINING
 const errorsOnly = remaining === 'errors'
+const designOnly = remaining === 'design'
 const unconfiguredProject = process.env.DINKSTER_ASSETS_UNCONFIGURED_PROJECT
 assert.ok(origin && artifacts)
 assert.ok(unconfiguredProject)
@@ -47,6 +48,68 @@ const capture = async (page, name) => {
   result.captures.push(name)
 }
 try {
+  if (designOnly) {
+    const { page, panel } = await open()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(60)
+    await panel.getByTestId('collection-entry').first().click()
+    const preview = panel.locator('.asset-selection-summary img.asset-preview')
+    await expect(preview).toBeVisible()
+    await expect(preview).toHaveJSProperty('naturalWidth', 640)
+    result.preview = await preview.evaluate((image) => ({
+      fit: getComputedStyle(image).objectFit,
+      background: getComputedStyle(image).backgroundColor,
+      height: image.getBoundingClientRect().height,
+      width: image.getBoundingClientRect().width,
+    }))
+    assert.equal(result.preview.fit, 'contain')
+    assert.equal(result.preview.background, 'rgb(14, 20, 20)')
+    assert.ok(result.preview.height <= 240)
+    await capture(page, 'names-selected')
+    await panel.getByTestId('collection-search').fill('not-a-file-in-this-lane')
+    await expect(
+      panel.getByText('No matching assets', { exact: true }),
+    ).toBeVisible()
+    await expect(
+      panel.locator('[data-collection-state="no-match"] button'),
+    ).toHaveCount(0)
+    await capture(page, 'no-match-all')
+    await page.close()
+
+    await settings(['renders'], 'renders')
+    const single = await open()
+    await expect(single.panel.getByTestId('collection-entry')).toHaveCount(60)
+    await expect(
+      single.panel.locator('.asset-entry-dimensions').first(),
+    ).toHaveText('640 x 480')
+    result.singleMount = await single.panel
+      .getByTestId('collection-entry')
+      .first()
+      .evaluate((row) => ({
+        text: row.textContent,
+        image: [...row.querySelectorAll('img')].map((image) => ({
+          complete: image.complete,
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+        })),
+        fallback:
+          row.querySelector('[data-testid="asset-entry-fallback"]') !== null,
+      }))
+    await single.page.close()
+    await settings(['empty-output'], 'empty-output')
+    const empty = await open()
+    await expect(
+      empty.panel.getByText('No assets yet', { exact: true }),
+    ).toBeVisible()
+    await expect(empty.panel.locator('.product-empty-state-hint')).toHaveCount(
+      0,
+    )
+    await capture(empty.page, 'empty')
+    await empty.page.close()
+    await settings(
+      original.mounts.map((mount) => mount.id),
+      original.outputMount,
+    )
+  }
   if (!remaining) {
     const { page, panel } = await open()
     const rows = panel.getByTestId('collection-entry')
@@ -161,7 +224,7 @@ try {
     await capture(single.page, 'single-mount')
     await single.page.close()
   }
-  if (!errorsOnly) {
+  if (!errorsOnly && !designOnly) {
     await settings(['empty-output'], 'empty-output')
     const empty = await open()
     await expect(
@@ -217,6 +280,19 @@ try {
   await expect(
     failed.panel.locator('[data-collection-state="error"]'),
   ).toBeVisible()
+  if (designOnly) {
+    const mount = failed.panel.getByTestId('asset-source-select')
+    await expect(mount).toHaveAttribute('role', 'combobox')
+    await expect(failed.panel.locator('[role="tablist"]')).toHaveCount(0)
+    await mount.click()
+    await expect(
+      failed.page.locator('[data-option-id="mount:renders"]'),
+    ).toBeVisible()
+    await failed.page.keyboard.press('Escape')
+    await expect(
+      failed.page.locator('[data-option-id="mount:renders"]'),
+    ).toHaveCount(0)
+  }
   await capture(failed.page, 'entries-failure')
   await failed.page.unrouteAll({ behavior: 'wait' })
   await failed.panel.getByTestId('collection-retry').click()

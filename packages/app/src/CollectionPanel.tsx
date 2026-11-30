@@ -847,7 +847,7 @@ export function CollectionPanel(props: {
       onKeyDown={keydown}
     >
       <div class="collection-toolbar">
-        <Show when={!firstLoadFailed()} fallback={<SourceControl />}>
+        <Show when={!firstLoadFailed() || props.navigation !== undefined} fallback={<SourceControl />}>
         <Controls />
         {props.toolbarActions}
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
@@ -877,7 +877,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
 
-      <Show when={!firstLoadFailed()}>{props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode })}</Show>
+      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
           <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>

@@ -21,9 +21,11 @@ type AssetMessage = (key: string, params?: MessageParams) => string
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} />
   if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
-  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')}
-    action={widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined} />
-  return <ProductEmptyState title={message('assets.state.empty.title')} hint={message('assets.state.empty.detail', { source: state.sourceLabel })} />
+  if (state.kind === 'no-match') {
+    const action = widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined
+    return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')} action={action} />
+  }
+  return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
 
 export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined }) {

@@ -150,6 +150,12 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('distant.bin'))
       expect(search.value).toBe('distant')
       expect(root.querySelector('[data-testid="asset-scope"]')?.textContent).toBe('All mounts, with subfolders')
+      search.value = 'absent'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.textContent).toContain('No matching assets'))
+      expect(root.querySelector('[data-collection-state="no-match"] button')).toBeNull()
+      search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.textContent).toContain('No assets yet'))
+      expect(root.textContent).not.toContain('No indexed assets')
     } finally { dispose() }
   })
 
@@ -373,6 +379,13 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load All mounts.'))
       expect(root.textContent).not.toContain('index unavailable')
       expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull()
+      const source = root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!
+      expect(source.getAttribute('role')).toBe('combobox')
+      expect(root.querySelector('[role="tablist"]')).toBeNull()
+      source.click()
+      document.querySelector<HTMLElement>('[data-option-id="mount:broken"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="error"]')?.textContent).toContain('Could not load broken.'))
+      expect(source.textContent).toContain('broken')
     }
     finally { dispose() }
   })
