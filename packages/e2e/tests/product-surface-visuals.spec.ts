@@ -1867,6 +1867,13 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')
   await expect(fixture.getByTestId('backend-row')).toHaveCount(2)
   await expect(fixture.getByTestId('backend-url-input')).toHaveValue('file:///invalid-server')
+  const addressField = fixture.getByRole('group', { name: 'Server address', exact: true })
+  await page.mouse.move(0, 0)
+  await expect(addressField).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(addressField.locator('label')).toHaveCSS('color', await fixture.locator('label[for="backend-name"]').evaluate((label) => getComputedStyle(label).color))
+  await expect(fixture.getByTestId('backend-url-input')).toHaveCSS('border-top-color', 'rgb(255, 116, 104)')
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toBeVisible()
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toHaveCSS('color', 'rgb(255, 116, 104)')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await fixture.locator('#backend-add-error').scrollIntoViewIfNeeded()
