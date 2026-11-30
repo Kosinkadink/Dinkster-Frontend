@@ -7961,18 +7961,20 @@ export class AppState {
       if (target !== undefined) this.tabTargets.update((targets) => new Map(targets).set(tab.id, target.id))
       batch(() => {
         if (replaceFrozen) {
-          const ids = this.tabs.get().map((candidate) => candidate.id)
+          const ids = this.pages.tabs().map((candidate) => candidate.id)
           const layout = repairEditorLayout(this.editorSplits.layout.get(), ids)
           const group = layoutGroups(layout.root).find((candidate) => candidate.tabIds.includes(replaceFrozen.id))!
           const withCopy = repairEditorLayout(layout, [...ids, tab.id])
+          this.releaseFrozenPin(replaceFrozen.id)
+          this.cleanupClosedTab(replaceFrozen.id)
+          this.pages.setTabs(this.pages.tabs().map((candidate) => candidate === replaceFrozen ? tab : candidate))
           this.editorSplits.layout.set(repairEditorLayout(
             moveTabToGroup(withCopy, tab.id, group.id, group.tabIds.indexOf(replaceFrozen.id)),
             ids.map((id) => id === replaceFrozen.id ? tab.id : id),
           ))
-          this.releaseFrozenPin(replaceFrozen.id)
-          this.cleanupClosedTab(replaceFrozen.id)
-          this.tabs.update((tabs) => tabs.map((candidate) => candidate === replaceFrozen ? tab : candidate))
-        } else this.tabs.update((tabs) => [...tabs.filter((t) => t.id !== tab.id), tab])
+        } else this.tabs.update((tabs) => replacesExisting
+          ? tabs.map((candidate) => candidate.id === tab.id ? tab : candidate)
+          : [...tabs, tab])
         this.activeTabId.set(tab.id)
       })
       this.schemaDiagnosticsPending.add(tab.id)

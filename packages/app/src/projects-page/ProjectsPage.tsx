@@ -61,6 +61,7 @@ import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { DEFAULT_PROJECT_ID } from '../projects.js'
+import { readProjectInstallation } from '../shell-route.js'
 import '@dinkster/ui/styles.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
@@ -92,6 +93,8 @@ export interface ProjectsSource {
   renameProject(project: LibraryProject, name: string): Promise<LibraryProject>
   deleteProject(project: LibraryProject): Promise<LibraryProject>
   restoreProject(project: LibraryProject): Promise<LibraryProject>
+  projectInstallation(project: string): Promise<string | null>
+  selectInstallation(project: LibraryProject, root: string): Promise<LibraryProject>
   listWorkflows(project: string): Promise<readonly LibraryRecord[]>
   needs(project: string): Promise<ProjectNeeds>
   /** A saved workflow's document; undefined when its bytes cannot be read or loaded. */
@@ -157,14 +160,6 @@ function writeFlag(key: string, value: boolean): void {
   }
 }
 
-function readChoice(key: string): string | undefined {
-  try {
-    return globalThis.localStorage?.getItem(key) ?? undefined
-  } catch {
-    return undefined
-  }
-}
-
 function folderName(root: string): string {
   return root.replace(/[\\/]+$/u, '').split(/[\\/]/u).pop() || root
 }
@@ -209,6 +204,17 @@ export function processSource(connection: DinksterConnection = processConnection
     renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
     deleteProject: (project) => connection.deleteProject(project.id, project.revision),
     restoreProject: (project) => connection.restoreProject(project.id, project.revision),
+    async projectInstallation(project) {
+      return (await readProjectInstallation(project))?.root ?? null
+    },
+    async selectInstallation(project, root) {
+      const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project.id)}/installation`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ root, revision: project.revision }),
+      })
+      if (!response.ok) throw await requestFailure(response)
+      return connection.getProject(project.id)
+    },
     needs: (project) => connection.projectNeeds(project),
     async listWorkflows(project) {
       const records: LibraryRecord[] = []
@@ -537,24 +543,26 @@ export function ProjectsView(props: {
   const [narrowDetail, setNarrowDetail] = createSignal(!!props.shell.selectedProjectId())
   const [bannerShown, setBannerShown] = createSignal(true)
   const [folderFailed, setFolderFailed] = createSignal<string>()
-  const [runsOnChoice, setRunsOnChoice] = createSignal(0)
+  const [installationChanging, setInstallationChanging] = createSignal(false)
+  const [installationError, setInstallationError] = createSignal<string>()
   const [hiddenChange, setHiddenChange] = createSignal(0)
   const [restoreFailed, setRestoreFailed] = createSignal<string>()
 
   const selected = createMemo(() => live()?.find((project) => project.id === (chosen() ?? props.shell.selectedProjectId())) ?? live()?.[0])
   const selectedId = () => selected()?.id
   const readDetail = async (project: LibraryProject) => {
-    const [workflows, outputs, usage, definitions, needs] = await Promise.all([
+    const [workflows, outputs, usage, definitions, needs, installation] = await Promise.all([
       props.source.listWorkflows(project.id).catch(() => null),
       props.source.listOutputs(project.id, OUTPUT_LIMIT).catch(() => null),
       props.source.usage(project.id).catch(() => undefined),
       props.source.definitions(project.id).catch(() => undefined),
       props.source.needs(project.id).catch(() => { throw new Error(message('projects.detail.failed')) }),
+      props.source.projectInstallation(project.id),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
       [workflow.digest, await props.source.workflowDocument(workflow.digest).catch(() => undefined)] as const,
     )))
-    return { project, workflows, outputs, usage, definitions, documents, needs }
+    return { project, workflows, outputs, usage, definitions, documents, needs, installation }
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
   const [detailArrival, setDetailArrival] = createSignal<'fade' | 'none'>('fade')
@@ -581,11 +589,9 @@ export function ProjectsView(props: {
   }
 
   const runsOn = (project: string): PageInstallation | undefined => {
-    runsOnChoice()
-    const found = installations()
-    if (!found) return undefined
-    const root = readChoice(pageKey(project, 'runsOn'))
-    return found.all.find((row) => row.root === root) ?? found.open ?? found.all[0]
+    const data = projectDetail.value()
+    if (data?.project.id !== project) return undefined
+    return installations()?.all.find((row) => row.root === data.installation)
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])
@@ -638,6 +644,19 @@ export function ProjectsView(props: {
     })
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
+  const selectInstallation = async (project: LibraryProject, root: string) => {
+    if (installationChanging()) return
+    setInstallationChanging(true)
+    setInstallationError(undefined)
+    try {
+      await replace(await props.source.selectInstallation(project, root))
+    } catch (error) {
+      setInstallationError(failureMessage(error))
+      await rereadPage()
+    } finally {
+      setInstallationChanging(false)
+    }
+  }
   // After Delete the next project down is selected, or the one above when it was the last.
   const remove = (project: LibraryProject) =>
     act(async () => {
@@ -726,12 +745,9 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
         </ProductPageAnswer>,
         action: <Show when={(installations()?.all.length ?? 0) > 1}>
-          <ProductMenu label={message('projects.facts.change')} items={(installations()?.all ?? []).map((row) => ({
+          <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
-            onSelect: () => {
-              writeChoice(pageKey(project().id, 'runsOn'), row.root)
-              setRunsOnChoice((n) => n + 1)
-            },
+            onSelect: () => { void selectInstallation(project(), row.root) },
           }))} />
         </Show>,
       },
@@ -1101,8 +1117,8 @@ export function ProjectsView(props: {
       setCreationAttempt(attempt)
       if (startWith.kind === 'project') setCopySource(startWith.project)
       const registered = await props.source.registerProject(attempt.id, trimmed, attempt.creation)
-      const project = registered.name === trimmed ? registered : await props.source.renameProject(registered, trimmed)
-      if (installationRoot) writeChoice(pageKey(project.id, 'runsOn'), installationRoot)
+      let project = registered.name === trimmed ? registered : await props.source.renameProject(registered, trimmed)
+      if (installationRoot) project = await props.source.selectInstallation(project, installationRoot)
       await setProjects((list) => byProjectTime([...(list ?? []).filter((entry) => entry.id !== project.id), project]))
       setChosen(project.id)
       setName('')
@@ -1224,6 +1240,7 @@ export function ProjectsView(props: {
   )
   return (
     <div class="projects-page-content" data-testid="projects-content">
+    <Show when={installationError()}>{(error) => <ProductErrorBanner onDismiss={() => setInstallationError(undefined)}>{error()}</ProductErrorBanner>}</Show>
     <Show when={!pickingTemplate() || !newProject()} fallback={
       <Show when={templateCatalog()}>{(catalog) => <TemplatePicker catalog={catalog()} initial={templateChoice()}
         drawing={(document, resolve) => <WorkflowPicture document={document} resolve={resolve} widgets={widgets} />}
@@ -1322,11 +1339,3 @@ const ENGINE_WORDS: Record<EngineState, string> = {
 /** The connection dot: grey with no engine, the editor's green when one is ready, warning otherwise. */
 const engineDot = (state: EngineState | undefined) =>
   state === 'ready' ? 'connected' : state === 'starting' || state === 'failed' ? state : 'no-engine'
-
-function writeChoice(key: string, value: string): void {
-  try {
-    globalThis.localStorage?.setItem(key, value)
-  } catch {
-    // Storage that refuses writes keeps the default installation.
-  }
-}
