@@ -136,7 +136,7 @@ export function LibraryStorageSettings(props: {
     const active = () => current && generation === readingGeneration
     const latest = () => active() && request === storageRequest
     const connection = props.connection
-    if (next === null || limit() === null) setLimit(next)
+    setLimit(next)
     setBusy(true)
     setSaveError(undefined)
     storageWrites = storageWrites.then(async () => {
