@@ -2433,6 +2433,7 @@ export function App(props: {
   const bottomOpen = () => zoneOpen('bottom') && bottomZonePanels().length > 0
   let bodyElement!: HTMLDivElement
   const [sideSpace, setSideSpace] = createSolidSignal<{ single: number; both: number }>()
+  const [mobileSideWidth, setMobileSideWidth] = createSolidSignal<number>()
   const [bottomSpace, setBottomSpace] = createSolidSignal(REGION_SIZE_BOUNDS.bottom.fallback)
   const [preferredSide, setPreferredSide] = createSolidSignal<'left' | 'right'>('right')
   const sideRequests = createMemo(() => {
@@ -2454,7 +2455,10 @@ export function App(props: {
     const first = preferredSide()
     const input = { requestedLeft: requested.left, requestedRight: requested.right, dock: dockWidth(), rail: railWidth(), space, preferred: first }
     const sizes = { left: requested.left ? input.dock : 0, right: requested.right ? input.rail : 0 }
-    if (space === undefined) return { ...input, ...sizes }
+    // Mobile sheets fill the overlay; content and motion use that width without changing preferences.
+    if (space === undefined) return { ...input,
+      left: requested.left ? mobileSideWidth() ?? input.dock : 0,
+      right: requested.right ? mobileSideWidth() ?? input.rail : 0 }
     if (requested.left && requested.right) {
       const other = first === 'left' ? 'right' : 'left'
       if (space.both < REGION_SIZE_BOUNDS.left.min + REGION_SIZE_BOUNDS.right.min) {
@@ -2499,6 +2503,7 @@ export function App(props: {
       const sidebarShare = sidebarWidth > 0 ? sidebarWidth + gap + Number.parseFloat(getComputedStyle(sidebar).marginRight) : 0
       const available = bodyElement.clientWidth - Number.parseFloat(style.paddingLeft)
         - Number.parseFloat(style.paddingRight) - sidebarShare - 200
+      setMobileSideWidth(bodyElement.clientWidth > 0 && bodyElement.clientWidth <= 520 ? Math.max(0, bodyElement.clientWidth - 54) : undefined)
       setSideSpace(bodyElement.clientWidth <= 520
         ? undefined
         : { single: Math.max(0, Math.floor(available - gap)), both: Math.max(0, Math.floor(available - 2 * gap)) })
