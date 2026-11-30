@@ -1170,8 +1170,7 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await page.screenshot({ path: testInfo.outputPath('storage-refresh-failure.png') })
   state = 'forbidden'
   await panel.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(panel.getByRole('alert')).toContainText('Could not load storage sizes')
-  await expect(panel.getByRole('alert')).toContainText('You do not have access.')
+  await expect(panel.getByRole('alert')).toHaveText('You do not have access to storage sizes')
   await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
   await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
