@@ -32,7 +32,7 @@ for (const args of [
   ['check:canvas-literals'],
   ['check:ui-strings'],
   ['typecheck'],
-  ['build:ui'],
+  ['--filter', '@dinkster/ui', 'build:assets'],
   [
     '--filter',
     '@dinkster/app',
