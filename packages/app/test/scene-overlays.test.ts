@@ -6,6 +6,7 @@ import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } fr
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
+import '../src/locale.js'
 
 // The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;

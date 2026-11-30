@@ -10,6 +10,7 @@ export function EngineRunControl(props: {
   readonly status: SupervisorStatus
   readonly baseUrl: string
   readonly onRestart: () => Promise<void>
+  readonly onOpenInstallation?: (() => void) | undefined
   readonly children?: JSX.Element
 }) {
   const message = useAppMessage()
@@ -114,6 +115,9 @@ export function EngineRunControl(props: {
             <p class="dinkster-description">{message('shell.engine.sandboxFix')}</p>
           </Show>
           <div class="engine-run-reason-actions">
+            <Show when={props.status.reason?.code === 'sandbox-unavailable' && props.onOpenInstallation}>
+              {(open) => <ProductButton onClick={() => { closeReason(); open()() }}>{message('shell.engine.openInstallation')}</ProductButton>}
+            </Show>
             <ProductButton pending={restarting()} onClick={() => void restart()}>
               <ProductIcon icon={RotateCw} />{message('shell.engine.restart')}
             </ProductButton>

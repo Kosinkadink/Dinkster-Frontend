@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import { AudioLines, Box, ChevronRight, File, Film, Folder, Image as ImageIcon } from 'lucide-solid'
 import { CollectionImage } from '../CollectionImage.js'
+import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
@@ -23,7 +24,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     title={formatCollectionDate(props.value * 1000)}>{label()}</time>
 }
 
-export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
+export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
   const [dimensions, setDimensions] = createSignal<string>()
   return <>
     <CollectionImage entry={props.entry} class="collection-thumb" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
@@ -32,18 +33,23 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
         if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(`${image.naturalWidth} x ${image.naturalHeight}`)
       }} />
     <div class="collection-text">
-      <span class="collection-title">{props.entry.title}</span>
-      <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
-        <span class="collection-badges">
-          <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
-          <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
-        </span>
-      </Show>
+      <div class="asset-entry-heading">
+        <span class="collection-title" title={props.entry.title}>{props.entry.title}</span>
+        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
+          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
+        </Show>
+      </div>
+      <div class="asset-entry-metadata">
+        <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
+          <span class="collection-badges">
+            <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
+            <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
+          </span>
+        </Show>
+        <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>
+      </div>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>
-    <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
-      <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
-    </Show>
   </>
 }
 
