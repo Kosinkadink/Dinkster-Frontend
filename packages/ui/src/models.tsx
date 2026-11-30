@@ -225,7 +225,7 @@ export function ProductModelList(props: ProductModelListProps) {
     const summary = () =>
       [
         propsRow.grouped ? undefined : model().kind,
-        version().precision,
+        version().precision !== title() ? version().precision : undefined,
         progressing() ? undefined : (version().message ?? stateLabel()),
       ]
         .filter(Boolean)

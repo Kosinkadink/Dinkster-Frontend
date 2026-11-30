@@ -231,7 +231,7 @@ export function LibraryModels(props: {
       const installed = localRef(model, variant) !== undefined
       const file = versionFile(model, variant)
       const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), file)
-      const aliases = modelOtherNames(model.aliases, variant, name, file)
+      const aliases = modelOtherNames(model.aliases, variant, model.displayName, file)
       return {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),

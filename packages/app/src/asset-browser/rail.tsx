@@ -302,8 +302,9 @@ export function LogicalModelVariantFacts(props: {
   return (
     <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
       <ProductDisclosure title={message('assets.details.title')} ariaLabel={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>
+      <Show when={!variant().localRef}><p>{message('assets.logicalModel.notDownloaded')}</p></Show>
       <dl class="logical-model-variant-facts">
-        <div><dt>{message('library.models.file')}</dt><dd><Show when={variant().localRef} fallback={message('assets.logicalModel.notDownloaded')}><FolderPath value={file()} /></Show></dd></div>
+        <Show when={variant().localRef}><div><dt>{message('library.models.file')}</dt><dd><FolderPath value={file()} /></dd></div></Show>
         <div><dt>{message('library.models.folder')}</dt><dd>{[...new Set(variant().providers.map((provider) => provider.label))].join(', ')}</dd></div>
         <Show when={aliases().length > 0}>
           <div class="logical-model-alias-fact"><dt>{message('library.models.aliases')}</dt><dd><For each={aliases()}>{(alias) => <FolderPath value={alias} />}</For></dd></div>

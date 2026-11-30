@@ -905,13 +905,13 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 </Show>
               </Show>
             </section>
-            <section class="asset-selection-summary" data-testid="asset-selection-summary" aria-label="Selection" data-has-selection={assetSelection().length > 0}>
+            <section class="asset-selection-summary" data-testid="asset-selection-summary" aria-label="Selection" data-has-selection={assetSelection().length > 0} data-inspecting-model={inspectedModelDetail() !== undefined}>
               <header class="asset-section-heading">
                 <div>
                   <h3>{assetMulti && assetSelection().length > 0
                     ? `${assetSelection().length} selected`
-                    : <Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <Show when={usesLogicalModelSource()} fallback={<FileName value={ref().name} />}>{ref().name}</Show>}</Show>}</h3>
-                  <Show when={usesLogicalModelSource() && !assetMulti ? assetSelection()[0]?.size : undefined}>
+                    : <Show when={inspectedModelDetail()} fallback={<Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <Show when={usesLogicalModelSource()} fallback={<FileName value={ref().name} />}>{ref().name}</Show>}</Show>}>{(detail) => detail().modelName}</Show>}</h3>
+                  <Show when={usesLogicalModelSource() && !assetMulti ? (inspectedModelDetail() ? inspectedModelDetail()!.variant.size : assetSelection()[0]?.size) : undefined}>
                     {(size) => <span class="dinkster-metadata">{formatByteSize(size())}</span>}
                   </Show>
                 </div>
