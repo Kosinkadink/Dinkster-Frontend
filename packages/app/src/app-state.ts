@@ -5330,6 +5330,7 @@ export class AppState {
         for (const tab of this.tabs.get()) {
           if (tab.execution || this.backendForTab(tab) !== nativeBackend) continue
           for (const { asset } of workflowAssetOccurrences(tab.store.doc, registry.get()?.resolve)) held.set(asset.digest, fileFacts.read(asset.digest))
+          if (this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') continue
           const before = this.scanTabProblemFixes(tab, tab.store.doc, { fileFacts: previousFileFacts })
           const fixes = this.scanTabProblemFixes(tab).filter((fix) => fix.kind === 'number' &&
             !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))

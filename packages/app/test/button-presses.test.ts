@@ -43,6 +43,63 @@ function setup(call: () => Promise<CallAnswer>, nodeSchema = schema, lookups?: L
 }
 
 describe('button press authority and typed answers', () => {
+  it('waits for picked file facts before dependent formulas and lookup arguments, with one undo', async () => {
+    const picked = { digest: `blake3:${'c'.repeat(64)}`, name: 'wrong.txt', size: 42,
+      mediaType: 'application/octet-stream', virtualPath: '' }
+    let release!: (value: unknown) => void
+    let started!: () => void
+    const began = new Promise<void>((resolve) => { started = resolve })
+    const facts = new FileFacts(async () => {
+      started()
+      return new Promise((resolve) => { release = resolve })
+    })
+    facts.reset(true)
+    const nodeSchema = parseDinksterSchema('test.picked_facts', {
+      schemaVersion: 2, nodeType: 'test.picked_facts', displayName: 'Picked facts', category: 'test', body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] },
+          widget: { type: 'ASSET', accept: ['image/*'] } },
+        { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: -1 },
+        { kind: 'input', id: 'result', type: { kind: 'concrete', types: ['INT'] }, default: -1 },
+        { kind: 'button', id: 'read', label: 'Pick and read', steps: [
+          { step: 'openPicker', field: 'image' },
+          { step: 'set', field: 'width', value: { formula: 'width(image)' } },
+          { step: 'set', field: 'result', value: { lookup: 'test.double', args: [{ formula: 'width(image)' }] } },
+        ] },
+      ],
+    }).schema!
+    const resolve = () => nodeSchema
+    const doc = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'picked-facts', root: 'g0', graphs: {
+      g0: { id: 'g0', name: 'root', nextOrdinal: 2, nodes: { n1: { id: 'n1', type: nodeSchema.type,
+        values: { width: -1, result: -1 } } }, links: {}, nets: {}, reroutes: {} },
+    }, view: { graphs: {} } } as unknown as WorkflowDocument
+    const store = createLocalSession(doc, coreCommandRegistry([], resolve), { schemaResolverFor: () => resolve })
+    const tab = { id: 'picked-facts', store } as Tab
+    const lookups = createLookupClient({ baseUrl: '', fetchFn: async (_url, init) => {
+      const call = JSON.parse(String(init?.body)) as { args: number[] }
+      return new Response(JSON.stringify({ answer: call.args[0]! * 2, typedAnswer: call.args[0]! * 2 }))
+    } })
+    const registry = { resolve }, schemaState = { status: 'ready' }
+    const backend = { fileFacts: facts, lookups, schemaState: { get: () => schemaState } }
+    const app = { registryForTab: () => registry, backendForTab: () => backend, tabs: { get: () => [tab] },
+      recordHostLog: () => undefined } as unknown as AppState
+    const presses = createButtonPresses(app, { edit: async () => picked, ask: async () => undefined, confirmLink: async () => false })
+    try {
+      const pressing = presses.press({ tab, graphId: 'g0', nodeId: 'n1', button: 'read' })
+      await began
+      expect(store.doc).toEqual(doc)
+      expect(store.canUndo).toBe(false)
+      release({ digest: picked.digest, metadata: { facts: { width: 13, height: 7 } } })
+      await pressing
+      expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual({ image: picked, width: 13, result: 26 })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(doc)
+      expect(store.canUndo).toBe(false)
+    } finally {
+      lookups.dispose()
+      facts.reset(false)
+    }
+  })
+
   it('reports a refused link opening without rolling back the committed undo step', async () => {
     const schema = parseDinksterSchema('test.link', {
       schemaVersion: 2, nodeType: 'test.link', displayName: 'Link', category: 'test', body: [
