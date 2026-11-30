@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
-import { openRailPanel } from './fixtures.js'
+import { openRailPanel, waitForWorkspaceReady } from './fixtures.js'
 
 const EN_DIGEST = `sha256:${'a'.repeat(64)}`
 const ZH_DIGEST = `sha256:${'b'.repeat(64)}`
@@ -238,6 +238,7 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   await language('zh')
   englishCatalogAvailable = false
   await page.reload()
+  await waitForWorkspaceReady(page)
   await language('zh')
   await language('en', 'RAW untranslated node')
   expect(await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView)
