@@ -547,6 +547,11 @@ export async function checkDesignSystem(args = []) {
         }
         return result
       }
+      const hasMember = (node, name) =>
+        node &&
+        (memberName(node) === name ||
+          (ts.isElementAccessExpression(node) &&
+            values(node.argumentExpression)?.includes(name)))
       const check = (node, coerce = false) => {
         const choices = values(node)
         if (!choices)
@@ -619,9 +624,22 @@ export async function checkDesignSystem(args = []) {
           node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
         ) {
           if (
-            memberName(node.left) === 'className' ||
-            (memberName(node.left) === 'value' &&
-              memberName(node.left.expression) === 'classList')
+            ts.isElementAccessExpression(node.left) &&
+            !values(node.left.argumentExpression) &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(node.left.expression),
+              'className',
+            )
+          )
+            report(
+              path,
+              line(node),
+              'DOM property names must be statically declared',
+            )
+          if (
+            hasMember(node.left, 'className') ||
+            (hasMember(node.left, 'value') &&
+              hasMember(node.left.expression, 'classList'))
           )
             if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
               check(node.right, true)
@@ -633,37 +651,47 @@ export async function checkDesignSystem(args = []) {
               )
         }
         if (ts.isCallExpression(node)) {
-          const method = memberName(node.expression)
           const [first, second] = node.arguments
-          if (
-            method === 'setAttribute' &&
-            first &&
-            ts.isStringLiteralLike(first) &&
-            first.text === 'class' &&
-            second
-          )
-            check(second, true)
+          if (hasMember(node.expression, 'setAttribute') && first && second) {
+            const attributes = values(first)
+            if (!attributes)
+              report(
+                path,
+                line(node),
+                'DOM attribute names must be statically declared',
+              )
+            else if (attributes.includes('class')) check(second, true)
+          }
           if (
             node.expression.expression &&
-            memberName(node.expression.expression) === 'classList'
+            hasMember(node.expression.expression, 'classList')
           ) {
-            if (['add', 'remove'].includes(method))
+            if (
+              ['add', 'remove'].some((method) =>
+                hasMember(node.expression, method),
+              )
+            )
               node.arguments.forEach((argument) => check(argument, true))
-            else if (['toggle', 'contains', 'replace'].includes(method)) {
+            else if (
+              ['toggle', 'contains', 'replace'].some((method) =>
+                hasMember(node.expression, method),
+              )
+            ) {
               if (first) check(first, true)
-              if (method === 'replace' && second) check(second, true)
+              if (hasMember(node.expression, 'replace') && second)
+                check(second, true)
             } else
               report(path, line(node), 'Use explicit shared classList names')
           }
         }
-        if (memberName(node) === 'classList') {
+        if (hasMember(node, 'classList')) {
           const access = node.parent
           const operation = access.parent
           if (
             !(
               (ts.isCallExpression(operation) &&
                 operation.expression === access) ||
-              (memberName(access) === 'value' &&
+              (hasMember(access, 'value') &&
                 ts.isBinaryExpression(operation) &&
                 operation.left === access)
             )
