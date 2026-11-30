@@ -656,7 +656,7 @@ describe('Dinkster schema wire', () => {
       body: [
         {
           kind: 'input', id: 'frames', type: concrete('INT'), required: true, default: 0,
-          widget: { type: 'NUMBER', min: 1, step: 4, offset: 1, special: [[-1, 'all'], [0, 'off'], ['18446744073709551615', 'top']], reason: 'Up to 8' },
+          widget: { type: 'NUMBER', min: 1, step: 4, offset: 1, special: [[-1, 'all'], [0, 'off'], ['18446744073709551614', 'near top'], ['18446744073709551615', 'top']], reason: 'Up to 8' },
         },
         { kind: 'input', id: 'plain', type: concrete('INT'), required: true, default: 0, widget: { type: 'NUMBER', min: 0 } },
       ],
@@ -665,12 +665,17 @@ describe('Dinkster schema wire', () => {
     const [frames, plain] = inputsOf(decoded.schema!)
     expect(frames!.widget!.options).toEqual({
       min: 1, step: 4, offset: 1, reason: 'Up to 8',
-      special: [{ value: -1, label: 'all' }, { value: 0, label: 'off' }, { value: '18446744073709551615', label: 'top' }],
+      special: [{ value: -1, label: 'all' }, { value: 0, label: 'off' }, { value: '18446744073709551614', label: 'near top' }, { value: '18446744073709551615', label: 'top' }],
     })
     expect(plain!.widget!.options).toEqual({ min: 0 })
     for (const widget of [
       { type: 'NUMBER', special: { 0: 'off' } },
       { type: 'NUMBER', special: [[0, '']] },
+      { type: 'NUMBER', min: 1, special: [] },
+      { type: 'NUMBER', special: [[0, 'off'], [-0, 'automatic']] },
+      { type: 'NUMBER', special: [[1.5, 'first'], [1.5, 'second']] },
+      { type: 'NUMBER', special: [[9007199254740992, 'first'], ['9007199254740992', 'second']] },
+      { type: 'NUMBER', special: [['18446744073709551615', 'first'], ['18446744073709551615', 'second']] },
       { type: 'NUMBER', reason: 7 },
     ]) {
       const rejected = parseDinksterSchema('BadFrames', {
