@@ -48,7 +48,7 @@ describe('BackendsPanel', () => {
     toggle.click()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(row.textContent).toContain('http://studio.test:8188')
-    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Could not load this panel')
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Could not load the backend')
     expect(row.textContent).not.toContain('502 Bad Gateway')
     expect(button(row, 'Connect')).toBeUndefined()
     button(row, 'Try again').click()
