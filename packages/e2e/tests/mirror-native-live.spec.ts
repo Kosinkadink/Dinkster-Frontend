@@ -104,25 +104,18 @@ test('served mirror estimates edited gain without submitting and yields to execu
       graphId: 'root', from: { node: 'mirror', port: 'image' }, to: { node: id, port: 'image' },
     } })
     if (!linked.ok) throw new Error(JSON.stringify(linked.diagnostics))
-    await app.dispatchTo(tab, { command: 'node.setMirrorPreviews', params: {
-      graphId: 'root', nodeIds: ['mirror'], mirrorPreviews: false,
-    } })
     return id
   })
   await queue()
   await expect.poll(() => preview(page, downstream)).toMatchObject({ state: null, width: 96, height: 64 })
   const downstreamOutput = (await preview(page, downstream))!
   const beforeSourceEdit = posts.length
+  await estimates(false)
   await setGain(1.25)
   await expect.poll(() => preview(page, 'mirror')).toMatchObject({ state: 'cached' })
   await expect.poll(() => preview(page, downstream)).toEqual({ ...downstreamOutput, state: 'cached' })
   await page.screenshot({ path: testInfo.outputPath('mirror-stale-source.png') })
-  await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    await app.dispatchTo(app.activeTab()!, { command: 'node.setMirrorPreviews', params: {
-      graphId: 'root', nodeIds: ['mirror'], mirrorPreviews: true,
-    } })
-  })
+  await estimates(true)
   await expect.poll(() => preview(page, downstream)).toMatchObject({ state: 'estimate', width: 96, height: 64 })
   const upstreamEstimate = (await preview(page, 'mirror'))!
   const chainedEstimate = (await preview(page, downstream))!
