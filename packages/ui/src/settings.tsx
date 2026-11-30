@@ -1,4 +1,4 @@
-import { For, Show, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
+import { For, Index, Show, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import { ProductButton, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
@@ -20,6 +20,41 @@ export function ProductShortcutCapture(props: Omit<ComponentProps<typeof Product
       <span class="dinkster-setting-cancel">{local.cancelLabel}</span>
     </Show>
   </ProductButton>
+}
+
+/** Each box owns its context menu; recording and persistence remain with the caller. */
+export function ProductShortcutBindings(props: {
+  id: string
+  combos: readonly string[]
+  recordingIndex: number | undefined
+  pendingKeys: string | undefined
+  shortcutLabel: (keys: string) => string
+  describedBy?: string | undefined
+  noneLabel: string
+  recordingLabel: string
+  cancelLabel: string
+  addLabel: string
+  removeLabel: string
+  onRecord: (index: number) => void
+  onRemove: (index: number) => void
+}) {
+  const capture = (index: number, keys: () => string | undefined = () => undefined) => <ProductShortcutCapture
+    id={index === 0 ? props.id : `${props.id}-${index}`}
+    aria-label={props.shortcutLabel(keys() ?? props.noneLabel)} aria-describedby={props.describedBy}
+    keys={keys()} recording={props.recordingIndex === index} pendingKeys={props.pendingKeys}
+    noneLabel={props.noneLabel} recordingLabel={props.recordingLabel} cancelLabel={props.cancelLabel}
+    onClick={() => props.onRecord(index)} />
+  return <div class="dinkster-shortcut-bindings">
+    <Index each={props.combos}>{(keys, index) => <ProductContextMenu label={props.shortcutLabel(keys())}
+      items={[{ label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) }]}>
+      {capture(index, keys)}
+    </ProductContextMenu>}</Index>
+    <Show when={props.recordingIndex === props.combos.length} fallback={<Show when={props.combos.length === 0}><span class="dinkster-setting-none">{props.noneLabel}</span></Show>}>
+      {capture(props.combos.length)}
+    </Show>
+    <ProductButton id={props.combos.length === 0 && props.recordingIndex === undefined ? props.id : undefined}
+      intent="add" disabled={props.recordingIndex === props.combos.length} onClick={() => props.onRecord(props.combos.length)}>{props.addLabel}</ProductButton>
+  </div>
 }
 
 /** Page chrome shared by the gallery and the persisted settings editor. */
