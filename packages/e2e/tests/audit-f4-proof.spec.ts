@@ -50,6 +50,10 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   await page.route(/\/api\/.*/, (route) => { throw new Error(`unexpected unmocked API request: ${route.request().url()}`) })
   await page.route('/api/account', (route) => route.fulfill({ json: { available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } } }))
   await mockProjectPacks(page)
+  await page.route('/api/library?scope=local&label=blueprint&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f4-proof', jobs: [] } })
@@ -67,6 +71,10 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has('digest')
     ? { locations: [] } : { mounts: [], activeMounts: [], importMount: null } }))
   await page.route('/api/assets/*', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: '' }))
+  await page.route('/api/assets/*/metadata?scope=local', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 404 })
+  })
 
   let posts = 0
   let mode: 'success' | 'held' | 'failure' = 'success'
