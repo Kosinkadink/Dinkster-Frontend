@@ -115,6 +115,13 @@
   gap: var(--dinkster-space-8);
 }
 
+.machine-trust-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dinkster-space-8);
+}
+
 .machine-sign-in-text {
   margin: 0;
 }

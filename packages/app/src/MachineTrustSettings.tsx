@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductConfirmation, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 
@@ -10,7 +10,7 @@ import { failureMessage, pageLoadFailure } from './request-failure.js'
  * always trusted, and a machine without a verified identity never is.
  */
 export function MachineTrustSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust'>
+  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
   /** The machine whose trust control takes the keyboard once the list arrives. */
   readonly focusMachine?: string | undefined
   readonly onFocused?: () => void
@@ -30,6 +30,7 @@ export function MachineTrustSettings(props: {
   const [machines, setMachines] = createSignal<readonly MachineInfo[]>([])
   const [saving, setSaving] = createSignal<string>()
   const [error, setError] = createSignal<{ readonly name: string; readonly text: string }>()
+  const [stopping, setStopping] = createSignal<string>()
   createEffect(() => { const value = page.value(); if (value !== undefined) setMachines(value) })
   void page.load(read)
 
@@ -45,6 +46,26 @@ export function MachineTrustSettings(props: {
       const changed = cause instanceof RequestFailure && cause.status === 409
       setError({ name: machine.name, text: changed ? message('machineSettings.changed') : failureMessage(cause, message('machineSettings.saveFailed')) })
       if (changed) await page.load(read)
+    } finally {
+      setSaving(undefined)
+    }
+  }
+
+  const stop = async (machine: MachineInfo): Promise<void> => {
+    if (machine.machineId === null || saving() !== undefined) return
+    setSaving(machine.name)
+    setError(undefined)
+    try {
+      const next = await props.connection.stopMachineTrust(machine.name, machine.machineId)
+      setMachines((list) => list.map((entry) => entry.name === next.name ? next : entry))
+      setStopping(undefined)
+    } catch (cause) {
+      const changed = cause instanceof RequestFailure && cause.status === 409
+      setError({ name: machine.name, text: failureMessage(cause, message('machineSettings.stopFailed')) })
+      if (changed) {
+        setStopping(undefined)
+        await page.load(read)
+      }
     } finally {
       setSaving(undefined)
     }
@@ -72,6 +93,7 @@ export function MachineTrustSettings(props: {
   const status = (machine: MachineInfo) => machine.status === 'connected' ? message('machineSettings.connected')
     : machine.status === 'disconnected' ? message('machineSettings.disconnected') : machine.status
   const state = (machine: MachineInfo) => machine.machineId === null ? message('machineSettings.cannotTrust')
+    : machine.canStopTrust ? message('machineSettings.signedIn')
     : message(machine.trusted ? 'machineSettings.trusted' : 'machineSettings.notTrusted')
   return <section ref={root} class="dinkster-stack" data-testid="machine-trust-settings">
     <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
@@ -79,20 +101,37 @@ export function MachineTrustSettings(props: {
         <p class="dinkster-settings-note">{message('machineSettings.description')}</p>
         <Index each={machines()}>{(machine, index) => {
           const id = `machine-trust-${index}`
-          const rowError = () => error()?.name === machine().name ? error()!.text : undefined
+          const rowError = () => error()?.name === machine().name && stopping() !== machine().name ? error()!.text : undefined
           return <div data-machine={machine().name}>
             <ProductSettingRow id={id} label={label(machine())} description={status(machine())} error={rowError()}
               modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
               copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
               menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
               <Show when={machine().canChangeTrust && machine().machineId !== null} fallback={
-                <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
+                <div class="machine-trust-locked">
+                  <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
+                  <Show when={machine().canStopTrust && stopping() !== machine().name}>
+                    <ProductButton intent="remove" disabled={saving() !== undefined}
+                      onClick={() => { setError(undefined); setStopping(machine().name) }}>
+                      {message('machineSettings.stop')}
+                    </ProductButton>
+                  </Show>
+                </div>
               }>
                 <ProductSwitch id={id} label={message('machineSettings.trust', { name: machine().name })}
                   aria-describedby={`${id}-description${rowError() === undefined ? '' : ` ${id}-error`}`}
                   checked={machine().trusted} onChange={(trusted) => { void change(machine(), trusted) }} />
               </Show>
             </ProductSettingRow>
+            <Show when={stopping() === machine().name}>
+              <ProductConfirmation surface="inherit"
+                title={message('machineSettings.stopTitle', { name: machine().name })}
+                consequence={message('machineSettings.stopConsequence', { name: machine().name })}
+                actionLabel={message('machineSettings.stop')} intent="remove"
+                pending={saving() === machine().name}
+                error={error()?.name === machine().name ? error()!.text : undefined}
+                onCancel={() => { setStopping(undefined) }} onConfirm={() => { void stop(machine()) }} />
+            </Show>
           </div>
         }}</Index>
       </ProductSettingsSection>

@@ -814,6 +814,11 @@ export interface MachineInfo {
   readonly machineId: string | null
   readonly trusted: boolean
   readonly canChangeTrust: boolean
+  /**
+   * True for a machine trusted because it is signed in to this person's own
+   * account, which this person may stop trusting by revoking that sign-in.
+   */
+  readonly canStopTrust: boolean
 }
 
 const decodeMachine = (value: unknown): MachineInfo | undefined => {
@@ -822,7 +827,7 @@ const decodeMachine = (value: unknown): MachineInfo | undefined => {
   return typeof name === 'string' && typeof status === 'string' &&
     (machineId === null || typeof machineId === 'string') &&
     typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
-    ? { name, status, machineId, trusted, canChangeTrust } : undefined
+    ? { name, status, machineId, trusted, canChangeTrust, canStopTrust: value['canStopTrust'] === true } : undefined
 }
 
 /** One execution location reported by GET /api/workers. */
@@ -4578,6 +4583,24 @@ export class DinksterConnection {
   async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountRequestGeneration
     return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
+  }
+
+  /**
+   * Stop trusting a machine signed in to this person's own account: the engine
+   * revokes that machine's sign-in at the account service. Answers the
+   * machine as it is afterwards; 409 when the machine changed or is no longer
+   * signed in to the account.
+   */
+  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
+    return machine
   }
 
   /**
