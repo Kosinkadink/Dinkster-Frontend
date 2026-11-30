@@ -541,6 +541,7 @@ interface DinksterTestBridge {
       selection?: ReadonlySet<string>
       dragOffsets?: ReadonlyMap<string, { x: number; y: number }>
       ghostLink?: { x1: number; y1: number; x2: number; y2: number; typeName?: string }
+      placementGhost?: { x: number; y: number; width: number; height: number; title: string }
       /** The reroute whose ghost in/out sockets are revealed (hover). */
       hoveredReroute?: string
       /** Exact ordinary pin under the idle pointer. */
