@@ -784,7 +784,9 @@ export const lineView: WidgetView<string> = {
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const placeholder = value === '' && typeof spec.options['placeholder'] === 'string'
-    compactRow(ctx, label, placeholder ? spec.options['placeholder'] as string : formatWidgetValue(value, spec), state, 'widget.edit', placeholder)
+    const text = placeholder ? spec.options['placeholder'] as string : formatWidgetValue(value, spec)
+    const first = text.split(/\r\n|[\r\n]/u)[0]!
+    compactRow(ctx, label, first === text ? text : first + '...', state, 'widget.edit', placeholder)
   },
 }
 export const markdownView: WidgetView<string> = {

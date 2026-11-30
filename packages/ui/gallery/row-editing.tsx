@@ -47,14 +47,12 @@ import {
 } from '../../canvas/gallery/fixtures.js'
 import {
   CanvasRowField,
-  CanvasRowFrame,
   CanvasRowFocus,
   CanvasSeedModeIcon,
   CanvasSideLink,
   CanvasSideModes,
   CanvasSidePart,
   ProductSection,
-  ProductTextArea,
   canvasSideLayout,
 } from '../src/index.js'
 
@@ -499,20 +497,10 @@ export function RowEditingExample(props: {
         const height = (bottom + MARGIN) * example.scale
         canvas.style.width = `${example.width}px`
         canvas.style.height = `${height}px`
-        const painter = createRegistryPainter(props.registry)
         renderer = new CanvasRenderer(
           canvas,
           tokens,
-          example.textLines === true
-            ? (args) =>
-                painter({
-                  ...args,
-                  value:
-                    typeof args.value === 'string'
-                      ? args.value.split('\n')[0] + '...'
-                      : args.value,
-                })
-            : painter,
+          createRegistryPainter(props.registry),
         )
         renderer.setReducedMotion(true)
         renderer.setGridVisible(false)
@@ -617,9 +605,7 @@ export function RowEditingExample(props: {
     return (
       <CanvasSidePart
         {...representation}
-        {...(props.example.textLines
-          ? { result: '3 lines. This row shows one.' }
-          : {})}
+        {...(props.example.textLines ? { result: '3 lines' } : {})}
         {...(row.controllerMode !== undefined
           ? {
               children: (
@@ -721,61 +707,40 @@ export function RowEditingExample(props: {
         </Show>
         <Show when={props.example.focus === undefined && open()}>
           {(current) => (
-            <Show
-              when={props.example.textLines}
-              fallback={
-                <CanvasRowField
-                  ref={(element) => (field = element)}
-                  {...(proposal() ? { look: 'flat-title' as const } : {})}
-                  rowWidth={current().width}
-                  label={current().row.label}
-                  value={fieldText(current().value)}
-                  onInput={() => undefined}
-                  inputLabel={current().row.label}
-                  {...(current().numeric ? { onStep: () => undefined } : {})}
-                  {...(sliderFill(current().row.spec, current().value) !==
-                  undefined
-                    ? { fill: sliderFill(current().row.spec, current().value)! }
-                    : {})}
-                  {...(current().row.controllerMode !== undefined
-                    ? {
-                        mark: (
-                          <CanvasSeedModeIcon
-                            mode={current().row.controllerMode!}
-                          />
-                        ),
-                      }
-                    : {})}
-                  place={current().place}
-                  sideTop={current().sideTop}
-                  {...(current().sideMaxHeight !== undefined
-                    ? { sideMaxHeight: current().sideMaxHeight! }
-                    : {})}
-                  onSideSize={setSideSize}
-                  {...(side() !== undefined ? { side: side()! } : {})}
-                />
-              }
-            >
-              <CanvasRowFrame
-                ref={(element) => (field = element)}
-                rowWidth={current().width}
-                look="flat-title"
-                place={current().place}
-                sideTop={current().sideTop}
-                onSideSize={setSideSize}
-                side={side()}
-              >
-                <span class="dinkster-canvas-field-label">
-                  {current().row.label}
-                </span>
-                <ProductTextArea
-                  data-single-line-text="true"
-                  aria-label={current().row.label}
-                  rows={1}
-                  value={fieldText(current().value)}
-                />
-              </CanvasRowFrame>
-            </Show>
+            <CanvasRowField
+              ref={(element) => (field = element)}
+              {...(proposal() || props.example.textLines
+                ? { look: 'flat-title' as const }
+                : {})}
+              rowWidth={current().width}
+              label={current().row.label}
+              value={fieldText(current().value)}
+              onInput={() => undefined}
+              inputLabel={current().row.label}
+              {...(props.example.textLines
+                ? { textareaRef: () => undefined }
+                : {})}
+              {...(current().numeric ? { onStep: () => undefined } : {})}
+              {...(sliderFill(current().row.spec, current().value) !== undefined
+                ? { fill: sliderFill(current().row.spec, current().value)! }
+                : {})}
+              {...(current().row.controllerMode !== undefined
+                ? {
+                    mark: (
+                      <CanvasSeedModeIcon
+                        mode={current().row.controllerMode!}
+                      />
+                    ),
+                  }
+                : {})}
+              place={current().place}
+              sideTop={current().sideTop}
+              {...(current().sideMaxHeight !== undefined
+                ? { sideMaxHeight: current().sideMaxHeight! }
+                : {})}
+              onSideSize={setSideSize}
+              {...(side() !== undefined ? { side: side()! } : {})}
+            />
           )}
         </Show>
       </div>

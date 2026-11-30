@@ -482,10 +482,13 @@ export function ProductTextArea(
   props: Omit<
     JSX.TextareaHTMLAttributes<HTMLTextAreaElement>,
     'class' | 'style'
-  >,
+  > & { density?: 'canvas' },
 ) {
   useFieldFocus()
-  return <textarea {...props} class="dinkster-input dinkster-textarea" />
+  const [local, input] = splitProps(props, ['density'])
+  return (
+    <textarea {...input} data-density={local.density} class="dinkster-input dinkster-textarea" />
+  )
 }
 
 export function ProductCheckbox(
