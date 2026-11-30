@@ -85,6 +85,7 @@ export const canvasGalleryPages = [
   ['declaration-rows', 'Declaration notes and lines'],
   ['row-editing', 'Editing in the row proposal'],
   ['row-states', 'Declaration row states: Display, nothing and skipped'],
+  ['exposure-rows', 'Exposure row space'],
   ['row-automatic', 'Automatic values proposal'],
   ['row-lists', 'Lists in the row proposal'],
   ['lookups', 'Lookup states'],
@@ -2045,14 +2046,18 @@ export function createCanvasGalleryFixture(
       for (const id of ids)
         add(
           id,
-          schema(id, [
-            {
-              kind: 'input',
-              id: 'images',
-              type: concrete('IMAGE'),
-              optional: false,
-            },
-          ]),
+          {
+            ...schema(id, [
+              {
+                kind: 'input',
+                id: 'images',
+                type: concrete('IMAGE'),
+                optional: false,
+              },
+              { kind: 'output', id: 'images', type: concrete('IMAGE') },
+            ]),
+            isOutputNode: true,
+          },
         )
     fixture.previews = {
       Loading: { status: 'loading' },

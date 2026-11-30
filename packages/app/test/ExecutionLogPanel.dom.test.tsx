@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { asConnectionId, asLineageId, asPromptId, diag, type CompileArtifact } from '@dinkster/core'
+import { asConnectionId, asLineageId, asPromptId, diag, DinksterNormalizer, type CompileArtifact } from '@dinkster/core'
 import { registerCatalog, setLocale } from '@dinkster/core'
-import type { ExecutionState } from '@dinkster/client'
+import { ExecutionStore, type ExecutionState } from '@dinkster/client'
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,18 +23,22 @@ describe('Log scope', () => {
       nodeTitle={(_run, id) => id}
       filterRequest={request}
       entries={() => [{ timestamp: 1_000, severity: 'info', source: 'App', message: 'Connected to backend' }]}
-      clearArmed={() => false}
       onClear={() => undefined}
     />, root)
     await flush()
     expect(root.textContent).toContain('Connected to backend')
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('app')
+    await chooseProductOption(root, 'log-scope', 'run')
+    expect(productSelect(root, 'execution-log-run-select').textContent).toBe('No run')
+    expect(root.querySelector('[data-testid="execution-log-empty"]')?.textContent).toContain('No run chosen')
+    expect(root.querySelector('[data-testid="execution-log-node-select"]')).toBeNull()
+    expect(root.querySelector('[data-testid="execution-log-panel"] [role="group"]')).toBeNull()
     setActive(populated())
     setRequest({ runtimeNodeIds: ['sampler'], token: 1 })
     await flush()
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('run')
-    expect(rowsOf(root).map((row) => row.querySelector('.execution-log-message')?.textContent))
-      .toEqual(['loading checkpoint', 'CUDA out of memory'])
+    expect(rowsOf(root).map((row) => row.querySelector('.dinkster-log-message')?.textContent))
+      .toEqual(['loading checkpoint', 'ErrorCUDA out of memory'])
     expect(root.querySelector('[data-testid="logs-panel"]')?.parentElement?.hidden).toBe(true)
     setAppRequest(1)
     await flush()
@@ -42,8 +46,8 @@ describe('Log scope', () => {
     expect(root.querySelector('[data-testid="logs-panel"]')?.parentElement?.hidden).toBe(false)
     expect(root.querySelector('[data-testid="execution-log-panel"]')?.parentElement?.hidden).toBe(true)
     await chooseProductOption(root, 'log-scope', 'run')
-    expect(rowsOf(root).map((row) => row.querySelector('.execution-log-message')?.textContent))
-      .toEqual(['loading checkpoint', 'CUDA out of memory'])
+    expect(rowsOf(root).map((row) => row.querySelector('.dinkster-log-message')?.textContent))
+      .toEqual(['loading checkpoint', 'ErrorCUDA out of memory'])
     setAppRequest(2)
     await flush()
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('app')
@@ -54,7 +58,7 @@ describe('Log scope', () => {
       logs: [{ level: 'info', message: 'second run selected in Runs', timestamp: 6_000, seq: 1 }] }))
     await flush()
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('run')
-    expect(rowsOf(root).map((row) => row.querySelector('.execution-log-message')?.textContent))
+    expect(rowsOf(root).map((row) => row.querySelector('.dinkster-log-message')?.textContent))
       .toEqual(['second run selected in Runs'])
     dispose()
   })
@@ -153,20 +157,110 @@ afterEach(() => {
 
 describe('executionLogRows', () => {
 
-  it('orders a run-end diagnostic by endedAt among later log records', () => {
+  it('keeps thirty wire console rewrites in one literal ordinary row without consuming more records', async () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('console')
+    const ref = { connection, prompt: asPromptId('console-run') }
+    const normalizer = new DinksterNormalizer(connection)
+    const [active, setActive] = createSignal<ExecutionState>()
+    const send = (seq: number, message: string, data: Record<string, unknown> = {}) => {
+      for (const event of normalizer.normalize({ type: 'node_event', jobId: 'console-run', runId: 'run',
+        nodeId: 'sampler', event: 'log', seq, data: { level: 'info', origin: 'stderr', ts: seq, message, ...data } })) store.apply(event)
+    }
+    send(2, '0% |   |', { rewriteId: 'console-line' })
+    setActive(store.get(ref))
+    const root = mount({ active })
+    await flush()
+    const row = rowsOf(root)[0]!
+    const time = row.querySelector('.execution-log-time')!.textContent
+    send(3, 'a later ordinary line')
+    for (let index = 1; index < 30; index++) send(index + 3, `${index}% |#  | <raw>`, { rewriteId: 'console-line' })
+    send(9, 'stale replay', { rewriteId: 'console-line' })
+    setActive(store.get(ref))
+    await flush()
+    expect(rowsOf(root)).toHaveLength(2)
+    expect(rowsOf(root)[0]).toBe(row)
+    expect(row.querySelector('.execution-log-console')?.textContent).toBe('29% |#  | <raw>')
+    expect(row.querySelector('.execution-log-time')!.textContent).toBe(time)
+    expect(row.dataset['level']).toBe('info')
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    expect(store.get(ref)!.logsDropped).toBe(0)
+    send(33, 'other stream', { rewriteId: 'console-line', origin: 'stdout' })
+    expect(store.get(ref)!.logs).toHaveLength(3)
+    for (let seq = 34; seq < 2034; seq++) send(seq, `ordinary ${seq}`)
+    const dropped = store.get(ref)!.logsDropped
+    send(2034, 'evicted rewrite must stay discarded', { rewriteId: 'console-line' })
+    expect(store.get(ref)!.logs).toHaveLength(2000)
+    expect(store.get(ref)!.logsDropped).toBe(dropped)
+    expect(store.get(ref)!.logs.some((log) => log.message === 'evicted rewrite must stay discarded')).toBe(false)
+  })
+
+  it('orders progress between same-millisecond logs and diagnostics at run end', () => {
     const rows = executionLogRows(entry({
       endedAt: 2_500,
       logs: [
         { level: 'info', message: 'early', timestamp: 2_000, seq: 1 },
-        { level: 'info', message: 'late', timestamp: 3_000, seq: 2 },
+        { level: 'info', message: 'after progress', timestamp: 2_000, seq: 2 },
+        { level: 'info', message: 'late', timestamp: 3_000, seq: 3 },
       ],
+      progressReports: { sampler: { step: 3, total: 7, startedAt: 2_000, updatedAt: 2_100, afterLogSeq: 1 } },
       errors: [diag('error', 'runtime', 'runtime.X', 'failed')],
     }))
-    expect(rows.map((row) => row.message)).toEqual(['early', 'failed', 'late'])
+    expect(rows.map((row) => row.source === 'progress' ? 'progress' : row.message)).toEqual(['early', 'progress', 'after progress', 'failed', 'late'])
   })
 })
 
 describe('ExecutionLogPanel', () => {
+  it('updates one progress line at its original position and settles it on success or stopping', async () => {
+    const [active, setActive] = createSignal(entry({
+      nodes: { sampler: { state: 'running' } },
+      progressReports: { sampler: { step: 4, total: 13, text: 'Sampling', startedAt: 1000, updatedAt: 2000, initialStep: 1 } },
+      logs: [{ level: 'info', message: 'A later message', timestamp: 2500, seq: 1 }],
+    }))
+    const root = mount({ active })
+    await flush()
+    expect(rowsOf(root)).toHaveLength(2)
+    expect(rowsOf(root)[0]!.textContent).toContain('Sampling, step 4 of 13')
+    expect(rowsOf(root)[0]!.textContent).toContain('3.0 steps per s')
+    expect(rowsOf(root)[1]!.textContent).toContain('A later message')
+    const progressRow = rowsOf(root)[0]
+    setActive({ ...active(), progressReports: {
+      sampler: { step: 4, total: 0, text: 'Loading', startedAt: 1000, updatedAt: 2000 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.querySelector('.dinkster-log-message')!.textContent!.match(/Loading/g)).toHaveLength(1)
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    setActive({ ...active(), progressReports: {
+      sampler: { step: 7, total: 13, startedAt: 1000, updatedAt: 8000, initialStep: 1 },
+    } })
+    await flush()
+    expect(rowsOf(root)).toHaveLength(2)
+    expect(rowsOf(root)[0]).toBe(progressRow)
+    expect(rowsOf(root)[0]!.textContent).toContain('Step 7 of 13')
+    expect(rowsOf(root)[0]!.textContent).toContain('1.2 s per step')
+    expect(rowsOf(root)[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(String(7 / 13))
+    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-warning"]')!.click()
+    await flush()
+    expect(rowsOf(root)).toHaveLength(0)
+    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-all"]')!.click()
+    setActive({ ...active(), nodes: { sampler: { state: 'done' } }, progressReports: {
+      sampler: { step: 13, total: 13, text: 'Final', startedAt: 1000, updatedAt: 11000, endedAt: 12000 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.textContent).toContain('13 steps, 11s')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('Final')
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    setActive({ ...active(), status: 'cancelled', endedAt: 7000, nodes: { sampler: { state: 'skipped' } }, progressReports: {
+      sampler: { step: 5, total: 13, text: 'Waiting', startedAt: 1000, updatedAt: 6000 },
+      decoder: { text: 'Decoding', startedAt: 3000, updatedAt: 5000 },
+    } })
+    await flush()
+    expect(rowsOf(root)[0]!.textContent).toContain('Stopped at step 5 of 13')
+    expect(rowsOf(root)[0]!.textContent).not.toContain('Waiting')
+    expect(rowsOf(root)[2]!.textContent).toContain('Stopped at step 0')
+    expect(root.querySelector('[role="progressbar"]')).toBeNull()
+  })
+
   it('updates mounted chrome without changing selected execution, filters, rows, or raw values', async () => {
     registerCatalog('de-DE', {
       'executionLog.action.jumpLatest': '[Zum neuesten Eintrag]',
@@ -182,6 +276,7 @@ describe('ExecutionLogPanel', () => {
       'executionLog.option.allNodes': '[Alle Knoten]',
       'executionLog.option.current': '[Aktuell]',
       'executionLog.run.label': '[{prompt} :: {status}]',
+      'executionLog.run.suffix': ' :: {status}',
       'executionLog.status.error': '[STATUS-FEHLER]',
       'executionLog.title.showNode': '[Knoten {id} auf Leinwand zeigen]',
       'raw diagnostic Nachricht': '[UBERSETZTE DIAGNOSE]',
@@ -193,6 +288,7 @@ describe('ExecutionLogPanel', () => {
     const selected = entry({
       key: 'c0:raw-prompt-INK',
       ref: { connection: asConnectionId('c0'), prompt: asPromptId('raw-prompt-INK') },
+      workflowName: 'Portrait fix',
       status: 'error',
       logsDropped: 2,
       logs: [
@@ -209,7 +305,7 @@ describe('ExecutionLogPanel', () => {
     await chooseProductOption(root, 'execution-log-run-select', selected.key)
     const nodeSelect = productSelect(root, 'execution-log-node-select')
     await chooseProductOption(root, 'execution-log-node-select', 'sampler')
-    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-info"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-error"]')!.click()
     await flush()
     const rows = rowsOf(root)
     expect(rows).toHaveLength(1)
@@ -232,28 +328,29 @@ describe('ExecutionLogPanel', () => {
     expect(root.querySelector('[data-testid="execution-log-panel"]')).toBe(panel)
     expect(runSelect.dataset['selectedId']).toBe(selected.key)
     expect(nodeSelect.dataset['selectedId']).toBe('sampler')
-    expect(root.querySelector('[data-testid="execution-log-level-info"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(root.querySelector('[data-testid="execution-log-level-error"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(rowsOf(root)).toHaveLength(rows.length)
     rowsOf(root).forEach((row, index) => expect(row).toBe(rows[index]))
-    expect(root.querySelector('.execution-log-run > span')?.textContent).toBe('[Lauf]')
-    expect(root.querySelector('.execution-log-node-filter > span')?.textContent).toBe('[Knoten]')
+    expect(runSelect.getAttribute('aria-label')).toBe('[Lauf]')
+    expect(nodeSelect.getAttribute('aria-label')).toBe('[Knoten]')
     expect(root.querySelector('[data-testid="execution-log-panel"]')?.getAttribute('aria-label')).toBe('[Ausfuhrungsprotokoll]')
     expect(root.querySelector('[data-testid="execution-log-list"]')?.getAttribute('aria-label')).toBe('[Protokolleintrage]')
     expect(root.querySelector('[data-testid="execution-log-resume"]')?.textContent).toContain('[Zum neuesten Eintrag]')
     expect(root.querySelector('[data-testid="execution-log-truncated"]')?.textContent).toBe('[2 ALTE EINTRAGE]')
-    expect(runSelect.textContent).toContain('[raw-prompt-INK :: [STATUS-FEHLER]]')
+    expect(runSelect.textContent).toContain('Portrait fix :: [STATUS-FEHLER]')
+    expect(runSelect.textContent).not.toContain('raw-prompt-INK')
     expect(rows[0]!.textContent).toContain('[FEHLER]')
     expect(rows[0]!.textContent).toContain('Title of sampler')
     expect(rows[0]!.textContent).toContain('raw diagnostic Nachricht')
     expect(root.querySelector('[data-testid="execution-log-node"]')?.getAttribute('title'))
-      .toBe('[Knoten sampler auf Leinwand zeigen]')
+      .toBe('[Knoten Title of sampler auf Leinwand zeigen]')
     expect(onFocusNode).not.toHaveBeenCalled()
 
-    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-info"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-all"]')!.click()
     await flush()
     const rawLogRow = rowsOf(root).find((row) => row.textContent?.includes('raw log Nachricht'))
     expect(rawLogRow?.textContent).toContain('Title of sampler')
-    expect(rawLogRow?.textContent).toContain('stdout')
+    expect(rawLogRow?.dataset['origin']).toBe('stdout')
   })
 
   it('renders merged rows with level, node title, and origin', async () => {
@@ -264,26 +361,26 @@ describe('ExecutionLogPanel', () => {
     expect(rows.map((row) => row.dataset['level'])).toEqual(['info', 'warning', 'info', 'error'])
     expect(rows[3]!.dataset['source']).toBe('diagnostic')
     expect(rows[1]!.dataset['origin']).toBe('logging')
-    expect(rows[0]!.querySelector('[data-testid="execution-log-node"]')?.textContent).toBe('Title of sampler')
+    expect(rows[0]!.querySelector('.dinkster-log-source')?.textContent).toBe('Title of sampler')
     expect(rows[3]!.textContent).toContain('CUDA out of memory')
   })
 
-  it('level toggles hide matching rows, including diagnostic-backed error rows', async () => {
+  it('selects All, Warnings or Errors including diagnostic-backed errors', async () => {
     const root = mount({ active: () => populated() })
     await flush()
-    const infoToggle = root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-info"]')!
-    infoToggle.click()
+    const all = root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-all"]')!
+    root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-warning"]')!.click()
     await flush()
-    expect(infoToggle.getAttribute('aria-pressed')).toBe('false')
-    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['warning', 'error'])
+    expect(all.getAttribute('aria-pressed')).toBe('false')
+    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['warning'])
 
     root.querySelector<HTMLButtonElement>('[data-testid="execution-log-level-error"]')!.click()
     await flush()
-    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['warning'])
+    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['error'])
 
-    infoToggle.click()
+    all.click()
     await flush()
-    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['info', 'warning', 'info'])
+    expect(rowsOf(root).map((row) => row.dataset['level'])).toEqual(['info', 'warning', 'info', 'error'])
   })
 
   it('node filter keeps only that node, spanning log and diagnostic rows', async () => {
@@ -318,7 +415,7 @@ describe('ExecutionLogPanel', () => {
     })
     const rerooted = mount({ active: () => overflowed })
     expect(rerooted.querySelector('[data-testid="execution-log-truncated"]')?.textContent)
-      .toContain('25 earlier records discarded')
+      .toContain('25 earlier lines were dropped')
   })
 
   it('pinning a run in the selector shows that run instead of the active one', async () => {

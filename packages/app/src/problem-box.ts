@@ -75,10 +75,17 @@ export function problemBoxRows(node: SceneNode): readonly ProblemBoxRow[] {
       if (row.input !== undefined) rows.push({ key: row.input.portId, name: row.input.name ?? row.input.label, field: false })
       if (row.output !== undefined) rows.push({ key: outputRowKey(row.output.portId), name: row.output.name ?? row.output.label, field: false })
     } else if (row.kind === 'fallback') {
-      rows.push({ key: row.label, name: row.label, field: false })
+      rows.push({ key: row.valueKey, name: row.label, field: false })
     }
   }
   return rows
+}
+
+/** Rule identity keeps distinct rules with the same sentence independently actionable. */
+export function problemBoxLineKey(problem: NodeProblemLine): string {
+  const diagnostic = problem.diagnostic
+  const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+  return JSON.stringify([problem.row ?? null, diagnostic.code, rule ?? diagnostic.message])
 }
 
 /**
@@ -118,7 +125,7 @@ export function problemBoxLines(
           ]
         : row?.field === true ? ['edit-field'] : []
       return {
-        key: JSON.stringify([problem.row ?? null, diagnostic.code, diagnostic.message]),
+        key: problemBoxLineKey(problem),
         kind: problem.kind,
         ...(problem.row === undefined ? {} : {
           row: problem.row,

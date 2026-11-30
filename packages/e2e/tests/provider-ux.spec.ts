@@ -375,10 +375,9 @@ test('unavailable vision capability identifies and anchors Preprocess Realistic 
   await expect(panel).toContainText('Preprocess Realistic Line Art')
   await expect(panel).toContainText('compatible vision-processing implementation')
   await expect(panel).toContainText('Install or reconnect the standard vision components, then retry.')
-  const problem = panel.locator('details.problem[data-activatable="true"]')
+  const problem = panel.getByRole('group', { name: 'Preprocess Realistic Line Art' })
   await expect(problem).toHaveCount(1)
-  await problem.locator('summary').click()
-  await problem.getByRole('button', { name: 'Show on canvas' }).click()
+  await problem.click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   expect(await page.evaluate(() => (
     window.__dinksterTest!.app as unknown as {

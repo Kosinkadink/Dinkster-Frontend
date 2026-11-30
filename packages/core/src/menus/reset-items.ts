@@ -23,11 +23,13 @@
 
 import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
 import { primitiveOf } from '../primitive.js'
+import { isProjectDefaultTarget, isSaveTarget } from '../schema/save-target.js'
 import type { Json } from '../format/document.js'
-import { elaborateInterface } from '../schema/elaborate.js'
+import { buildGraphConnectivity, elaborateInterface } from '../schema/elaborate.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { resettableWidgetsOf, type ResettableWidget } from '../schema/modified.js'
-import type { MenuContext, MenuContribution, MenuItem } from './contract.js'
+import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
+import type { MenuActionItem, MenuContext, MenuContribution } from './contract.js'
 
 const GROUP = '80-values'
 
@@ -53,7 +55,7 @@ function resetItem(
   label: string,
   nodeId: string,
   widgets: readonly ResettableWidget[],
-): MenuItem {
+): MenuActionItem {
   const modified = widgets.filter((w) => w.modified)
   const values: Record<string, Json> = {}
   const unset: string[] = []
@@ -75,6 +77,56 @@ function resetItem(
 export function resetMenuContributions(
   getResolver: () => SchemaResolver | undefined,
 ): readonly MenuContribution[] {
+  const editorReset: MenuContribution = {
+    id: 'core.editor.reset',
+    targets: ['saveTarget'],
+    group: GROUP,
+    resolve(ctx) {
+      if (ctx.target.kind !== 'saveTarget') return []
+      const target = ctx.target
+      const base = getResolver()
+      const graph = ctx.doc.graphs[ctx.graphId]
+      const node = graph?.nodes[target.nodeId]
+      if (!base || !graph || !node) return []
+      const schema = documentNodeResolver(ctx.doc, base, documentPrimitiveResolver(ctx.doc, base))(ctx.graphId, node)
+      if (!schema) return []
+      const connectivity = buildGraphConnectivity(graph)(node.id)
+      const elaborated = elaborateInterface(schema, node, connectivity)
+      const editor = elaborated.items.find((item) => item.kind === 'editor' && item.id === target.inputId)
+      if (editor?.kind === 'editor') {
+        const ids = target.part === undefined ? Object.values(editor.parts.writes)
+          : [editor.parts.writes[target.part]]
+        const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault).filter((widget) =>
+          ids.includes(widget.item.spec.id) && !connectivity.isInputConnected(widget.item.spec.id) &&
+          !widget.item.readOnly && !widget.item.disabled)
+        return widgets.some((widget) => widget.modified)
+          ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, widgets)] : []
+      }
+      // Older schemas store both parts in one SAVE_TARGET input.
+      const widget = resettableWidgetsOf(elaborated, node.values).find((widget) =>
+        widget.item.spec.id === target.inputId)
+      if (!widget) return []
+      if (connectivity.isInputConnected(target.inputId) || widget.item.readOnly || widget.item.disabled)
+        return []
+      if (target.part === undefined) return widget.modified
+        ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [widget])] : []
+      const stored = node.values[widget.valueKey] ?? widget.defaultValue
+      const declared = widget.defaultValue
+      if ((!isSaveTarget(stored) && !isProjectDefaultTarget(stored)) ||
+          (!isSaveTarget(declared) && !isProjectDefaultTarget(declared))) return []
+      const key = target.part === 'name' ? 'prefix' : 'mount'
+      const value: Record<string, Json> = { ...stored }
+      const partDefault = key === 'prefix' ? declared.prefix : isSaveTarget(declared) ? declared.mount : undefined
+      if (partDefault === undefined) delete value[key]
+      else value[key] = partDefault
+      if (key === 'prefix' ? stored.prefix === partDefault : (isSaveTarget(stored) ? stored.mount : undefined) === partDefault) return []
+      return [{ id: 'core.editor.reset', label: 'Reset to default', action: {
+        kind: 'command', invocation: { command: 'node.setValues', params: {
+          graphId: ctx.graphId, nodeId: node.id, values: { [widget.valueKey]: value },
+        } },
+      } }]
+    },
+  }
   const widgetReset: MenuContribution = {
     id: 'core.widget.reset',
     targets: ['widget'],
@@ -162,5 +214,5 @@ export function resetMenuContributions(
     },
   }
 
-  return [widgetReset, sectionReset, nodeReset, primitiveRange]
+  return [widgetReset, sectionReset, nodeReset, primitiveRange, editorReset]
 }

@@ -25,6 +25,7 @@ import {
   type NormalizedEvent,
   type Prompt,
   type WorkflowDocument,
+  typeAtomDisplayLabel,
 } from '@dinkster/core'
 import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
@@ -74,6 +75,37 @@ const C0 = asConnectionId('c0')
 const registry = buildDinksterRegistry(C0, nodesPayload)
 const liveRegistry = buildDinksterRegistry(C0, liveNodesPayload)
 const ref = (jobId: string): ExecutionRef => ({ connection: C0, prompt: asPromptId(jobId) })
+
+it('keeps pack type names plain without borrowing storage identity', () => {
+  const payload = {
+    ...nodesPayload,
+    typeOwners: {
+      'seg-pack.SEGS': 'seg-pack', 'other-pack.SEGS': 'other-pack',
+      'absent-pack.SEGS': 'absent-pack', 'seg-pack.Mixed.Case': 'seg-pack',
+      'wrong-prefix.Name': 'seg-pack', 'unowned.Value': null,
+      'comfy.IMAGE': 'comfy', constructor: null,
+    },
+    packs: {
+      'seg-pack': { displayName: 'Segments', typeStorage: { 'unowned.Value': 'seg-pack' } },
+      'other-pack': { displayName: 'Other' },
+    },
+  }
+  const first = buildDinksterRegistry(C0, payload)
+  const label = (id: string) => typeAtomDisplayLabel(id, first.typeDisplayNames)
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+  expect(label('other-pack.SEGS')).toBe('SEGS')
+  expect(label('absent-pack.SEGS')).toBe('SEGS')
+  expect(label('seg-pack.Mixed.Case')).toBe('Mixed.Case')
+  expect(label('wrong-prefix.Name')).toBe('wrong-prefix.Name')
+  expect(label('unowned.Value')).toBe('unowned.Value')
+  expect(label('not-in-catalog.Name')).toBe('not-in-catalog.Name')
+  expect(label('comfy.IMAGE')).toBe('IMAGE')
+  expect(label('constructor')).toBe('constructor')
+  expect(first.hash).toBe(buildDinksterRegistry(C0, { ...payload, typeOwners: {} }).hash)
+  const second = buildDinksterRegistry(C0, { ...payload, packs: { 'seg-pack': payload.packs['seg-pack'] } })
+  expect(typeAtomDisplayLabel('seg-pack.SEGS', second.typeDisplayNames)).toBe('SEGS')
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+})
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -769,6 +801,17 @@ describe('shared model management', () => {
     expect(calls.at(-1)?.url).toBe('/engine/api/models/settings?project=work+%2F+client')
     await expect(connection.updateModelSettings(state.settings, state.revision)).resolves.toEqual(state)
     expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
+    payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
+    const loaded = await connection.fetchModelSettings()
+    expect(loaded.settings.readFoldersWhileRunning).toBe(true)
+    payload = { ...state, locations: [{ ...state.locations[0], readError: 'Permission denied: /models/checkpoints' }] }
+    const unreadable = await connection.fetchModelSettings()
+    expect(unreadable.locations[0]?.readError).toBe('Permission denied: /models/checkpoints')
+    expect(unreadable.settings).toEqual(state.settings)
+    await connection.updateModelSettings({ ...loaded.settings, locations: [] }, loaded.revision)
+    expect(calls.at(-1)?.body).toEqual({
+      settings: { ...state.settings, locations: [], readFoldersWhileRunning: true }, revision: state.revision,
+    })
     payload = { ...state, locations: [{ ...state.locations[0], enabled: true }], restartRequired: true }
     await expect(connection.setModelLocationEnabled('studio / second', true)).resolves.toMatchObject({ restartRequired: true, locations: [{ enabled: true }] })
     expect(calls.at(-1)).toEqual({ url: '/engine/api/models/locations/studio%20%2F%20second/projects/work%20%2F%20client', body: { enabled: true } })
@@ -783,7 +826,9 @@ describe('shared model management', () => {
 
   it.each([
     { ...state, changesAllowed: 'true' },
+    { ...state, settings: { ...state.settings, readFoldersWhileRunning: 'true' } },
     { ...state, locations: [{ ...state.locations[0], enabled: 'false' }] },
+    { ...state, locations: [{ ...state.locations[0], readError: true }] },
     { ...state, locations: [{ ...state.locations[0], path: '/another/folder' }] },
     { ...state, locations: [] },
     { ...state, settings: { ...state.settings, downloadLocation: 'studio' } },
@@ -987,6 +1032,8 @@ describe('mount listing decode', () => {
     }
     const mounts = await connectionWith([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
+      { id: 'invalid-wait', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: 'true' } },
       {
         id: 'impossible-files',
         mode: 'read',
@@ -1008,6 +1055,7 @@ describe('mount listing decode', () => {
     ]).listMounts()
     expect(mounts).toEqual([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
     ])
   })
 

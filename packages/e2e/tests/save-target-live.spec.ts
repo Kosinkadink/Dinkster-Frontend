@@ -25,6 +25,7 @@ test('save destination writes the selected relative prefix through the real back
     } as never, 'Save destination')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  const box = (id: string) => page.locator(`.node-editor-space-overlay[data-node-id="${id}"] .dinkster-canvas-target-box`)
   const open = async (id: string, inputId: string) => {
     const point = await page.evaluate(({ id, inputId }) => {
       const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === id)!
@@ -33,33 +34,36 @@ test('save destination writes the selected relative prefix through the real back
       return { x: bounds.left + node.x + node.layout.width / 2, y: bounds.top + node.y + row.y + row.height / 2 }
     }, { id, inputId })
     await page.mouse.click(point.x, point.y)
-    await expect(page.locator('.widget-in-row-field .dinkster-canvas-target-box')).toBeVisible()
+    await expect(box(id)).toBeVisible()
   }
+  let editing = 'save'
   const capture = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
-    await page.locator('.dinkster-canvas-target-box').screenshot({ path })
+    await box(editing).screenshot({ path })
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   await open('save', 'target')
   await expect(page.locator('[data-editor-mode="raw"]')).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.message.includes('SAVE_TARGET')))).toEqual([])
-  const mount = page.locator('.dinkster-canvas-target-choice')
+  let mount = box('save').locator('.dinkster-canvas-target-choice')
+  let prefixBox = box('save').getByRole('textbox', { name: 'Name', exact: true })
   await expect(mount).toHaveAttribute('data-state', 'ready')
   await expect(page.getByRole('button', { name: 'Clear destination' })).toHaveCount(0)
   await capture('save-target-default')
   await mount.click()
-  await page.getByRole('listbox', { name: 'Writable mount' }).getByRole('option', { name: chosenMount, exact: true }).click()
+  await page.getByRole('listbox', { name: 'Mount options', exact: true }).getByRole('option', { name: chosenMount, exact: true }).click()
   await expect(mount).toContainText(chosenMount)
-  await page.getByRole('textbox', { name: 'Relative filename prefix' }).fill('../escape')
-  await expect(page.getByRole('textbox', { name: 'Relative filename prefix' })).toHaveAttribute('aria-invalid', 'true')
+  await prefixBox.fill('../escape')
+  await expect(prefixBox).toHaveAttribute('aria-invalid', 'true')
   await capture('save-target-invalid')
   const prefix = `editor-proof/session-${Date.now()}`
-  await page.getByRole('textbox', { name: 'Relative filename prefix' }).fill(prefix)
+  await prefixBox.fill(prefix)
   await capture('save-target-edited')
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values)
+  // Enter stores the draft and leaves the in-node editor open.
   await page.keyboard.press('Enter')
-  await expect(page.locator('.widget-in-row-field')).toHaveCount(0)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.target)).toEqual({ mount: chosenMount, prefix })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.target)).toEqual({ mount: chosenMount, prefix })
+  await expect(box('save')).toBeVisible()
   await page.evaluate(async () => { const app = window.__dinksterTest!.app; await app.queueSelection(app.activeTab()!, ['save']) })
   await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   const result = await page.evaluate(async () => {
@@ -82,10 +86,13 @@ test('save destination writes the selected relative prefix through the real back
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values)).toEqual(before)
   // Project default stores the name without a mount.
   await open('gallery', 'destination')
+  editing = 'gallery'
+  mount = box('gallery').locator('.dinkster-canvas-target-choice')
+  prefixBox = box('gallery').getByRole('textbox', { name: 'Name', exact: true })
   await mount.click()
-  await page.getByRole('listbox', { name: 'Writable mount' }).getByRole('option').first().click()
+  await page.getByRole('listbox', { name: 'Mount options', exact: true }).getByRole('option').first().click()
   await expect(mount).toContainText('Project default')
-  await page.getByRole('textbox', { name: 'Relative filename prefix' }).fill('gallery/proof')
+  await prefixBox.fill('gallery/proof')
   await capture('save-target-project-default')
   await page.keyboard.press('Enter')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.gallery!.values.destination)).toEqual({ prefix: 'gallery/proof' })
@@ -129,9 +136,9 @@ test('two viewers see missing save targets fixed and restored together in one un
     expect(await peer.evaluate((session) =>
       (window.__dinksterTest!.app as unknown as { joinCollabSession(id: string): Promise<string | undefined> }).joinCollabSession(session), shared.session!)).toBeUndefined()
     await openRailPanel(page, 'Problems')
-    const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'saveTarget.mountsMissing' })
-    await expect(problem).toHaveCount(1)
-    await problem.locator('summary').click()
+    // The offer is one problem referring to both nodes; its line sits in the first node's block.
+    const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line')
+      .filter({ has: page.getByTestId('problem-box-apply-problem-fix') }).first()
     const action = problem.getByRole('button', { name: 'Use project default for all', exact: true })
     await expect(action).toBeVisible()
     const offeredRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)

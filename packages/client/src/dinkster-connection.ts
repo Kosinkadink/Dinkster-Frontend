@@ -52,6 +52,8 @@ import {
   sha256Hex,
   graphFeaturesFromDinksterWire,
   mergeableTypesFromDinksterWire,
+  typeOwnersFromDinksterWire,
+  typeDisplayNamesForCatalog,
   serverInfoFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
@@ -992,6 +994,9 @@ export interface MountDescriptor {
   readonly kind?: string
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
+  readonly folderSize?:
+    | { readonly status: 'available'; readonly bytes: number; readonly folder: string }
+    | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
   readonly saveError?: string
@@ -1039,11 +1044,12 @@ export interface ModelSettings {
   readonly version: 1
   readonly downloadLocation: string | null
   readonly locations: readonly ModelLocation[]
+  readonly readFoldersWhileRunning?: boolean
 }
 
 export interface ModelSettingsState {
   readonly settings: ModelSettings
-  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace })[]
+  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
@@ -1064,6 +1070,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       ...(typeof raw['kind'] === 'string' ? { kind: raw['kind'] } : {}) }
   }
   if (settings['version'] !== 1 || (settings['downloadLocation'] !== null && !nonemptyString(settings['downloadLocation'])) ||
+    (settings['readFoldersWhileRunning'] !== undefined && typeof settings['readFoldersWhileRunning'] !== 'boolean') ||
     !Array.isArray(settings['locations']) || !Array.isArray(value['locations']) || !nonemptyString(value['revision']) ||
     !nonemptyString(value['project']) || typeof value['changesAllowed'] !== 'boolean' || typeof value['restartRequired'] !== 'boolean' ||
     !Array.isArray(value['pendingRemovals']) || !value['pendingRemovals'].every((id) => typeof id === 'string')) return invalid()
@@ -1073,7 +1080,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const facts = value['locations'].map((raw: unknown) => {
     const parsed = location(raw)
     if (!record(raw) || !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) ||
-      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean') return invalid()
+      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean' ||
+      (raw['readError'] !== undefined && typeof raw['readError'] !== 'string')) return invalid()
     const configured = locations.find((row) => row.id === parsed.id)
     if (configured === undefined || configured.path !== parsed.path || configured.mode !== parsed.mode ||
       configured.visibility !== parsed.visibility || configured.kind !== parsed.kind) return invalid()
@@ -1087,7 +1095,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       else return invalid()
     }
     return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'],
-      ...(measured === undefined ? {} : { space: measured }) }
+      ...(measured === undefined ? {} : { space: measured }),
+      ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
   if (facts.length !== locations.length || new Set(facts.map((row) => row.id)).size !== facts.length) return invalid()
   const hiddenModels = value['hiddenModels'] ?? []
@@ -1097,7 +1106,8 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       !Array.isArray(raw['identities']) || raw['identities'].length === 0 || !raw['identities'].every(nonemptyString)) return invalid()
     return { name: raw['name'], kind: raw['kind'], identities: raw['identities'] as string[] }
   })
-  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations }, locations: facts,
+  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
+    ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
     restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
 }
@@ -1108,6 +1118,7 @@ export interface MountScanProgress {
   readonly bytesDone: number
   readonly bytesTotal: number
   readonly elapsedSeconds: number
+  readonly waitingForRun?: boolean
 }
 
 export interface MountEntry {
@@ -1548,6 +1559,7 @@ function decodeAccountStatus(value: unknown): AccountStatus {
 export interface LibraryRecord {
   readonly id: string
   readonly scope: string
+  readonly project?: string
   readonly name: string
   /** blake3:<64 hex> content digest; the bytes live at /api/assets/{digest}. */
   readonly digest: string
@@ -3874,11 +3886,20 @@ export class DinksterConnection {
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
+      const folderSize = row['folderSize']
+      const size = typeof folderSize === 'object' && folderSize !== null
+        ? folderSize as Record<string, unknown> : undefined
+      const validSize = folderSize === undefined || (size !== undefined && (
+        size['status'] === 'available'
+          ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
+            typeof size['folder'] === 'string' && size['folder'] !== ''
+          : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
         ? scanProgress as Record<string, unknown>
         : undefined
       const validProgress = scanProgress === undefined || (progress !== undefined &&
+        (progress['waitingForRun'] === undefined || typeof progress['waitingForRun'] === 'boolean') &&
         ['filesDone', 'filesTotal', 'bytesDone', 'bytesTotal'].every((field) => {
           const number = progress[field]
           return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0
@@ -3891,7 +3912,7 @@ export class DinksterConnection {
         (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
         (row['source'] === undefined || typeof row['source'] === 'string') &&
-        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validProgress
+        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
     })
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
     if (payload.outputMount != null && typeof payload.outputMount !== 'string') throw new Error('GET /api/mounts: malformed output mount')
@@ -4921,12 +4942,15 @@ export function buildDinksterRegistry(
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
+  const packs = packsFromDinksterWire(raw)
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.
   const epoch =
     typeof raw.epoch === 'number' && Number.isInteger(raw.epoch) && raw.epoch > 0 ? raw.epoch : undefined
   const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames,
   })
   return {
     connection,
@@ -4934,7 +4958,8 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
-    packs: packsFromDinksterWire(raw),
+    packs,
+    typeDisplayNames,
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
@@ -4963,7 +4988,7 @@ function schemaIdentityWithoutWidgetPresentation(
   const multiComboWidget = record['type'] === 'MULTI_COMBO'
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, entry]) =>
-      key === 'hasDocs' ||
+      key === 'hasDocs' || key === 'typeOwners' ||
       (record['role'] === 'input' && key === 'socketless') ||
       (record['role'] === 'input' &&
         (key === 'acceptsStorage' ||

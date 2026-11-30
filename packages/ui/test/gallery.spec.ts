@@ -20,6 +20,30 @@ const expectNoAxeViolations = async (page: Page) => {
   ).toEqual([])
 }
 
+test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
+  await page.goto('/#controls')
+  await page.clock.install()
+  const add = page.getByRole('button', { name: 'Add item', exact: true })
+  const tooltip = page.getByRole('tooltip')
+  await add.hover()
+  await page.clock.fastForward(1000)
+  await expect(add).not.toHaveAttribute('title')
+  await expect(tooltip).toHaveText('Add item')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove item', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText('Remove this item')
+  await page.evaluate(() => { window.location.hash = '#tooltips' })
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Memory details', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(1)
+  await expect(tooltip).toContainText('Memory currently in use')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+})
+
 test('color chooser edits accepted RGB values without changing invalid, disabled or refused values', async ({ page }) => {
   await page.goto('/#color-input')
   const trigger = page.getByRole('button', { name: 'Brush color', exact: true })
@@ -635,7 +659,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.goto('/#controls')
   await expect(
     page.getByRole('button', { name: 'Add item', exact: true }),
-  ).toHaveAttribute('title', 'Add item')
+  ).not.toHaveAttribute('title')
   const samples = page.getByRole('region', {
     name: 'Button roles and fills',
     exact: true,
@@ -644,8 +668,8 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
+  await expect.poll(() => background(button)).not.toBe(rest)
   const hovered = await background(button)
-  expect(hovered).not.toBe(rest)
   await expect(samples).toHaveScreenshot('buttons-hover.png')
   await page.keyboard.press('Tab')
   await button.focus()
@@ -663,7 +687,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   expect(await button.evaluate((element) => element.matches(':active'))).toBe(
     true,
   )
-  expect(await background(button)).not.toBe(hovered)
+  await expect.poll(() => background(button)).not.toBe(hovered)
   await expect(samples).toHaveScreenshot('buttons-pressed.png')
   await page.mouse.up()
   await page.mouse.move(0, 0)
@@ -1257,14 +1281,19 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.getByRole('button', { name: 'Show success toast' }).click()
+  await page.getByRole('button', { name: 'Show success toast' }).focus()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.fastForward(6000)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeFocused()
   await page.getByRole('button', { name: 'Show success toast' }).focus()
-  await page.clock.fastForward(4000)
+  await page.clock.fastForward(2999)
   await expect(region).toHaveText('Changes saved')
-  await page.clock.fastForward(1000)
+  await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await region.hover()
@@ -1272,6 +1301,7 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toHaveText('Changes saved')
   await page.mouse.move(0, 0)
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await page.getByRole('button', { name: 'Dismiss error' }).click()
   await expect(page.getByRole('alert')).toHaveCount(1)
   await page.getByRole('button', { name: 'Show success toast' }).click()
@@ -1285,11 +1315,13 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeVisible()
   await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)
@@ -1345,6 +1377,7 @@ test('dialog contains focus, Escape restores its opener and removal requires con
     page.getByText('Item removed', { exact: true }).first(),
   ).toBeVisible()
   await page.clock.runFor(5000)
+  await page.clock.runFor(200)
   await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()

@@ -101,51 +101,38 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
-  it('keeps numeric details focused through stale messages and moves focus only when a fix removes it', async () => {
-    const offered = diag('warning', 'environment', 'automatic.numberOutsideLimits', 'Numbers: amount: Stored value 14 is outside the allowed values.', {
-      data: { problemFixKey: 'number-fix' },
+  it('keeps a repair focused through stale messages and returns focus to the panel when it disappears', async () => {
+    const offered = diag('warning', 'environment', 'automatic.numberOutsideLimits', 'Stored value 14 is outside the allowed values.', {
+      refs: [{ graphId: 'g0', nodeId: 'n1' }], data: { problemFixKey: 'number-fix' },
     })
     const [list, setList] = createSolidSignal<readonly Diagnostic[]>([offered])
     let remove = false
     const { root, unmount } = mountPanel(undefined, list, () => [], {
       all: () => ({ label: 'Fix all', run: () => { setList([]) } }),
       forProblem: () => ({ label: 'Use 12', run: () => {
-        setList(remove ? [] : [{ ...offered, message: 'Numbers: amount: Could not apply this fix. The workflow changed.' }])
+        setList(remove ? [] : [{ ...offered, message: 'Could not apply this fix. The workflow changed.' }])
       } }),
     })
-    const details = root.querySelector<HTMLDetailsElement>('details.problem')!
-    const summary = details.querySelector('summary')!
-    details.open = true
-    const button = details.querySelector<HTMLButtonElement>('.problem-detail button')!
+    const repair = () => root.querySelector<HTMLButtonElement>('[data-testid="problem-box-apply-problem-fix"]')!
+    const button = repair()
     button.focus()
     button.click()
     await Promise.resolve()
-    expect(root.querySelector('[data-section="workflow"]')).not.toBeNull()
-    expect(root.querySelector('details.problem')).toBe(details)
-    expect(details.open).toBe(true)
-    expect(details.textContent).toContain('Could not apply this fix. The workflow changed.')
-    expect(document.activeElement).toBe(summary)
-    setList([{ ...offered, message: 'Numbers: amount: Stored value 14 is outside the allowed values.' }])
-    expect(details.open).toBe(true)
-    expect(document.activeElement).toBe(summary)
+    expect(root.textContent).toContain('Could not apply this fix. The workflow changed.')
+    expect(repair()).toBe(button)
+    expect(document.activeElement).toBe(button)
     remove = true
     button.click()
     await Promise.resolve()
     const panel = root.querySelector('[data-testid="problems-panel"]')!
-    expect(root.querySelector('details.problem')).toBeNull()
-    expect(document.activeElement).toBe(panel)
-
-    setList([offered])
-    root.querySelector<HTMLElement>('summary')!.focus()
-    Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find((candidate) => candidate.textContent === 'Fix all')!.click()
-    await Promise.resolve()
+    expect(root.querySelector('.dinkster-problem-block')).toBeNull()
     expect(document.activeElement).toBe(panel)
 
     setList([offered])
     const editor = document.createElement('input')
     document.body.append(editor)
     editor.focus()
-    root.querySelector<HTMLButtonElement>('.problem-detail button')!.click()
+    repair().click()
     await Promise.resolve()
     expect(document.activeElement).toBe(editor)
     unmount()
@@ -194,7 +181,7 @@ describe('ProblemsPanel browser interactions', () => {
       expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.hidden).toBe(true)
       const actions = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Download models')
       expect(actions).toHaveLength(1)
-      expect(root.querySelector('.problem-message')!.textContent).toContain('portrait.png')
+      expect([...root.querySelectorAll('.problem-box-message')].some((row) => row.textContent?.includes('portrait.png'))).toBe(true)
       toggle.click()
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
@@ -220,91 +207,37 @@ describe('ProblemsPanel browser interactions', () => {
     } finally { unmount(); app.dispose() }
   })
 
-  it('updates mounted static chrome while preserving disclosure nodes and raw diagnostics', () => {
+  it('updates scope and empty wording when the locale changes', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.action.showOnCanvas': '[Auf Leinwand zeigen]',
-      'problems.section.packs': '[Pakete und Backend]',
-      'problems.empty': '[Keine Probleme.]',
-      'problems.hint.code': '[Diagnosecode: {code}]',
+      'problems.scope.workflow': '[Workflow]',
+      'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const panelDiagnostics = createSignal<readonly Diagnostic[]>(diagnostics)
-    const [compatSkips, setCompatSkips] = createSolidSignal([{ packId: 'raw-pack', nodeId: 'RawNode', reason: 'raw refusal reason' }])
-    const { root, unmount } = mountPanel(undefined, panelDiagnostics.get, compatSkips)
-    const panel = root.querySelector<HTMLElement>('[data-testid="problems-panel"]')!
-    const group = root.querySelector<HTMLElement>('.problems-group')!
-    const details = root.querySelector<HTMLDetailsElement>('details.problem')!
-    const hint = root.querySelector<HTMLElement>('.runtime-error-hint')!
-    details.querySelector('summary')!.click()
-    expect(details.open).toBe(true)
-
+    const { root, unmount } = mountPanel(undefined, () => [])
+    expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
-
-    expect(root.querySelector('h2')!.textContent).toBe('[Probleme]')
-    expect(root.querySelector<HTMLButtonElement>('.problem-show-on-canvas')!.textContent).toBe('[Auf Leinwand zeigen]')
-    expect(root.querySelector<HTMLElement>('[data-section="packs"] .problems-group-title')!.textContent).toBe('[Pakete und Backend]')
-    expect(root.querySelector<HTMLElement>('.runtime-error-hint-code')!.getAttribute('aria-label')).toBe('[Diagnosecode: repair]')
-    expect(root.querySelector<HTMLElement>('.runtime-error-hint-code')!.getAttribute('data-tooltip-label')).toBe('[Diagnosecode: repair]')
-    expect(root.textContent).toContain('runtime.exploded')
-    expect(root.textContent).toContain('a very long runtime message that remains selectable')
-    expect(root.textContent).toContain('Select this complete repair hint before collapsing the group.')
-    expect(root.textContent).toContain('raw-pack: RawNode')
-    expect(root.textContent).toContain('raw refusal reason')
-    expect(root.querySelector('[data-testid="problems-panel"]')).toBe(panel)
-    expect(root.querySelector('.problems-group')).toBe(group)
-    expect(root.querySelector('details.problem')).toBe(details)
-    expect(root.querySelector('.runtime-error-hint')).toBe(hint)
-    expect(details.open).toBe(true)
-
-    setCompatSkips([{ packId: 'updated-pack', nodeId: 'UpdatedNode', reason: 'updated refusal reason' }])
-    expect(root.textContent).toContain('updated refusal reason')
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(true)
-    expect(root.querySelector('.runtime-error-hint')!.textContent).toContain('Select this complete repair hint')
-
+    expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
+    expect(root.textContent).toContain('[Workflow]')
+    expect(root.textContent).toContain('[Keine Probleme.]')
     unmount()
-    document.body.replaceChildren()
-    setLocale('en')
-    const empty = mountPanel(undefined, () => [], () => [])
-    const emptyState = empty.root.querySelector<HTMLElement>('.product-empty-state')!
-    expect(emptyState.textContent).toBe('None.')
-    setLocale('de-DE')
-    expect(empty.root.querySelector('.product-empty-state')).toBe(emptyState)
-    expect(emptyState.textContent).toBe('[Keine Probleme.]')
-    empty.unmount()
   })
 
-  it('keeps disclosure native and navigates when anchored rows are clicked', () => {
+  it('navigates node blocks and copies their hidden diagnostic details from the menu', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText)
     const { diagnosticFocus, root, unmount } = mountPanel()
-    const groupButtons = root.querySelectorAll<HTMLButtonElement>('.problems-group-header')
-    expect(groupButtons).toHaveLength(2)
-    groupButtons[0]!.click()
-    expect(groupButtons[0]!.getAttribute('aria-expanded')).toBe('false')
-    expect(root.querySelectorAll<HTMLElement>('.problems-group-items')[0]!.hidden).toBe(true)
-    groupButtons[0]!.click()
-    expect(groupButtons[0]!.getAttribute('aria-expanded')).toBe('true')
-
-    const details = root.querySelectorAll<HTMLDetailsElement>('details.problem')
-    const errorSummary = details[0]!.querySelector('summary')!
-    const warningSummary = details[1]!.querySelector('summary')!
-    expect(details[0]!.querySelectorAll('.problem-message')).toHaveLength(1)
-    expect(details[0]!.querySelector('.problem-detail')!.textContent).not.toContain(diagnostics[0]!.message)
-    expect(errorSummary.getAttribute('title')).toBe(diagnostics[0]!.message)
-    errorSummary.click()
-    warningSummary.click()
-    expect(details[0]!.open).toBe(true)
-    expect(details[1]!.open).toBe(true)
-    expect(details[1]!.textContent).toContain('Nested warning guidance.')
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: diagnostics[1]!.anchor })
-
-    errorSummary.click()
-    warningSummary.click()
-    expect(details[0]!.open).toBe(false)
-    expect(details[1]!.open).toBe(false)
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: diagnostics[1]!.anchor })
-
-    errorSummary.click()
-    details[0]!.querySelector<HTMLButtonElement>('.problem-show-on-canvas')!.click()
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: diagnostics[0]!.anchor })
+    const blocks = root.querySelectorAll<HTMLElement>('.dinkster-problem-block')
+    expect([...blocks].map((block) => block.querySelector('strong')!.textContent)).toEqual(['Error sampler', 'Warning sampler'])
+    expect(blocks[1]!.textContent).toContain('Model input')
+    expect(root.textContent).not.toContain('runtime.exploded')
+    expect(root.textContent).not.toContain('traceback line')
+    blocks[1]!.click()
+    expect(diagnosticFocus.get()?.anchor?.occurrence).toEqual({ instancePath: [], node: 'n2' })
+    blocks[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Copy details')!
+    copy.click()
+    expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual([diagnostics[0]])
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     unmount()
   })
 
@@ -322,44 +255,6 @@ describe('ProblemsPanel browser interactions', () => {
     unmount()
   })
 
-  it('keeps an expanded missing-asset repair available through diagnostic refreshes', async () => {
-    const missing = diag('warning', 'validation', 'asset.availability.missing', 'Missing exact file', {
-      anchor: { occurrence: { instancePath: [], node: asNodeId('n2') } },
-      data: { input: 'image', digest: 'blake3:' + 'a'.repeat(64) },
-    })
-    const [entries, setEntries] = createSolidSignal<readonly Diagnostic[]>([missing])
-    const { root, diagnosticFocus, unmount } = mountPanel(undefined, entries)
-    const toggled = new Promise<void>((resolve) => root.querySelector('details.problem')!
-      .addEventListener('toggle', () => resolve(), { once: true }))
-    root.querySelector('details.problem summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await toggled
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(true)
-    setEntries([missing, diag('error', 'validation', 'workflow.plan.failed', 'Planning failed')])
-    expect(root.querySelector('.problems-group')!.getAttribute('data-severity')).toBe('error')
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(true)
-    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Locate or replace')!
-    button.click()
-    expect(diagnosticFocus.get()).toMatchObject({ anchor: missing.anchor, openFieldInput: 'image' })
-    setEntries([missing])
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(true)
-    expect(root.querySelector('.problems-group')!.getAttribute('data-severity')).toBe('warning')
-    setEntries([])
-    setEntries([structuredClone(missing)])
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(true)
-    const closed = new Promise<void>((resolve) => root.querySelector('details.problem')!
-      .addEventListener('toggle', () => resolve(), { once: true }))
-    root.querySelector('details.problem summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await closed
-    setEntries([structuredClone(missing)])
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(false)
-    setEntries([diag('warning', 'validation', 'asset.availability.missing', 'Another exact file', {
-      anchor: { occurrence: { instancePath: [], node: asNodeId('n1') } },
-      data: { input: 'other', digest: 'blake3:' + 'b'.repeat(64) },
-    })])
-    expect(root.querySelector<HTMLDetailsElement>('details.problem')!.open).toBe(false)
-    unmount()
-  })
-
   it('filters the selected occurrence and shows no document-wide fallback with an empty selection', () => {
     const [nodeIds, setNodeIds] = createSolidSignal<readonly string[]>(['n2'])
     const selection = () => ({
@@ -371,24 +266,32 @@ describe('ProblemsPanel browser interactions', () => {
         ? { kind: 'node' as const, nodeIds: nodeIds() }
         : { kind: 'document' as const },
     })
-    const { root, unmount } = mountPanel(selection)
-    expect(root.querySelectorAll('details.problem')).toHaveLength(2)
-    root.querySelector<HTMLButtonElement>('[data-testid="problems-selection-only"]')!.click()
-    expect([...root.querySelectorAll('.problem-message')].map((row) => row.textContent)).toEqual(['warning detail'])
-    expect(root.querySelector('[data-testid="problems-selection"]')?.textContent).toBe('Warning sampler')
+    let fixed: readonly Diagnostic[] = []
+    const { root, unmount } = mountPanel(selection, () => diagnostics, () => [], {
+      forProblem: () => ({ label: 'Repair', run: () => {} }),
+      all: (listed) => listed.length ? { label: 'Fix all', run: () => { fixed = listed } } : undefined,
+    })
+    const scope = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
+    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
+    root.querySelector<HTMLInputElement>('input[value="selection"]')!.click()
+    expect([...root.querySelectorAll('.problem-box-message')].map((row) => row.textContent)).toEqual(['warning detail'])
+    scope('Fix all').click()
+    expect(fixed).toEqual([diagnostics[1]])
     setNodeIds([])
-    expect(root.querySelectorAll('details.problem')).toHaveLength(0)
-    expect(root.querySelector('[data-testid="problems-selection"]')?.textContent).toBe('Nothing selected')
-    root.querySelector<HTMLButtonElement>('[data-testid="problems-selection-only"]')!.click()
-    expect(root.querySelectorAll('details.problem')).toHaveLength(2)
+    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(0)
+    expect(root.textContent).toContain('No problems in the selection')
+    expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Fix all')).toBe(false)
+    setNodeIds(['a-node-without-problems'])
+    expect(root.textContent).toContain('No problems in the selection')
+    root.querySelector<HTMLInputElement>('input[value="workflow"]')!.click()
+    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
     unmount()
   })
 
-  it('preserves selected detail text across disclosure and leaves copy native inside Problems', () => {
+  it('preserves selected problem text and leaves copy native inside Problems', () => {
     const { diagnosticFocus, root, unmount } = mountPanel()
-    const details = root.querySelector<HTMLDetailsElement>('details.problem')!
-    details.querySelector('summary')!.click()
-    const summary = details.querySelector<HTMLElement>('summary')!
+    const summary = root.querySelector<HTMLElement>('.problem-box-message')!
+    summary.click()
     const range = document.createRange()
     range.selectNodeContents(summary)
     const selection = document.getSelection()!
@@ -406,7 +309,6 @@ describe('ProblemsPanel browser interactions', () => {
     summary.dispatchEvent(pointerUp)
     expect([selectStart, pointerDown, pointerMove, pointerUp].every((event) => !event.defaultPrevented)).toBe(true)
     expect(selection.toString()).toBe(selected)
-    expect(details.open).toBe(true)
     expect(diagnosticFocus.get()).toMatchObject({ anchor: diagnostics[0]!.anchor })
 
     let canvasCopies = 0

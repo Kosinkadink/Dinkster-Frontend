@@ -7,11 +7,9 @@ import {
   parseOccurrenceKey,
   subgraphDefIdOf,
   type Diagnostic,
-  type DiagnosticOrigin,
   type DiagnosticRef,
   type NodeSchema,
   type Occurrence,
-  type Severity,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
@@ -53,6 +51,30 @@ export function executionProblemDiagnostics(execution: ExecutionState): readonly
       data: { runtimeId: entry.runtimeNodeId },
     })]
   })]
+}
+
+/** Editing and Run checks share a cause, not necessarily a diagnostic code or display sentence. */
+export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], document?: WorkflowDocument): readonly Diagnostic[] {
+  const seen = new Set<string>()
+  return diagnostics.filter((diagnostic) => {
+    const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
+    const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+    if (!typeConflict && rule === undefined) return true
+    const occurrence = diagnostic.anchor?.occurrence
+    const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
+    const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
+    const node = occurrence?.node ?? ref?.nodeId
+    const graph = resolved?.graphId ?? ref?.graphId
+    if (node === undefined || graph === undefined) return true
+    const key = JSON.stringify([graph, occurrence?.instancePath ?? [], node, diagnostic.severity,
+      ...(typeConflict
+        ? ['type-conflict', diagnostic.anchor?.port?.port ?? ref?.portId,
+          diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
+        : ['rule', rule])])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** Preserve every active diagnostic source before graph projection. */
@@ -134,14 +156,15 @@ function diagnosticNodeTargets(
       source: 'ref',
     })
   }
-  if (occurrence !== undefined) {
+  if (occurrence !== undefined && (document === undefined || resolved !== undefined)) {
     targets.push({
       nodeId: occurrence.node,
       ...(resolved === undefined ? {} : { graphId: resolved.graphId }),
       instancePath: occurrence.instancePath,
       source: 'occurrence',
     })
-  } else if (diagnostic.anchor?.port !== undefined) {
+  } else if (diagnostic.anchor?.port !== undefined &&
+    !targets.some((target) => target.nodeId === diagnostic.anchor?.port?.node && target.graphId !== undefined)) {
     targets.push({ nodeId: diagnostic.anchor.port.node, source: 'port' })
   }
   return targets
@@ -156,8 +179,13 @@ export type PortSideOf = (nodeId: string, port: string) => 'input' | 'output' | 
 
 /** The row of one node a diagnostic is about, if any. */
 function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortSideOf | undefined): string | undefined {
+  const field = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== 'output' && ref.valueKey !== undefined)
+  if (field !== undefined) return field.valueKey
   const port = diagnostic.anchor?.port
   if (port !== undefined && port.node === nodeId) {
+    // A field can have a companion output but no input pin. Its declared
+    // input identity takes precedence over the visible pin's direction.
+    if (diagnostic.data?.['input'] === port.port) return port.port
     return portSideOf?.(nodeId, port.port) === 'output' ? outputRowKey(port.port) : port.port
   }
   for (const ref of diagnostic.refs ?? []) {
@@ -203,7 +231,7 @@ export function deriveProblemProjection(args: {
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
   const seen = new Set<string>()
-  for (const diagnostic of withoutSupersededTypeProblems(args.diagnostics)) {
+  for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Set<string>()
     for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
@@ -263,12 +291,6 @@ export function deriveNodeProblems(args: {
 }
 
 const quoted = (value: string): string => `"${value}"`
-
-const severityRank: Readonly<Record<Severity, number>> = {
-  info: 0,
-  warning: 1,
-  error: 2,
-}
 
 function graphForRef(document: WorkflowDocument, ref: DiagnosticRef) {
   if (ref.graphId !== undefined) return document.graphs[ref.graphId]
@@ -333,52 +355,57 @@ export function problemDisplay(
   return labels.length === 0 ? diagnostic.message : `${labels.join('; ')}: ${diagnostic.message}`
 }
 
-export interface ProblemGroup {
+export interface NodeProblemGroup {
   readonly key: string
-  readonly title: string
-  readonly severity: Severity
-  readonly diagnostics: readonly Diagnostic[]
+  readonly graphId: string
+  readonly nodeId?: string
+  readonly instancePath?: readonly string[]
+  readonly lines: readonly NodeProblemLine[]
 }
 
-export const problemSections = ['execution', 'workflow', 'packs', 'collaboration'] as const
-export type ProblemSection = typeof problemSections[number]
-
-export const problemSectionForOrigin = {
-  runtime: 'execution',
-  validation: 'execution',
-  compile: 'workflow',
-  invariant: 'workflow',
-  environment: 'workflow',
-  import: 'workflow',
-  schema: 'packs',
-  extension: 'packs',
-  command: 'packs',
-  collab: 'collaboration',
-} as const satisfies Readonly<Record<DiagnosticOrigin, ProblemSection>>
-
-/**
- * The section a problem is listed under. The type check reports with the
- * schema origin, but its problems are fixed by changing this workflow's wires.
- */
-const problemSectionOf = (diagnostic: Diagnostic): ProblemSection =>
-  diagnostic.code.startsWith('solve.') ? 'workflow' : problemSectionForOrigin[diagnostic.origin]
-
-/** Group by the action a user can take, keeping source order within each section. */
-export function groupProblemDiagnostics(
-  diagnostics: readonly Diagnostic[],
-  document?: WorkflowDocument,
-): readonly ProblemGroup[] {
-  const groups: ProblemGroup[] = []
-  const shown = withoutSupersededTypeProblems(diagnostics)
-  for (const section of problemSections) {
-    const entries = shown.filter((diagnostic) => problemSectionOf(diagnostic) === section)
-    if (entries.length === 0) continue
-    groups.push({
-      key: JSON.stringify([section, document?.lineage ?? null]),
-      title: section,
-      severity: entries.reduce<Severity>((worst, entry) => severityRank[entry.severity] > severityRank[worst] ? entry.severity : worst, 'info'),
-      diagnostics: entries,
-    })
+/** One block per node occurrence; diagnostics without a node stay visible together. */
+export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
+  instancePath: readonly string[] | undefined): readonly NodeProblemGroup[] {
+  const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
+  const paths = new Map<string, readonly string[][]>()
+  const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
+    if (parents.has(id)) return
+    paths.set(id, [...(paths.get(id) ?? []), [...path]])
+    for (const node of Object.values(document.graphs[id]?.nodes ?? {})) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) visit(child, [...path, node.id], new Set([...parents, id]))
+    }
   }
-  return groups
+  visit(document.root, [], new Set())
+  for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
+    const targets = diagnosticNodeTargets(diagnostic, document)
+    const places = targets.length === 0 ? [{ nodeId: undefined,
+      graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,
+      instancePath: undefined }] : targets.flatMap((target) => {
+      const into = target.graphId ?? graphId
+      const exact = target.instancePath ?? (target.graphId === undefined && into === graphId ? instancePath : undefined)
+      return (exact === undefined ? paths.get(into) ?? [[]] : [exact]).map((path) => ({
+        nodeId: target.nodeId, graphId: into, instancePath: path,
+      }))
+    })
+    const seen = new Set<string>()
+    for (const place of places) {
+      const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
+      if (seen.has(key)) continue
+      seen.add(key)
+      const group: NodeProblemGroup & { lines: NodeProblemLine[] } = groups.get(key) ?? { key, graphId: place.graphId,
+        ...(place.nodeId === undefined ? {} : { nodeId: place.nodeId }),
+        ...(place.instancePath === undefined ? {} : { instancePath: place.instancePath }), lines: [] }
+      const row = place.nodeId === undefined ? undefined : diagnosticRow(diagnostic, place.nodeId, undefined)
+      const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+      if (!group.lines.some((line) => line.row === row && line.diagnostic.code === diagnostic.code &&
+        (rule === undefined ? line.diagnostic.message === diagnostic.message : line.diagnostic.data?.['rule'] === rule))) {
+        group.lines.push({ kind: problemKindOf(diagnostic), diagnostic, ...(row === undefined ? {} : { row }) })
+      }
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()].map((group) => ({ ...group,
+    lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
+  })).sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
 }

@@ -2180,7 +2180,7 @@ describe('subgraph lifecycle prospective DAG and shell refusals', () => {
       'region',
     )).toMatchObject({
       code: 'subgraph.flatten.regionUnsupported',
-      message: 'subgraph.flatten: occurrence shell mode or region contract cannot be flattened',
+      message: 'A subgraph with a region cannot be flattened.',
       refs: [{ graphId: 'nestedBody', nodeId: 'region' }],
       anchor: { occurrence: { instancePath: ['outer', 'middle'], node: 'region' } },
     })

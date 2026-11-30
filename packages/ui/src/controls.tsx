@@ -203,7 +203,6 @@ export function ProductWindowAction(
         intent={local.intent ?? 'neutral'}
         pending={local.pending ?? false}
         aria-label={local.label}
-        title={local.shortcut ? undefined : local.label}
         data-tooltip-label={local.label}
         data-tooltip-shortcut={local.shortcut}
         aria-description={local.shortcut ? productShortcutKeys(local.shortcut).join('+') : undefined}
@@ -270,7 +269,7 @@ export function ProductIconButton(
       pending={local.pending}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
-      title={button['data-tooltip-label'] ? undefined : local.label}
+      data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}
     >
       <Show when={!local.pending}><ProductIcon icon={local.icon} /></Show>
       {local.labelContent}
@@ -325,7 +324,7 @@ export function ProductTextButton(
       data-role={local.intent ?? 'neutral'}
     >
       <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel>
+      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
     </button>
   )
 }
@@ -511,18 +510,22 @@ export function ProductCheckbox(
 
 /** An on/off setting that changes the moment it is pressed. */
 export function ProductSwitch(props: {
+  id?: string
   checked: boolean
   label: string
+  'aria-describedby'?: string | undefined
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
   return (
     <button
+      id={props.id}
       type="button"
       role="switch"
       class="dinkster-switch"
       aria-checked={props.checked}
       aria-label={props.label}
+      aria-describedby={props['aria-describedby']}
       disabled={props.disabled}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {

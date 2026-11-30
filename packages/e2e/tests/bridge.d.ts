@@ -307,7 +307,7 @@ interface DinksterTestBridge {
       }
       apply(event: DinksterBridgeErrorEvent | DinksterBridgePreviewEvent | DinksterBridgeLifecycleEvent | DinksterBridgeNodeStatesEvent): void
       /** Register a run directly (AP5 spec bypasses the compile path). */
-      register(ref: DinksterBridgeExecutionRef, artifact: DinksterBridgeCompileArtifact, timestamp?: number, identity?: { readonly jobRef?: string; readonly sourceDocument?: string }): void
+      register(ref: DinksterBridgeExecutionRef, artifact: DinksterBridgeCompileArtifact, timestamp?: number, identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string }): void
     }
     connection: {
       readonly id: import('@dinkster/core').ConnectionId

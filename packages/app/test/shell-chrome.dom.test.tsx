@@ -883,6 +883,8 @@ describe('workflow file commands', () => {
     expect(createUrl).toHaveBeenCalledOnce()
     expect(clickAnchor).toHaveBeenCalledOnce()
     expect(download).toBe('fun-flow--01.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Download started')
+    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('fun-flow--01.json')
     expect(exportedBlob?.type).toBe('application/x-dinkster-workflow+json')
     const text = await exportedBlob!.text()
     expect(text).toContain('\n  "format": "dinkster-workflow"')
@@ -908,7 +910,10 @@ describe('workflow file commands', () => {
       expect(name).toBe(workflowExportFilename(tab.title))
       expect(new TextDecoder().decode(bytes)).toBe(`${JSON.stringify(expected, null, 2)}\n`)
       expect(createUrl).not.toHaveBeenCalled()
-      expect(app.transientStatus.get()).toContain(outcome === 'saved' ? 'Saved: chosen.json' : outcome === 'closed' ? 'Save closed:' : 'disk full')
+      if (outcome === 'closed') expect(app.toastNotifications.get()).toEqual([])
+      else expect(app.toastNotifications.get().at(-1)?.message).toContain(outcome === 'saved' ? 'Saved' : 'disk full')
+      if (outcome === 'saved') expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('chosen.json')
+      expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'failed')
       expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(outcome === 'failed')
     } finally {
       if (previous) window.dinksterDesktop = previous
@@ -923,7 +928,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('snapshot unavailable')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('snapshot unavailable')
     expect(document.querySelector('a[download]')).toBeNull()
     app.dispose()
   })
@@ -937,7 +942,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('download blocked')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('download blocked')
     vi.runOnlyPendingTimers()
     expect(revokeUrl).toHaveBeenCalledWith('blob:failed-export')
     expect(document.querySelector('a[download]')).toBeNull()
@@ -968,7 +973,8 @@ describe('workflow file commands', () => {
       ...source,
       lineage: expect.stringMatching(`${source.lineage}-import-`),
     })
-    expect(app.transientStatus.get()).toBe('Imported local-flow.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Imported')
+    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('local-flow.json')
     app.dispose()
   })
 
@@ -996,7 +1002,7 @@ describe('workflow file commands', () => {
     })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('Could not import broken.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('Could not import broken.json')
   })
 
   it('reports parseable non-workflow JSON and opens no tab', async () => {
@@ -1005,7 +1011,7 @@ describe('workflow file commands', () => {
     expect(await app.importWorkflowFile({ name: 'wrong.json', text: async () => '{"hello":"world"}' })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().length).toBeGreaterThan(0)
-    expect(app.transientStatus.get()).toContain('invalid workflow document')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('invalid workflow document')
   })
 
   it('routes full LiteGraph JSON through the existing legacy importer', async () => {
@@ -1052,18 +1058,7 @@ describe('workflow file commands', () => {
     expect(document.querySelector('input[type="file"]')).toBeNull()
     expect(removeWindowListener).toHaveBeenCalledWith('focus', focusListener)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('picker blocked')
-  })
-
-  it('auto-clears transient operation feedback', () => {
-    vi.useFakeTimers()
-    const app = prepareWorkflowApp(new AppState())
-    app.showTransientStatus('Saved')
-    expect(app.transientStatus.get()).toBe('Saved')
-    vi.advanceTimersByTime(3_999)
-    expect(app.transientStatus.get()).toBe('Saved')
-    vi.advanceTimersByTime(1)
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('picker blocked')
   })
 
   it('consumes unavailable Ctrl+S and reports why the targeted snapshot cannot save', async () => {
@@ -1073,7 +1068,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('consumes unavailable Ctrl+S when it bubbles from an input', async () => {
@@ -1088,7 +1083,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('leaves unavailable Ctrl+S native inside a native text scope', async () => {
@@ -1106,7 +1101,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(false)
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
   })
 
   it('consumes unavailable Ctrl+S while an aria-modal surface is open', async () => {
@@ -1120,7 +1115,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('dispatches extract and flatten through their registered keyboard shortcuts', () => {
@@ -1844,6 +1839,30 @@ describe('DockZoneHost', () => {
 })
 
 describe('left rail tooltip hover session', () => {
+  it('keeps keyboard help when the pointer leaves an unrelated canvas without a session', () => {
+    const root = document.createElement('div')
+    const target = document.createElement('button')
+    target.dataset['tooltipLabel'] = 'Search Dinkster'
+    const canvas = document.createElement('canvas')
+    root.append(target, canvas)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    target.focus()
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab' }))
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+
+    canvas.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    expect(document.activeElement).toBe(target)
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(controller.visible).toBeUndefined()
+    detach()
+  })
+
   it('keeps the original delay deadline while moving between adjacent pending targets', () => {
     vi.useFakeTimers()
     const controller = new TooltipController(() => 500)

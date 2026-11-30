@@ -1,9 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AppState, WORKFLOW_MEDIA_TYPE } from '../src/app-state.js'
+import { openProjectEditor } from '../src/project-editor.js'
+import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
+import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
+import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, projectIdFromSearch, PROJECTS_KEY, scopedSharedName, scopedStorageKey } from '../src/projects.js'
 
 function storage(seed?: string): Storage {
   const data = new Map<string, string>(seed ? [[PROJECTS_KEY, seed]] : [])
-  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) } as Storage
+  return {
+    get length() { return data.size },
+    key: (index) => [...data.keys()][index] ?? null,
+    clear: () => data.clear(),
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value) },
+    removeItem: (key) => { data.delete(key) },
+  }
 }
 
 afterEach(() => initializeProjectScope(undefined))
@@ -85,5 +97,98 @@ describe('project scope', () => {
     expect(scopedSharedName('dinkster-workspace-tabs')).toBe('dinkster-workspace-tabs--p-p-alpha')
     // A default-scope prefix scan must not match another project's keys.
     expect(scopedStorageKey('dinkster.openTabsCandidate.').startsWith('dinkster.openTabsCandidate.')).toBe(false)
+  })
+})
+
+describe('opening a project editor', () => {
+  it('opens only the last existing workflow for that person and project, otherwise one blank tab', async () => {
+    const store = storage()
+    vi.stubGlobal('localStorage', store)
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    let person = 'alice'
+    let basicProject = 'p-film'
+    let otherProject = 'p-film'
+    let basicExists = true
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(String(input), 'http://test')
+      if (url.pathname === '/api/principals') return Response.json([
+        { principalId: person, kind: 'human', self: true, categories: {} },
+      ])
+      if (url.pathname.startsWith('/api/library/')) {
+        const basic = url.pathname.endsWith('/basic')
+        if (basic && !basicExists) return new Response('{}', { status: 404 })
+        return Response.json({ id: basic ? 'basic' : 'other', scope: 'local',
+          project: basic ? basicProject : otherProject, name: basic ? 'Film workflow' : 'Other workflow',
+          digest: `blake3:${(basic ? 'a' : 'b').repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+          labels: ['workflow'], created: 1, modified: 2, revision: 1 })
+      }
+      if (url.pathname.startsWith('/api/assets/')) return new Response(JSON.stringify(
+        url.pathname.includes('a'.repeat(64)) ? seedBasic : seedSubgraph))
+      return new Response('{}', { status: 404 })
+    })
+    let app: AppState | undefined
+    const open = async (who: string, project: string) => {
+      app?.dispose()
+      person = who
+      app = await openProjectEditor(project)
+      return app
+    }
+    const blank = (editor: AppState) => {
+      expect(editor.tabs.get().map((tab) => tab.title)).toEqual(['Untitled'])
+      expect(Object.keys(editor.activeTab()!.store.doc.graphs[editor.activeTab()!.store.doc.root]!.nodes)).toEqual([])
+      expect(editor.problems.get().filter((problem) => problem.severity === 'error')).toEqual([])
+    }
+    try {
+      blank(await open('alice', 'p-film'))
+      await app!.openFromLibrary('basic', 'local')
+      await app!.openFromLibrary('other', 'local')
+      app!.activeTabId.set(seedBasic.lineage)
+      expect((await open('alice', 'p-film')).tabs.get().map((tab) => tab.title)).toEqual(['Film workflow'])
+      blank(await open('bob', 'p-film'))
+      await app!.openFromLibrary('other', 'local')
+      expect((await open('bob', 'p-film')).tabs.get().map((tab) => tab.title)).toEqual(['Other workflow'])
+      expect((await open('alice', 'p-film')).activeTab()!.store.doc.lineage).toBe(seedBasic.lineage)
+      blank(await open('alice', 'p-photo'))
+      otherProject = 'p-photo'
+      await app!.openFromLibrary('other', 'local')
+      expect((await open('alice', 'p-film')).tabs.get().map((tab) => tab.title)).toEqual(['Film workflow'])
+      expect((await open('alice', 'p-photo')).tabs.get().map((tab) => tab.title)).toEqual(['Other workflow'])
+      app!.createWorkflow()
+      blank(await open('alice', 'p-photo'))
+      basicExists = false
+      blank(await open('alice', 'p-film'))
+      basicExists = true
+      await app!.openFromLibrary('basic', 'local')
+      basicProject = 'p-photo'
+      blank(await open('alice', 'p-film'))
+      basicProject = 'p-film'
+      await app!.openFromLibrary('basic', 'local')
+      prepareWorkflowApp(app!)
+      const edited = app!.activeTab()!
+      expect((await app!.dispatchTo(edited, { command: 'node.setTitle', params: {
+        graphId: edited.store.doc.root, nodeId: 'n0', title: 'Unsaved film edit',
+      } })).ok).toBe(true)
+      const draft = app!.createWorkflow()
+      expect((await app!.dispatchTo(draft, { command: 'node.add', params: {
+        graphId: draft.store.doc.root, type: 'TestNode', position: { x: 13, y: 29 },
+      } })).ok).toBe(true)
+      app!.activeTabId.set(edited.id)
+      const recovered = await open('alice', 'p-film')
+      expect(recovered.activeTabId.get()).toBe(edited.id)
+      expect(recovered.activeTab()!.store.doc.graphs[edited.store.doc.root]!.nodes.n0!.title).toBe('Unsaved film edit')
+      expect(recovered.isTabDirty(edited.id)).toBe(true)
+      expect(recovered.tabs.get().map((tab) => tab.id)).toEqual([edited.id, draft.id])
+      expect(Object.keys(recovered.tabs.get()[1]!.store.doc.graphs[draft.store.doc.root]!.nodes)).toHaveLength(1)
+      basicExists = false
+      expect((await open('alice', 'p-film')).activeTab()!.store.doc.graphs[edited.store.doc.root]!.nodes.n0!.title).toBe('Unsaved film edit')
+      app!.activeTabId.set(draft.id)
+      const untitled = await open('alice', 'p-film')
+      expect(untitled.activeTabId.get()).toBe(draft.id)
+      expect(untitled.isTabDirty(draft.id)).toBe(true)
+      expect(Object.keys(untitled.activeTab()!.store.doc.graphs[draft.store.doc.root]!.nodes)).toHaveLength(1)
+    } finally {
+      app?.dispose()
+      vi.unstubAllGlobals()
+    }
   })
 })

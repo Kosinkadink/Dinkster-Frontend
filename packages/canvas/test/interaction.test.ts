@@ -72,6 +72,8 @@ function interactionHarness(
     getNodeBadgeLayout: (node: SceneNode) => layoutNodeBadges(node, badges[node.id] ?? [], { tokens: defaultTokens }),
     getLensCapabilities: () => lensCapabilities,
     getDesignTokens: () => defaultTokens,
+    widgetContentWidth: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) =>
+      CanvasRenderer.prototype.widgetContentWidth.call({ tokens: defaultTokens, lensCapabilities } as unknown as CanvasRenderer, node, row),
     widgetPaintState: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>, driven?: { readonly value?: Json }) => ({
       value: row.derivedValue ?? node.node.values[row.valueKey],
       ...(driven?.value === undefined ? {} : { companion: { value: driven.value } }),
@@ -199,8 +201,6 @@ describe('lens widget-row affordance', () => {
     const rect = widgetRowAffordanceRect(
       scene.nodes[0]!.layout.width - row.inset * 2,
       defaultTokens.rowHeight,
-      row,
-      defaultTokens.rowGeometry,
     )
     const harness = interactionHarness(
       scene,
@@ -217,6 +217,15 @@ describe('lens widget-row affordance', () => {
     expect(activateAffordance).toHaveBeenCalledOnce()
     expect(activateWidget).not.toHaveBeenCalled()
     expect(harness.dispatched).toEqual([])
+
+    // The number's plus is before the trailing tick, not underneath it.
+    const plusX = scene.nodes[0]!.x + row.inset + rect.x - 4 - defaultTokens.rowGeometry.stepperCenter
+    harness.fire('pointerdown', plusX, y)
+    harness.fire('pointerup', plusX, y)
+    expect(harness.dispatched).toEqual([{
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'amount', value: 0.3 },
+    }])
+    expect(activateAffordance).toHaveBeenCalledOnce()
   })
 
 })
@@ -903,7 +912,7 @@ describe('canvas hover targets', () => {
     expect(harness.overlays.at(-1)).not.toMatchObject({ hoveredNode: 'n1' })
   })
 
-  it('emits proven-mismatch noodle bodies and midpoint grab dots but not healthy noodles', () => {
+  it('emits mismatch and record wire hover without hovering ordinary healthy noodles', () => {
     const hover = vi.fn()
     const scene = interactionScene() as any
     scene.links = [
@@ -915,6 +924,11 @@ describe('canvas hover targets', () => {
       {
         id: 'good', from: { kind: 'port', node: 'n1', port: 'out' }, to: { kind: 'port', node: 'n2', port: 'in' },
         x1: 110, y1: 90, x2: 200, y2: 90,
+      },
+      {
+        id: 'record', from: { kind: 'port', node: 'n1', port: 'out' }, to: { kind: 'port', node: 'n2', port: 'in' },
+        x1: 110, y1: 110, x2: 200, y2: 110,
+        fromType: { kind: 'record', name: 'Settings', fields: [] },
       },
     ]
     const harness = interactionHarness(scene, { onHoverTarget: hover })
@@ -933,6 +947,13 @@ describe('canvas hover targets', () => {
 
     harness.fire('pointermove', 155, 90)
     expect(hover).toHaveBeenLastCalledWith(undefined)
+
+    for (const x of [125, 155]) {
+      harness.fire('pointermove', x, 110)
+      expect(hover).toHaveBeenLastCalledWith(expect.objectContaining({
+        kind: 'link', hit: expect.objectContaining({ link: expect.objectContaining({ id: 'record' }) }),
+      }))
+    }
   })
 
   it('refreshHover re-announces the stationary pointer hover against the replaced scene', () => {
@@ -1613,6 +1634,92 @@ describe('small flow node wire gestures', () => {
   const wires = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8')) as Record<string, DinksterWireSchema>
   const flowSchemas = new Map(Object.entries(wires).map(([type, wire]) => [type, parseDinksterSchema(type, wire).schema!]))
   const resolve = (type: string) => flowSchemas.get(type) ?? historicalSchemas.get(type)
+
+  it('projects internal output constraints without sharing unconstrained occurrence types', () => {
+    const sink = (name: string): NodeSchema => ({
+      type: `${name}Sink`, displayName: name, category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name }, optional: false }],
+    })
+    const schemas = new Map(['IMAGE', 'INT'].map((name) => [sink(name).type, sink(name)]))
+    const base = (type: string) => schemas.get(type) ?? resolve(type)
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'bound-output-types', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
+          fixed: { id: 'fixed', type: '#fixed', values: {} },
+          nested: { id: 'nested', type: '#nested', values: {} },
+          image: { id: 'image', type: 'EmptyImage', values: {} },
+          int: { id: 'int', type: 'PrimitiveInt', values: {} },
+          freeImage: { id: 'freeImage', type: '#free', values: {} },
+          freeInt: { id: 'freeInt', type: '#free', values: {} },
+          imageSink: { id: 'imageSink', type: 'IMAGESink', values: {} },
+          intSink: { id: 'intSink', type: 'INTSink', values: {} },
+        }, links: {
+          imageLink: { id: 'imageLink', from: { node: 'image', port: 'out0' }, to: { node: 'freeImage', port: 'value' } },
+          intLink: { id: 'intLink', from: { node: 'int', port: 'out0' }, to: { node: 'freeInt', port: 'value' } },
+        }, nets: {}, reroutes: {} },
+        fixed: { id: 'fixed', name: 'Fixed', nextOrdinal: 3, nodes: {
+          image: { id: 'image', type: 'EmptyImage', values: {} },
+          only: { id: 'only', type: 'dinkster.utilities.only_if', values: {} },
+        }, links: {
+          imageLink: { id: 'imageLink', from: { node: 'image', port: 'out0' }, to: { node: 'only', port: 'value' } },
+        }, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'only', port: 'value' } },
+        ] } },
+        nested: { id: 'nested', name: 'Nested', nextOrdinal: 2,
+          nodes: { fixed: { id: 'fixed', type: '#fixed', values: {} } }, links: {}, nets: {}, reroutes: {},
+          boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'fixed', port: 'result' } }] } },
+        free: { id: 'free', name: 'Free', nextOrdinal: 2,
+          nodes: { only: { id: 'only', type: 'dinkster.utilities.only_if', values: {} } }, links: {}, nets: {}, reroutes: {},
+          boundary: { body: [
+            { kind: 'input', id: 'value', binds: { kind: 'port', node: 'only', port: 'value' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'only', port: 'value' } },
+          ] } },
+      },
+      view: { graphs: { root: { nodes: {
+        fixed: { position: { x: 0, y: 0 } },
+        nested: { position: { x: 0, y: 1200 } },
+        image: { position: { x: 0, y: 600 } }, int: { position: { x: 0, y: 900 } },
+        freeImage: { position: { x: 800, y: 600 } }, freeInt: { position: { x: 800, y: 900 } },
+        imageSink: { position: { x: 400, y: 0 } }, intSink: { position: { x: 400, y: 300 } },
+      } } } },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => base }))
+    const before = structuredClone(store.doc)
+    const resolved = documentResolver(store.doc, base)
+    const scene = buildScene({ document: store.doc, graphId: 'root', resolve: resolved, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const outputOf = (id: string) => scene.nodes.find((node) => node.id === id)!.layout.pins
+      .find((pin) => pin.direction === 'out' && pin.portId === 'result')!
+    expect(['fixed', 'nested', 'freeImage', 'freeInt'].map((id) => outputOf(id).type)).toEqual([
+      { kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'IMAGE' },
+      { kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'INT' },
+    ])
+    expect(store.doc).toEqual(before)
+    const source = scene.nodes.find((node) => node.id === 'fixed')!
+    const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation) })
+    harness.fire('pointerdown', source.x + source.layout.width, source.y + outputOf('fixed').y)
+    harness.fire('pointermove', source.x + source.layout.width + 30, source.y + outputOf('fixed').y)
+    const targets = (harness.overlays.at(-1) as { dropTargets: Set<string> }).dropTargets
+    expect(targets.has('imageSink:value:in')).toBe(true)
+    expect(targets.has('intSink:value:in')).toBe(false)
+    const wrong = scene.nodes.find((node) => node.id === 'intSink')!
+    const input = wrong.layout.pins.find((pin) => pin.direction === 'in')!
+    harness.fire('pointermove', wrong.x, wrong.y + input.y)
+    harness.fire('pointerup', wrong.x, wrong.y + input.y)
+    expect(store.doc).toEqual(before)
+    const accepted = scene.nodes.find((node) => node.id === 'imageSink')!
+    const acceptedInput = accepted.layout.pins.find((pin) => pin.direction === 'in')!
+    harness.fire('pointerdown', source.x + source.layout.width, source.y + outputOf('fixed').y)
+    harness.fire('pointermove', accepted.x, accepted.y + acceptedInput.y)
+    harness.fire('pointerup', accepted.x, accepted.y + acceptedInput.y)
+    expect(Object.values(store.doc.graphs.root!.links).some((link) =>
+      'port' in link.from && link.from.node === 'fixed' && link.from.port === 'result' &&
+      'port' in link.to && link.to.node === 'imageSink' && link.to.port === 'value')).toBe(true)
+    harness.controller.dispose()
+  })
 
   it.each([
     ['dinkster.utilities.or_else', 'values.2', 'PrimitiveInt', false],
@@ -3460,12 +3567,16 @@ describe('dragging a number row', () => {
 })
 
 describe('numeric widget steppers', () => {
-  it.each(['readOnly', 'disabled'] as const)('inspects a %s number without stepping or dragging its stored value', (flag) => {
+  it.each(['readOnly', 'disabled', 'inert'] as const)('preserves a %s number without stepping or dragging its stored value', (flag) => {
     const scene = interactionScene() as any
     scene.nodes[0].layout.rows[0][flag] = true
     scene.nodes[0].layout.rows[0].viewId = 'core.number'
-    const harness = interactionHarness(scene)
+    const activate = vi.fn()
+    const hover = vi.fn()
+    const harness = interactionHarness(scene, { onWidgetActivate: activate, onHoverTarget: hover })
     Object.assign(harness.renderer, { setRowDrag: () => undefined })
+    harness.fire('pointermove', 60, 35)
+    expect(hover.mock.calls.at(-1)?.[0]?.kind).toBe(flag === 'inert' ? undefined : 'widget')
     for (const x of [20, 60, 100]) {
       harness.fire('pointerdown', x, 35)
       harness.fire('pointerup', x, 35)
@@ -3474,6 +3585,8 @@ describe('numeric widget steppers', () => {
     harness.fire('pointermove', 90, 35)
     harness.fire('pointerup', 90, 35)
     expect(harness.dispatched).toEqual([])
+    if (flag === 'inert') expect(activate).not.toHaveBeenCalled()
+    else expect(activate).toHaveBeenCalled()
   })
 
   it('routes a forwarded suffix member value to its occurrence owner', () => {

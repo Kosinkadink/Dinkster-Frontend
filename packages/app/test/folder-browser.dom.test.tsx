@@ -1,0 +1,261 @@
+// @vitest-environment happy-dom
+
+import { render } from 'solid-js/web'
+import { Show, createSignal } from 'solid-js'
+import { afterEach, expect, it, vi } from 'vitest'
+import {
+  ProductFolderDialog,
+  ProductFolderError,
+  ProductButton,
+  ProductTextInput,
+  type ProductFolderSource,
+} from '@dinkster/ui'
+import { createFolderChooser } from '../src/ChooseFolder.js'
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+  delete window.dinksterDesktop
+})
+const settle = async () => {
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (node) => node.textContent === name,
+  )!
+const field = (name: string) =>
+  document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+const key = (element: HTMLElement, value: string) =>
+  element.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: value,
+      bubbles: true,
+      cancelable: true,
+    }),
+  )
+const enter = async (name: string, value: string) => {
+  const input = field(name)
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  key(input, 'Enter')
+  await settle()
+}
+
+it('navigates folders and typed paths, retains the shown folder on failure, and chooses the created folder', async () => {
+  const directories = new Map([
+    ['/home/user', ['projects', 'models']],
+    ['/home/user/projects', []],
+    ['/home/user/models', []],
+    ['/disk', ['renders']],
+    ['/disk/renders', []],
+  ])
+  const source: ProductFolderSource = {
+    async open(path, nearest) {
+      if (path === '/private') throw new ProductFolderError('cannot-open')
+      while (!directories.has(path)) {
+        if (!nearest || path.lastIndexOf('/') <= 0)
+          throw new ProductFolderError('not-found')
+        path = path.slice(0, path.lastIndexOf('/'))
+      }
+      return {
+        path,
+        parent: path.slice(0, path.lastIndexOf('/')) || '/',
+        folders: directories
+          .get(path)!
+          .map((name) => ({ name, path: `${path}/${name}` })),
+      }
+    },
+    async create(parent, name) {
+      if (name === 'denied') throw new Error('Cannot create')
+      directories.set(`${parent}/${name}`, [])
+      return this.open(`${parent}/${name}`, false)
+    },
+  }
+  let chosen: string | undefined
+  dispose = render(
+    () => (
+      <ProductFolderDialog
+        places={[
+          { path: '/home/user', label: 'Home' },
+          { path: '/disk', label: 'Disk' },
+        ]}
+        initialPath="/home/user/missing/child"
+        source={source}
+        onChoose={(path) => {
+          chosen = path
+        }}
+        onDismiss={() => undefined}
+      />
+    ),
+    document.body,
+  )
+  await settle()
+  expect(field('Folder path').value).toBe('/home/user')
+  button('projects').click()
+  await settle()
+  expect(field('Folder path').value).toBe('/home/user/projects')
+  expect(document.body.textContent).toContain('No folders here.')
+  document
+    .querySelector<HTMLButtonElement>('[aria-label="Up one folder"]')!
+    .click()
+  await settle()
+  expect(button('models')).toBeDefined()
+  await enter('Folder path', '/disk')
+  expect(button('renders')).toBeDefined()
+  await enter('Folder path', '/missing')
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'This folder does not exist.',
+  )
+  expect(field('Folder path').value).toBe('/missing')
+  expect(button('Choose this folder').disabled).toBe(false)
+  button('Choose this folder').click()
+  expect(chosen).toBeUndefined()
+  expect(button('renders')).toBeDefined()
+  await enter('Folder path', '/private')
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Cannot open this folder.',
+  )
+  expect(field('Folder path').value).toBe('/private')
+  field('Folder path').value = '/disk'
+  field('Folder path').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Choose this folder').disabled).toBe(false)
+  button('New folder').click()
+  await settle()
+  expect(document.activeElement).toBe(field('Folder name'))
+  key(field('Folder name'), 'Escape')
+  expect(field('Folder name')).toBeNull()
+  expect(document.querySelector('dialog')).not.toBeNull()
+  button('New folder').click()
+  await enter('Folder name', 'denied')
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Could not make the folder.',
+  )
+  expect(field('Folder path').value).toBe('/disk')
+  await enter('Folder name', 'new renders')
+  expect(field('Folder path').value).toBe('/disk/new renders')
+  expect(field('Folder name')).toBeNull()
+  button('Choose this folder').click()
+  expect(chosen).toBe('/disk/new renders')
+})
+
+function FolderField() {
+  const chooser = createFolderChooser()
+  const [path, setPath] = createSignal('/old/folder')
+  return (
+    <>
+      <ProductTextInput
+        aria-label="Destination"
+        value={path()}
+        onInput={(event) => setPath(event.currentTarget.value)}
+      />
+      <Show when={chooser.available()}>
+        <ProductButton
+          onClick={async () => {
+            const next = await chooser.choose(path())
+            if (next !== undefined) setPath(next)
+          }}
+        >
+          Choose folder
+        </ProductButton>
+      </Show>
+      <chooser.Dialog />
+    </>
+  )
+}
+
+it('hides the chooser when the engine offers no places but retains the caller field', async () => {
+  vi.stubGlobal(
+    'fetch',
+    async () => new Response(JSON.stringify({ places: [] })),
+  )
+  dispose = render(() => <FolderField />, document.body)
+  await vi.waitFor(() => expect(field('Destination').value).toBe('/old/folder'))
+  await settle()
+  expect(button('Choose folder')).toBeUndefined()
+  field('Destination').value = '/typed/folder'
+  field('Destination').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(field('Destination').value).toBe('/typed/folder')
+})
+
+it('uses the agreed browser routes and returns the created canonical folder to the caller', async () => {
+  let created = false
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(input, 'http://localhost')
+    const answer = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status })
+    if (url.pathname === '/supervisor/folders/places')
+      return answer({
+        places: [
+          { kind: 'home', name: 'Home', path: '/home', freeBytes: null },
+        ],
+      })
+    if (
+      url.pathname === '/supervisor/folders/create' &&
+      init?.method === 'POST'
+    ) {
+      const body = JSON.parse(String(init.body)) as {
+        parent: string
+        name: string
+      }
+      if (body.parent !== '/home' || body.name !== 'renders')
+        return answer({ error: 'cannot-create' }, 409)
+      created = true
+      return answer({ path: '/home/renders' }, 201)
+    }
+    if (url.pathname === '/supervisor/folders') {
+      const path = url.searchParams.get('path')
+      if (path === '/old/folder' && url.searchParams.get('nearest') === 'true')
+        return answer({ path: '/home', parent: '/', folders: [] })
+      if (
+        path === '/home/renders' &&
+        created &&
+        !url.searchParams.has('nearest')
+      )
+        return answer({ path, parent: '/home', folders: [] })
+      return answer({ error: 'not-found' }, 404)
+    }
+    throw new Error(`Unexpected folder request ${url.pathname}`)
+  })
+  dispose = render(() => <FolderField />, document.body)
+  await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+  button('Choose folder').click()
+  await vi.waitFor(() => expect(field('Folder path').value).toBe('/home'))
+  button('New folder').click()
+  await enter('Folder name', 'renders')
+  await vi.waitFor(() =>
+    expect(field('Folder path').value).toBe('/home/renders'),
+  )
+  button('Choose this folder').click()
+  await vi.waitFor(() =>
+    expect(field('Destination').value).toBe('/home/renders'),
+  )
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('keeps Desktop native choosing and cancellation behind the same call', async () => {
+  let next: string | undefined = '/native/models'
+  vi.stubGlobal('dinksterDesktop', {
+    fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }),
+    chooseDirectory: async () => next,
+  })
+  vi.stubGlobal('fetch', async () => {
+    throw new Error('Native folder choice must not browse over HTTP')
+  })
+  dispose = render(() => <FolderField />, document.body)
+  await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+  button('Choose folder').click()
+  await vi.waitFor(() =>
+    expect(field('Destination').value).toBe('/native/models'),
+  )
+  expect(document.querySelector('dialog')).toBeNull()
+  next = undefined
+  button('Choose folder').click()
+  await settle()
+  expect(field('Destination').value).toBe('/native/models')
+})
