@@ -44,9 +44,11 @@ export function StoragePanel(props: {
       fallback={<ProductPanelMessage message={message('storagePanel.noFolders')} />}>
       {(native) => {
         const status = useSignal(native.connection.status)
+        const supervisor = useSignal(native.supervisor)
         return <Show when={status() === 'connected'} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
           action={<ProductTextButton label={message('common.tryAgain')} onClick={() => void props.app.startBackend(native)} />} />}>
         <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme={theme()}
+        onRestart={supervisor()?.state === 'ready' ? () => props.app.restartEngine(native) : undefined}
         onFailure={(detail) => props.app.recordHostLog('error', 'Storage', detail)}
         focus={props.focusBackend?.id === native.id ? props.focusBackend : undefined} onOpenAssets={(id) => props.onOpenAssets(native, id)}
         onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />
@@ -61,6 +63,7 @@ export function StorageFolders(props: {
   readonly backendUrl: string
   readonly theme?: 'dark' | 'light'
   readonly onOpenAssets: (mountId?: string) => void
+  readonly onRestart?: (() => Promise<void>) | undefined
   readonly onFailure?: ((detail: string) => void) | undefined
   readonly focus?: { readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
@@ -147,6 +150,17 @@ export function StorageFolders(props: {
           setError(failureMessage(reason, '').trim() || message('request.reason.server'))
         } else setError(failureMessage(cause, message('request.storageSaveFailed')))
       }
+    } finally { if (owner === generation) setBusy(false) }
+  }
+  const restart = async () => {
+    if (busy() || !models() || !props.onRestart) return
+    const owner = generation
+    setBusy(true)
+    setError('')
+    try {
+      await props.onRestart()
+    } catch (cause) {
+      if (owner === generation) setError(failureMessage(cause))
     } finally { if (owner === generation) setBusy(false) }
   }
   const selected = () => settings()?.mounts ?? []
@@ -304,13 +318,13 @@ export function StorageFolders(props: {
       }
       return [...groups.values()].map((group) => ({ ...group, reason: folderFailureMessage(group.error, undefined, group.folders.length || 1) }))
     })
-    const disclosure = location.enabled ? { get expanded() { return opened() }, onToggle: setOpened } : {}
+    const disclosure = location.enabled && (kinds(location.mounts).length > 0 || modelCount(location.mounts) !== 0)
+      ? { get expanded() { return opened() }, onToggle: setOpened } : {}
     return <Show when={leaving()?.model === true && leaving()?.id === location.id} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id }}
       title={<strong>{location.id}</strong>}
       description={<span class="storage-folder-description"><FolderPath value={location.path} />
         <Show when={location.mode === 'read'}><span class="storage-folder-role"><ProductIcon icon={Lock} />{message('storagePanel.readOnly')}</span></Show>
         <Show when={models()?.settings.downloadLocation === location.id}><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show>
-        <Show when={!location.active}><span>{message('modelSettings.inactive')}</span></Show>
       </span>}
       trailing={<Show when={reading(counts(location.mounts))} fallback={modelTotal(location.mounts)}>
         {(progress) => readingLabel(progress())}
@@ -330,8 +344,7 @@ export function StorageFolders(props: {
           ? [{ label: message('storagePanel.downloadHere'), disabled: disabled(), onSelect: () => { const state = models()!; void perform(() => props.connection.updateModelSettings({ ...state.settings, downloadLocation: location.id }, state.revision)) } }] : []),
       ]} />}>
         <ProductCountStrip label={message('storagePanel.kinds')} segments={kinds(location.mounts)} />
-        <Show when={kinds(location.mounts).length === 0 && location.readError === undefined && failures().length === 0}><p class="dinkster-metadata">{message('storagePanel.noKinds')}</p></Show>
-        <Show when={props.onOpenModels}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
+        <Show when={props.onOpenModels && modelCount(location.mounts) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
     </ProductListRow>}>
       <li class="dinkster-row" data-model-location={location.id}>{removalQuestion(location.id, true)}</li>
     </Show>
@@ -375,9 +388,11 @@ export function StorageFolders(props: {
       action={<ProductTextButton disabled={busy()} label={message('common.tryAgain')} onClick={() => { void load() }} />} /></Show>
     <Show when={settings()} fallback={<Show when={!loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
-      <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>
+        <Show when={settings()?.restartRequired || models()?.restartRequired}><ProductPanelMessage tone="info" testId="storage-restart-required"
+          message={message('storagePanel.restart')}
+          action={<Show when={models() && props.onRestart}><ProductTextButton label={message('shell.engine.restart')} disabled={busy()} onClick={() => { void restart() }} /></Show>} /></Show>
         <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
         <Show when={usedModels().length > 0}><ProductList label={message('storagePanel.models')} variant="grouped"><For each={usedModels()}>{modelRow}</For></ProductList></Show>
         <Show when={usedModels().length === 0}><ProductPanelMessage message={message('storagePanel.noModels')} /></Show>

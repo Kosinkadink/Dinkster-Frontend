@@ -12,6 +12,77 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {
+  const app = new AppState()
+  const active = app.backends.get()[0]!
+  const selected = app.addBackend('http://storage-restart.test', 'Storage engine', false, 'dinkster', false)!
+  if (selected.protocol !== 'dinkster') throw new Error('Native backend missing')
+  const location = { id: 'empty', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
+  let required = true
+  let mountRequired = false
+  let operator = true
+  let refused = false
+  let release!: () => void
+  const restarted = new Promise<void>((resolve) => { release = resolve })
+  const requests: string[] = []
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    const request = new URL(url)
+    if (request.pathname === '/api/mounts') return json({ mounts: [], mountChangesAllowed: true, restartRequired: mountRequired })
+    if (request.pathname === '/api/mounts/locations') return json({ mounts: [] })
+    if (request.pathname === '/api/models/settings') return operator ? json({
+      settings: { version: 1, locations: [location], downloadLocation: null },
+      locations: [{ ...location, mounts: [], enabled: true, active: !required }], revision: 'saved', project: 'default',
+      changesAllowed: true, restartRequired: required, pendingRemovals: [],
+    }) : json({ error: 'operator-required' }, 403)
+    if (request.pathname === '/supervisor/engine/restart') {
+      requests.push(`${init?.method} ${request.origin}`)
+      if (refused) return json({ error: 'restart-unavailable', message: 'Engine restart refused' }, 409)
+      await restarted
+      return json({ protocol: 1, state: 'starting' })
+    }
+    if (request.pathname === '/supervisor/status') return json({ protocol: 1, state: 'ready' })
+    throw new Error(`Unexpected request: ${url}`)
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
+  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
+  Object.assign(selected.connection, { status })
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
+  disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
+  const notice = () => root.querySelector('[data-testid="storage-restart-required"]')
+  const action = () => notice()?.querySelector<HTMLButtonElement>('button')
+  await vi.waitFor(() => expect(notice()?.textContent).toContain('Restart the engine to use these folder changes'))
+  expect(action()).toBeNull()
+  selected.supervisor.set({ protocol: 1, state: 'ready' })
+  expect(action()?.textContent).toBe('Restart engine')
+  action()!.click(); action()!.click()
+  expect(action()?.disabled).toBe(true)
+  expect(requests).toEqual(['POST http://storage-restart.test'])
+  release()
+  await vi.waitFor(() => expect(action()?.disabled).toBe(false))
+  expect(notice()).not.toBeNull()
+  refused = true
+  action()!.click()
+  await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
+  expect(notice()).not.toBeNull()
+  required = false
+  status.set('reconnecting')
+  status.set('connected')
+  await vi.waitFor(() => expect(root.querySelector('[data-model-location="empty"]')).not.toBeNull())
+  expect(notice()).toBeNull()
+  const row = root.querySelector('[data-model-location="empty"]')!
+  expect(row.textContent).toContain('0 models')
+  expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull()
+  expect(row.textContent).not.toContain('Show these models')
+  expect(row.textContent).not.toContain('No model kinds reported yet.')
+  mountRequired = true; operator = false
+  status.set('reconnecting')
+  status.set('connected')
+  await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
+  expect(action()).toBeNull()
+})
+
 it('loads the current account folders when account discovery supersedes the startup read', async () => {
   let release!: (response: Response) => void
   let started!: () => void
@@ -136,7 +207,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
   root.querySelector<HTMLButtonElement>('[data-model-location="models"] [aria-expanded="false"]')!.click()
-  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('No model kinds reported yet.')
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).not.toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
   retry(root.querySelector('[data-model-location="studio"]')!)
