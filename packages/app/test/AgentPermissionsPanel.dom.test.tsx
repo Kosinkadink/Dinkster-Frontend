@@ -55,11 +55,11 @@ describe('AgentPermissionsPanel', () => {
       name.value = 'Keep my draft'
       name.dispatchEvent(new InputEvent('input', { bubbles: true }))
       name.focus()
-      button('Create delegation').click()
-      await flush()
       let finishPermission!: (categories: Readonly<Record<string, boolean>>) => void
       connection.updatePrincipalPermissions.mockImplementationOnce(() => new Promise((resolve) => { finishPermission = resolve }))
       root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+      await flush()
+      button('Create delegation').click()
       await flush()
       answer([delegation])
       await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
