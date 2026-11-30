@@ -26,6 +26,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }) {
       return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
     }
     if (path === '/supervisor/status') return Response.json(status)
+    if (/^\/supervisor\/projects\/[^/]+\/installation$/.test(path)) return Response.json({ root: status.open?.root ?? '/same' })
     if (path === '/supervisor/engine') {
       const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
       opened.push(target)
