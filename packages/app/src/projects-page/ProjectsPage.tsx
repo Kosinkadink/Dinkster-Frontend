@@ -342,6 +342,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         title={message('shell.applicationControls')}
         platform="linux"
         brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
+        search={<></>}
         actions={<></>}
       />
       <div class="body">

@@ -792,8 +792,10 @@ it('shows the opening line on the opening row and cancels through the shell', as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce()
 })
 
-it('uses the live opening line in the footer until opening ends, even with a stopped engine read', async () => {
+it('keeps search absent on project pages and shows live opening status even with a stopped engine read', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const facts = installationFactsReply(url)
+    if (facts) return facts
     const path = new URL(url, 'http://localhost').pathname
     const body = path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
@@ -805,6 +807,12 @@ it('uses the live opening line in the footer until opening ends, even with a sto
   const dispose = render(() => <ProjectsPage shell={{ ...shell(), opening }} />, document.body)
   try {
     await settle()
+    for (const place of ['projects', 'installations']) {
+      document.querySelector<HTMLButtonElement>(`[data-testid="projects-place-${place}"]`)!.click()
+      await settle()
+      expect(document.querySelector('[data-testid="topbar-search"]')).toBeNull()
+      expect(document.body.textContent).not.toContain('Search is not available on this page yet.')
+    }
     const status = () => document.querySelector('[data-testid="projects-engine-status"]')?.textContent
     expect(status()).toBe('No engine is running')
     for (const end of [undefined, { projectId: 'p-bookshop', line: 'Starting Nightly', failed: '' }]) {
