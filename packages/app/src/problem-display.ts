@@ -383,7 +383,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,
       instancePath: undefined }] : targets.flatMap((target) => {
       const into = target.graphId ?? graphId
-      const exact = target.instancePath ?? (into === graphId ? instancePath : undefined)
+      const exact = target.instancePath ?? (target.graphId === undefined && into === graphId ? instancePath : undefined)
       return (exact === undefined ? paths.get(into) ?? [[]] : [exact]).map((path) => ({
         nodeId: target.nodeId, graphId: into, instancePath: path,
       }))

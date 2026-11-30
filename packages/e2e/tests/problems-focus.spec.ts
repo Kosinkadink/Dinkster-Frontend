@@ -83,6 +83,9 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
         refs: [{ graphId: 'root', nodeId: 'target', portId: 'out', direction: 'output' }],
         anchor: { port: { node: 'target', port: 'out' } } },
       { severity: 'warning', origin: 'environment', code: 'environment.global', message: 'Workflow-wide notice' },
+      { severity: 'error', origin: 'compile', code: 'node.rule.failed', message: 'Definition rule failed',
+        refs: [{ graphId: 'inner', nodeId: 'target', portId: 'out', direction: 'output' }],
+        anchor: { port: { node: 'target', port: 'out' } }, data: { rule: 1, hasFix: false } },
       ...['first', 'second'].map((instance) => ({
         severity: 'error' as const, origin: 'compile' as const, code: 'node.rule.failed', message: `Inner rule failed in ${instance}`,
         refs: [{ graphId: 'inner', nodeId: 'target' }],
@@ -109,8 +112,12 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     await expect(root).toContainText('Root output warning')
     await expect(global).toHaveCount(1)
     await expect(global.locator('.dinkster-problem-block-heading')).toHaveText('Workflow')
-    await expect(first).toContainText('Inner rule failed')
-    await expect(second).toContainText('Inner rule failed')
+    await expect(first).toContainText('Inner rule failed in first')
+    await expect(first).not.toContainText('Inner rule failed in second')
+    await expect(second).toContainText('Inner rule failed in second')
+    await expect(second).not.toContainText('Inner rule failed in first')
+    await expect(first).toContainText('Definition rule failed')
+    await expect(second).toContainText('Definition rule failed')
   }
   await root.click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
