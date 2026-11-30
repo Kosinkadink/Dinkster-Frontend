@@ -79,6 +79,7 @@ import {
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPath,
   ProductPathInput,
   ProductRadio,
   ProductSection,
@@ -388,6 +389,14 @@ function Gallery() {
                     {(attributes) => <ProductCheckbox {...attributes} label="Remember for this project" checked={formRemember()}
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
+                </ProductPanel>
+              </Section>
+              <Section title="Plain filled block" components="ProductPanel, ProductField, ProductPath">
+                <ProductPanel fill="quiet">
+                  <ProductField label="Engine host" layout="responsive">{() => <span>WSL2</span>}</ProductField>
+                  <ProductField label="Install to" layout="responsive">{(attributes) =>
+                    <div id={attributes.id}><ProductPath value="/home/alex/Dinkster/nightly" /></div>
+                  }</ProductField>
                 </ProductPanel>
               </Section>
               <Section title="Divided source rows" components="ProductField, ProductPathInput">

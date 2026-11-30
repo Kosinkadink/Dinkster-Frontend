@@ -273,6 +273,7 @@
 .dinkster-field[data-layout] > :is(.dinkster-input, .dinkster-select-trigger) { height: var(--dinkster-control-compact-height); min-height: 0; padding-block: 0; }
 .dinkster-field[data-layout='responsive'] { align-items: start; }
 .dinkster-field[data-layout='responsive'] > label { line-height: var(--dinkster-control-compact-height); }
+.dinkster-field[data-layout='responsive'] > :not(label, .dinkster-description, .dinkster-field-error) { align-self: center; }
 .dinkster-field[data-layout='responsive'] .dinkster-input { height: var(--dinkster-control-compact-height); min-height: 0; padding-block: 0; }
 .dinkster-stack[data-divided] > * + * { border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); padding-top: var(--dinkster-space-16); }
 @media (width < 520px) {
