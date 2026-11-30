@@ -110,6 +110,19 @@ try {
     const capture = async (name) => {
       await page.evaluate(() => document.fonts.ready)
       await page.mouse.move(0, 0)
+      const dialog = page.locator('[data-modal="widget-asset"]')
+      if (await dialog.isVisible()) {
+        const geometry = await dialog.evaluate((element) => ({
+          width: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          left: element.scrollLeft,
+        }))
+        assert.ok(
+          geometry.scrollWidth <= geometry.width + 1,
+          `${name}: horizontal overflow ${JSON.stringify(geometry)}`,
+        )
+        assert.equal(geometry.left, 0, `${name}: dialog scrolled sideways`)
+      }
       await page.screenshot({
         path: join(artifacts, `${name}-${viewport.width}.png`),
         animations: 'disabled',
