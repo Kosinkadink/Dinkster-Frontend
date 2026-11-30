@@ -165,6 +165,7 @@ test('switch names align with their first line and changing a setting does not m
         }
       })
       const unchanged = await measure()
+      if (width === 1440 && id === 'canvas.textSpellcheck') expect.soft(unchanged.height).toBe(38)
       if (id === 'canvas.textSpellcheck') await page.screenshot({ path: info.outputPath(`canvas-${width}-unchanged.png`) })
       await toggle.click()
       await expect(row).toHaveAttribute('data-modified', 'true')
