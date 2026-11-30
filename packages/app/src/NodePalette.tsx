@@ -44,6 +44,9 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly schema?: NodeSchema
+  /** Wire capabilities for frontend utilities that have no node schema. */
+  readonly acceptsAnyType?: boolean
+  readonly givesAnyType?: boolean
   /** Blueprint descriptor and its pack or saved library record. */
   readonly blueprint?:
     | { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
@@ -202,7 +205,8 @@ export function NodePalette(props: {
         }
         return (!typed || hintsMatchPortFilters(hints, filters)) && (!picked || hintsMatchPortFilters(hints, selected))
       }
-      return false
+      return ((filters.inputs?.length ?? 0) + selected.inputs.length === 0 || entry.acceptsAnyType === true) &&
+        ((filters.outputs?.length ?? 0) + selected.outputs.length === 0 || entry.givesAnyType === true)
     })
     if (filters.text !== '') return rankSearch(filters.text, pool, (entry) => entry.fields, { limit: 200, nameOf: (entry) => entry.name })
     const recent = recentFirst(pool, (entry) => entry.type, props.recentTypes(), entries().length)
