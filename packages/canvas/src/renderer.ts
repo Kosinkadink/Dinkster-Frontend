@@ -1058,8 +1058,9 @@ export class CanvasRenderer {
   private reducedMotion = false
   private animationTimeMs = 0
   private paintTime = performance.now()
-  private readonly placements = new Map<string, number>()
+  private readonly placements = new Map<string, { started: number; fromWire: boolean }>()
   private readonly wirePlacements = new Map<string, number>()
+  private readonly placementWires = new Map<string, GhostLink>()
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
@@ -1111,6 +1112,7 @@ export class CanvasRenderer {
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
+      this.placementWires.clear()
       this.folds.clear()
       this.foldPaint.clear()
     } else {
@@ -1121,7 +1123,7 @@ export class CanvasRenderer {
       for (const id of this.folds.keys()) if (!newNodes.has(id)) this.folds.delete(id)
       for (const node of this.scene.nodes) {
         const before = oldNodes.get(node.id)
-        if (before === undefined) this.placements.set(node.id, now)
+        if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
@@ -1135,12 +1137,14 @@ export class CanvasRenderer {
       const oldLinks = new Set(previous.links.map((link) => link.id))
       for (const link of this.scene.links) {
         if (!oldLinks.has(link.id) &&
+            !this.placementWires.has(sceneEndId(link.from)) && !this.placementWires.has(sceneEndId(link.to)) &&
             (this.placements.has(sceneEndId(link.from)) || this.placements.has(sceneEndId(link.to)))) {
           this.wirePlacements.set(link.id, now)
         }
       }
       const newLinks = new Set(this.scene.links.map((link) => link.id))
       for (const id of this.wirePlacements.keys()) if (!newLinks.has(id)) this.wirePlacements.delete(id)
+      for (const id of this.placementWires.keys()) if (newNodes.has(id)) this.placementWires.delete(id)
     }
     this.updatePresentation()
     this.refreshDetailMinScale()
@@ -1188,9 +1192,9 @@ export class CanvasRenderer {
   }
 
   nodePresentationForPaint(nodeId: string): { opacity: number; scale: number } {
-    const started = this.placements.get(nodeId)
-    const progress = started === undefined ? 1 : productMotionProgress((this.paintTime - started) / productMotion.nodePlace, productMotion.easeOutCurve)
-    return { opacity: progress, scale: productMotion.nodeScale + (1 - productMotion.nodeScale) * progress }
+    const placement = this.placements.get(nodeId)
+    const progress = placement === undefined ? 1 : productMotionProgress((this.paintTime - placement.started) / productMotion.nodePlace, productMotion.easeOutCurve)
+    return { opacity: progress, scale: placement?.fromWire ? 1 : productMotion.nodeScale + (1 - productMotion.nodeScale) * progress }
   }
 
   rowPresentationForPaint(nodeId: string, row: LayoutRow): { opacity: number; scale: number; clip?: { y: number; height: number } } {
@@ -1201,6 +1205,13 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
+
+  /** Hold the visible wire until the placement's document edit reaches the scene. */
+  setPlacementWire(nodeId: string, wire: GhostLink | undefined): void {
+    if (wire === undefined) this.placementWires.delete(nodeId)
+    else this.placementWires.set(nodeId, wire)
+    this.requestRender()
+  }
 
   getOverlay(): OverlayState {
     return this.overlay
@@ -2543,8 +2554,8 @@ export class CanvasRenderer {
   private updatePresentation(): void {
     this.paintTime = performance.now()
     this.foldPaint.clear()
-    for (const [id, started] of this.placements) {
-      if (this.paintTime - started >= productMotion.nodePlace) this.placements.delete(id)
+    for (const [id, placement] of this.placements) {
+      if (this.paintTime - placement.started >= productMotion.nodePlace) this.placements.delete(id)
     }
     for (const [id, started] of this.wirePlacements) {
       if (this.paintTime - started >= productMotion.wireDelay + productMotion.wireDraw) this.wirePlacements.delete(id)
@@ -3204,6 +3215,12 @@ export class CanvasRenderer {
       ctx.save()
       this.drawLink(ctx, g.x1, g.y1, g.x2, g.y2, g.typeName)
       ctx.restore()
+    }
+
+    for (const [nodeId, wire] of this.placementWires) {
+      if (!this.scene.nodes.some((node) => node.id === nodeId)) {
+        this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
+      }
     }
 
     this.drawLineList(ctx)
