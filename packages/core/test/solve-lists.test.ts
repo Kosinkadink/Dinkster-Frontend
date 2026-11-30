@@ -280,9 +280,12 @@ describe('declared list counts', () => {
     const resolver: SchemaResolver = (type) => type === 'Frames' ? frames : resolveCounts(type)
     const before = JSON.stringify(selected)
     const solve = (frames?: number, graph = selected) => solveGraphTypes(graph, resolver, { fileFacts: (digest) => digest === asset.digest && frames !== undefined ? { frames } : undefined })
+    expect(solve().listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest])
+    expect(solve(7, graph).listCountFilesOf(n('copy'), 'output', 'out')).toEqual([])
     for (const count of [0, 7]) {
       const solved = solve(count)
       expect(solved.listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: count + 2, sources: ['asset'] })
+      expect(solved.listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest])
       expect(solved.listCountOf(n('source'), 'output', 'out')).toBeUndefined()
       expect(solved.itemCountOf(n('copy'), 'output', 'out')).toBeUndefined()
     }
@@ -290,6 +293,7 @@ describe('declared list counts', () => {
     expect(solve(7, graph).listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
     const fixed: GraphDef = { ...selected, nodes: { ...selected.nodes, source: { ...selected.nodes['source']!, values: { file: asset, count: 3 } } } }
     expect(solve(undefined, fixed).listCountOf(n('copy'), 'output', 'out')).toBe(5)
+    expect(solve(undefined, fixed).listCountFilesOf(n('copy'), 'output', 'out')).toEqual([])
     for (const count of [-3, 1.5, Number.MAX_SAFE_INTEGER]) {
       const invalid: GraphDef = { ...fixed, nodes: { ...fixed.nodes, source: { ...fixed.nodes['source']!, values: { count } } } }
       expect(solve(undefined, invalid).listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
@@ -306,11 +310,24 @@ describe('declared list counts', () => {
       keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 }, grows: 'button', minMembers: 0, maxMembers: 8,
     }, { ...output('out', strings), listCount: { formula: 'sum(parts.count)' } }] }
     const other = { ...asset, digest: `blake3:${'b'.repeat(64)}` }
+    for (const [formula, files] of [
+      ['frames(file) + frames(other)', [asset.digest, other.digest]],
+      ['frames(file) if 1 == 1 else frames(other)', [asset.digest]],
+    ] as const) {
+      const pair: NodeSchema = { ...frames, body: [frames.body[0]!, { ...frames.body[0]!, id: 'other' },
+        { ...output('out', strings), listCount: { formula } }] }
+      const twoFiles: GraphDef = { ...selected, nodes: { ...selected.nodes,
+        source: { ...selected.nodes['source']!, values: { file: asset, other } } } }
+      expect(solveGraphTypes(twoFiles, type => type === 'Frames' ? pair : resolveCounts(type))
+        .listCountFilesOf(n('copy'), 'output', 'out')).toEqual(files)
+    }
     const members: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!,
       values: { 'parts.part0.file': asset, 'parts.part1.file': other }, dynamic: { parts: { members: ['part0', 'part1'] } } } } }
     expect(solveGraphTypes(members, (type) => type === 'Frames' ? grouped : resolveCounts(type), {
       fileFacts: (digest) => ({ frames: digest === asset.digest ? 3 : 5 }),
     }).listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: 8, sources: ['asset'] })
+    expect(solveGraphTypes(members, (type) => type === 'Frames' ? grouped : resolveCounts(type))
+      .listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest, other.digest])
     const root = defOf({ nodes: { a: { type: '#body' }, b: { type: '#body' } } })
     const rootValues: GraphDef = { ...root, nodes: { ...root.nodes,
       a: { ...root.nodes['a']!, values: { file: asset } }, b: { ...root.nodes['b']!, values: { file: other } },
@@ -324,6 +341,9 @@ describe('declared list counts', () => {
     const outer = solveOccurrenceTypes(document, resolver, 'g0', [], { fileFacts: (digest) => ({ frames: digest === asset.digest ? 7 : 0 }) })!
     expect(outer.listCountFactOf(n('a'), 'output', 'out')).toEqual({ kind: 'estimate', count: 9, sources: ['asset'] })
     expect(outer.listCountFactOf(n('b'), 'output', 'out')).toEqual({ kind: 'estimate', count: 2, sources: ['asset'] })
+    const pending = solveOccurrenceTypes(document, resolver, 'g0', [], {})!
+    expect(pending.listCountFilesOf(n('a'), 'output', 'out')).toEqual([asset.digest])
+    expect(pending.listCountFilesOf(n('b'), 'output', 'out')).toEqual([other.digest])
     const conflict = solveGraphTypes(selected, resolver, {
       fileFacts: () => ({ frames: 7 }), outputListCountEstimateOf: () => ({ kind: 'estimate', count: 5, sources: ['last-run'] }),
     })

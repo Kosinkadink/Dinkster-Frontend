@@ -71,18 +71,20 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       const itemCount = projected === type ? solved.result.itemCountOf(source.node, source.side, source.port)
         : cardinalityOf(projected) === 'scalar' ? 1 : undefined
       const fact = projected === type ? solved.result.listCountFactOf(source.node, source.side, source.port) : undefined
+      const countFiles = projected === type ? solved.result.listCountFilesOf(source.node, source.side, source.port) : []
       types.set(link.identity, projected)
       return targets.map((to) => ({
         type: projected,
         ...(itemCount === undefined ? {} : { itemCount }),
         ...(fact?.kind === 'estimate' ? { itemCountEstimate: fact } : {}),
+        countFiles,
         to,
         label: `projected ${JSON.stringify(link.identity)}`,
         variableSource: solved.variableSources.get(source.node)!,
       }))
     })
   })
-  const outputListCountFactOf = (graph: GraphDef, path: readonly NodeId[], nodeId: NodeId, port: string): ListCountFact | undefined => {
+  const outputListCountFactOf = (graph: GraphDef, path: readonly NodeId[], nodeId: NodeId, port: string, files?: Set<string>): ListCountFact | undefined => {
     const node = graph.nodes[nodeId]
     const childId = node && subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : document.graphs[childId]
@@ -98,11 +100,17 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     if (producer === undefined) return undefined
     if (isWidgetTapRef(resolved.endpoint)) {
       const count = producer.result.listCountFactOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)
+      for (const digest of producer.result.listCountFilesOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)) files?.add(digest)
       if (count !== undefined) return count
     }
-    const counts = traceEndpointAll(producer.graph, resolved.endpoint, buildRerouteIndex(producer.graph)).map((trace) =>
-      trace.kind === 'output' ? producer.result.listCountFactOf(trace.ref.node, 'output', trace.ref.port)
-        : trace.kind === 'tapValue' ? producer.result.listCountFactOf(trace.node, 'input', trace.input) : undefined)
+    const counts = traceEndpointAll(producer.graph, resolved.endpoint, buildRerouteIndex(producer.graph)).map((trace) => {
+      const source = trace.kind === 'output' ? { ...trace.ref, side: 'output' as const }
+        : trace.kind === 'tapValue' ? { node: trace.node, port: trace.input, side: 'input' as const } : undefined
+      if (source === undefined) return undefined
+      const count = producer.result.listCountFactOf(source.node, source.side, source.port)
+      for (const digest of producer.result.listCountFilesOf(source.node, source.side, source.port)) files?.add(digest)
+      return count
+    })
     return combineListCountFacts(counts)
   }
   const outputListCountOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountOf']> => (node, port) => {
@@ -172,6 +180,11 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       projectedInputs: constraintsOf(effective, solveGraph),
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
+      outputListCountFilesOf: (node, port) => {
+        const files = new Set<string>()
+        outputListCountFactOf(solveGraph, instancePath, node, port, files)
+        return [...files]
+      },
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = { graph: solveGraph, result, variableSources }

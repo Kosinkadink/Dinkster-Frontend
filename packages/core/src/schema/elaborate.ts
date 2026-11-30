@@ -770,6 +770,8 @@ export interface FormulaContext {
   readonly values: FormulaValues
   /** Unexposed values captured by a forwarded declaration, including asset references. */
   readonly fixed?: ReadonlyMap<string, { readonly value: unknown; readonly linked?: true }>
+  /** The selected file behind a numeric fact, without fetching its metadata. */
+  readonly fileFactDigest?: (name: string) => string | undefined
   /** Each name's flattened id. */
   readonly paths: ReadonlyMap<string, string>
   /** The scope is a member the node shows but does not store. */
@@ -1397,14 +1399,18 @@ function elaboratePass(
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
     const sizes = new Map<string, number>()
-    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    const assetOf = (name: string) => {
       if (unknown.has(name)) return undefined
       const constant = fixed.get(name)
       const path = where.get(name)
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
-      if (!isAssetRefValue(value)) return undefined
+      return isAssetRefValue(value) ? value : undefined
+    }
+    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
+      const value = assetOf(name)
+      if (value === undefined) return undefined
       if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
       if (fact !== 'kind') {
         const numeric = options.fileFacts?.(value.digest)?.[fact]
@@ -1468,6 +1474,7 @@ function elaboratePass(
         memberKey: member?.key ?? null,
       },
       fixed,
+      fileFactDigest: (name) => assetOf(name)?.digest,
       paths: where,
       ...(scope.ghost ? { ghost: true as const } : {}),
     }
