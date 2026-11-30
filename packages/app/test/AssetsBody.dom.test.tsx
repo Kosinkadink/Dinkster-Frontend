@@ -183,8 +183,8 @@ describe('Assets dock body', () => {
       }
       expect(rows[0]!.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
       expect(rows[1]!.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.000Z')
-      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('landscape')
-      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('portrait')
+      expect(rows[0]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('landscape')
+      expect(rows[1]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
@@ -438,7 +438,7 @@ describe('Assets dock body', () => {
     })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
-    const folders = () => [...root.querySelectorAll('.asset-entry-folder')].map((node) => node.textContent)
+    const folders = () => [...root.querySelectorAll('.asset-entry-folder .dinkster-visually-hidden')].map((node) => node.textContent)
     const depth = (recursive: boolean) => {
       const input = root.querySelector<HTMLInputElement>(`[aria-label="Folder depth"] input[value="${recursive}"]`)!
       input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true }))
