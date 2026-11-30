@@ -429,6 +429,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     ]
     const state = lookupState()
     const problem = props.commitError()
+      ?? (remote !== undefined && (state?.kind === 'loading' || state?.kind === 'unavailable') ? host.app.engineOffReason(ed.tab, message) : undefined)
       ?? (state?.kind === 'unavailable' && !state.refreshing ? message(FAILURE_REASON[state.reason]) : undefined)
       ?? (missing() ? message('choiceList.kept') : undefined)
     // A field with nothing to say beside it has no side part.

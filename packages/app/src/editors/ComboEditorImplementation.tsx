@@ -110,6 +110,10 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
   const remoteStatus = (): string | undefined => {
     const state = remote()
     if (state && 'refreshing' in state && state.refreshing) return message('choiceList.refreshing')
+    if (state?.state === 'loading' || state?.state === 'unavailable') {
+      const reason = props.editor.app.engineOffReason(ed.tab, message)
+      if (reason !== undefined) return reason
+    }
     switch (remote()?.state) {
       case 'loading': return message('choiceList.loading')
       case 'stale': return message('choiceList.refreshFailed')
