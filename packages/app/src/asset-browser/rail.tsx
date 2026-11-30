@@ -294,8 +294,8 @@ export function LogicalModelVariantFacts(props: {
   const message = useAppMessage()
   const variant = () => props.detail.variant
   return (
-    <details class="logical-model-variant-details" data-testid="logical-model-variant-details">
-      <summary aria-label={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>{message('assets.details.title')}</summary>
+    <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
+      <ProductDisclosure title={message('assets.details.title')}>
       <dl class="logical-model-variant-facts">
         <div><dt>{message('assets.logicalModel.model')}</dt><dd>{props.detail.modelName}</dd></div>
         <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
@@ -330,6 +330,7 @@ export function LogicalModelVariantFacts(props: {
           {message('assets.logicalModel.notOnDisk')}
         </ProductNotice>
       </Show>
-    </details>
+      </ProductDisclosure>
+    </div>
   )
 }
