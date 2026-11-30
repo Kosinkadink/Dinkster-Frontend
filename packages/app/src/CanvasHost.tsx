@@ -4677,7 +4677,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       editField: (nodeId, row, missingAssetDigest) => {
         const tab = activeTab()
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
-        if (!tab || !node) return
+        if (!tab || !node || refuseFrozenEdit()) return
         const graphId = currentGraphId(tab)
         const store = tab.store
         void (async () => {
@@ -4686,10 +4686,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (node.layout.minimized === true) {
             await props.app.dispatchTo(tab, { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: false } })
           }
-          const folded = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.pins
-            .find((pin) => pin.portId === row && pin.collapsedSection !== undefined)?.collapsedSection
-          if (folded !== undefined) {
-            await props.app.dispatchTo(tab, { command: 'view.setSectionCollapsed', params: { graphId, nodeId, sectionId: folded, collapsed: false } })
+          const item = node.elaborated?.items.find((item) =>
+            (item.kind === 'input' && item.spec.id === row) || (item.kind === 'editor' && item.id === row))
+          const sections = item?.boxes ?? (item?.kind === 'input' && item.spec.section !== undefined ? [item.spec.section]
+            : item?.kind === 'editor' && item.section !== undefined ? [item.section] : [])
+          for (const sectionId of sections) {
+            if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
+            const closed = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.boxes
+              ?.some((box) => box.id === sectionId && box.closed)
+            if (closed) await props.app.dispatchTo(tab, { command: 'view.setSectionCollapsed', params: { graphId, nodeId, sectionId, collapsed: false } })
           }
           queueMicrotask(() => {
             if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
@@ -4698,10 +4703,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               candidate.kind === 'widget' && (candidate.valueKey === row || candidate.inputId === row))
             if (!shown || field?.kind !== 'widget') return
             controller.setSelection([nodeId])
-            openWidgetEditor({
-              kind: 'widget', node: shown, row: field, x: shown.x + field.inset, y: shown.y + field.y,
-              width: shown.layout.width - field.inset * 2, height: field.height, localX: 0, localY: 0,
-            }, missingAssetDigest)
+            const inNode = IN_NODE_EDITORS[field.viewId] !== undefined
+            // An Edit field action reveals its editor; it never toggles the value or closes an open editor.
+            if (field.viewId !== 'core.toggle' && !(inNode && field.unfolded)) {
+              openWidgetEditor({
+                kind: 'widget', node: shown, row: field, x: shown.x + field.inset, y: shown.y + field.y,
+                width: shown.layout.width - field.inset * 2, height: field.height, localX: 0, localY: 0,
+              }, missingAssetDigest)
+            }
+            if (inNode || field.viewId === 'core.toggle') focusEditorRow({ nodeId, valueKey: field.valueKey })
           })
         })()
       },
