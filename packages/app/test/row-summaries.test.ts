@@ -366,7 +366,7 @@ describe('pointing at a row reads out its whole value without changing it', () =
     expect(readout(specOf('ASSET'), [image('shot.png'), image('shot.png', 'b')]))
       .toEqual(['Value: 2 assets', '1. shot.png', '2. shot.png'])
     expect(readout(stringList, ['', 'a, b'])).toEqual(['Value: 2 items', '1. ""', '2. a, b'])
-    expect(readout(floatList, [0.30000000000000004])).toEqual(['Value: 1 item', '1. 0.30000000000000004'])
+    expect(readout(floatList, [0.30000000000000004])).toEqual(['Value: 1 item', '1. 0.3'])
     expect(readout(specOf('MULTI_COMBO', { options: samplers }), ['euler', 'gone']))
       .toEqual(['Value: 2 selected', '1. Euler', '2. gone'])
   })
