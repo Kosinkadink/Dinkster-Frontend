@@ -458,13 +458,6 @@ describe('registry painter label/value split', () => {
     }
   })
 
-  it('paints an empty multiline placeholder in muted italic type', () => {
-    const painted = paintMultilineDetails(76, 160, '')
-    const placeholder = painted.textCalls.find((call) => call.text === 'text' && call.y > 24)!
-    expect(placeholder).toMatchObject({ x: 6, y: 35, fill: defaultTokens.colors.label })
-    expect(placeholder.font).toBe('italic 14px "Noto Sans", sans-serif')
-  })
-
   it('paints the COLOR compact view swatch as a filled square', () => {
     const color = '#3366cc80'
     const colorRow: Extract<LayoutRow, { kind: 'widget' }> = {

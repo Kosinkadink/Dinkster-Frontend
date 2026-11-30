@@ -255,10 +255,10 @@ describe('compact display through the real registered views', () => {
     expect(displayed(rec.texts)).toEqual(['Choose model'])
   })
 
-  it('marks an empty multiline STRING display name as a placeholder without changing populated lines', () => {
+  it('leaves an empty multiline STRING blank without changing populated lines', () => {
     const empty = draw('core.text', 'STRING', '', { multiline: true, display_name: 'prompt' })
-    expect(displayed(empty.texts)).toEqual(['prompt'])
-    expect(empty.texts[0]?.style['placeholder']).toBe(true)
+    expect(displayed(empty.texts)).toEqual([''])
+    expect(empty.texts[0]?.style['placeholder']).toBeUndefined()
 
     const populated = draw('core.text', 'STRING', 'prompt', { multiline: true, display_name: 'prompt' })
     expect(displayed(populated.texts)).toEqual(['prompt'])

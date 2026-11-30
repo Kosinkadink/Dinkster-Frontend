@@ -814,11 +814,9 @@ export const markdownView: WidgetView<string> = {
 export const textView: WidgetView<string> = {
   ...makeCompactView<string>('core.text', 'STRING', 2),
   drawCompact(ctx, value, spec, state) {
-    const placeholder = value === ''
+    const placeholder = value === '' && typeof spec.options['placeholder'] === 'string'
     const lines = placeholder
-      ? [typeof spec.options['placeholder'] === 'string'
-          ? spec.options['placeholder']
-          : (spec.options['display_name'] as string | undefined) ?? '']
+      ? [spec.options['placeholder'] as string]
       : formatWidgetValue(value, spec).split('\n')
     ctx.rect(0, 0, 1, Math.max(2, lines.length), {
       role: 'widgetBackground', focused: state.focused, connected: state.connected,
