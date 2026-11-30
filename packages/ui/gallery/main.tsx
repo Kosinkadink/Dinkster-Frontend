@@ -142,7 +142,6 @@ const navigation = [
   { label: 'Confirmations', href: '#confirmations', icon: CircleAlert },
   { label: 'Account data', href: '#account-data', icon: User },
   { label: 'Settings', href: '#settings', icon: Settings },
-  { label: 'Storage', href: '#storage', icon: LayoutList },
   { label: 'Board', href: '#board', icon: LayoutList },
   { label: 'Board cards', href: '#board-cards', icon: LayoutList },
   { label: 'Board results', href: '#board-results', icon: LayoutList },
@@ -276,6 +275,8 @@ function Gallery() {
             ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
+            : route() === '#storage'
+            ? 'Storage'
             : (navigation.find((item) => item.href === route())?.label ??
               (route() === '#models' ? 'Models' : route() === '#project-loading' ? 'Project loading' : route() === '#menu-filter' ? 'Menu filter' : route() === '#menu-alignment' ? 'Menu alignment' : route() === '#segmented-states' ? 'Segmented choices' : route() === '#page-loading' ? 'Page loading' : route() === '#setup-components' ? 'Setup feedback' : route() === '#resource-usage' ? 'Resource usage' : route() === '#run-controls' ? 'Run controls' : 'Buttons and fields'))
         }
