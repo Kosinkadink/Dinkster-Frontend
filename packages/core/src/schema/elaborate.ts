@@ -1735,6 +1735,21 @@ function elaboratePass(
     else if (patch) items[at] = { ...announce, ...patch }
   }
 
+  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => ({
+    ...widget,
+    ...(widget.placeholder === undefined ? {} : {
+      // Empty suppresses the multiline view's ordinary label-as-hint default.
+      options: { ...widget.options, placeholder: answer(widget.placeholder, scope, 'string') ?? '' },
+    }),
+    ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
+    ...(widget.representations === undefined ? {} : {
+      representations: {
+        ...widget.representations,
+        representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+      },
+    }),
+  })
+
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
       (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
@@ -1762,11 +1777,7 @@ function elaboratePass(
     const lookupScope = row.lookupScope === undefined ? scope : { ...scope, formulaFrames: outerFrames(row.lookupScope) }
     const looked = declared?.looked === undefined ? undefined : lookedWidget({ ...declared, looked: declared.looked }, lookupScope)
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
-    if (spec.widget?.placeholder !== undefined) {
-      const hint = answer(spec.widget.placeholder, lookupScope, 'string')
-      // Empty suppresses the multiline view's ordinary label-as-hint default.
-      spec = { ...spec, widget: { ...spec.widget, options: { ...spec.widget.options, placeholder: hint ?? '' } } }
-    }
+    if (spec.widget !== undefined) spec = { ...spec, widget: hintedWidget(spec.widget, lookupScope) }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.
     const sent = !(scope.ghost || scope.dormant || row.sent === false)

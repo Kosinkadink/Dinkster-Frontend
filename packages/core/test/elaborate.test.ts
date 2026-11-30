@@ -11,6 +11,7 @@ import type { GraphDef } from '../src/format/document.js'
 import { asNodeId } from '../src/ids.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
+import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 
@@ -1405,6 +1406,30 @@ describe('formula properties', () => {
     expect(absent.prompt.spec.displayName).toBe('prompt')
     expect(absent.result.titleSuffix).toBeUndefined()
     expect(run('str(1 // 0)', '').prompt.spec.widget!.options['placeholder']).toBe('')
+    for (const [formula, fallback, connected, expected] of [
+      ["'Describe the ' + subject", 'Backup', false, 'Describe the cat'],
+      ['str(1 // 0)', 'Backup', false, 'Backup'],
+      ['str(1 // 0)', '', false, ''],
+      ['subject', undefined, true, ''],
+    ] as const) {
+      const placeholder = { formula, ...(fallback === undefined ? {} : { fallback }) }
+      const decoded = parseDinksterSchema('Represented', { body: [
+        { kind: 'input', id: 'subject', type: text },
+        { kind: 'input', id: 'lines', type: { kind: 'list', element: text }, widget: { type: 'STRING', placeholder } },
+        { kind: 'input', id: 'prompt', type: text, widget: {
+          type: 'REPRESENTATIONS', default: 'plain', userSwitchable: true, representations: [
+            { id: 'plain', widget: { type: 'STRING', placeholder: 'Plain hint' } },
+            { id: 'computed', widget: { type: 'STRING', placeholder } },
+          ],
+        } },
+      ] } as never)
+      expect(decoded.diagnostics).toEqual([])
+      const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
+      const widget = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!.spec.widget!
+      expect(resolveWidgetRepresentation(widget, 'plain').spec.options['placeholder']).toBe('Plain hint')
+      expect(resolveWidgetRepresentation(widget, 'computed').spec.options['placeholder']).toBe(expected)
+      expect(elabInputsOf(result).find((item) => item.spec.id === 'lines')!.spec.widget!.element!.options['placeholder']).toBe(expected)
+    }
     const fallback = { formula: '1', fallback: '' }
     for (const row of [
       field('n', { visible: fallback }),

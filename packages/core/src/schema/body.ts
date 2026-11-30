@@ -734,7 +734,7 @@ function checkFormulaProperties(
       else {
         let child: Context = 'other'
         if (context === 'declaration') {
-          if (key === 'widget' || key === 'element' || key === 'inside') child = 'declaration'
+          if (key === 'widget' || key === 'element' || key === 'inside' || key === 'representations') child = 'declaration'
           else if (key === 'steps' || key === 'onEdit') child = 'step'
           else if (key === 'validate') child = 'rule'
         } else if (context === 'rule' && key === 'fix') child = 'step'
