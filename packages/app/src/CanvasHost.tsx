@@ -956,13 +956,14 @@ export function NodeMediaOverlay(props: {
   readonly media: NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onMediaError?: () => void
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
 }) {
-  const style = () => overlayClipStyle(props.rect, props.canvas)
+  const style = () => ({ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 })
   const forwardWheel = (event: WheelEvent): void => {
     event.preventDefault()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {
@@ -1012,6 +1013,7 @@ export function NodeModel3dOverlay(props: {
   readonly media: NodePreview & { readonly kind: 'model3d'; readonly src: string }
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onActiveChange?: (active: boolean) => void
 }) {
@@ -1062,7 +1064,7 @@ export function NodeModel3dOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind="model3d"
-      style={overlayClipStyle(props.rect, props.canvas)}
+      style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}
     >
       <div class="node-media-world" style={{ width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`, transform: `scale(${props.scale})` }}>
         <Show when={active()} fallback={
@@ -1127,6 +1129,7 @@ export function NodeOutputPager(props: {
   readonly height?: number
   readonly rect: EditorWorldRect
   readonly scale: number
+  readonly opacity?: number
   readonly canvas: HTMLCanvasElement
   readonly onPrevious: () => void
   readonly onNext: () => void
@@ -1140,6 +1143,7 @@ export function NodeOutputPager(props: {
   const style = () => ({
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
@@ -1586,7 +1590,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let editorPictureHeights: Pick<InteractionController, 'previewPictureHeight' | 'commitPictureHeight'> | undefined
   const [resizingNode, setResizingNode] = createSolidSignal<SceneNode>()
   const [presentationNodes, setPresentationNodes] = createSolidSignal<ReadonlyMap<string, SceneNode>>(new Map())
-  let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1 })
+  let nodePresentationForPaint: CanvasRenderer['nodePresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
+  let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
   const liveEditorSpaces = createMemo(() => editorSpaces().flatMap((item) => {
     const resized = resizingNode()
     const node = resized?.id === item.nodeId ? resized : presentationNodes().get(item.nodeId)
@@ -1599,6 +1604,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     return [{
       ...item, row,
       opacity: presentation.opacity,
+      paintScale: presentation.scale,
       clip: { x: 0, y: top, width: node.layout.width, height: Math.max(0, bottom - top) },
       node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
       space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
@@ -1675,13 +1681,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     activeTabId()
     setActiveCanvasMedia(new Set<string>())
   })
-  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T => {
-    const node = resizingNode()
+  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T & { opacity: number; paintScale: number } => {
+    const resized = resizingNode()
+    const node = resized?.id === item.id ? resized : presentationNodes().get(item.id)
     const preview = node?.layout.preview
-    return node?.id !== item.id || preview === undefined ? item : {
+    const paint = nodePresentationForPaint(item.id)
+    return {
       ...item,
-      node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
-      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
+      opacity: paint.opacity,
+      paintScale: paint.scale,
+      ...(node === undefined ? {} : {
+        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+      }),
+      ...(resized?.id !== item.id || preview === undefined ? {} : {
+        preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
+      }),
     }
   }
   const mediaPreviewById = createMemo(() => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])))
@@ -4056,6 +4070,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     setEditorViewport({ ...renderer.getViewport() })
     setCanvasClientRect(canvasEl.getBoundingClientRect())
     const unsubscribeEditorViewport = renderer.onViewportChange(() => setEditorViewport({ ...renderer.getViewport() }))
+    nodePresentationForPaint = (nodeId) => renderer.nodePresentationForPaint(nodeId)
     rowPresentationForPaint = (nodeId, row) => renderer.rowPresentationForPaint(nodeId, row)
     const refreshPresentationNodes = () => {
       const scene = renderer.getScene()
@@ -7818,7 +7833,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect())
+          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
@@ -7827,7 +7842,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ownerId={id}
                 media={currentItem().media as NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }}
                 rect={projected()!}
-                scale={editorViewport().scale}
+                scale={editorViewport().scale * currentItem().paintScale}
+                opacity={currentItem().opacity}
                 canvas={canvasEl}
                 videoPreferences={(() => {
                   docTick()
@@ -7846,7 +7862,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ownerId={id}
                 media={currentItem().media as NodePreview & { readonly kind: 'model3d'; readonly src: string }}
                 rect={projected()!}
-                scale={editorViewport().scale}
+                scale={editorViewport().scale * currentItem().paintScale}
+                opacity={currentItem().opacity}
                 canvas={canvasEl}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
@@ -7859,7 +7876,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const readOnly = () => item()?.field.readOnly === true || item()?.field.disabled === true
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect())
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect(), current.paintScale)
         }
         const covers = () => {
           const current = item()
@@ -8091,7 +8108,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
-            <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale} canvas={canvasEl} covers={covers()}
+            <NodeEditorSpaceOverlay item={item()!} rect={projected()!} scale={editorViewport().scale * (item()!.paintScale ?? 1)} canvas={canvasEl} covers={covers()}
               {...(item()!.field.viewId !== 'core.saveTarget' ? {} : { saveTargetMenu: (event: MouseEvent, part: 'mount' | 'name' | undefined) =>
                 openEditorMenu({ kind: 'saveTarget', nodeId: item()!.nodeId, inputId: item()!.field.inputId, ...(part === undefined ? {} : { part }) }, event) })}
               pictureHeight={item()!.nodeId === boundarySceneId('inputs') ? {
@@ -8171,8 +8188,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const projected = () => {
           const current = item()
           if (current === undefined) return undefined
-          const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect())
-          return rect === undefined || current.output.refusal !== undefined ? rect : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale)
+          const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return rect === undefined || current.output.refusal !== undefined ? rect : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale * current.paintScale)
         }
         const page = (index: number): void => {
           const currentItem = item()
@@ -8201,7 +8218,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
-                    scale={editorViewport().scale}
+                    scale={editorViewport().scale * current().paintScale}
+                    opacity={current().opacity}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}
                     onNext={() => page(current().output.index + 1)}

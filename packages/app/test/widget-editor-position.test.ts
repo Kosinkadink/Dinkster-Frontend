@@ -29,6 +29,16 @@ describe('mediaScreenRect', () => {
     })
   })
 
+  it('keeps an off-center editor attached while its node scales around the body center', () => {
+    expect(mediaScreenRect(
+      { x: 100, y: 50, width: 200, height: 300 },
+      { x: 10, y: 20, width: 180, height: 100 },
+      { x: -20, y: 30, scale: 0.75 },
+      { left: 8, top: 12, width: 400, height: 300 },
+      0.5,
+    )).toEqual({ x: 104.25, y: 143.25, width: 67.5, height: 37.5 })
+  })
+
 })
 
 describe('overlayClipStyle', () => {

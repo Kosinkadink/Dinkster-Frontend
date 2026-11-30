@@ -1185,10 +1185,17 @@ export class CanvasRenderer {
     return () => this.presentationListeners.delete(listener)
   }
 
-  rowPresentationForPaint(nodeId: string, row: LayoutRow): { opacity: number; clip?: { y: number; height: number } } {
+  nodePresentationForPaint(nodeId: string): { opacity: number; scale: number } {
+    const started = this.placements.get(nodeId)
+    const progress = started === undefined ? 1 : productMotionProgress((this.paintTime - started) / productMotion.nodePlace, productMotion.easeOutCurve)
+    return { opacity: progress, scale: productMotion.nodeScale + (1 - productMotion.nodeScale) * progress }
+  }
+
+  rowPresentationForPaint(nodeId: string, row: LayoutRow): { opacity: number; scale: number; clip?: { y: number; height: number } } {
     const fold = this.foldPaint.get(nodeId)
     const clip = fold?.rowClip.get(row)
-    return { opacity: fold?.rowOpacity.get(row) ?? 1, ...(clip === undefined ? {} : { clip }) }
+    const placement = this.nodePresentationForPaint(nodeId)
+    return { opacity: (fold?.rowOpacity.get(row) ?? 1) * placement.opacity, scale: placement.scale, ...(clip === undefined ? {} : { clip }) }
   }
 
   private overlay: OverlayState = {}
@@ -3150,13 +3157,11 @@ export class CanvasRenderer {
       ) {
         continue
       }
-      const started = this.placements.get(node.id)
-      if (started === undefined) {
+      const size = this.nodePresentationForPaint(node.id).scale
+      if (size === 1) {
         this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
         continue
       }
-      const progress = productMotionProgress((this.paintTime - started) / productMotion.nodePlace, productMotion.easeOutCurve)
-      const size = productMotion.nodeScale + (1 - productMotion.nodeScale) * progress
       ctx.save()
       ctx.translate(node.x + o.dx + node.layout.width / 2, node.y + o.dy + node.layout.height / 2)
       ctx.scale(size, size)
@@ -3744,7 +3749,7 @@ export class CanvasRenderer {
     ctx.bezierCurveTo(ax, ay, abx, aby, mix(abx, bcx), mix(aby, bcy))
   }
 
-  /** Project a resized node's attached noodle endpoint onto the same live geometry as its painted pin. */
+  /** Keep attached noodle endpoints on the live geometry of their painted pins. */
   private linkEndForPaint(
     end: SceneLinkEnd,
     direction: 'in' | 'out',
@@ -3753,7 +3758,7 @@ export class CanvasRenderer {
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
@@ -3764,9 +3769,10 @@ export class CanvasRenderer {
           candidate.direction === direction && candidate.portId === end.port && candidate.widgetTap !== true,
         )
     if (node === undefined || pin === undefined) return { x: fallbackX, y: fallbackY }
+    const scale = this.nodePresentationForPaint(node.id).scale
     return {
-      x: node.x + (direction === 'out' ? node.layout.width : 0),
-      y: node.y + pin.y,
+      x: node.x + node.layout.width / 2 + (direction === 'out' ? node.layout.width / 2 : -node.layout.width / 2) * scale,
+      y: node.y + node.layout.height / 2 + (pin.y - node.layout.height / 2) * scale,
     }
   }
 
@@ -3985,8 +3991,7 @@ export class CanvasRenderer {
     // Out-of-scope nodes dim during a partial-execution preview.
     const mode = node.node.mode ?? 'active'
     let alpha = mode === 'muted' || mode === 'bypassed' ? canvasPaintTokens.node.modeOpacity : 1
-    const placedAt = this.placements.get(node.id)
-    if (placedAt !== undefined) alpha *= productMotionProgress((this.paintTime - placedAt) / productMotion.nodePlace, productMotion.easeOutCurve)
+    alpha *= this.nodePresentationForPaint(node.id).opacity
     if ((this.scopeHighlight && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id)) alpha *= SCOPE_DIM
     ctx.globalAlpha = alpha
 

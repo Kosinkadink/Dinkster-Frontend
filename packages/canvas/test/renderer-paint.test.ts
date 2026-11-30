@@ -382,7 +382,7 @@ it('places new nodes and draws attached wires from output to input, but never an
   try {
     const full = fixtureScene('clean')
     const scene = { ...full, nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2') }
-    const source = { ...scene, nodes: scene.nodes.filter((node) => node.id === 'lat'), links: [] }
+    const source = { ...scene, nodes: scene.nodes.filter((node) => node.id === 'c2'), links: [] }
     renderer.setScene(source)
     renderer.setScene(scene, true)
     renderer.renderNow()
@@ -392,6 +392,16 @@ it('places new nodes and draws attached wires from output to input, but never an
     now = 40
     renderer.renderNow()
     expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+    calls.length = 0
+    now = 100
+    renderer.renderNow()
+    const scale = Number(calls.find((call) => call.method === 'scale' && Number(call.args[0]) < 1)!.args[0])
+    const output = scene.nodes.find((node) => node.id === 'lat')!
+    const center = { x: output.x + output.layout.width / 2, y: output.y + output.layout.height / 2 }
+    const curveIndex = calls.findIndex((call) => call.method === 'bezierCurveTo')
+    const start = calls.slice(0, curveIndex).findLast((call) => call.method === 'moveTo')!
+    expect(Number(start.args[0])).toBeCloseTo(center.x + (scene.links[0]!.x1 - center.x) * scale)
+    expect(Number(start.args[1])).toBeCloseTo(center.y + (scene.links[0]!.y1 - center.y) * scale)
     calls.length = 0
     now = 180
     renderer.renderNow()

@@ -90,12 +90,13 @@ export function mediaScreenRect(
   preview: EditorWorldRect,
   viewport: EditorViewport,
   canvas: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  nodeScale = 1,
 ): EditorWorldRect | undefined {
   const rect = {
-    x: canvas.left + (node.x + preview.x) * viewport.scale + viewport.x,
-    y: canvas.top + (node.y + preview.y) * viewport.scale + viewport.y,
-    width: preview.width * viewport.scale,
-    height: preview.height * viewport.scale,
+    x: canvas.left + (node.x + node.width / 2 + (preview.x - node.width / 2) * nodeScale) * viewport.scale + viewport.x,
+    y: canvas.top + (node.y + node.height / 2 + (preview.y - node.height / 2) * nodeScale) * viewport.scale + viewport.y,
+    width: preview.width * viewport.scale * nodeScale,
+    height: preview.height * viewport.scale * nodeScale,
   }
   if (rect.x + rect.width <= canvas.left || rect.y + rect.height <= canvas.top ||
       rect.x >= canvas.left + canvas.width || rect.y >= canvas.top + canvas.height) return undefined

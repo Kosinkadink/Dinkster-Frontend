@@ -46,8 +46,9 @@ export interface EditorSpaceItem {
   readonly node: EditorWorldRect
   /** The space within the node. */
   readonly space: EditorWorldRect
-  /** Paint-only disclosure state; controls keep their full layout while clipped. */
+  /** Paint-only entry and disclosure state; controls keep their full layout while clipped. */
   readonly opacity?: number
+  readonly paintScale?: number
   readonly clip?: EditorWorldRect
   readonly departing?: boolean
   /** Where the editor's value is kept: its own row, or for an editor row the one row it writes. */
