@@ -188,6 +188,55 @@ test('mounted Save Name help uses complete sentences with and without a declared
   }
 })
 
+test('a closed mapped destination hover reads the full open-row destination before unchanged Name help in both languages', async ({ page }, testInfo) => {
+  await openTargets(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.registerSchemas([{
+      type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'destination', optional: true, type: { kind: 'concrete', name: 'MOUNT' }, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { kind: 'input', id: 'filename', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: {}, default: 'pictures/portraits/final-session' } },
+        { kind: 'editor', id: 'save', widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, writes: { mount: 'destination', name: 'filename' } } },
+      ],
+    }] as never)
+    const doc = app.activeTab()!.store.doc
+    await app.openDocument({ ...doc, lineage: 'mapped-destination-hover', graphs: { g0: {
+      ...doc.graphs.g0, nodes: { save: { id: 'save', type: 'MappedSave', values: {} } },
+    } } } as never, 'Save destination')
+    window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
+  })
+  for (const locale of ['en', 'zh']) {
+    await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+    for (const picked of [null, 'archive']) {
+      await page.evaluate((value) => {
+        const app = window.__dinksterTest!.app
+        app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'destination', value } })
+      }, picked)
+      const point = await rowPoint(page, 'save', 'save')
+      await page.mouse.click(point.x, point.y)
+      const name = box(page).locator('.dinkster-canvas-target-name')
+      await expect(box(page).locator('.dinkster-canvas-target-choice')).toHaveAttribute('data-state', 'ready')
+      const help = await name.getAttribute('data-tooltip-label') ?? await name.getAttribute('title')
+      expect(help).toBeTruthy()
+      await expect(box(page).locator('input')).toHaveValue('pictures/portraits/final-session')
+      await page.mouse.click(point.x, point.y)
+      await expect(box(page)).toHaveCount(0)
+      await page.mouse.move(900, 700)
+      await page.mouse.move(point.x, point.y)
+      const tooltip = page.getByRole('tooltip')
+      await expect(tooltip).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath(`destination-${locale}-${picked ?? 'default'}.png`) })
+      await expect.soft(tooltip.locator('.app-tooltip-line')).toHaveText([
+        `${picked ?? 'output'}/pictures/portraits/final-session`,
+        ...help!.split('\n\n'),
+      ])
+      await page.mouse.move(900, 700)
+    }
+  }
+})
+
 test('an unfolded Save target draft stays in its document when an equal target opens in another tab', async ({ page }) => {
   await openTargets(page)
   await page.evaluate(async () => {
