@@ -127,13 +127,6 @@ export interface MenuContext {
    */
   readonly previewCapable?: (nodeType: string) => boolean
   /**
-   * Mirror-estimate capability of a node type: whether its schema declares
-   * a mirror this frontend can evaluate locally. Omitted means unknown:
-   * the mirror-estimate override menu stays hidden (an override on a node
-   * that can never estimate would be dead state).
-   */
-  readonly mirrorCapable?: (nodeType: string) => boolean
-  /**
    * Node schemas by type, subgraph types included. Omitted for headless
    * consumers; items that need a node's rows then offer nothing.
    */

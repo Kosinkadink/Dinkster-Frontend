@@ -540,22 +540,6 @@ describe('deriveMirrorEstimates', () => {
     expect(deriveMirrorEstimates(cyclic, resolve).size).toBe(0)
   })
 
-  it('does not let a disabled upstream mirror feed a downstream mirror', () => {
-    const def = graph({
-      id: 'g0',
-      nodes: {
-        first: node('first', 'dinkster.math.expression', { expression: 'a + 1' }, ['a']),
-        second: node('second', 'dinkster.math.expression', { expression: 'a + 1' }, ['a']),
-      },
-      sources: { v1: source('v1', 2) },
-      links: {
-        l1: link('l1', vsrc('v1'), member('first', 'a')),
-        l2: link('l2', port('first', 'float'), member('second', 'a')),
-      },
-    })
-    expect(deriveMirrorEstimates(def, resolve, { enabled: (nodeId) => nodeId !== 'first' }).size).toBe(0)
-  })
-
   it('yields no estimate for non-scalar or non-numeric resident values', () => {
     for (const bad of ['text', null, [1, 2], { a: 1 }]) {
       const def = graph({

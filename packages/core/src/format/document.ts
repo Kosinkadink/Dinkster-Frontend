@@ -280,12 +280,6 @@ export interface NodeData {
    * node the instance lowers to. Excluded from the semantic hash.
    */
   readonly previews?: PreviewMode
-  /**
-   * Mirror-estimate override for this node (absent = follow the app's
-   * global mirror-previews setting). Display-only gating of locally
-   * computed estimates; excluded from the semantic hash.
-   */
-  readonly mirrorPreviews?: boolean
   readonly ext?: ExtData
 }
 
