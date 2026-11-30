@@ -47,7 +47,11 @@ export interface ExpressionVectorResult {
 
 export type ExpressionResult = ExpressionScalarResult | ExpressionVectorResult
 
-export class ExpressionMirrorError extends Error {}
+export class ExpressionMirrorError extends Error {
+  constructor(message: string, readonly token?: string) {
+    super(message)
+  }
+}
 
 /** A declared input exists, but its value is not held by the editor yet. */
 export class ExpressionInputUnknown extends ExpressionMirrorError {}
@@ -57,8 +61,8 @@ export type ExpressionTextValidation =
   | { readonly kind: 'unresolved'; readonly message: string }
   | { readonly kind: 'invalid'; readonly message: string }
 
-function fail(message: string): never {
-  throw new ExpressionMirrorError(message)
+function fail(message: string, token?: string): never {
+  throw new ExpressionMirrorError(message, token)
 }
 
 const expressionMirrorStructuralMessage = (message: string): boolean =>
@@ -71,7 +75,10 @@ const expressionMirrorStructuralMessage = (message: string): boolean =>
   message.startsWith('function ')
 
 /** Human-readable evaluator failure for preview and structural classification. */
-export function expressionMirrorErrorMessage(error: ExpressionMirrorError): string {
+export function expressionMirrorErrorMessage(error: ExpressionMirrorError, grammarVersion = EXPRESSION_GRAMMAR_VERSION): string {
+  if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && error.token !== undefined) {
+    return error.token === '' ? 'ends too early' : `cannot read ${JSON.stringify(error.token)} here`
+  }
   if (error.message.startsWith('unknown expression name') || error.message.startsWith('unknown expression function')) {
     return `Unknown ${error.message.slice('unknown expression '.length)}`
   }
@@ -99,11 +106,11 @@ export function validateExpressionText(
   } catch (error) {
     if (!(error instanceof ExpressionMirrorError)) throw error
     if (error.message.startsWith('unknown expression name') || error.message.startsWith('unknown expression function')) {
-      return { kind: 'unresolved', message: expressionMirrorErrorMessage(error) }
+      return { kind: 'unresolved', message: expressionMirrorErrorMessage(error, grammarVersion) }
     }
     const structural = expressionMirrorStructuralMessage(error.message)
     return structural
-      ? { kind: 'invalid', message: expressionMirrorErrorMessage(error) }
+      ? { kind: 'invalid', message: expressionMirrorErrorMessage(error, grammarVersion) }
       : { kind: 'valid' }
   }
 }
@@ -766,7 +773,7 @@ function tokenize(rawExpression: string): Token[] {
       index += 1
       continue
     }
-    fail(`invalid expression: unexpected character ${JSON.stringify(char)}`)
+    fail(`invalid expression: unexpected character ${JSON.stringify(char)}`, char)
   }
   // A whitespace-only final line with no trailing newline is an indentation
   // error in Python's tokenizer.
@@ -807,13 +814,13 @@ class Parser {
   }
 
   private expectOp(text: string): void {
-    if (!this.atOp(text)) fail(`invalid expression: expected ${JSON.stringify(text)}`)
+    if (!this.atOp(text)) fail(`invalid expression: expected ${JSON.stringify(text)}`, this.peek().text)
     this.advance()
   }
 
   parseExpression(): AstNode {
     const node = this.parseTernary()
-    if (this.peek().kind !== 'end') fail('invalid expression: unexpected trailing input')
+    if (this.peek().kind !== 'end') fail('invalid expression: unexpected trailing input', this.peek().text)
     return node
   }
 
@@ -822,7 +829,7 @@ class Parser {
     if (!this.atName('if')) return body
     this.advance()
     const test = this.parseOr()
-    if (!this.atName('else')) fail('invalid expression: expected "else"')
+    if (!this.atName('else')) fail('invalid expression: expected "else"', this.peek().text)
     this.advance()
     const orelse = this.parseTernary()
     this.nodeCount += 1
@@ -979,7 +986,7 @@ class Parser {
         this.nodeCount += 1
         return { t: 'const', v: null }
       }
-      if (KEYWORDS.has(token.text)) fail(`invalid expression: unexpected keyword ${token.text}`)
+      if (KEYWORDS.has(token.text)) fail(`invalid expression: unexpected keyword ${token.text}`, token.text)
       this.advance()
       this.nodeCount += 2 // Name + its Load context
       return { t: 'name', id: token.text }
@@ -992,7 +999,7 @@ class Parser {
       return inner
     }
     if (this.atOp('[')) fail('expression syntax List is not allowed')
-    fail('invalid expression: unexpected token')
+    fail('invalid expression: unexpected token', token.text)
   }
 }
 
@@ -1008,7 +1015,7 @@ export function countExpressionNodes(expression: string): number {
 }
 
 function parse(expression: string): AstNode {
-  if (expression.trim() === '') fail('expression cannot be empty')
+  if (expression.trim() === '') fail('expression cannot be empty', '')
   if (expression.length > MAX_EXPRESSION_LENGTH) {
     fail(`expression exceeds ${MAX_EXPRESSION_LENGTH} characters`)
   }

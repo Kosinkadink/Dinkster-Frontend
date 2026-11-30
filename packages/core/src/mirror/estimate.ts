@@ -230,7 +230,7 @@ export function deriveMirrorEstimates(
     } catch (error) {
       if (error instanceof ExpressionInputUnknown) return finish()
       if (!(error instanceof ExpressionMirrorError)) throw error
-      return finish({ outputs: {}, error: expressionMirrorErrorMessage(error) })
+      return finish({ outputs: {}, error: expressionMirrorErrorMessage(error, schema.mirror?.grammarVersion) })
     }
   }
 

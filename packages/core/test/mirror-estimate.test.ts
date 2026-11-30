@@ -157,7 +157,9 @@ describe('deriveMirrorEstimates', () => {
     expect(preview('sum(values)')).toBeUndefined()
     expect(preview('a', 9007199254740992)).toBeUndefined()
     expect(preview('min(a)')).toEqual({ outputs: {}, error: 'Invalid expression: function min requires a sequence or multiple arguments' })
-    expect(preview('a +')).toEqual({ outputs: {}, error: 'Invalid expression: unexpected token' })
+    expect(preview('a +')).toEqual({ outputs: {}, error: 'ends too early' })
+    expect(preview('a + )')).toEqual({ outputs: {}, error: 'cannot read ")" here' })
+    expect(preview('1 else 2')).toEqual({ outputs: {}, error: 'cannot read "else" here' })
     expect(preview('clamp(a, 0, 1)')).toEqual({ outputs: {}, error: "Unknown function 'clamp'" })
   })
 
