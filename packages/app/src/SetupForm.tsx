@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
-import { formatByteSize } from '@dinkster/core'
+import { formatByteSize, uuidv4 } from '@dinkster/core'
 import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
@@ -44,7 +44,7 @@ export function SetupForm(props: {
       if (disposed) return
       setWslStatus(status)
       if (status.ready) {
-        wslId ??= crypto.randomUUID()
+        wslId ??= uuidv4()
         const root = await bridge!.wslProjectRoot!(wslId)
         if (disposed) return
         setWslRoot(root)
