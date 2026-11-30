@@ -12,7 +12,7 @@ import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
-import { BlueprintIcon } from '@dinkster/ui'
+import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
@@ -414,6 +414,7 @@ export function App(props: {
     props.desktopWindow?.layout ?? { windows: [browserWindowContext] },
   )
   onMount(() => {
+    reportProductEvent({ type: 'page-viewed', route: 'app' })
     const desktop = desktopBridge()
     if (desktop) {
       onCleanup(desktop.onWindowLayout(setManagedLayout))
