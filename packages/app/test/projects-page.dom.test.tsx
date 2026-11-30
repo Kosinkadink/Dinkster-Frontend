@@ -714,7 +714,7 @@ it('shows only the known project name before slow project facts arrive', async (
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('clears old project controls immediately, shows slow selection loading, and retries a failed detail as one answer', async () => {
+it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
   vi.useFakeTimers({ now: NOW })
   let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
   let reject!: (error: Error) => void
@@ -736,11 +736,16 @@ it('clears old project controls immediately, shows slow selection loading, and r
     const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
     row.click()
     await vi.advanceTimersByTimeAsync(100)
-    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect([...detail().querySelectorAll('button')].map((entry) => entry.textContent)).toEqual(['Projects'])
-    expect(oldOpen.isConnected).toBe(false)
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
+    expect(oldOpen.isConnected).toBe(true)
+    expect(oldOpen.disabled).toBe(false)
+    oldOpen.click()
+    button('Show in folder')!.click()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(loading('Loading project...')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(100)
     expect(loading('Loading project...')).toBeDefined()
@@ -774,6 +779,23 @@ it('clears old project controls immediately, shows slow selection loading, and r
     const painted = detail().textContent
     await vi.advanceTimersByTimeAsync(500)
     expect(detail().textContent).toBe(painted)
+    const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
+    film.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).toContain('1.5 KB')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
+    expect(detail().textContent).not.toContain('1.5 KB')
+    expect(loading('Loading project...')).toBeUndefined()
+    answer = pending()
+    row.click()
+    await vi.advanceTimersByTimeAsync(50)
+    reject(new Error('Fast failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().textContent).not.toContain('0 B')
   } finally { dispose() }
 })
 
