@@ -348,6 +348,7 @@ export function SettingsDialog(props: {
   readonly onRequestConsumed?: () => void
   readonly backends?: readonly Pick<Backend, 'protocol' | 'label' | 'connection'>[]
   readonly onOpenStorage?: () => void
+  readonly accountMachinesUrl?: string | undefined
   readonly storageConnection?: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'> | undefined
   readonly packSettings?: {
     readonly client: PackSettingsClient
@@ -599,6 +600,7 @@ export function SettingsDialog(props: {
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
         <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
         <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
+          accountMachinesUrl={props.accountMachinesUrl}
           focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
           onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>

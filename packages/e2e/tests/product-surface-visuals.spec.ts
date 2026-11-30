@@ -459,10 +459,11 @@ test('stored run outputs load only after selection and retain their original ide
   await chooseRunScope(page, 'workflow')
   await chooseRunScope(page, 'all')
   const empty = page.getByTestId('runs-panel').getByTestId('collection-empty')
-  await expect(empty).toHaveText('No finished runs are stored')
+  await expect(empty).toHaveText('No runs yet')
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-search')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-source-action')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByRole('heading', { name: 'Finished', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('stored-runs-empty.png'), animations: 'disabled' })
-  await page.getByTestId('runs-panel').getByTestId('collection-search').fill('absent run')
-  await expect(empty).toHaveText('No matches.')
 })
 
 test('App view and in-node value failures stay below their controls without notice blocks', async ({ page }, testInfo) => {
@@ -1798,6 +1799,72 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   await control.getByTestId('queue-button').click()
   await expect(control.locator('..')).toHaveAttribute('data-queued', 'true')
   await page.evaluate(() => (window as unknown as { disposeQueueVisual(): void }).disposeQueueVisual())
+})
+
+test('Backend destinations stay reachable when the connection notice and actions need separate lines', async ({ page }, testInfo) => {
+  await boot(page)
+  await closeGallery(page)
+  await page.evaluate(async () => {
+    const componentPath = '/src/BackendsPanel.tsx'
+    const statePath = '/src/app-state.ts'
+    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const { BackendsPanel } = await import(componentPath)
+    const { AppState } = await import(statePath)
+    const { render } = await import(rendererPath)
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:0;max-width:720px;overflow:auto;z-index:100;background:var(--dinkster-surface-panel)'
+    host.setAttribute('aria-label', 'Backend destinations fixture')
+    document.body.append(host)
+    const app = new AppState()
+    const open = (destination: string) => { host.dataset['opened'] = destination }
+    const dispose = render(() => BackendsPanel({
+      app,
+      onOpenStorage: () => open('Storage'),
+      onOpenResources: () => open('Resources'),
+      onOpenSettings: () => open('Settings'),
+    }), host)
+    ;(window as unknown as { disposeDestinations(): void }).disposeDestinations = () => { dispose(); app.dispose(); host.remove() }
+  })
+  const fixture = page.getByRole('region', { name: 'Backend destinations fixture' })
+  const panel = fixture.getByTestId('backends-panel')
+  const row = panel.getByTestId('backend-row').first()
+  const notice = row.getByRole('status')
+  await expect(notice).toHaveText('Engine not connected Try again')
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.mouse.move(0, 0)
+    await panel.screenshot({ path: testInfo.outputPath(`backend-destinations-${width}.png`), animations: 'disabled' })
+  }
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = (await panel.boundingBox())!
+    const message = (await notice.boundingBox())!
+    const destinations = row.locator('.backend-row-destinations')
+    const actions = (await destinations.boundingBox())!
+    expect(await destinations.getByRole('button').allTextContents()).toEqual(['Storage', 'Resources', 'Settings'])
+    for (const name of ['Storage', 'Resources', 'Settings']) {
+      const action = destinations.getByRole('button', { name, exact: true })
+      const box = (await action.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await action.click()
+      await expect(fixture).toHaveAttribute('data-opened', name)
+    }
+    if (width < 1440) {
+      expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
+      const line = (await row.locator('.backend-row-actions').boundingBox())!
+      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+    } else {
+      expect(actions.y).toBeLessThan(message.y + message.height)
+      expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
+    }
+    if (width === 390) {
+      const copy = await notice.locator('.dinkster-panel-message-copy').boundingBox()
+      const retry = await notice.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+      expect(retry!.y + retry!.height).toBeLessThanOrEqual(copy!.y + await notice.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
+    }
+  }
+  await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())
 })
 
 test('Saved connection rows retain actions, credential editing and connection failure', async ({ page }) => {

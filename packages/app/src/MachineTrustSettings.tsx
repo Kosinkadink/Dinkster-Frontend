@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductConfirmation, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 
@@ -11,6 +11,7 @@ import { failureMessage, pageLoadFailure } from './request-failure.js'
  */
 export function MachineTrustSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+  readonly accountMachinesUrl?: string | undefined
   /** The machine whose trust control takes the keyboard once the list arrives. */
   readonly focusMachine?: string | undefined
   readonly onFocused?: () => void
@@ -136,5 +137,8 @@ export function MachineTrustSettings(props: {
         }}</Index>
       </ProductSettingsSection>
     </ProductPageLoad>
+    <Show when={props.accountMachinesUrl}>{(url) => <p class="dinkster-settings-note">
+      <ProductLink href={url()} target="_blank" rel="noopener noreferrer">{message('machineSettings.accountComputers')}</ProductLink>
+    </p>}</Show>
   </section>
 }

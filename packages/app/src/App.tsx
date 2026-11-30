@@ -1853,12 +1853,13 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <h3 class="run-section-title">{message('runs.section.finished')}</h3>
         <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
-          listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
-          renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
-            ? <ProductEmptyState title={message('runs.stored.empty')} /> : undefined}
+          listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
+          renderState={(state) => state.kind === 'empty'
+            ? <Show when={runningRuns().length === 0 && queuedRuns().length === 0}>
+                <ProductEmptyState title={message('runs.stored.empty')} />
+              </Show> : undefined}
           entryContent={(entry, selected) => <StoredRun entry={entry()} selected={selected} />}
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
@@ -1997,6 +1998,7 @@ export function App(props: {
     storageConnection={activeBackend().connection}
     backends={backends()}
     onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    accountMachinesUrl={account.status()?.signedIn ? account.status()?.machinesUrl : undefined}
     machines={(() => { const backend = activeBackend(); return { connection: backend.connection, onTrusted: (machine: string) => app.machineTrusted(backend, machine) } })()}
     packSettings={'fetchPackSettings' in app.connection ? {
       client: app.connection,
