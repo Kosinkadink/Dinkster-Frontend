@@ -14,20 +14,20 @@ async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): 
   }, { nodeId, inputId, at })
 }
 
-async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promise<void> {
+async function openSampler(page: Page, access?: 'readOnly' | 'disabled', preview = false): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'inrow-fixture', schemaWire: 2, graphFeatures: ['decimalInt'] }, nodes: {},
   } }))
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async (access) => {
+  await page.evaluate(async ({ access, preview }) => {
     const widget = (id: string, widgetType: string, defaultValue: unknown, options: Record<string, unknown> = {}) => ({
       kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: false,
       widget: { widgetType, options, default: defaultValue },
     })
     window.__dinksterTest!.app.registerSchemas([{
-      type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: false,
+      type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: preview,
       body: [
         {
           ...widget('steps', access === undefined ? 'INT' : 'FLOAT', 20, { min: 1, max: 10000, step: 1, tooltip: 'How many denoising steps to run.' }),
@@ -39,6 +39,7 @@ async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promis
         widget('denoise', 'FLOAT', 1, { min: 0, max: 1, step: 0.01, display: 'slider' }),
         { ...widget('seed', 'INT', 42, { min: 0, max: 9007199254740991, step: 1 }), widget: { widgetType: 'INT', options: { min: 0, max: 9007199254740991, step: 1 }, default: 42, controller: 'after_generate', controllerInitial: 'randomize' } },
         widget('notes', 'STRING', 'first', { multiline: true }),
+        ...(preview ? [{ kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' } }] : []),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -49,7 +50,7 @@ async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promis
       view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } } } } } },
     } as never, 'Sampler')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
-  }, access)
+  }, { access, preview })
 }
 
 const value = (page: Page, key: string) => page.evaluate((key) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values[key], key)
@@ -57,11 +58,20 @@ const openLabel = (page: Page) => page.locator('.widget-in-row-field input').get
 const field = (page: Page) => page.locator('.widget-in-row-field input')
 
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
-  await openSampler(page)
+  await openSampler(page, undefined, true)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer! as unknown as { setNodeOutputTexts(texts: Record<string, { text: string }>): void }
-    renderer.setNodeOutputTexts({ n1: { text: 'A preview result' } })
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`compile failed: ${JSON.stringify(compiled?.diagnostics)}`)
+    const execution = { connection: compiled.artifact.connection, prompt: 'resize-preview' }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({
+      kind: 'nodeStates', execution, timestamp: Date.now(),
+      nodes: { n1: { state: 'done', outputs: { text: { typeId: 'STRING', value: 'A preview result' } } } },
+    })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
   })
   const grip = (preview: boolean) => page.evaluate((preview) => {
     const renderer = window.__dinksterTest!.renderer!
@@ -96,7 +106,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     await page.mouse.move(start.outside, start.y + 40)
     await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-drag.png' : 'text-drag.png') })
     await page.mouse.up()
-    if (preview) await showPreview()
     await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(start.height)
     await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-release.png' : 'text-release.png') })
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
@@ -105,7 +114,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-rest.png' : 'text-rest.png') })
     const beforeKey = (await grip(preview)).height
     await page.keyboard.press('ArrowDown')
-    if (preview) await showPreview()
     await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(beforeKey)
     await page.keyboard.press('Escape')
 
@@ -115,7 +123,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     await page.mouse.move(cancel.outside, cancel.y + 30)
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    if (preview) await showPreview()
     expect((await grip(preview)).height).toBe(cancel.height)
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
 
