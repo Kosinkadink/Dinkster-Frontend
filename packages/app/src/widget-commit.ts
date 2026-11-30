@@ -44,9 +44,9 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
     }
     return { ok: false, error: 'Enter a whole number.' }
   }
-  if (trimmed === '') return { ok: false, error: 'Enter a finite number.' }
+  if (trimmed === '') return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
   const parsed = Number(trimmed)
-  if (!Number.isFinite(parsed)) return { ok: false, error: 'Enter a finite number.' }
+  if (!Number.isFinite(parsed)) return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
   if (typeof round !== 'number' || !Number.isFinite(round) || round <= 0) return { ok: true, value: parsed }
   const quantized = Math.round(parsed / round) * round
   if (!Number.isFinite(quantized)) return { ok: true, value: parsed }

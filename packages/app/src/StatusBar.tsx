@@ -135,7 +135,7 @@ export function StatusBar(props: {
   const allTasks = createMemo(() => [...tasks().values()].flat())
   const workflowTab = () => {
     const tab = props.tab()
-    return tab !== undefined && (tab.editorKind === GRAPH_EDITOR_KIND || tab.editorKind === APP_EDITOR_KIND)
+    return tab !== undefined && tab.readOnlyDocument === undefined && (tab.editorKind === GRAPH_EDITOR_KIND || tab.editorKind === APP_EDITOR_KIND)
   }
   const run = createMemo(() => {
     executions()

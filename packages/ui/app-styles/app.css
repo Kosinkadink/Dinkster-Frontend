@@ -122,3 +122,38 @@
   min-width: 0;
   gap: var(--dinkster-space-8);
 }
+
+.machine-trust-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dinkster-space-8);
+}
+
+/* Leaves the gap a row leaves above the next machine's name, so the confirmation reads as its own row's. */
+[data-machine] > .dinkster-confirmation {
+  margin-bottom: var(--dinkster-space-12);
+}
+
+.machine-sign-in-text {
+  margin: 0;
+}
+
+.machine-sign-in-text[data-quiet] {
+  color: var(--dinkster-text-secondary);
+}
+
+.machine-sign-in-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--dinkster-space-16);
+}
+
+.machine-sign-in-code > output {
+  font-size: var(--dinkster-type-title-size);
+  line-height: var(--dinkster-type-title-line);
+  letter-spacing: 0.08em;
+  user-select: all;
+}

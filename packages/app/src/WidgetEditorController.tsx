@@ -32,6 +32,7 @@ import {
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
 import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -339,7 +340,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const [commitPending, setCommitPending] = createSignal(false)
   const [commitError, setCommitError] = createSignal<string>()
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
-    if (!live || commitPending() || ed.tab.execution) return false
+    if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
     setCommitPending(true)
     setCommitError(undefined)

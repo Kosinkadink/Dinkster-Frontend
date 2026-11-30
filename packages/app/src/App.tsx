@@ -32,7 +32,7 @@ import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -59,7 +59,7 @@ import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfi
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
-import { AccountControl, createAccountSession } from './AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from './AccountControl.js'
 import '@dinkster/ui/styles.css'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ExtensionsPanel } from './ExtensionsPanel.js'
@@ -1195,7 +1195,7 @@ export function App(props: {
       restoreTabFocusAfter(() => setTabDrag({
         tabId: tab.id,
         title: tab.title,
-        icon: workflowTabIcon(tab, !isPageTab(tab) && tab.execution !== undefined),
+        icon: workflowTabIcon(tab, !isPageTab(tab) && isReadOnlyTab(tab)),
         sourceGroupId: groupId,
         x: event.clientX,
         y: event.clientY,
@@ -1832,15 +1832,16 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
-        <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
-          options={(['workflow', 'all'] as const).map((scope) => ({
-            value: scope,
-            label: message(`runs.scope.${scope}`),
-            disabled: scope === 'workflow' && pageInFront() ? message('runs.scope.workflowUnavailable') : undefined,
-          }))}
-          onChange={(scope) => setRunScope(scope)} />
-      </div>
+      <Show when={!pageInFront()}>
+        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
+          <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
+            options={(['workflow', 'all'] as const).map((scope) => ({
+              value: scope,
+              label: message(`runs.scope.${scope}`),
+            }))}
+            onChange={(scope) => setRunScope(scope)} />
+        </div>
+      </Show>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
@@ -1907,7 +1908,7 @@ export function App(props: {
       ...(execution === undefined ? [] : executionProblemDiagnostics(execution)),
     ]
     const diagnostics = uniqueProblemDiagnostics([...withoutPassedOnDefaults(solveDiagnostics(), others), ...others], tab?.store.doc)
-    if (tab === undefined || tab.execution) return diagnostics
+    if (tab === undefined || isReadOnlyTab(tab)) return diagnostics
     const managed = app.problemFixes.diagnostics(tab)
     return [
       ...diagnostics.filter((diagnostic) => diagnostic.code !== 'automatic.numberOutsideLimits' &&
@@ -1960,7 +1961,7 @@ export function App(props: {
     boundaryStateTick()
     backendsTick()
     const tab = activeTab()
-    if (tab === undefined || tab.execution || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
+    if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
     return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
@@ -1996,6 +1997,7 @@ export function App(props: {
     storageConnection={activeBackend().connection}
     backends={backends()}
     onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    machines={(() => { const backend = activeBackend(); return { connection: backend.connection, onTrusted: (machine: string) => app.machineTrusted(backend, machine) } })()}
     packSettings={'fetchPackSettings' in app.connection ? {
       client: app.connection,
       packs: () => [...(defaultRegistry()?.packs ?? [])]
@@ -2275,7 +2277,7 @@ export function App(props: {
           })
         }} />
       </Show>
-      <Show when={templatesEnabled() && activeEditorTab()?.execution === undefined && !sessionFailed() && empty()}>
+      <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
           <span>{message('templatesEntry.or')}{' '}<ProductTextButton label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
@@ -3071,7 +3073,7 @@ export function App(props: {
       backendsTick()
       tabTargets()
       const tab = paneActiveTab()
-      return tab && !tab.execution ? app.backendForTab(tab) : undefined
+      return tab && !isReadOnlyTab(tab) ? app.backendForTab(tab) : undefined
     }
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
@@ -3176,7 +3178,7 @@ export function App(props: {
               return isPageTab(tab) ? 'idle' : app.tabRunState(tab)
             }}
             isDirty={isDirty}
-            isFrozen={(tab) => !isPageTab(tab) && tab.execution !== undefined}
+            isFrozen={(tab) => !isPageTab(tab) && isReadOnlyTab(tab)}
             tooltip={(tab) => {
               if (isPageTab(tab) || tab.execution === undefined) return undefined
               executions()
@@ -3235,7 +3237,7 @@ export function App(props: {
                 return board !== undefined && board.shared === undefined && backends().some((backend) =>
                   backend.baseUrl === board.baseUrl && backend.protocol === 'dinkster')
               }
-              return tab.execution === undefined && !collabTabs().has(tab.id) && backends().some((backend) => backend.protocol === 'dinkster')
+              return !isReadOnlyTab(tab) && !collabTabs().has(tab.id) && backends().some((backend) => backend.protocol === 'dinkster')
             }}
             onShare={(tab) => {
               app.activeTabId.set(tab.id)
@@ -3272,7 +3274,7 @@ export function App(props: {
             }}
             previews={(tab) => isPageTab(tab) ? undefined : tab.store.doc.previews}
             onSetPreviews={(tab, mode) => {
-              if (isPageTab(tab) || tab.execution !== undefined) return
+              if (isPageTab(tab) || isReadOnlyTab(tab)) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
             }}
           />
@@ -3330,7 +3332,7 @@ export function App(props: {
           }}>
             <CanvasViewControls
               drilled={paneEditorKind() === GRAPH_EDITOR_KIND && paneGraphStack().length > 1}
-              disabled={!paneActiveTab() || paneActiveTab()!.execution !== undefined}
+              disabled={!paneActiveTab() || isReadOnlyTab(paneActiveTab())}
               activeView={paneEditorKind()}
               appViewEnabled={appViewEnabled()}
               activeLens={paneCanvasLens()}
@@ -3379,7 +3381,7 @@ export function App(props: {
                 its transient popover state. A real tab switch (new id)
                 still remounts. The inner Show resolves the live tab object
                 reactively. */}
-            <Show when={paneEditorKind() === GRAPH_EDITOR_KIND ? paneActiveTab()?.id : undefined} keyed>
+            <Show when={paneEditorKind() === GRAPH_EDITOR_KIND && !paneActiveTab()?.readOnlyDocument ? paneActiveTab()?.id : undefined} keyed>
               {(_tabId) => (
                 <Show when={paneActiveTab()}>
                   {(tab) => (
@@ -3485,6 +3487,7 @@ export function App(props: {
       <Show when={managedContext().kind !== 'panel'}>
       <div class="shell" ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
+      <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
       <Show when={pendingClose()} keyed>
         {(pending) => (

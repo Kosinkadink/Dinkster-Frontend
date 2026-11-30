@@ -335,6 +335,25 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   expect(button('Set up').disabled).toBe(false)
 })
 
+it.each([
+  { reason: 'driver-too-old', driver: '1.18.40195', warning: 'Needs Intel driver 1.18.40196 or newer.' },
+  { reason: 'driver-too-old', driver: null, warning: 'Needs Intel driver 1.18.40196 or newer.' },
+  { reason: 'detection-tool-failed', driver: null, warning: 'Intel Arc B570: libze_intel_gpu failed, so its driver cannot be checked.' },
+] as const)('shows the Intel driver requirement for $reason with installed version $driver', async ({ reason, driver, warning }) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', async () => answer({ plan: {
+    ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [],
+    choices: [plan.choices![1]!], system: 'linux',
+    unusableCards: [{ id: '0', name: 'Intel Arc B570', vendor: 'intel', reason, driver, minimumDriver: '1.18.40196', tool: 'libze_intel_gpu' }],
+  }, activeJob: null }))
+  dispose = render(() => <SetupForm surface="editor" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(warning)
+  expect(document.querySelector('.setup-facts')?.textContent).toContain('Not chosen')
+  expect(button('Set up')).toBeUndefined()
+  expect(button('Use CPU only').disabled).toBe(false)
+})
+
 it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for repairable graphics and redetects repaired cards on %s', async (surface) => {
   vi.useFakeTimers()
   const unusable: SetupPlan['unusableCards'] = [

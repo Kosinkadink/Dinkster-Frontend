@@ -1,5 +1,6 @@
 import { jsonSameValue, type CommandInvocation, type Json } from '@dinkster/core'
 import { onCleanup, type Component } from 'solid-js'
+import { isReadOnlyTab } from '../editors.js'
 import { videoEditContext } from '../video-edit-context.js'
 import { VideoEditEditor } from '../VideoEditEditor.js'
 import {
@@ -25,7 +26,7 @@ const VideoEditImplementation: Component<WidgetEditorImplementationProps> = (pro
 
   const commit = (value: Json, strictDuration: boolean): void => {
     if (!live) return
-    if (ed.tab.execution || ed.tab.store.revision !== revision) { props.close(); return }
+    if (isReadOnlyTab(ed.tab) || ed.tab.store.revision !== revision) { props.close(); return }
     if (ed.target.kind !== 'input') {
       if (jsonSameValue(value, initial)) props.close()
       else props.commitValue(value)
