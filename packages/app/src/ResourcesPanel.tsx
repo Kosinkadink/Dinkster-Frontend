@@ -182,7 +182,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
               <For each={models(device).map((model) => model.key)}>{(key) => {
                 const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span title={model().item.displayName}>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
+                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
                   const selected = model()
                   void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId))
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>

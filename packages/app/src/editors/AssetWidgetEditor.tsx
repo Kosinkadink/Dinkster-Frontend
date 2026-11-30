@@ -788,7 +788,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                           <span>{candidate.virtualPath}</span>
                         </span>
                         <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
-                        <code title={candidate.digest}>{candidate.digest}</code>
+                        <code data-tooltip-label={candidate.digest} data-tooltip-visible-label>{candidate.digest}</code>
                       </button>
                     )}
                   </For>
