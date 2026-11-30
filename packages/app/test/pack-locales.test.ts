@@ -18,7 +18,7 @@ const schema: NodeSchema = {
   searchTerms: ['base-term'],
   validate: [
     { check: { formula: 'color == "red"' }, message: 'Choose red, not blue.', fixLabel: 'Use red',
-      fix: [{ step: 'set', field: 'color', value: 'red' }] },
+      fix: [{ step: 'set', field: 'color', value: { value: 'red' } }] },
     { check: { formula: 'true' }, message: 'No translation.', fixLabel: 'Keep the declared label', fix: [] },
     { check: { formula: 'true' }, message: 'toString', fix: [] },
   ],

@@ -89,7 +89,7 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
           category: 'proof',
           pack: 'proof',
           validate: [{ check: { formula: 'color == "red"' }, message: 'Choose red, not blue.', fixLabel: 'Use red',
-            fix: [{ step: 'set', field: 'color', value: 'red' }] }],
+            fix: [{ step: 'set', field: 'color', value: { value: 'red' } }] }],
           body: [
             {
               kind: 'input', id: 'color', label: 'RAW color', required: true,
