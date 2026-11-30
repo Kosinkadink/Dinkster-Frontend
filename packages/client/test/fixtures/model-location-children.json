@@ -2,6 +2,7 @@
   "available": {
     "location": "studio / models",
     "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
     "children": {
       "status": "available",
       "entries": [
@@ -17,6 +18,7 @@
   "truncated": {
     "location": "studio / models",
     "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
     "children": {
       "status": "truncated",
       "entries": [{ "name": "clip", "kinds": ["model/text-encoder"], "state": "available" }]
@@ -25,6 +27,7 @@
   "unavailable": {
     "location": "studio / models",
     "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
     "children": { "status": "unavailable", "reason": "permission-denied" }
   }
 }

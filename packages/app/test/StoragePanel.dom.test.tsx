@@ -12,6 +12,70 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('assigns an observed child inside its parent and refuses stale undo without losing another folder', async () => {
+  const parent = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
+  const other = { ...parent, id: 'models-backup', path: '/models-backup' }
+  let state: ModelSettingsState = {
+    settings: { version: 1, locations: [parent, other], downloadLocation: null },
+    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: [] })),
+    revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+  }
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const connection = new DinksterConnection({ id: asConnectionId('storage-discovery'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/models/settings' && init?.method === 'PUT') {
+        const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
+        if (body.revision !== state.revision) return json({ error: 'Model folders changed' }, 409)
+        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: false, mounts: [] })) }
+        return json(state)
+      }
+      if (path === '/api/models/settings') return json(state)
+      if (path === '/api/models/locations/models/children') return json({ location: 'models', revision: state.revision,
+        knownKinds: ['model/lora', 'model/vae'], children: { status: 'truncated', entries: [
+          { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
+          { name: 'portraits', kinds: [], state: 'available' },
+          { name: 'outside', kinds: [], state: 'symlink' },
+          { name: 'denied', kinds: [], state: 'unavailable' },
+        ] } })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ modelLocationId: 'models' }} />, root))
+  await vi.waitFor(() => expect(root.textContent).toContain('Not recognized: portraits'))
+  expect(root.textContent).toContain('This list is incomplete.')
+  expect(root.textContent).toContain('outside: symbolic link, not followed')
+  expect(root.textContent).toContain('denied: could not be read')
+  expect(root.textContent).not.toContain('Set what clip holds')
+  expect(root.textContent).not.toContain('Set what outside holds')
+  const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label)!
+  button('Set what portraits holds').click()
+  button('LoRAs').click()
+  await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
+  expect(state.settings.locations[2]).toEqual({ id: 'models-child', path: '/models/portraits', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-child"]')).not.toBeNull())
+  const parentRow = () => root.querySelector('[data-model-location="models"]')!
+  expect(parentRow().querySelector('[data-model-location="models-child"]')).not.toBeNull()
+  expect(parentRow().querySelector('[data-model-location="models-backup"]')).toBeNull()
+  expect(root.querySelectorAll('[data-model-location="models-child"]')).toHaveLength(1)
+  expect(root.textContent).not.toContain('Not recognized: portraits')
+  root.querySelector<HTMLButtonElement>('[data-model-location="models-child"] [aria-expanded="false"]')!.click()
+  button('Not this kind').click()
+  state = { ...state, revision: 'concurrent', settings: { ...state.settings, readFoldersWhileRunning: true } }
+  const confirm = () => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-confirmation button')].find((row) => row.textContent === 'Not this kind')!
+  confirm().click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('settings have been refreshed'))
+  await vi.waitFor(() => expect(root.querySelector('.dinkster-confirmation')).toBeNull())
+  expect(state.settings.locations).toHaveLength(3)
+  button('Not this kind').click()
+  confirm().click()
+  await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
+  expect(state.settings.readFoldersWhileRunning).toBe(true)
+  await vi.waitFor(() => expect(root.textContent).toContain('Not recognized: portraits'))
+  expect(root.querySelector('[data-model-location="models-child"]')).toBeNull()
+})
+
 it('loads the current account folders when account discovery supersedes the startup read', async () => {
   let release!: (response: Response) => void
   let started!: () => void
@@ -69,6 +133,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
         ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
@@ -135,7 +200,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.textContent).toContain('This folder cannot be reached.')
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
-  root.querySelector<HTMLButtonElement>('[data-model-location="models"] [aria-expanded="false"]')!.click()
+  expect(root.querySelector('[data-model-location="models"] [aria-expanded="true"]')).not.toBeNull()
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
@@ -243,6 +308,7 @@ it('shows live file and byte reading progress for mounts and grouped model folde
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'] }], changesAllowed: true }),
     onMountsChanged: (listener: () => void) => { changed = listener; return () => {} },
@@ -332,6 +398,7 @@ it('groups model grants under one folder and switches project membership without
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => settings,
     fetchMountLocations: async () => ({ mounts: all }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
     fetchModelSettings: async () => models,
     onMountsChanged: () => () => {},
     updateProjectFolders: async (ids: readonly string[], output: string) => {
