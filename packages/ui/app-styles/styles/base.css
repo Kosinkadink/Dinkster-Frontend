@@ -18,7 +18,7 @@ textarea {
   outline-offset: 2px;
 }
 
-html,
+:scope,
 body,
 #root {
   --image-canvas-checker: var(--dinkster-surface-raised);
