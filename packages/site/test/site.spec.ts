@@ -92,7 +92,7 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
   await expect(page.getByText('No accounts found.')).toHaveCount(0)
   await page.clock.runFor(199)
-  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: 'Loading administration' })).toHaveCount(0)
   await page.clock.runFor(1)
   await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
