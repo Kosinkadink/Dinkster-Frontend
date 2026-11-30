@@ -88,6 +88,7 @@ import {
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
+  ProductSwitch,
   ProductTable,
   ProductTextArea,
   ProductTextButton,
@@ -404,6 +405,8 @@ function Gallery() {
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
                   <ProductField label="Folder" layout="responsive"
+                    description={<ProductTextButton label="Choose another folder" onClick={() => setFormFolder('input/chosen')} />}
+                    controls={<div class="dinkster-actions"><ProductSwitch label="Run from this folder" checked={formRemember()} onChange={setFormRemember} /><span>Run from this folder</span></div>}
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
                     {(attributes) => <ProductPathInput {...attributes} value={formFolder()}

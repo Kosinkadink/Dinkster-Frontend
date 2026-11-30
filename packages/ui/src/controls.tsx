@@ -558,8 +558,9 @@ export function ProductField(props: (
   | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
 ) & {
-  description?: string
+  description?: JSX.Element
   error?: string
+  controls?: JSX.Element
   children: (attributes: {
     id: string
     'aria-describedby': string | undefined
@@ -592,6 +593,9 @@ export function ProductField(props: (
           </Show>
           {props.error || props.description}
         </p>
+      </Show>
+      <Show when={props.controls}>
+        <div class="dinkster-field-controls">{props.controls}</div>
       </Show>
     </div>
   )
