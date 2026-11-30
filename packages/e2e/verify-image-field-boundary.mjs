@@ -42,6 +42,59 @@ page.on("request", (request) => {
   }
 });
 page.on("pageerror", (error) => result.pageErrors.push(error.message));
+await page.addInitScript(() => {
+  window.__imageBoundaryResponses = [];
+  const fetchResponse = window.fetch;
+  window.fetch = async function (input, init) {
+    const response = await fetchResponse.call(this, input, init);
+    const request = input instanceof Request ? input : undefined;
+    const url = new URL(request?.url ?? String(input), window.location.href);
+    if (
+      (init?.method ?? request?.method ?? "GET").toUpperCase() === "POST" &&
+      url.pathname === "/api/assets/media"
+    ) {
+      try {
+        window.__imageBoundaryResponses.push({
+          status: response.status,
+          payload: await response.clone().json(),
+        });
+      } catch (error) {
+        window.__imageBoundaryResponses.push({
+          status: response.status,
+          error: String(error),
+        });
+      }
+    }
+    return response;
+  };
+  const openRequest = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...args) {
+    if (
+      method.toUpperCase() === "POST" &&
+      new URL(String(url), window.location.href).pathname ===
+        "/api/assets/media"
+    ) {
+      this.addEventListener(
+        "load",
+        () => {
+          try {
+            window.__imageBoundaryResponses.push({
+              status: this.status,
+              payload: JSON.parse(this.responseText),
+            });
+          } catch (error) {
+            window.__imageBoundaryResponses.push({
+              status: this.status,
+              error: String(error),
+            });
+          }
+        },
+        { once: true },
+      );
+    }
+    return openRequest.call(this, method, url, ...args);
+  };
+});
 try {
   if (mode !== "baseline") {
     const response = await fetch(
@@ -182,9 +235,18 @@ try {
     result.refused = true;
   } else {
     const response = await responsePending;
+    result.responses.push({ status: response.status() });
     assert.equal(response.status(), 201);
-    const payload = await response.json();
-    result.responses.push({ status: response.status(), payload });
+    await page.waitForFunction(
+      () => window.__imageBoundaryResponses.length === 1,
+    );
+    const captured = await page.evaluate(
+      () => window.__imageBoundaryResponses[0],
+    );
+    assert.equal(captured.status, response.status());
+    assert.equal(captured.error, undefined);
+    const payload = captured.payload;
+    result.responses[0].payload = payload;
     assert.equal(payload.asset.size, size);
     assert.equal(payload.asset.mediaType, "image/png");
     assert.match(payload.asset.digest, /^blake3:[0-9a-f]{64}$/);
