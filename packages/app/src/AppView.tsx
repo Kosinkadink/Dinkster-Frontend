@@ -36,10 +36,13 @@ import {
   effectiveWidgetDefault,
   exposedKey,
   exposedPreviewKey,
+  formatReadOnlyValue,
+  formatReadOnlyWidgetValue,
   hasPreviewSurface,
   uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
+  isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
   type ExposedPreview,
@@ -1822,9 +1825,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
     const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !videoControl()
-    const readOnlyValue = (): string => Array.isArray(liveRow().value) && listControl()
-      ? (liveRow().value as Json[]).map((item) => String(item)).join(', ')
-      : display(liveRow().value)
+    const readOnlyValue = (): string => {
+      const { value, spec } = liveRow()
+      return value === undefined ? message('appView.value.unset')
+        : spec !== undefined && isNumberWidget(spec)
+          ? formatReadOnlyWidgetValue(value, spec) : formatReadOnlyValue(value)
+    }
     const accessibleLabelId = `app-view-control-${createUniqueId()}`
     const label = (): string => {
       const current = row()

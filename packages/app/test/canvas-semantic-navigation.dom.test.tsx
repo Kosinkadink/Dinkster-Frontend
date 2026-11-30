@@ -67,17 +67,17 @@ describe('buildCanvasSemanticItems', () => {
       states: { source: { state: 'running', value: 0.5 } },
       badges: { sink: [{ id: 'core.problem.error', glyph: 'Error 2', color: '#000000' }] },
       rowProblems: { sink: { image: 'error' } },
-      outputTexts: { source: { text: 'Estimated locally\nfloat: 3.5\nint: 3', estimate: true } },
+      outputTexts: { source: { text: 'float: 3.5\nint: 3' } },
     })
 
     expect(items.map((item) => item.label)).toEqual([
-      'Node: Source, 0 inputs, 1 output, in Image pipeline, running 50 percent, live result estimated locally: float: 3.5, int: 3',
+      'Node: Source, 0 inputs, 1 output, in Image pipeline, running 50 percent, recorded result: float: 3.5, int: 3',
       'Button: Minimize Source',
       'Output: Image of Source, image, 1 connection',
       'Node: Sink, 1 input, 0 outputs, in Image pipeline, muted, error 2',
       'Button: Minimize Sink',
       'Input: Image of Sink, image, optional, error, 1 connection',
-      'Row: strength of Sink, 0.50',
+      'Row: strength of Sink, 0.5',
       'Row: caption of Sink, two lines',
       'Row: note of Sink, empty',
       'Link: Source.Image to Sink.Image, image',

@@ -26,6 +26,7 @@
 
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { t } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import type { DynamicPortState, GraphDef, Json, NodeData } from '../format/document.js'
 import { boundaryItems } from '../format/document.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
@@ -2920,7 +2921,7 @@ function elaboratePass(
     const outcome = labelled(found)
     items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope) }
     if (outcome.state === 'default') {
-      const shown = typeof outcome.value === 'string' ? outcome.value : JSON.stringify(outcome.value)
+      const shown = formatReadOnlyValue(outcome.value)
       diagnostics.push(diag('warning', 'schema', 'automatic.default',
         `Could not work out ${item.spec.displayName ?? item.spec.id}. Using the default, ${shown}.`, {
           ...(options.nodeId !== undefined ? { anchor: { port: { node: options.nodeId, port: asPortId(item.address.port) } } } : {}),

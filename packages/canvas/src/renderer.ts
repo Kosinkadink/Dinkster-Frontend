@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   LAST_RUN_BADGE,
@@ -77,9 +77,9 @@ export interface PinSlice {
   readonly color: string
 }
 
-/** Generic one-line JSON display used by non-widget data panels. */
+/** Read-only values; string companions keep their first line, flat lists keep one line per item. */
 export const companionText = (value: Json): string =>
-  (typeof value === 'string' ? value : JSON.stringify(value)).split('\n')[0] ?? ''
+  typeof value === 'string' ? value.split('\n')[0] ?? '' : formatReadOnlyValue(value)
 
 /**
  * The first MultiType divider sits perpendicular to the node border,
@@ -326,7 +326,7 @@ export const companionWords = (companion: CompanionDisplay): string | undefined 
  * what a run brought, rather than in the shared read-only style of a field.
  * In the raised look an editor shown in the node does when the value is
  * known exactly, so its look does not depend on how the value became known;
- * an estimated, unproven or cached value keeps the shared style and its cue.
+ * an unproven or cached value keeps the shared style and its cue.
  */
 export function drawsPassedValueAsEditor(
   row: Extract<LayoutRow, { kind: 'widget' }>,
@@ -334,7 +334,7 @@ export function drawsPassedValueAsEditor(
   tokens: DesignTokens,
 ): boolean {
   return tokens.widgetRowLook === 'raised-editors' && IN_NODE_EDITORS[row.viewId] !== undefined &&
-    companion.stale !== true && (companion.state === undefined || companion.state === 'expected')
+    companion.stale !== true && (companion.state === undefined || companion.state === 'expected' || companion.state === 'estimate')
 }
 
 /** node id -> widget row valueKey -> companion. Derived, never stored. */
@@ -4335,16 +4335,19 @@ export class CanvasRenderer {
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
           ctx.globalAlpha = rowAlpha * paint.fallback.opacity
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
+          const lines = row.text.split('\n')
           const labelZone = shareRowWidth(usable, measureWidth(ctx, row.label) + paint.labelWidthPadding,
-            measureWidth(ctx, row.text) + paint.fallbackValueWidthPadding, true)
+            Math.max(...lines.map((line) => measureWidth(ctx, line))) + paint.fallbackValueWidthPadding, true)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           ctx.fillText(fitText(ctx, row.label, Math.max(0, labelZone - paint.labelClipPadding)),
             node.x + t.padX + paint.fallback.textInset, rowY + row.height / 2)
           ctx.fillStyle = t.colors.value
           ctx.textAlign = 'right'
-          ctx.fillText(fitText(ctx, row.text, Math.max(0, usable - labelZone)),
-            node.x + l.width - t.padX - paint.fallback.textInset, rowY + row.height / 2)
+          for (const [index, line] of lines.entries()) {
+            ctx.fillText(fitText(ctx, line, Math.max(0, usable - labelZone)),
+              node.x + l.width - t.padX - paint.fallback.textInset, rowY + t.rowHeight * (index + 0.5))
+          }
           ctx.textAlign = 'left'
           ctx.globalAlpha = rowAlpha
           // A problem on this stored value outlines its row.
@@ -4463,7 +4466,7 @@ export class CanvasRenderer {
         // from real imagery even without color.
         const stateLabel = preview.state === 'cached'
           ? 'last resolved'
-          : preview.state === 'estimate' ? '\u2248 estimated' : undefined
+          : preview.state === 'estimate' ? '\u2248 before running' : undefined
         const countLabel = (preview.count ?? 0) > 1
           ? `${(preview.index ?? 0) + 1}/${preview.count}`
           : undefined
@@ -4502,9 +4505,7 @@ export class CanvasRenderer {
         ? t.colors.companionUnproven
         : outputText.error === true
           ? t.colors.error
-          : outputText.estimate === true
-            ? t.colors.companionEstimate
-            : t.colors.companionValue
+          : t.colors.companionValue
       const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
@@ -4565,13 +4566,13 @@ export class CanvasRenderer {
         })
       }
     } else if (l.preview?.compact === true && contentDetail) {
-      // A node that can show a preview always says so, before its first picture too.
+      // A node that can show a preview always says so, before its first result too.
       this.paintPreviewCaption(ctx, {
         x: node.x + l.preview.x,
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
@@ -5575,7 +5576,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   }
   if (args.companion !== undefined) {
     const words = companionWords(args.companion)
-    const formatted = words ?? formatWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? ''
+    const formatted = words ?? formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? ''
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     const field = widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
     const companionZone = shareRowWidth(field.right - field.left, lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + paint.labelWidthPadding)
@@ -5858,12 +5859,8 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
-  const estimate = companion.state === 'estimate'
   const words = companionWords(companion)
-  // The approx prefix keeps a mirror-computed estimate distinguishable from
-  // an execution-recorded value even without color.
-  const prefix = estimate ? '\u2248 ' : ''
-  const text = words ?? prefix + (summary?.text ?? formatWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
+  const text = words ?? (summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
@@ -5884,13 +5881,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
     ? tokens.colors.label
     : unproven
       ? tokens.colors.companionUnproven
-      : estimate ? tokens.colors.companionEstimate : tokens.colors.companionValue
+      : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right
   const parts = summary === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
-    : [{ text: prefix }, ...fitSummaryParts(ctx, summary, Math.max(0, availableWidth - measureWidth(ctx, prefix)))]
+    : fitSummaryParts(ctx, summary, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
   paintSummaryParts(ctx, parts, textRight, textY, tokens)

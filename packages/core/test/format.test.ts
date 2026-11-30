@@ -20,6 +20,25 @@ const loadFixture = (name: string): unknown =>
 const errorsOf = (diags: readonly Diagnostic[]) => diags.filter((d) => d.severity === 'error')
 
 describe('golden workflow fixtures', () => {
+  it('drops obsolete per-node result choices without changing workflow inputs', () => {
+    const raw = loadFixture('subgraph') as JsonObject
+    const graphs = raw['graphs'] as Record<string, JsonObject>
+    const expected = loadDocument(raw).document!
+    let value = false
+    for (const graph of Object.values(graphs)) {
+      for (const node of Object.values(graph['nodes'] as Record<string, Record<string, Json>>)) {
+        node['mirrorPreviews'] = value
+        value = !value
+      }
+    }
+    const original = structuredClone(raw)
+    const result = loadDocument(raw)
+    expect(errorsOf(result.diagnostics)).toEqual([])
+    expect(result.document).toEqual(expected)
+    expect(raw).toEqual(original)
+    expect(loadDocument(JSON.parse(JSON.stringify(result.document))).document).toEqual(expected)
+  })
+
   for (const name of ['minimal', 'subgraph']) {
     it(`${name}.json loads without error diagnostics`, () => {
       const result = loadDocument(loadFixture(name))
