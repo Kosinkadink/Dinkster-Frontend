@@ -144,10 +144,11 @@ describe('default backend', () => {
   it('retires a catalog read when account discovery changes its principal and still reports current failures', async () => {
     let finishCatalog!: (response: Response) => void
     let failCatalog = false
+    let principalRevision = 'local-account'
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const path = new URL(String(input), 'http://test').pathname
       if (path === '/api/account') return Response.json({ available: true, canStartSignIn: true,
-        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local-account' })
+        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision })
       if (path === '/api/nodes') {
         if (failCatalog) return new Response(null, { status: 500 })
         return new Promise<Response>((resolve) => { finishCatalog = resolve })
@@ -156,8 +157,10 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
+    await backend.connection.accountStatus()
     const initial = app.refreshBackendSchemas(backend)
     await vi.waitFor(() => expect(finishCatalog).toBeTypeOf('function'))
+    principalRevision = 'another-account'
     await backend.connection.accountStatus()
     finishCatalog(Response.json(nodesPayload))
     await initial

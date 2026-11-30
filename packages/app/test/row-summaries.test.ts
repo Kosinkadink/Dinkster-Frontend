@@ -457,7 +457,7 @@ describe('pointing at a row reads out its whole value without changing it', () =
 
   it('reads the full save prefix and names a project-default target without inventing a mount', () => {
     const spec = specOf('SAVE_TARGET', { suffix: '.png' })
-    const naming = 'Subfolders and filename stem only. The writer adds numbering and .png.'
+    const naming = 'A number and .png are added to the name. Use / for a sub-folder.'
     expect(readout(spec, { mount: 'renders', prefix: 'a-long-session/nested/frame' }))
       .toEqual(['Value: renders/a-long-session/nested/frame', naming])
     expect(readout(spec, { prefix: 'nested/frame' }))

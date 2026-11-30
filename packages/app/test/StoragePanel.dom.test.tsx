@@ -252,12 +252,13 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
-it('loads the current account folders when account discovery supersedes the startup read', async () => {
+it('loads the current account folders when an account switch supersedes the startup read', async () => {
   let release!: (response: Response) => void
   let started!: () => void
   const pending = new Promise<Response>((resolve) => { release = resolve })
   const reading = new Promise<void>((resolve) => { started = resolve })
   let startup = true
+  let principalRevision = 'local'
   const mounts = [{ id: 'current', mode: 'read', state: 'ready', path: '/current' }]
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   const connection = new DinksterConnection({
@@ -265,7 +266,7 @@ it('loads the current account folders when account discovery supersedes the star
     fetchFn: async (url) => {
       const path = new URL(url).pathname
       if (path === '/api/account') return json({ available: true, canStartSignIn: true, signInUnavailableReason: null,
-        signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' })
+        signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision })
       if (path === '/api/mounts') {
         if (startup) { startup = false; started(); return pending }
         return json({ mounts, mountChangesAllowed: true })
@@ -278,9 +279,11 @@ it('loads the current account folders when account discovery supersedes the star
       throw new Error(`Unexpected request: ${path}`)
     },
   })
+  await connection.accountStatus()
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await reading
+  principalRevision = 'another-account'
   await connection.accountStatus()
   release(json({ mounts: [{ id: 'obsolete', mode: 'read', state: 'ready' }], mountChangesAllowed: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="current"]')).not.toBeNull())

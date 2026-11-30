@@ -799,7 +799,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                 <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
               </section>
             </Show>
-            <Show when={assetError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+            <Show when={assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
             <div class="asset-editor-body">
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
               <header class="asset-section-heading">
@@ -828,7 +828,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
               </Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
                 <Show when={usesLogicalModelSource()}>
-                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
                 </Show>
                 <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
                   <Show when={logicalModelsLoading()}>

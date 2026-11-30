@@ -1,7 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import X from 'lucide-solid/icons/x'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductField, ProductIconButton, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductField, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
@@ -115,7 +114,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
     <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={refresh} /> : undefined} />}</Show>
-    <Show when={error()}><ProductNotice tone="error">{message('modelProvider.error')} <ProductIconButton icon={X} label={message('modelProvider.dismiss')} onClick={() => setError(false)} /></ProductNotice></Show>
+    <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
     <ProductNotice tone="info">{message('modelProvider.privacy')}</ProductNotice>
     <Show when={status() && !loadError()}><p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p></Show>
     <Show when={flow()}>{(current) => <>

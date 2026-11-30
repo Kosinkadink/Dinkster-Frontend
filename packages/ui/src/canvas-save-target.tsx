@@ -1,7 +1,9 @@
 import { For, Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { CanvasEditorChoiceList } from './canvas-editor.js'
+import { ProductIcon } from './controls.js'
 import {
   CanvasSideLink,
   CanvasSidePart,
@@ -260,7 +262,8 @@ export function CanvasTargetBox(props: {
         />
       </div>
       <Show when={props.prefixProblem}>
-        <p id={problemId} class="dinkster-canvas-target-note">
+        <p id={problemId} class="dinkster-field-error dinkster-canvas-target-note" role="alert">
+          <ProductIcon icon={CircleAlert} />
           {props.prefixProblem}
         </p>
       </Show>
