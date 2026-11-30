@@ -109,7 +109,7 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light' }) {
     <figcaption class="dinkster-metadata">{used() ? 'After Use 85: 85 outputs, no estimate box.'
       : props.state === 'reading' || props.state === 'unavailable'
         ? `${props.state}: visual fixture; no asset provider connected.`
-        : props.state === 'drop' ? 'Estimate drop: wired Item 2 stays dimmed and gives nothing.'
+        : props.state === 'drop' ? '1 estimated, 3 stored: no lower-count offer. Dimming and skipped execution are not demonstrated here.'
         : props.state === 'limit' ? 'Above declared limit: Use is disabled.'
         : props.state === 'problem' ? 'Problem first, neutral offer 8px below.'
         : '3 stored, 85 estimated. Press Use 85 to add outputs.'}</figcaption>
