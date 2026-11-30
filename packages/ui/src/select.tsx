@@ -14,6 +14,7 @@ import { Check, ChevronDown } from 'lucide-solid'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
+import { createListPointer } from './list-pointer.js'
 
 export interface ProductSelectOption {
   readonly value: string
@@ -66,6 +67,7 @@ export function ProductSelect(
     ''
   const [open, setOpen] = createSignal(false)
   const [active, setActive] = createSignal(-1)
+  const pointer = createListPointer(setActive)
   let trigger!: HTMLButtonElement
   let list!: HTMLDivElement
   let typed = ''
@@ -114,6 +116,7 @@ export function ProductSelect(
   }
   const show = (index = initial()) => {
     if (local.disabled || !local.options.length) return
+    pointer.keyboard()
     setActive(index)
     setOpen(true)
     queueMicrotask(place)
@@ -141,6 +144,7 @@ export function ProductSelect(
     }
   }
   const keydown = (event: KeyboardEvent) => {
+    pointer.keyboard()
     if (event.key === 'Tab') {
       close()
       return
@@ -208,8 +212,10 @@ export function ProductSelect(
     if (!open()) return
     if (!enabled(active())) setActive(initial())
     void [options, selected]
+    pointer.shouldReveal()
     queueMicrotask(() => {
       place()
+      if (!pointer.shouldReveal()) return
       const row = list?.querySelector<HTMLElement>(
         `#${CSS.escape(optionId(active()))}`,
       )
@@ -276,7 +282,7 @@ export function ProductSelect(
         aria-expanded={open()}
         aria-controls={open() ? listId : undefined}
         aria-activedescendant={
-          open() && active() >= 0 ? optionId(active()) : undefined
+          open() && pointer.visible() && active() >= 0 ? optionId(active()) : undefined
         }
         onClick={() => (open() ? close() : show())}
         onKeyDown={keydown}
@@ -294,6 +300,10 @@ export function ProductSelect(
             id={listId}
             role="listbox"
             class="floating-surface dinkster-select-list"
+            onWheel={pointer.wheel}
+            onPointerLeave={pointer.leave}
+            onPointerDown={pointer.wheel}
+            onScroll={() => pointer.scroll(list)}
             data-density={
               trigger.closest('[data-density]')?.getAttribute('data-density') ??
               undefined
@@ -312,10 +322,10 @@ export function ProductSelect(
                   class="dinkster-canvas-list-option"
                   aria-selected={option.value === value()}
                   aria-disabled={option.disabled === true}
-                  data-active={index() === active()}
+                  data-active={pointer.visible() && index() === active()}
                   onPointerDown={(event) => event.preventDefault()}
-                  onPointerMove={() => {
-                    if (enabled(index())) setActive(index())
+                  onPointerMove={(event) => {
+                    if (enabled(index())) pointer.move(event, index())
                   }}
                   onClick={() => pick(index())}
                 >

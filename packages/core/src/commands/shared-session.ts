@@ -69,7 +69,7 @@ import type {
   SharedReplayPreparation,
 } from './contract.js'
 import { predictAllocatedId } from './alloc.js'
-import { isValidActorId } from '../ids.js'
+import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
 import { DocumentStore, jsonSameValue, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
@@ -215,11 +215,6 @@ interface HistoryRecord {
 const hasErrors = (diags: readonly Diagnostic[]): boolean =>
   diags.some((d) => d.severity === 'error')
 
-const defaultActorId = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `a${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffffff).toString(36)}`
-
 function sharedRetainedDocuments(
   current: WorkflowDocument,
   confirmed: WorkflowDocument,
@@ -317,7 +312,7 @@ class SharedDocumentSession implements DocumentSession {
     options?: SharedSessionOptions,
   ) {
     this.connection = connection
-    this.actorId = options?.actorId ?? defaultActorId()
+    this.actorId = options?.actorId ?? uuidv4()
     this.clock = options?.clock ?? Date.now
     this.retryDelay = options?.retryDelay ?? (() => new Promise((r) => setTimeout(r, 1000)))
     this.sink =

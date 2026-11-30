@@ -317,11 +317,6 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { assets: [] } })
   } else if (path.endsWith('/api/templates')) {
     await route.fulfill({ json: { templates: [] } })
-  } else if (path.endsWith('/api/docs')) {
-    await route.fulfill({ json: { docs: [{
-      pack: 'guide-fixture', kind: 'guide', id: 'read-a-guide', defaultLocale: 'en',
-      locales: { en: { title: 'Read a guide', summary: 'Learn from a connected pack.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-    }] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
   } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
@@ -568,7 +563,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'disconnected')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
+  await expect(page.locator('.status-catalog')).toHaveText('Node types unavailable')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status

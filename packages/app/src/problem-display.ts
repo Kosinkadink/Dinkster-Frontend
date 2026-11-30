@@ -397,8 +397,9 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
         ...(place.nodeId === undefined ? {} : { nodeId: place.nodeId }),
         ...(place.instancePath === undefined ? {} : { instancePath: place.instancePath }), lines: [] }
       const row = place.nodeId === undefined ? undefined : diagnosticRow(diagnostic, place.nodeId, undefined)
+      const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
       if (!group.lines.some((line) => line.row === row && line.diagnostic.code === diagnostic.code &&
-        line.diagnostic.message === diagnostic.message)) {
+        (rule === undefined ? line.diagnostic.message === diagnostic.message : line.diagnostic.data?.['rule'] === rule))) {
         group.lines.push({ kind: problemKindOf(diagnostic), diagnostic, ...(row === undefined ? {} : { row }) })
       }
       groups.set(key, group)

@@ -124,6 +124,120 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   await expect(warning).toHaveCount(1)
 })
 
+test('Problems shows each declared rule once per occurrence and edits its intended field', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RepeatedRuleSource', displayName: 'Rule source', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'section', id: 'size', displayName: 'Size', collapsedByDefault: true, rows: [
+          { kind: 'input', id: 'w', type: { kind: 'concrete', name: 'INT' }, optional: false,
+            widget: { widgetType: 'INT', options: {}, default: 3 } },
+        ] },
+        { kind: 'input', id: 'h', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'flag', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false,
+          widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+        { kind: 'input', id: 'curve', type: { kind: 'concrete', name: 'CURVE' }, optional: false,
+          widget: { widgetType: 'CURVE', options: {} } },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
+      ],
+      validate: ['w <= 6', 'w % 2 == 0', 'h % 2 == 0'].map((formula) => ({
+        check: { formula }, message: 'Use a smaller even value', fix: [],
+      })),
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeated-rule-causes', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: {
+          target: { id: 'target', type: 'RepeatedRuleSource', title: 'Root source', values: { w: 4, h: 6 } },
+          first: { id: 'first', type: '#inner', title: 'First detail', values: {} },
+          second: { id: 'second', type: '#inner', title: 'Second detail', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 4 },
+        inner: { id: 'inner', name: 'Detail pass', boundary: { body: [] }, nodes: {
+          target: { id: 'target', type: 'RepeatedRuleSource', title: 'Inner source', values: { w: 9, h: 11 } },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+      },
+      view: { graphs: {} },
+    }, 'Repeated rule causes')
+    await app.queue(app.activeTab()!)
+    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.root',
+      message: 'Root notice', refs: [{ graphId: 'root', nodeId: 'target' }] }])
+  })
+  const panel = page.getByTestId('problems-panel')
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const root = panel.getByRole('group', { name: 'Root source', exact: true })
+  for (const [view, occurrence] of [['root', undefined], ['first', first], ['second', second], ['back-to-root', root]] as const) {
+    if (occurrence !== undefined) {
+      await occurrence.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get()))
+        .toEqual(view === 'back-to-root' ? [] : [view])
+      await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+    }
+    for (const block of [first, second]) {
+      const lines = block.getByTestId('problem-box-line')
+      await expect(lines).toHaveCount(3)
+      await expect(lines.filter({ hasText: 'w: Use a smaller even value' })).toHaveCount(2)
+      await expect(lines.filter({ hasText: 'h: Use a smaller even value' })).toHaveCount(1)
+      await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
+    }
+    await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
+    await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
+  }
+  const input = page.getByTestId('widget-editor').locator('input')
+  for (const [instance, block] of [['first', first], ['second', second]] as const) {
+    for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
+      for (const start of [root, instance === 'first' ? second : first]) {
+        await start.click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+        if (field === 'w') await page.evaluate(async () => {
+          const app = window.__dinksterTest!.app
+          await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
+            params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
+        })
+        const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+        await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
+          .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+        await expect(input).toBeFocused()
+        await expect(input).toHaveValue(value)
+        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([instance])
+        expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+        await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
+        await page.screenshot({ path: evidencePath('problems-field-editor', `${instance}-${field}-${start === root ? 'root' : 'other'}.png`) })
+        await input.press('Escape')
+      }
+    }
+  }
+  await first.getByTestId('problem-box-line').filter({ hasText: 'w: Use a smaller even value' })
+    .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+  await expect(input).toBeFocused()
+  await input.fill('4')
+  await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['inner']!.nodes['target']!.values['w'])).toBe(4)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.reportProblems(app.activeTab()!.id, ['flag', 'curve'].map((valueKey) => ({
+      severity: 'error' as const, origin: 'runtime' as const, code: 'runtime.field', message: `${valueKey} needs editing`,
+      refs: [{ graphId: 'root', nodeId: 'target', valueKey }],
+    })))
+  })
+  const values = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+  for (const field of ['flag', 'curve']) {
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      await root.getByTestId('problem-box-line').filter({ hasText: `${field} needs editing` })
+        .getByRole('button', { name: 'Edit field', exact: true }).click()
+      await expect(page.getByTestId('graph-canvas')).toBeFocused()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
+      expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(values)
+      if (field === 'curve') await expect(page.locator('.node-editor-space-overlay[data-node-id="target"][data-value-key="curve"]')).toBeVisible()
+    }
+    await page.screenshot({ path: evidencePath('problems-field-editor', `${field}-focused.png`) })
+  }
+})
+
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app

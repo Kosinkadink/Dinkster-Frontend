@@ -229,7 +229,16 @@ function SettingField(props: {
       onReset={resetValue} onCopyId={() => props.onCopyId(definition.id)}>{control()}</ProductSettingRow>
 }
 
+export interface SettingsViewState {
+  readonly group: string
+  readonly query: string
+}
+
 export function SettingsDialog(props: {
+  readonly autofocusSearch?: boolean | undefined
+  readonly onClose?: () => void
+  readonly initialView?: SettingsViewState | undefined
+  readonly onViewChange?: (view: SettingsViewState) => void
   readonly settings: SettingsRegistry
   readonly commands: CommandRegistry
   readonly keybindings: KeybindingRegistry
@@ -248,7 +257,7 @@ export function SettingsDialog(props: {
   let searchInput!: HTMLInputElement
   const changed = useSignal(props.settings.changed)
   const locale = useSignal(activeLocale)
-  const [query, setQuery] = createSignal('')
+  const [query, setQuery] = createSignal(props.initialView?.query ?? '')
   const definitions = () => { changed(); return searchableSettingsDefinitions(props.settings.list()) }
   const shortcutCommands = createMemo(() => (changed(), props.commands.list()), undefined, {
     equals: (previous, next) => previous.length === next.length && previous.every((command, index) => command === next[index]),
@@ -280,7 +289,8 @@ export function SettingsDialog(props: {
     }
     return message(`settingsPage.section.${section}`)
   }
-  const [group, setGroup] = createSignal('general')
+  const [group, setGroup] = createSignal(props.initialView?.group ?? 'general')
+  createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
@@ -350,6 +360,10 @@ export function SettingsDialog(props: {
   const clearSearch = (): void => {
     setQuery('')
     searchInput.focus()
+  }
+  const closeSearch = (): void => {
+    if (searching()) clearSearch()
+    else props.onClose?.()
   }
   const settingRow = (d: SettingDefinition, markQuery?: string) => {
     const kind = automaticFixKinds.find((kind) => kind.setting === d.id)
@@ -435,7 +449,7 @@ export function SettingsDialog(props: {
     }}>
       <Show when={copyError()}><ProductErrorBanner onDismiss={() => setCopyError('')}>{copyError()}</ProductErrorBanner></Show>
       <ProductSettingsPage title={message('settingsDialog.search.regionAria')} groupsLabel={message('settingsDialog.category.regionAria')} groups={groups()} group={group()} onGroup={selectGroup}
-        search={{ label: message('settingsDialog.search.label'), placeholder: message('settingsDialog.search.placeholder'), get query() { return query() }, onQuery: (next) => { setQuery(next); setCurrent(''); setCapture(undefined) }, get groups() { return searchGroups() }, get current() { return current() }, onCurrent: setCurrent, onActivate: activate, onClose: clearSearch, inputRef: (input) => { searchInput = input }, empty: { title: message('settingsDialog.search.emptyTitle'), detail: message('settingsDialog.search.emptyBody') } }}>
+        search={{ autofocus: props.autofocusSearch === true, label: message('settingsDialog.search.label'), placeholder: message('settingsDialog.search.placeholder'), get query() { return query() }, onQuery: (next) => { setQuery(next); setCurrent(''); setCapture(undefined) }, get groups() { return searchGroups() }, get current() { return current() }, onCurrent: setCurrent, onActivate: activate, onClose: closeSearch, inputRef: (input) => { searchInput = input }, empty: { title: message('settingsDialog.search.emptyTitle'), detail: message('settingsDialog.search.emptyBody') } }}>
         <For each={sections()}>{(section) => <ProductSettingsSection title={sectionLabel(group(), section)}>
           <For each={visible().filter((d) => location(d).section === section)}>{(d) => settingRow(d)}</For>
           <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
