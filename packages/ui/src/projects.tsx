@@ -176,17 +176,17 @@ export function ProductProjectListHeader(props: {
   id: string
   title: string
   newLabel: string
-  onNew: () => void
+  onNew?: (() => void) | undefined
 }) {
   return (
     <header class="dinkster-projects-list-header">
       <h1 id={props.id} class="dinkster-title">
         {props.title}
       </h1>
-      <ProductButton onClick={() => props.onNew()}>
+      <Show when={props.onNew}><ProductButton onClick={() => props.onNew?.()}>
         <ProductIcon icon={Plus} />
         {props.newLabel}
-      </ProductButton>
+      </ProductButton></Show>
     </header>
   )
 }
@@ -479,6 +479,7 @@ export interface ProductProjectFact {
   value: JSX.Element
   detail?: string | undefined
   note?: JSX.Element
+  noteAlign?: 'row' | 'value'
   action?: JSX.Element
 }
 
@@ -621,7 +622,7 @@ export function ProductProjectFacts(props: {
                       {item.action}
                     </dd>
                     <Show when={item.note}>
-                      <dd class="dinkster-project-fact-note">{item.note}</dd>
+                      <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
                     </Show>
                   </div>
                 )}
