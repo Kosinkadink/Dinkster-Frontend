@@ -85,6 +85,12 @@
 .storage-folders > .dinkster-disclosure[open] > summary > .dinkster-icon { transform: rotate(90deg); }
 .storage-folders > .dinkster-disclosure > .dinkster-stack { margin-top: var(--dinkster-space-8); }
 .storage-folder-description { display: grid; min-width: 0; gap: var(--dinkster-space-4); }
+.storage-other-children { min-width: 0; }
+.storage-other-children > p { margin: 0 0 var(--dinkster-space-4); }
+.storage-child-row { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); padding-block: var(--dinkster-space-8); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
+.storage-child-row > .dinkster-mono { min-width: 0; overflow-wrap: anywhere; }
+.storage-child-row > :last-child { flex: none; }
+.storage-child-kind { display: flex; align-items: center; gap: var(--dinkster-space-8); }
 .storage-folders .dinkster-row-status { display: grid; gap: var(--dinkster-space-4); }
 .storage-save-warning { display: flex; align-items: flex-start; gap: var(--dinkster-space-8); }
 .storage-save-warning > span { flex: 1; min-width: 0; }

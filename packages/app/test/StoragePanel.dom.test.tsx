@@ -17,7 +17,7 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   const other = { ...parent, id: 'models-backup', path: '/models-backup' }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [parent, other], downloadLocation: null },
-    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: [] })),
+    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: row.id === 'models' ? ['models-portraits'] : [] })),
     revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
   let unavailable = false
@@ -25,11 +25,14 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   const connection = new DinksterConnection({ id: asConnectionId('storage-discovery'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url, init) => {
       const path = new URL(url).pathname
-      if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
+        { id: 'models-portraits', path: '/models/portraits', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
+        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7 })),
+      ], mountChangesAllowed: true })
       if (path === '/api/models/settings' && init?.method === 'PUT') {
         const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
         if (body.revision !== state.revision) return json({ error: 'Model folders changed' }, 409)
-        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: false, mounts: [] })) }
+        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: true, mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-portraits'] : [] })) }
         return json(state)
       }
       if (path === '/api/models/settings') return json(state)
@@ -37,6 +40,7 @@ it('assigns an observed child inside its parent and refuses stale undo without l
         knownKinds: ['model/lora', 'model/vae'], children: unavailable ? { status: 'unavailable', reason: 'permission-denied' } : { status: 'truncated', entries: [
           { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
           { name: 'portraits', kinds: [], state: 'available' },
+          { name: 'style-experiments', kinds: [], state: 'available' },
           { name: 'outside', kinds: [], state: 'symlink' },
           { name: 'denied', kinds: [], state: 'unavailable' },
         ] } })
@@ -44,45 +48,45 @@ it('assigns an observed child inside its parent and refuses stale undo without l
     } })
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ modelLocationId: 'models' }} />, root))
-  await vi.waitFor(() => expect(root.textContent).toContain('Not recognized: portraits'))
-  expect(root.textContent).toContain('This list is incomplete.')
-  expect(root.textContent).toContain('outside: symbolic link, not followed')
-  expect(root.textContent).toContain('denied: could not be read')
-  expect(root.textContent).not.toContain('Set what clip holds')
-  expect(root.textContent).not.toContain('Set what outside holds')
+  await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
+  expect(root.textContent).not.toContain('This list is incomplete.')
+  expect(root.textContent).not.toContain('outside')
+  expect(root.querySelector('[data-model-child="denied"]')?.textContent).toContain('Could not read')
+  expect(root.querySelector('[data-model-child="clip"]')).toBeNull()
   const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label)!
-  button('Set what portraits holds').click()
+  const parentRow = () => root.querySelector('[data-model-location="models"]')!
+  const childNames = () => [...parentRow().querySelectorAll('[data-model-child]')].map((row) => row.getAttribute('data-model-child'))
+  const before = childNames()
+  expect(parentRow().textContent).toContain('7 models')
+  root.querySelector<HTMLButtonElement>('[data-model-child="portraits"] button')!.click()
   button('LoRAs').click()
   await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
-  expect(state.settings.locations[2]).toEqual({ id: 'models-child', path: '/models/portraits', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
-  await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-child"]')).not.toBeNull())
-  const parentRow = () => root.querySelector('[data-model-location="models"]')!
-  expect(parentRow().querySelector('[data-model-location="models-child"]')).not.toBeNull()
+  expect(state.settings.locations[2]).toEqual({ id: 'models-portraits', path: '/models/portraits', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Not this kind'))
+  expect(root.querySelector('[data-model-location="models-portraits"]')).toBeNull()
   expect(parentRow().querySelector('[data-model-location="models-backup"]')).toBeNull()
-  expect(root.querySelectorAll('[data-model-location="models-child"]')).toHaveLength(1)
-  expect(root.textContent).not.toContain('Not recognized: portraits')
-  root.querySelector<HTMLButtonElement>('[data-model-location="models-child"] [aria-expanded="false"]')!.click()
-  button('Not this kind').click()
+  expect(childNames()).toEqual(before)
+  expect(parentRow().textContent).toContain('7 models')
+  expect(root.querySelector('.dinkster-toast-message')).toBeNull()
   state = { ...state, revision: 'concurrent', settings: { ...state.settings, readFoldersWhileRunning: true } }
-  const confirm = () => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-confirmation button')].find((row) => row.textContent === 'Not this kind')!
-  confirm().click()
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('settings have been refreshed'))
-  await vi.waitFor(() => expect(root.querySelector('.dinkster-confirmation')).toBeNull())
+  button('Not this kind').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Model folders changed elsewhere. Try again.'))
+  expect(root.querySelector('.dinkster-confirmation')).toBeNull()
   expect(state.settings.locations).toHaveLength(3)
   button('Not this kind').click()
-  confirm().click()
   await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
   expect(state.settings.readFoldersWhileRunning).toBe(true)
-  await vi.waitFor(() => expect(root.textContent).toContain('Not recognized: portraits'))
-  expect(root.querySelector('[data-model-location="models-child"]')).toBeNull()
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Set kind'))
+  expect(childNames()).toEqual(before)
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  expect(root.querySelector('.dinkster-toast-message')).toBeNull()
   unavailable = true
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
-  await vi.waitFor(() => expect(parentRow().textContent).toContain('Sub-folders could not be read.'))
-  expect(parentRow().textContent).not.toContain('Not recognized:')
-  expect(parentRow().textContent).not.toContain('Set what portraits holds')
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('This folder cannot be reached'))
+  expect(root.querySelector('[data-model-child="portraits"]')).toBeNull()
   button('Try again').click()
-  await vi.waitFor(() => expect(parentRow().textContent).toContain('Sub-folders could not be read.'))
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('This folder cannot be reached'))
 })
 
 it('loads the current account folders when account discovery supersedes the startup read', async () => {
@@ -162,7 +166,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached.')
-  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[role="note"]')]
+  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
@@ -170,10 +174,10 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studioWarnings = warnings('[data-model-location="studio"]')
   expect(studioWarnings).toHaveLength(2)
   expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
-  expect(studioWarnings[0]!.textContent).toBe('Dinkster is not allowed to read these folders.loras, vaeTry again')
+  expect(studioWarnings[0]!.textContent).toContain('Dinkster is not allowed to read these folders.')
   expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
-  expect(studioWarnings[1]!.textContent).toBe('This folder cannot be reached.clipTry again')
+  expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached.')
   registerCatalog('zh', chinese)
   setLocale('zh')
   try {
