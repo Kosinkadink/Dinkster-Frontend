@@ -348,13 +348,14 @@ test('read-only Formula values round without changing exact editable or stored v
     { id: 'decimal', type: 'FLOAT', value: 0.5019607843137255 },
     { id: 'tiny', type: 'FLOAT', value: -0.000010203 },
     { id: 'integer', type: 'INT', value: '18446744073709551615' },
+    { id: 'text', type: 'STRING', value: '[0.5019607843137255]' },
   ]
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'shown-values-test', schemaWire: 2 }, nodes: { 'e2e.shown.values': {
       schemaVersion: 2, nodeType: 'e2e.shown.values', displayName: 'Shown values', category: 'test',
       body: [
         ...fields.map(field => ({ kind: 'input', id: field.id, type: concrete(field.type), required: true,
-          widget: { type: 'NUMBER', step: field.type === 'INT' ? 1 : 0.1 } })),
+          widget: field.type === 'STRING' ? { type: 'STRING', multiline: false } : { type: 'NUMBER', step: field.type === 'INT' ? 1 : 0.1 } })),
         ...fields.map(field => ({ kind: 'output', id: `${field.id}Result`, type: concrete(field.type), mirror: { formula: field.id } })),
         { kind: 'output', id: 'listResult', type: { kind: 'list', element: concrete('FLOAT') }, mirror: { formula: '[decimal, tiny]' } },
       ],
@@ -373,7 +374,7 @@ test('read-only Formula values round without changing exact editable or stored v
     await app.enableWorkspaceAuthority()
   }, fields)
   await expect.poll(() => nodeResult(page, 'values')).toEqual({
-    text: 'decimalresult: 0.502\ntinyresult: -0.0000102\nintegerresult: 18446744073709551615\nlistresult: 0.502\n-0.0000102',
+    text: 'decimalresult: 0.502\ntinyresult: -0.0000102\nintegerresult: 18446744073709551615\ntextresult: [0.5019607843137255]\nlistresult: 0.502\n-0.0000102',
   })
   const point = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!

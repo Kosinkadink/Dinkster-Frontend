@@ -95,7 +95,7 @@ import {
   effectiveWidgetDefault,
   elabInputsOf,
   lookupSitesOf,
-  formatWidgetValue,
+  formatReadOnlyWidgetValue,
   flattenShellRefusalDiagnostic,
   scopeClosure,
   parseOccurrenceKey,
@@ -3629,7 +3629,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         else if (renderer.fieldCompanion(hit.node.id, hit.row.valueKey)?.state === 'nothing') {
           const values = hit.node.node.values
           const stored = Object.hasOwn(values, hit.row.valueKey) ? values[hit.row.valueKey] : effectiveWidgetDefault(hit.row.spec)
-          showRowNote({ nodeId: hit.node.id, valueKey: hit.row.valueKey }, <CanvasRowAbsence state="nothing" stored={formatWidgetValue(stored, hit.row.spec)} />)
+          showRowNote({ nodeId: hit.node.id, valueKey: hit.row.valueKey }, <CanvasRowAbsence state="nothing" stored={formatReadOnlyWidgetValue(stored, hit.row.spec)} />)
         }
         else focusEditorRow({ nodeId: hit.node.id, valueKey: hit.row.valueKey })
       },
@@ -6333,17 +6333,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const panelWire = rowNodeOf(node.id)?.wired?.[row.valueKey]
       const companion = renderer.fieldCompanion(node.id, row.valueKey) ?? (panelWire === undefined ? undefined
         : panelWire.value === undefined ? { value: null, state: 'unknown' as const } : { value: panelWire.value })
-      const stored = formatWidgetValue(Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared, row.spec)
+      const stored = formatReadOnlyWidgetValue(Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared, row.spec)
       const arriving = !driven ? undefined
         : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={`The wire brings ${formatWidgetValue(companion.value, row.spec)}.`} />
+          : <><CanvasSidePart result={`The wire brings ${formatReadOnlyWidgetValue(companion.value, row.spec)}.`} />
             <CanvasSidePart result={`Stored ${stored}, used again when the wire is removed.`} /></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
         : widgetValueText(widgetRegistry(), row.viewId, declared, row.spec)
-      if (defaultText === undefined && declared !== undefined) defaultText = formatWidgetValue(declared, row.spec)
+      if (defaultText === undefined && declared !== undefined) defaultText = formatReadOnlyWidgetValue(declared, row.spec)
       return {
         tabId: tab.id,
         graphId: currentGraphId(tab),

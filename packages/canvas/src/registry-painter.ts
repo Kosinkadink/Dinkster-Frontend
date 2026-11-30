@@ -86,6 +86,9 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
 export function widgetValueText(registry: WidgetRegistry, viewId: string, value: Json, spec: WidgetSpec): string | null | undefined {
   const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
   if (view === undefined) return undefined
+  if ((spec.widgetType === 'FLOAT' || spec.widgetType === 'INT') && viewId !== 'core.integerColor') {
+    return formatReadOnlyWidgetValue(value, spec)
+  }
   try {
     if (view.readout?.(value, spec).length === 0) return null
   } catch {
