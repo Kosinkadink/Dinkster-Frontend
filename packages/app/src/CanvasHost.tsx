@@ -8012,7 +8012,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   })) }],
                 })
               }}
-            >Read a field</ProductButton>}</Show>
+            >{message('canvas.record.readField')}</ProductButton>}</Show>
             <ProductButton variant="ghost" size="compact"
               type="button"
               aria-label="Dismiss refusal message"
