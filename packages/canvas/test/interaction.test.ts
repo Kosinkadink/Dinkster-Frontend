@@ -1769,7 +1769,11 @@ describe('small flow node wire gestures', () => {
       const to = { x: sink.x, y: sink.y + input.y }
       const start = reverse ? to : from
       const end = reverse ? from : to
-      const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation) })
+      let refusal: Parameters<NonNullable<InteractionHost['onLinkTypeRefused']>>[0] | undefined
+      const harness = interactionHarness(scene, {
+        dispatch: (invocation) => store.dispatch(invocation),
+        onLinkTypeRefused: (context) => { refusal = context },
+      })
       harness.fire('pointerdown', start.x, start.y, { shiftKey: reverse })
       harness.fire('pointermove', end.x, end.y)
       harness.fire('pointerup', end.x, end.y)
@@ -1782,6 +1786,9 @@ describe('small flow node wire gestures', () => {
         expect(store.doc.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
       } else {
         expect(store.doc).toEqual(before)
+        expect(refusal?.from).toEqual({ node: 'source', port: 'value' })
+        expect(refusal?.to).toEqual({ node: 'sink', port: 'value' })
+        expect(refusal?.input).toEqual({ x: sink.x, y: sink.y + input.y, nodeTop: sink.y, nodeBottom: sink.y + sink.layout.height })
       }
       harness.controller.dispose()
     }

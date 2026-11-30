@@ -350,3 +350,23 @@
 .gesture-refusal-toast button:hover { background: var(--dinkster-interaction-hover); }
 .gesture-refusal-toast button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .gesture-refusal-toast svg { width: 15px; height: 15px; }
+
+.gesture-refusal-toast[data-wire] {
+  align-items: center;
+  width: max-content;
+  max-width: var(--dinkster-canvas-attached-max-width);
+}
+.gesture-refusal-toast[data-wire]:has(button:not([aria-label])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.gesture-refusal-toast[data-wire] > button:not([aria-label]) {
+  grid-row: 2;
+  justify-self: start;
+  width: auto;
+  height: auto;
+  padding: var(--dinkster-space-4) var(--dinkster-space-8);
+  border: 1px solid var(--dinkster-border-subtle);
+  white-space: nowrap;
+}
+.gesture-refusal-toast[data-wire] > button[aria-label] { grid-column: 2; grid-row: 1; }

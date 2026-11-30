@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { coreCommandRegistry, DocumentStore, type MenuItem, type NodeSchema } from '@dinkster/core'
+import { coreCommandRegistry, DocumentStore, parseDinksterSchema, solveGraphTypes, type MenuItem, type NodeSchema } from '@dinkster/core'
 import { type Scene } from '@dinkster/canvas'
 
 vi.mock('lucide-solid', () => ({
@@ -9,7 +9,7 @@ vi.mock('lucide-solid', () => ({
 
 import { menuStep, rootPanelPosition, submenuPanelPosition } from '../src/ContextMenu.js'
 import { buildCategoryTree, paletteEntryMatchesLinkDrop, recentFirst } from '../src/NodePalette.js'
-import { linkDropInvocations, linkSpliceInvocations, occurrenceDeleteDecision, rerouteDropInvocations, selectionDeleteInvocation } from '../src/CanvasHost.js'
+import { linkDropInvocations, linkSpliceInvocations, occurrenceDeleteDecision, recordFieldInsertions, rerouteDropInvocations, selectionDeleteInvocation } from '../src/CanvasHost.js'
 import { parseNumericCommit } from '../src/WidgetEditor.js'
 
 describe('occurrence delete classification', () => {
@@ -393,6 +393,79 @@ describe('reviewed fixes', () => {
       { command: 'link.connect', params: { graphId: 'g0', from: { node: 'n1', port: 'out' }, to: { node: 'n9', port: 'in' } } },
       { command: 'link.connect', params: { graphId: 'g0', from: { node: 'n9', port: 'out' }, to: { node: 'n2', port: 'in' } } },
     ])
+  })
+
+  it('inserts a reader configured to a fitting nested field and restores the old driver in one undo', () => {
+    const atom = (name: string) => ({ kind: 'concrete', types: [name] })
+    const field = (id: string, name: string, type: unknown) => ({ id, name, type, optional: false })
+    const record = (name: string, fields: unknown[]) => ({ kind: 'record', types: [name], fields })
+    const inner = record('pack.settings', [field('seed-id', 'seed', atom('INT')), field('steps-id', 'steps', atom('INT'))])
+    const bundle = record('pack.bundle', [field('label-id', 'label', atom('STRING')), field('settings-id', 'settings', inner)])
+    const choice = (path: string[], name: string, type: unknown) => JSON.stringify({ path, name, type })
+    const label = choice(['label-id'], 'label', atom('STRING'))
+    const seed = choice(['settings-id', 'seed-id'], 'settings / seed', atom('INT'))
+    const steps = choice(['settings-id', 'steps-id'], 'settings / steps', atom('INT'))
+    const decode = (type: string, body: unknown[], role?: string) => {
+      const result = parseDinksterSchema(type, { body, ...(role ? { editorRole: role } : {}) } as never)
+      expect(result.diagnostics).toEqual([])
+      return result.schema!
+    }
+    const source = decode('Source', [{ kind: 'output', id: 'out', type: bundle }])
+    // The type and port names deliberately do not use the generated reader's usual spelling.
+    const reader = decode('catalog.reader', [
+      { kind: 'input', id: 'bundle', type: bundle, required: true },
+      { kind: 'input', id: 'pick', type: atom('COMBO'), required: true, pin: false, default: label,
+        widget: { type: 'COMBO', options: [
+          { value: label, label: 'label' },
+          { value: choice(['settings-id'], 'settings', inner), label: 'settings' },
+          { value: seed, label: 'settings / seed' }, { value: steps, label: 'settings / steps' },
+        ] } },
+      { kind: 'output', id: 'selected', type: { kind: 'record_field', input: 'bundle', index: 'pick' }, optional: true },
+    ], 'record-read')
+    const sink = decode('Sink', [{ kind: 'input', id: 'number', type: atom('INT'), required: true }])
+    const catalog = [source, reader, sink]
+    const graph = deletionDef({ nodes: {
+      source: { id: 'source', type: source.type, values: {} },
+      old: { id: 'old', type: 'Int', values: { value: 47 } },
+      sink: { id: 'sink', type: sink.type, values: { untouched: 83 } },
+    }, links: { prior: { id: 'prior', from: { node: 'old', port: 'out' }, to: { node: 'sink', port: 'number' } } } })
+    const store = new DocumentStore({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'record-insertion', root: 'g0',
+      graphs: { g0: graph }, view: { graphs: {} },
+    } as any, coreCommandRegistry())
+    const before = store.doc
+    const args = {
+      schemas: catalog, fromType: source.body[0]!.kind === 'output' ? source.body[0]!.type : { kind: 'wildcard' as const },
+      toType: { kind: 'concrete' as const, name: 'INT' }, graphId: 'g0', nodeId: 'n1',
+      from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'number' }, position: { x: 311, y: 173 },
+    }
+    const choices = recordFieldInsertions(args)
+    expect(choices.map((entry) => entry.label)).toEqual(['settings / seed', 'settings / steps'])
+    expect(store.doc).toBe(before)
+    expect(recordFieldInsertions({ ...args, toType: { kind: 'concrete', name: 'STRING' } }).map((entry) => entry.label)).toEqual(['label'])
+    expect(recordFieldInsertions({ ...args, toType: { kind: 'concrete', name: 'IMAGE' } })).toEqual([])
+    expect(recordFieldInsertions({ ...args, fromType: { kind: 'concrete', name: 'DICT' } })).toEqual([])
+    expect(recordFieldInsertions({ ...args, schemas: [source, { ...reader, editorRole: 'record-change' }, sink] })).toEqual([])
+    expect(recordFieldInsertions({ ...args, toType: { kind: 'concrete', name: 'FLOAT' },
+      acceptance: { atoms: { FLOAT: ['INT'] }, assetDecoders: [], batchMerges: [] },
+    }).map((entry) => entry.label)).toEqual(['settings / seed', 'settings / steps'])
+    expect(store.dispatch(choices[1]!.invocation).ok).toBe(true)
+    const inserted = store.doc.graphs.g0!
+    expect(inserted.nodes.n1!.values.pick).toBe(steps)
+    expect(inserted.nodes.source).toEqual(before.graphs.g0!.nodes.source)
+    expect(inserted.nodes.old).toEqual(before.graphs.g0!.nodes.old)
+    expect(inserted.nodes.sink).toEqual(before.graphs.g0!.nodes.sink)
+    expect(Object.values(inserted.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'source', port: 'out' }, { node: 'n1', port: 'bundle' }],
+      [{ node: 'n1', port: 'selected' }, { node: 'sink', port: 'number' }],
+    ])
+    const solved = solveGraphTypes(inserted, (type) => catalog.find((schema) => schema.type === type))
+    expect([...solved.linkVerdicts.values()]).toEqual(['ok', 'ok'])
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+    expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+    expect(store.doc.view).toEqual(before.view)
+    expect(store.undo()).toBe(false)
   })
 
   it('refuses a splice when either dangling side has unresolved type metadata', () => {

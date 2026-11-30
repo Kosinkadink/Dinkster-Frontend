@@ -79,6 +79,12 @@ import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath, Pro
 import {
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
+  typeProblemWords,
+  admittedInputType,
+  catalogTypesCompatible,
+  cardinalityOf,
+  normalizedComboOptions,
+  typesCompatible,
   initialGroupMembership,
   buildRerouteIndex,
   portRefKey,
@@ -146,6 +152,8 @@ import {
   type WidgetSpec,
   type WidgetView,
   type WorkflowDocument,
+  type TypeExpr,
+  type TypeAcceptance,
   widgetRepresentationChoices,
 } from '@dinkster/core'
 import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 'lucide-solid'
@@ -605,6 +613,60 @@ export function linkDropInvocations(
   }
   out.push({ command: 'link.connect', params: { graphId, from, to } })
   return out
+}
+
+/** Configured readers in declaration order; choosing one commits one undoable insertion. */
+export function recordFieldInsertions(args: {
+  readonly schemas: Iterable<NodeSchema>
+  readonly fromType: TypeExpr
+  readonly toType: TypeExpr
+  readonly acceptsList?: boolean
+  readonly acceptance?: TypeAcceptance
+  readonly graphId: string
+  readonly nodeId: string
+  readonly from: JsonObject
+  readonly to: JsonObject
+  readonly position: { readonly x: number; readonly y: number }
+  readonly materialize?: readonly { readonly nodeId: string; readonly frames: readonly { readonly construct: string; readonly members: readonly string[]; readonly seq?: number }[] }[]
+}): readonly { readonly label: string; readonly invocation: CommandInvocation }[] {
+  if (args.fromType.kind !== 'record' || !hasKnownLinkDropAnchorType(args.toType)) return []
+  const fromType = args.fromType
+  const compatible = (from: TypeExpr, to: TypeExpr): boolean => args.acceptance === undefined
+    ? typesCompatible(from, to) : catalogTypesCompatible(from, to, args.acceptance) === true
+  const readers = [...args.schemas].filter((schema) => schema.editorRole === 'record-read' &&
+    elabInputsOf(elaborateInterface(schema, { values: defaultValuesOf(schema) as Record<string, Json> }))
+      .some((input) => input.spec.type.kind === 'record' && input.spec.type.name === fromType.name))
+  // An ambiguous catalog cannot identify the record's reader safely.
+  if (readers.length !== 1) return []
+  const schema = readers[0]!
+  const dynamic = initialDynamicStateOf(schema)
+  const defaults = defaultValuesOf(schema) as Record<string, Json>
+  const surface = elaborateInterface(schema, { values: defaults, dynamic })
+  const input = elabInputsOf(surface).find((item) => item.spec.type.kind === 'record' && item.spec.type.name === fromType.name)
+  const projection = schema.body.find((item) => item.kind === 'output' && item.type.kind === 'record_field' && item.type.input === input?.spec.id)
+  if (input === undefined || projection?.kind !== 'output' || projection.type.kind !== 'record_field' ||
+    !compatible(fromType, input.spec.type)) return []
+  const selectorId = projection.type.index
+  const selector = elabInputsOf(surface).find((item) => item.spec.id === selectorId)
+  if (selector?.spec.widget === undefined) return []
+  return normalizedComboOptions(selector.spec.widget).flatMap((option) => {
+    const values = { ...defaults, [valueKeyOf(selector)]: option.value }
+    const configured = elaborateInterface(schema, { values, dynamic })
+    if (configured.diagnostics.some((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === 'record-field-removed')) return []
+    const output = elabOutputsOf(configured).find((item) => item.spec.id === projection.id && item.wireable !== false)
+    if (output === undefined || !hasKnownLinkDropAnchorType(output.spec.type) ||
+      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList === true, cardinalityOf(output.spec.type)))) return []
+    const invocations: CommandInvocation[] = [
+      ...(args.materialize ?? []).map((step): CommandInvocation => ({ command: 'dynamic.materialize', params: {
+        graphId: args.graphId, nodeId: step.nodeId,
+        frames: step.frames.map((frame) => ({ ...frame, members: [...frame.members] })),
+      } })),
+      { command: 'node.add', params: { graphId: args.graphId, type: schema.type, position: args.position, values, dynamic } },
+      { command: 'link.connect', params: { graphId: args.graphId, from: args.from, to: { node: args.nodeId, port: input.address.port } } },
+      { command: 'link.connect', params: { graphId: args.graphId, from: { node: args.nodeId, port: output.address.port }, to: args.to } },
+    ]
+    return [{ label: option.label, invocation: { command: 'batch', params: { invocations } as unknown as Json } }]
+  })
 }
 
 /** Presentation-only dangling noodle shown while a link-drop palette is open. */
@@ -1391,7 +1453,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly y: number
     readonly maxHeight: number
     readonly contentMaxHeight: number
+    readonly input?: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+    readonly read?: {
+      readonly choices: readonly { readonly label: string; readonly invocation: CommandInvocation }[]
+      readonly valid: () => boolean
+      readonly commit: (invocation: CommandInvocation) => Promise<void>
+    }
   }>()
+  const [readerMenu, setReaderMenu] = createSolidSignal<MenuAnchor>()
+  let refusalElement: HTMLDivElement | undefined
+  let readerAction: HTMLButtonElement | undefined
+  let refusalFocus: HTMLElement | undefined
+  const dismissRefusal = (restoreFocus = false): void => {
+    const hadFocus = refusalElement?.contains(document.activeElement) === true
+    setReaderMenu(undefined)
+    setGestureRefusal(undefined)
+    if (restoreFocus && hadFocus && refusalFocus?.isConnected) refusalFocus.focus()
+  }
+  const closeReaderMenu = (): void => {
+    setReaderMenu(undefined)
+    readerAction?.focus()
+  }
   const [fileDropSurface, setFileDropSurface] = createSolidSignal<CanvasFileDropSurface>()
   let gestureRefusalId = 0
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
@@ -1431,10 +1513,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
 
-  const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const showGestureRefusal = (diagnostics: readonly Diagnostic[], wire?: {
+    readonly input: NonNullable<ReturnType<typeof gestureRefusal>>['input']
+    readonly read?: NonNullable<ReturnType<typeof gestureRefusal>>['read']
+  }): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen') {
+    if (diagnostic.code !== 'Frozen' && wire === undefined) {
       props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
         ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -1446,6 +1531,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     const x = Math.max(12, Math.min(point.x + 12, window.innerWidth - 360))
     const y = Math.max(12, Math.min(point.y + 12, window.innerHeight - 120))
+    setReaderMenu(undefined)
+    refusalFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     setGestureRefusal({
       id: ++gestureRefusalId,
       diagnostic,
@@ -1453,9 +1540,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       y,
       maxHeight: Math.max(0, window.innerHeight - y - 12),
       contentMaxHeight: Math.max(0, window.innerHeight - y - 34),
+      ...(wire?.input === undefined ? {} : { input: wire.input }),
+      ...(wire?.read === undefined ? {} : { read: wire.read }),
     })
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
-    gestureRefusalTimer = setTimeout(() => setGestureRefusal(undefined), 4_000)
+    if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
   }
 
   createEffect(on(useSignal(props.app.frozenEditRefusal), (attempt) => {
@@ -1464,7 +1553,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
   }, { defer: true }))
   createEffect(on(activeTabId, (next, previous) => {
-    if (next !== previous) setGestureRefusal(undefined)
+    if (next !== previous) dismissRefusal()
   }, { defer: true }))
 
   const refuseFrozenEdit = (): boolean => {
@@ -1522,6 +1611,33 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // Bumped whenever the active tab's document or graph stack changes; the
   // scene effect depends on it. Subscriptions rebind on tab switch.
   const [docTick, setDocTick] = createSolidSignal(0)
+  createEffect(() => {
+    docTick(); registry(); tabTargets()
+    const refusal = gestureRefusal()
+    if (refusal?.read !== undefined && !refusal.read.valid()) dismissRefusal()
+  })
+  onMount(() => {
+    const outside = (event: PointerEvent): void => {
+      if (gestureRefusal()?.input === undefined || refusalElement?.contains(event.target as Node)) return
+      if (readerMenu() !== undefined) {
+        if ((event.target as Element)?.closest?.('.context-menu-cascade')) return
+        closeReaderMenu()
+      } else dismissRefusal()
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || gestureRefusal()?.input === undefined) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (readerMenu() !== undefined) closeReaderMenu()
+      else dismissRefusal(true)
+    }
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', escape, true)
+    onCleanup(() => {
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', escape, true)
+    })
+  })
   const [widgetA11yTargets, setWidgetA11yTargets] = createSolidSignal<readonly {
     id: string
     label: string
@@ -3550,6 +3666,50 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (!tab) return { ok: false }
         return dispatchGesture(tab, specializeFreshConnect(invocation))
+      },
+      onLinkTypeRefused: (context) => {
+        const tab = activeTab()
+        const reg = tab && props.app.registryForTab(tab)
+        if (!tab || tab.execution !== undefined || !reg) return
+        const graphId = currentGraphId(tab)
+        const nodeId = tab.store.predictedNodeId(graphId)
+        const document = tab.store.doc
+        const stack = tab.graphStack.get()
+        const path = tab.instancePath.get()
+        const current = renderer.getScene()
+        const valid = (): boolean => activeTab() === tab && tab.execution === undefined && tab.store.doc === document &&
+          currentGraphId(tab) === graphId && tab.graphStack.get() === stack && tab.instancePath.get() === path &&
+          props.app.registryForTab(tab) === reg
+        const choices = nodeId === undefined ? [] : recordFieldInsertions({
+          schemas: reg.schemas.values(), ...context, graphId, nodeId,
+          ...(current.typeAcceptance === undefined ? {} : { acceptance: current.typeAcceptance }),
+          position: { x: Math.round(context.input.x - 240), y: Math.round(context.input.nodeTop) },
+        })
+        const rect = canvasEl.getBoundingClientRect()
+        const viewport = renderer.getViewport()
+        const input = {
+          x: rect.left + viewport.x + context.input.x * viewport.scale,
+          y: rect.top + viewport.y + context.input.y * viewport.scale,
+          nodeTop: rect.top + viewport.y + context.input.nodeTop * viewport.scale,
+          nodeBottom: rect.top + viewport.y + context.input.nodeBottom * viewport.scale,
+        }
+        let committing = false
+        showGestureRefusal([diag('warning', 'command', 'wire.typeRefused',
+          `Expected ${typeProblemWords(context.toType, 'value', reg.typeDisplayNames)}; got ${typeProblemWords(context.fromType, 'value', reg.typeDisplayNames)}.`)], {
+          input,
+          ...(choices.length === 0 ? {} : { read: {
+            choices, valid,
+            commit: async (invocation: CommandInvocation): Promise<void> => {
+              if (committing) return
+              if (!valid()) { dismissRefusal(); return }
+              committing = true
+              try {
+                const outcome = await dispatchGesture(tab, invocation)
+                if (outcome.ok) dismissRefusal()
+              } finally { committing = false }
+            },
+          } }),
+        })
       },
       wheelNavigationMode: () => props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'),
       smoothWheelZoom: () => props.app.settings.get<boolean>('canvas.smoothWheelZoom'),
@@ -7798,23 +7958,79 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
             data-frozen={refusal.diagnostic.code === 'Frozen' ? '' : undefined}
+            data-wire={refusal.input === undefined ? undefined : ''}
             role={refusal.diagnostic.code === 'Frozen' ? 'status' : 'alert'}
             aria-description={refusal.diagnostic.accessibleDescription}
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
+            ref={(element) => {
+              refusalElement = element
+              if (refusal.input === undefined) return
+              const input = refusal.input
+              const place = (): void => {
+                const canvas = canvasEl.getBoundingClientRect()
+                element.style.width = ''
+                element.style.maxWidth = `${Math.max(0, Math.min(340, canvas.width - 24))}px`
+                const size = element.getBoundingClientRect()
+                const placement = placeFloatingSurface({
+                  surface: size,
+                  anchor: { left: input.x, right: input.x, top: input.nodeTop, bottom: input.nodeBottom },
+                  bounds: canvas, direction: 'block', margin: 12, gap: 6,
+                })
+                const controls = [...(canvasEl.closest('.canvas-stage')?.querySelectorAll<HTMLElement>(
+                  '.canvas-stage-toolbar > *, .minimap:not(.hidden), .canvas-corner-bar',
+                ) ?? [])].map((control) => control.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0 &&
+                  placement.left < box.right && placement.left + placement.width > box.left)
+                let top = placement.top
+                for (const box of controls.sort((a, b) => b.top - a.top)) {
+                  if (top < box.bottom && top + size.height > box.top) top = Math.min(input.nodeTop, box.top) - size.height - 6
+                }
+                element.style.left = `${placement.left}px`
+                element.style.top = `${Math.max(canvas.top + 12, top)}px`
+                element.style.width = `${placement.width}px`
+                element.style.maxHeight = `${placement.maxHeight}px`
+              }
+              queueMicrotask(place)
+              window.addEventListener('resize', place)
+              onCleanup(() => window.removeEventListener('resize', place))
+            }}
           >
             <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
+                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+              </Show>
             </span>
+            <Show when={refusal.read}>{(read) => <ProductButton size="compact" ref={(element) => { readerAction = element }}
+              onClick={(event) => {
+                if (!read().valid()) { dismissRefusal(); return }
+                const choices = read().choices
+                if (choices.length === 1) { void read().commit(choices[0]!.invocation); return }
+                if (readerMenu() !== undefined) { closeReaderMenu(); return }
+                const anchor = event.currentTarget.getBoundingClientRect()
+                setReaderMenu({ x: anchor.left, y: anchor.bottom, worldX: 0, worldY: 0,
+                  groups: [{ group: 'record-fields', items: choices.map((choice, index): MenuActionItem => ({
+                    id: `record-field-${index}`, label: choice.label, action: { kind: 'command', invocation: choice.invocation },
+                  })) }],
+                })
+              }}
+            >Read a field</ProductButton>}</Show>
             <ProductButton variant="ghost" size="compact"
               type="button"
               aria-label="Dismiss refusal message"
-              onClick={() => setGestureRefusal(undefined)}
+              onClick={() => dismissRefusal(true)}
             >
               <Icon icon={X} />
             </ProductButton>
           </div>
         )}
       </Show>
+      <Show when={readerMenu()} keyed>{(menu) => <ContextMenu menu={menu}
+        onClose={closeReaderMenu}
+        onInvoke={(item) => {
+          const read = gestureRefusal()?.read
+          setReaderMenu(undefined)
+          if (read !== undefined && item.action.kind === 'command') void read.commit(item.action.invocation)
+        }}
+      />}</Show>
       <For each={visibleMediaPreviewIds()}>{(id) => {
         const item = () => mediaPreviewById().get(id)
         let retainedItem = item()!

@@ -470,6 +470,16 @@ export interface InteractionHost {
    * batch after the pick.
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
+  /** A fresh explicit pin refusal; no document edit has been dispatched. */
+  onLinkTypeRefused?(context: {
+    readonly fromType: TypeExpr
+    readonly toType: TypeExpr
+    readonly from: JsonObject
+    readonly to: JsonObject
+    readonly acceptsList: boolean
+    readonly materialize: readonly MaterializeStep[]
+    readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+  }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
@@ -4120,6 +4130,25 @@ export class InteractionController {
     const boundaryLegal =
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
+    if (g.moved && g.rewireLinkId === undefined && g.netRewire === undefined &&
+        g.boundarySource === undefined && g.boundaryRewire === undefined && g.moveSource === undefined &&
+        hit.kind === 'pin' && hit.direction === g.seeking && !pinLegal) {
+      const inputNode = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === g.intoPort?.node)
+      const input = g.seeking === 'in' ? hit.pin : inputNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
+      const fromType = g.seeking === 'in' ? g.anchorType : hit.type
+      const toType = g.seeking === 'in' ? hit.type : g.anchorType
+      const from = g.seeking === 'in' ? g.fromPort ?? g.fromTap : pinEndpoint(hit.node.id, hit.pin)
+      const to = g.seeking === 'in' ? pinEndpoint(hit.node.id, hit.pin) : g.intoPort
+      if (input !== undefined && inputNode !== undefined && from !== undefined && to !== undefined &&
+          !linkTypesCompatible(scene, fromType, toType, input.acceptsList)) {
+        this.host.onLinkTypeRefused?.({
+          fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
+          materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
+          input: { x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
+        })
+        return
+      }
+    }
     const graphId = scene.graphId
     const sameEnd = (a: PortEndpointJson, b: PortEndpointJson): boolean =>
       a.node === b.node && a.port === b.port
