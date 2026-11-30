@@ -3,8 +3,10 @@ import { createMemo, createSignal, type JSX } from 'solid-js'
 import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
+import { loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
+import { replacementSearchRequirements } from '../src/replacement-selection.js'
 import '../src/locale.js'
 
 const key = (target: Element, value: string): void => {
@@ -49,6 +51,47 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('presets replacement search from single-node and selection boundary wires, not internal wires', () => {
+    const first = entry('first', 'First', 'Test', 'IMAGE', 'LATENT')
+    const second = entry('second', 'Second', 'Test', 'LATENT', 'STRING')
+    const mask = { kind: 'input' as const, id: 'mask', type: { kind: 'concrete' as const, name: 'MASK' }, optional: false }
+    const secondSchema = { ...second.schema!, body: [...second.schema!.body, mask] }
+    const replacement = entry('replacement', 'Replacement', 'Test', 'IMAGE', 'STRING')
+    const candidate = { ...replacement, schema: { ...replacement.schema!, body: [...replacement.schema!.body, mask] } }
+    const source = entry('source', 'Source', 'Test', 'INT', 'IMAGE')
+    const maskSource = entry('mask-source', 'Mask source', 'Test', 'INT', 'MASK')
+    const sink = entry('sink', 'Sink', 'Test', 'STRING', 'FLOAT')
+    const schemas = new Map([first.schema!, secondSchema, source.schema!, maskSource.schema!, sink.schema!].map((schema) => [schema.type, schema]))
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'replace', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Replacement', nextOrdinal: 6,
+        nodes: Object.fromEntries([['a', 'first'], ['b', 'second'], ['image', 'source'], ['mask', 'mask-source'], ['sink', 'sink'], ['unwired', 'first']]
+          .map(([id, type]) => [id, { id, type, values: {} }])),
+        links: {
+          incoming: { id: 'incoming', from: { node: 'image', port: 'result' }, to: { node: 'a', port: 'picture' } },
+          internal: { id: 'internal', from: { node: 'a', port: 'result' }, to: { node: 'b', port: 'picture' } },
+          maskLink: { id: 'maskLink', from: { node: 'mask', port: 'result' }, to: { node: 'b', port: 'mask' } },
+          outgoing: { id: 'outgoing', from: { node: 'b', port: 'result' }, to: { node: 'sink', port: 'picture' } },
+        }, nets: {}, reroutes: {} } }, view: { graphs: {} },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: (type) => schemas.get(type),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+    for (const [selection, expected, chips] of [
+      [['a'], ['entry:first'], ['Takes IMAGE', 'Gives LATENT']],
+      [['a', 'b'], ['entry:replacement'], ['Takes IMAGE', 'Takes MASK', 'Gives STRING']],
+      [['unwired'], ['entry:first', 'entry:replacement'], []],
+    ] as const) {
+      const view = mount(() => [first, candidate], { anchor: {
+        x: 10, y: 10, worldX: 0, worldY: 0, ...replacementSearchRequirements(scene, new Set(selection)),
+      } })
+      try {
+        if (chips.length === 0) view.search('kind:node')
+        expect(rows(view.root).map((row) => row.dataset.key)).toEqual(expected)
+        expect([...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label'))).toEqual(chips)
+      } finally { view.dispose() }
+    }
+  })
   it('orders pack types by shown names and finds both the shown name and canonical id', async () => {
     const view = mount(() => [
       entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),
