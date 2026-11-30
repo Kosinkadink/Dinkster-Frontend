@@ -464,6 +464,7 @@ test('narrow layout menu carries the right panel attention on its trigger and it
 test('44px toolbar keeps account and full compact metadata in one row', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.goto('/#window-toolbar')
   await chooseToolbar(page, 'Brand presentation', 'wordmark')
   await chooseToolbar(page, 'Account state', 'signed-in')
@@ -492,14 +493,36 @@ test('44px toolbar keeps account and full compact metadata in one row', async ({
       if (width === 390) {
         await expect(marking).toBeVisible()
         await expect(marking).toHaveText('Custom Dev')
-        await expect(marking).toHaveAttribute(
-          'title',
-          'Custom services, Development project - unpublished sources',
-        )
         await expect(marking).toHaveAccessibleName(
           'Custom services, Development project - unpublished sources',
         )
       } else await expect(marking).toBeHidden()
+      await expect(
+        bar.locator('.dinkster-window-identity [title]'),
+      ).toHaveCount(0)
+      const help =
+        width === 390
+          ? ([
+              [
+                marking,
+                'Custom services, Development project - unpublished sources',
+              ],
+            ] as const)
+          : ([
+              [
+                bar
+                  .locator('.dinkster-window-identity-wide')
+                  .getByText('Development', { exact: true }),
+                'Development project - unpublished sources',
+              ],
+            ] as const)
+      for (const [target, label] of help) {
+        await target.hover()
+        await page.clock.fastForward(1000)
+        await expect(page.getByRole('tooltip')).toHaveText(label)
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
+      }
       const bounds = (await bar.boundingBox())!
       for (const button of await bar.getByRole('button').all()) {
         const rect = (await button.boundingBox())!
