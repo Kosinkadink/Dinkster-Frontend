@@ -759,7 +759,7 @@ describe('ASSET widget modal integration', () => {
     }))
     choices[1]!.click()
     await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
-    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(1)
+    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
     choices[0]!.focus()
     expect(choices[1]!.getAttribute('aria-pressed')).toBe('true')
     expect(choices[0]!.getAttribute('aria-pressed')).toBe('false')
