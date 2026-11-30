@@ -726,6 +726,36 @@ describe('cascading context menus', () => {
     dispose()
   })
 
+  it('returns keyboard navigation to the parent while dismissed child paint is inert, and cancels removal on reopen', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const { root, onInvoke, dispose } = fixture()
+    try {
+      const cascade = root.querySelector<HTMLElement>('.context-menu-cascade')!
+      const key = (key: string) => cascade.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      key('ArrowRight')
+      await Promise.resolve()
+      const child = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      key('ArrowLeft')
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-0-0')
+      expect(child.hasAttribute('inert')).toBe(true)
+      expect(child.getAttribute('aria-hidden')).toBe('true')
+      key('ArrowRight')
+      vi.advanceTimersByTime(80)
+      const reopened = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      expect(reopened.hasAttribute('inert')).toBe(false)
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-1-0')
+      key('ArrowLeft')
+      key('ArrowDown')
+      key('Enter')
+      expect(onInvoke.mock.calls[0]![0]).toMatchObject({ id: 'test.root-sibling' })
+      vi.advanceTimersByTime(80)
+      expect(root.querySelector('[data-menu-depth="1"]')).toBeNull()
+    } finally {
+      dispose()
+    }
+  })
+
   it('preserves an open panel node and scrollTop until its submenu path closes', async () => {
     const longGroups: readonly ResolvedMenuGroup[] = [{
       group: '10-long',
