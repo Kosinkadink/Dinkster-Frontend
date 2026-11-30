@@ -2288,10 +2288,11 @@ export function buildScene(input: BuildSceneInput): Scene {
         })
       })
     }
-    // The inner fields of an input drawn without its wire carry the mark.
+    // Retained fields show their occurrence value without making an active
+    // delivery. Inputs drawn without their wire also carry the mark.
     for (const item of boundaryItems(def.boundary, 'inputs')) {
       const label = markLabels.get(item.id)
-      if (label === undefined && item.binds.kind !== 'construct') continue
+      if (label === undefined && item.binds.kind !== 'construct' && item.promoted !== true) continue
       for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
         if (b.kind !== 'port' && b.kind !== 'construct') continue
         const index = nodes.findIndex((candidate) => candidate.id === b.node)
@@ -2305,7 +2306,9 @@ export function buildScene(input: BuildSceneInput): Scene {
           if (row.kind === 'section' && b.kind === 'construct' && row.sectionId === `group:${b.port}`)
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
-          return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const } : {}),
+          return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const, boundaryOwned: true as const } : {}),
+            ...(b.kind === 'port' && row.kept !== undefined && Object.hasOwn(fieldValues, item.id)
+              ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),
           }
         })

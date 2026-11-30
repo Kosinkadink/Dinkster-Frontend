@@ -5100,7 +5100,7 @@ export class CanvasRenderer {
       if (row.inactive) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
     }
     const companionAlpha = ctx.globalAlpha
-    if ((connected || row.readOnly) && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
+    if ((connected || row.boundaryOwned) && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
     const hovered = !row.readOnly && !row.disabled && row.viewId !== 'core.compositor' &&
       this.overlay.hoveredWidget?.nodeId === sceneNode.id &&
       this.overlay.hoveredWidget.valueKey === row.valueKey

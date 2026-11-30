@@ -257,6 +257,8 @@ export type LayoutRow = (
       readonly unsent?: true
       /** Limits direct user value edits, not wires or action writes. */
       readonly readOnly?: true
+      /** The entered subgraph shows a value owned by its boundary construct. */
+      readonly boundaryOwned?: true
       readonly disabled?: true
       readonly inert?: true
       readonly disabledReason?: string
