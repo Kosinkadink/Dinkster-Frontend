@@ -5241,7 +5241,7 @@ export function buildDinksterRegistry(
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
   const uploadLimits = uploadLimitsFromDinksterWire(raw)
   const packs = packsFromDinksterWire(raw)
-  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()), schemas.values())
   const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.

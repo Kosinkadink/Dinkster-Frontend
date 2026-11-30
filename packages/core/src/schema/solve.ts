@@ -58,7 +58,7 @@ import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
-import { typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
+import { recordTypeLabel, typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -72,6 +72,8 @@ import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outp
 /** Type words used by solver problems on every surface; never a type variable's storage name. */
 export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
   if (type.kind === 'concrete') {
+    const record = names?.records?.get(type.name)
+    if (record !== undefined) return typeProblemWords(record, form, names)
     const parsed = typeExprFromTypeId(type.name)
     if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form, names)
     const words: Readonly<Record<string, readonly [string, string, string]>> = {
@@ -91,7 +93,10 @@ export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plura
     ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form, names)).join(' or ')
     : 'any type'
   if (type.kind === 'wildcard') return 'any type'
-  if (type.kind === 'record') return `record ${type.name}`
+  if (type.kind === 'record') {
+    const label = recordTypeLabel(type)
+    return form === 'plural' ? `${label}s` : form === 'name' ? label : `${form === 'one' ? 'one' : 'a'} ${label}`
+  }
   if (type.kind === 'record_field') return 'a record field'
   if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form, names)
   if (type.kind === 'tuple') return `${form === 'plural' ? 'groups' : form === 'name' ? 'group' : 'a group'} of ${type.elements.length} values`
@@ -690,7 +695,9 @@ export function solveGraphTypes(
       const recordProblem = recordConnectionProblem(fromType, toType)
       if (recordProblem !== undefined && !(allowCoercion && assetCoercible(fromType, toType))) {
         setVerdict(source, 'mismatch')
-        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordProblem, {
+        const message = (fromType.kind === 'record') !== (toType.kind === 'record')
+          ? `Expected ${words(toType)}; got ${words(fromType)}.` : recordProblem
+        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', message, {
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }))
         return

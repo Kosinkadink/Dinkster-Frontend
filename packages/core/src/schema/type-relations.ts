@@ -5,6 +5,7 @@
  */
 
 import { canonicalTypeIdOf, cardinalityOf, listTypeId, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type TypeExpr } from './model.js'
+import { recordTypeLabel } from './type-presentation.js'
 
 export const containsRecord = (type: TypeExpr): boolean => type.kind === 'record' ||
   ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && containsRecord(type.element)) ||
@@ -14,7 +15,7 @@ export const containsRecord = (type: TypeExpr): boolean => type.kind === 'record
 export function recordConnectionProblem(from: TypeExpr, to: TypeExpr): string | undefined {
   if (from.kind === 'wildcard' || from.kind === 'variable' || to.kind === 'wildcard' || to.kind === 'variable') return undefined
   if (to.kind === 'record') {
-    if (from.kind !== 'record') return `Expected record ${to.name}, got ${canonicalTypeIdOf(from) ?? from.kind}.`
+    if (from.kind !== 'record') return `Expected a ${recordTypeLabel(to)}, got ${canonicalTypeIdOf(from) ?? from.kind}.`
     const sameRecord = from.name === to.name
     for (const wanted of to.fields) {
       const found = from.fields.find((field) => sameRecord ? field.id === wanted.id : field.name === wanted.name)
@@ -26,7 +27,7 @@ export function recordConnectionProblem(from: TypeExpr, to: TypeExpr): string | 
       }
     }
   } else if (from.kind === 'record' && !['wildcard', 'variable', 'union'].includes(to.kind)) {
-    return `Expected ${canonicalTypeIdOf(to) ?? to.kind}, got record ${from.name}.`
+    return `Expected ${canonicalTypeIdOf(to) ?? to.kind}, got a ${recordTypeLabel(from)}.`
   } else if (from.kind === to.kind) {
     if ((from.kind === 'list' || from.kind === 'asset' || from.kind === 'stream') && 'element' in to) {
       return recordConnectionProblem(from.element, to.element!)
