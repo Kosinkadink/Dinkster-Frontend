@@ -9,6 +9,7 @@ const backend = process.env.DINKSTER_LOOKS_BACKEND;
 const root = process.env.DINKSTER_LOOKS_ROOT;
 const artifacts = process.env.DINKSTER_LOOKS_ARTIFACTS;
 const stage = process.env.DINKSTER_LOOKS_STAGE;
+const captureNames = process.env.DINKSTER_LOOKS_CAPTURE_NAMES?.split(",");
 assert.ok(frontend && backend && root && artifacts);
 assert.ok(stage === "seed" || stage === "capture");
 assert.equal(await realpath(root), root);
@@ -130,8 +131,33 @@ if (stage === "seed") {
 }
 const browser = await chromium.launch({ headless: true });
 const capture = async (page, name) => {
+  if (captureNames !== undefined && !captureNames.includes(name)) return;
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.locator(".collection-entry").evaluateAll((entries) =>
+        entries.every((entry) => {
+          if (!entry.textContent.includes(".png")) return true;
+          const bounds = entry.getBoundingClientRect();
+          const list = entry
+            .closest(".collection-items")
+            .getBoundingClientRect();
+          if (
+            bounds.bottom <= Math.max(0, list.top) ||
+            bounds.top >= Math.min(innerHeight, list.bottom)
+          )
+            return true;
+          const image = entry.querySelector("img.collection-thumb");
+          return image !== null && image.complete && image.naturalWidth > 0;
+        }),
+      ),
+    )
+    .toBe(true);
   await page.mouse.move(0, 0);
-  await page.screenshot({ path: join(artifacts, `${name}.png`) });
+  await page.screenshot({
+    path: join(artifacts, `${name}.png`),
+    animations: "disabled",
+  });
   result.captures.push({
     name,
     geometry: await page.evaluate(() =>
