@@ -1,4 +1,4 @@
-import { documentResolver, exposedKey, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
+import { documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductButton } from '@dinkster/ui'
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
@@ -156,7 +156,9 @@ export function BoardCard(props: {
   const backend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
   const registry = createMemo(() => { tick(); return backend()?.registry.get() })
   const identity = createMemo(() => JSON.stringify([props.entry.id, props.card.id, props.card.kind, props.card.source]))
-  const [source, setSource] = createSignal<WorkflowDocument>()
+  const [source, setSource] = createSignal<WorkflowDocument | undefined>(undefined, {
+    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+  })
   const [error, setError] = createSignal<string>()
   const executions = useSignal(props.app.store.executions)
   const submissions = useSignal(props.app.boardCardSubmissions)
@@ -221,8 +223,9 @@ export function BoardCard(props: {
     try { await props.app.queueBoardCard(props.entry, props.card.id) }
     catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)) }
   }
-  createEffect(on([identity, registry, backend, tick], ([, schemas]) => {
-    setSource(undefined)
+  createEffect(on([identity, registry, backend, tick], ([key, schemas, owner], previous) => {
+    // Health notifications refresh the source without disposing unchanged controls.
+    if (!previous || key !== previous[0] || schemas !== previous[1] || owner !== previous[2]) setSource(undefined)
     setError(undefined)
     if (!schemas) return
     let live = true
@@ -233,7 +236,9 @@ export function BoardCard(props: {
         props.app.boards.resolveCardInputs(props.entry.id, props.card.id, document, schemas.resolve)
         setSource(document)
       })
-      .catch((reason) => { if (live) setError(reason instanceof Error ? reason.message : String(reason)) })
+      .catch((reason) => {
+        if (live) { setSource(undefined); setError(reason instanceof Error ? reason.message : String(reason)) }
+      })
   }))
   const projection = createMemo(() => {
     const document = source()
@@ -287,12 +292,12 @@ export function BoardCard(props: {
       const row = () => rows().get(key)!
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
-          <Show when={(row() as LiveRow).spec?.widgetType === 'ASSET'}>
+          <Show when={isAssetWidgetInput((row() as LiveRow).item.spec)}>
             <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
               captureCurrent={() => () => false} onCommit={async () => false} />
           </Show>
           <p class="app-view-readonly" data-tooltip-label={t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported')}>
-            {(row() as LiveRow).spec?.widgetType === 'ASSET' ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
+            {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
               : typeof (row() as LiveRow).value === 'string' ? (row() as LiveRow).value as string : JSON.stringify((row() as LiveRow).value) ?? t('appView.value.unset')}
           </p>
         </ExposedParameterRow>}>

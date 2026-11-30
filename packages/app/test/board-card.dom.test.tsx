@@ -17,6 +17,7 @@ it('chooses an exposed picture through the canvas quick list without changing th
   const app = createWorkflowApp([schema])
   const backend = app.backends.get()[0]!
   const input = { graphId: 'g0', nodeId: 'n0', inputId: 'picture' }
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
   const original = { digest: `blake3:${'a'.repeat(64)}`, name: 'original.png', size: 37,
     mediaType: 'image/png', virtualPath: 'mounts/pictures/original.png' }
   const selected = { ...original, digest: `blake3:${'b'.repeat(64)}`, name: 'selected.png', virtualPath: 'mounts/pictures/selected.png' }
@@ -31,6 +32,10 @@ it('chooses an exposed picture through the canvas quick list without changing th
   vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: original.digest, status: 'missing' }])
   vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([{ id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' }])
   vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [selected] })
+  vi.spyOn(backend.connection, 'fetchMountSettings').mockImplementation(async () => {
+    app.backendsTick.update((value) => value + 1)
+    throw new Error('Mount settings unavailable')
+  })
   const board = app.boards.open(emptyBoard(), 'Pictures', backend.baseUrl)
   const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
     kind: 'workflow', source: { kind: 'library', recordId: 'picture' }, name: 'Picture' }, { x: 0, y: 0 })
@@ -58,6 +63,13 @@ it('chooses an exposed picture through the canvas quick list without changing th
     document.querySelector<HTMLInputElement>('[data-editor-surface="asset-quick-list"] input')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await vi.waitFor(() => expect(document.activeElement).toBe(field()))
+    field().click()
+    await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
+    const browse = [...document.querySelectorAll<HTMLButtonElement>('[data-editor-surface="asset-quick-list"] button')]
+      .find((button) => button.textContent?.includes('Browse folders'))!
+    browse.click()
+    await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
+    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('Could not load storage settings'))
   } finally { dispose(); app.dispose() }
 })
 

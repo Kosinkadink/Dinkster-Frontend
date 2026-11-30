@@ -42,6 +42,7 @@ import {
   uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
+  isAssetWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
@@ -407,7 +408,7 @@ export function ExposedParameterInput(props: {
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={isVideoParameter(props.row)}>{props.video}</Match>
-    <Match when={spec().widgetType === 'ASSET'}>{props.asset}</Match>
+    <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
 }
 
@@ -1986,9 +1987,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show
               when={editable(liveRow())}
               fallback={
-                <><Show when={liveRow().spec?.widgetType === 'ASSET'}><AssetControl /></Show>
-                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && liveRow().spec?.widgetType !== 'ASSET' ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
-                  <Show when={productControl() && !booleanControl() && liveRow().spec?.widgetType !== 'ASSET'}>{readOnlyValue()}</Show>
+                <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
+                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                  <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
                 </p></>
               }
