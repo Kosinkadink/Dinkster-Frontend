@@ -41,7 +41,7 @@ export function SearchInput(props: {
         aria-activedescendant={props.activeDescendant}
         aria-busy={props.busy}
         autocomplete="off"
-        spellcheck={false}
+        spellcheck={true}
         value={props.value}
         placeholder={props.placeholder}
         onInput={props.onInput}
