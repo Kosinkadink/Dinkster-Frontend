@@ -59,6 +59,7 @@ export function AssetSelectionEditor(props: {
     <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void refresh()} /> : undefined} />}</Show>
+    <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options">
         <Show when={options() !== undefined} fallback={
@@ -83,8 +84,9 @@ export function AssetSelectionEditor(props: {
         </Show>
       </section>
     </div>
+    </Show>
     <ProductActionFooter>
-      <ProductButton onClick={() => { void refresh() }}>Refresh</ProductButton>
+      <Show when={!error()}><ProductButton onClick={() => { void refresh() }}>Refresh</ProductButton></Show>
       <Show when={props.browseFiles}><ProductButton onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
       <ProductButton onClick={props.close}>Cancel</ProductButton>
       <ProductButton variant="primary" disabled={current() === undefined} onClick={() => {

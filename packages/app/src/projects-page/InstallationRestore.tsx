@@ -235,8 +235,8 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   return <ProductDialog title={message('installations.restore.title')} pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={<ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
-      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton>}>
+    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
+      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton> : undefined}>
     <ProductNotice>{message('installations.restore.explanation', { root: props.root })}</ProductNotice>
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
