@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
 import { windowBarPlatform } from './ShellChrome.js'
@@ -202,10 +202,10 @@ export function SetupForm(props: {
           <ProductPanel fill="quiet">
           <div class="dinkster-stack">
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
+            <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
               { value: 'windows', label: 'Windows', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
               { value: 'wsl', label: 'WSL2', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
-            ]} onChange={(value) => { void changeHost(value) }} />
+            ]} onChange={(value) => { void changeHost(value) }} /></div>
           }</ProductField></Show>
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
@@ -230,8 +230,9 @@ export function SetupForm(props: {
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive">{(attributes) =>
+            <Show when={isWsl()} fallback={
             <div class="dinkster-stack"><ProductPathInput {...attributes} aria-label={message('setup.folder')} value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} disabled={busy()}
-              readOnly={isWsl() || folderChooser.available() || !canChange()}
+              readOnly={folderChooser.available() || !canChange()}
               onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
@@ -239,7 +240,8 @@ export function SetupForm(props: {
                 if (!root || root === plan().root) return
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
-              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /><Show when={!isWsl() && canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></div>
+              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /><Show when={canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></div>
+            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : plan().root} /></div></Show>
           }</ProductField>
           <Show when={isWsl()}><p class="dinkster-description">{message('wsl.folderDescription')}</p></Show>
           </Show>
