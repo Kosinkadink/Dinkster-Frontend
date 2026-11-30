@@ -137,7 +137,7 @@ const capture = async (page, name) => {
     geometry: await page.evaluate(() =>
       [
         ...document.querySelectorAll(
-          '[data-editor-surface="asset-quick-list"], .canvas-row-popup, [data-testid="asset-editor"], .asset-editor-scroll, .asset-selection-summary, .product-action-footer, .collection-items',
+          '[data-editor-surface="asset-quick-list"], .dinkster-canvas-row-popup, [data-testid="asset-editor"], .asset-editor-scroll, .asset-selection-summary, .product-action-footer, .collection-items',
         ),
       ].map((element) => ({
         className: element.className,
@@ -192,7 +192,10 @@ const openRow = async (page) => {
   const { x, y } = await point.jsonValue();
   await page.mouse.click(x, y);
   const quick = page.locator('[data-editor-surface="asset-quick-list"]');
-  await expect(quick).toBeVisible();
+  await expect(
+    quick.getByRole("combobox", { name: "picture", exact: true }),
+  ).toBeVisible();
+  await expect(quick.locator(".dinkster-canvas-row-popup")).toBeVisible();
   await expect(quick.getByTestId("collection-entry").first()).toBeVisible();
   return quick;
 };
@@ -389,10 +392,9 @@ try {
           graphs,
         );
       } finally {
-        if (!result.completed)
-          await page
-            .screenshot({ path: join(artifacts, `last-state-${suffix}.png`) })
-            .catch(() => {});
+        if (!result.completed) {
+          await capture(page, `last-state-${suffix}`).catch(() => {});
+        }
         await page.close();
       }
     }
