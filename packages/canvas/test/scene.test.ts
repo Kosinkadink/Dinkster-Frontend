@@ -785,59 +785,6 @@ describe('buildScene', () => {
     expect(promotedSession.doc.graphs.body!.nodes.read!.values).toEqual({ field: whole })
     expect(promotedSession.undo()).toBe(true)
     expect(promotedSession.doc.graphs.root!.nodes.first!.values).toEqual({ choice: seed })
-
-    const inactiveSchema: NodeSchema = { ...parsed.schema!, body: [parsed.schema!.body[0]!, {
-      kind: 'choice', id: 'mode', required: true, shared: [], options: [
-        { key: 'off', rows: [] }, { key: 'on', rows: [parsed.schema!.body[1]!] },
-      ],
-    }, { kind: 'output', id: 'value', type: { kind: 'record_field', input: 'record', index: 'mode.field' } }] }
-    const number = selected(['number-id'], 'number', atom)
-    for (const depth of [1, 2]) for (const value of [seed, number]) {
-      const retainedDocument = loadDocument({
-        ...promotedSession.doc,
-        graphs: { ...promotedSession.doc.graphs,
-          root: { ...promotedSession.doc.graphs.root!, nodes: {
-            first: { id: 'first', type: depth === 1 ? '#body' : '#middle', values: { [depth === 1 ? 'choice' : 'selection']: value } },
-            second: { id: 'second', type: depth === 1 ? '#body' : '#middle', values: {} },
-          } },
-          ...(depth === 1 ? {} : { middle: {
-            id: 'middle', name: 'Middle', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
-            nodes: { nested: { id: 'nested', type: '#body', values: { choice: other } } },
-            boundary: { body: [{ kind: 'input', id: 'selection', promoted: true,
-              binds: { kind: 'port', node: 'nested', port: 'choice' } }] },
-          } }),
-          body: { ...promotedSession.doc.graphs.body!,
-            nodes: {
-              read: { id: 'read', type: 'Read', values: { 'mode.field': whole }, dynamic: { mode: { selected: 'off' } } },
-              sink: { id: 'sink', type: 'Sink', values: {} },
-            },
-            links: { kept: { id: 'kept', from: { node: 'read', tap: 'mode.field' }, to: { node: 'sink', port: 'field' } } },
-            boundary: { body: [{ kind: 'input', id: 'choice', promoted: true,
-              binds: { kind: 'port', node: 'read', port: 'mode.field' } }] },
-          } },
-      }).document!
-      const retainedResolve = documentResolver(retainedDocument, (type) => type === 'Read' ? inactiveSchema
-        : type === 'Sink' ? { ...parsed.schema!, type: 'Sink', body: [{
-          kind: 'input', id: 'field', type: { kind: 'concrete', name: 'COMBO' }, optional: false,
-        }] } : undefined)
-      const path = [asNodeId('first'), ...(depth === 1 ? [] : [asNodeId('nested')])]
-      const retainedScene = buildScene({ document: retainedDocument, graphId: 'body', resolve: retainedResolve,
-        tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.select', rows: 1 }),
-        occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true },
-        occurrenceView: occurrenceDynamicView(retainedDocument, retainedResolve, path),
-      })
-      const retainedRows = retainedScene.nodes.find((node) => node.id === 'read')!.layout.rows
-        .filter((row) => row.kind === 'widget').filter((row) => row.recordSelection !== undefined)
-      expect(retainedRows.map((row) => row.derivedValue)).toEqual(value === seed ? [whole, seed] : [number])
-      expect(retainedRows.map((row) => normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label))
-        .toEqual(value === seed ? ['settings', 'seed'] : ['number'])
-      expect(retainedRows.every((row) => row.kept !== undefined)).toBe(true)
-      expect(retainedScene.links.some((link) => link.from.kind === 'widgetTap' && link.dimmed === true)).toBe(true)
-      expect(retainedScene.links.some((link) => link.boundary)).toBe(false)
-      expect(retainedScene.nodes.find((node) => node.id === 'read')!.elaborated!.items.find((item) => item.kind === 'output')!.spec.type.kind)
-        .toBe('record')
-      expect(retainedDocument.graphs.body!.nodes.read!.values).toEqual({ 'mode.field': whole })
-    }
   })
 
   it('keeps numeric edit scenes equal to a fresh build and declines value-dependent presentation', () => {

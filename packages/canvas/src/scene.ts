@@ -1142,29 +1142,6 @@ export function buildScene(input: BuildSceneInput): Scene {
     ports.add(ref.port)
   }
 
-  // Retained rows have no executable projection, but still show the stored
-  // occurrence selection through renamed and enclosing promoted fields.
-  let retainedValues = new Map<string, Readonly<Record<string, Json>>>()
-  let retainedGraph: GraphDef | undefined = input.document.graphs[input.document.root]
-  for (const hop of sourcePath ?? []) {
-    const owner = retainedGraph?.nodes[hop]
-    const child = owner === undefined ? undefined : input.document.graphs[subgraphDefIdOf(owner.type) ?? '']
-    if (owner === undefined || child?.boundary === undefined) break
-    const values = { ...owner.values, ...retainedValues.get(hop) }
-    const projected = new Map<string, Readonly<Record<string, Json>>>()
-    for (const item of boundaryItems(child.boundary, 'inputs')) {
-      if (item.promoted !== true || !Object.hasOwn(values, item.id)) continue
-      for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (binding.kind !== 'port') continue
-        const target = child.nodes[binding.node]
-        if (target !== undefined) projected.set(target.id, {
-          ...projected.get(target.id), [binding.port]: values[item.id]!,
-        })
-      }
-    }
-    retainedValues = projected
-    retainedGraph = child
-  }
   const nodes: SceneNode[] = []
   const byId = new Map<string, SceneNode>()
   // Declared field warnings also belong in Problems, where picking one
@@ -1206,28 +1183,6 @@ export function buildScene(input: BuildSceneInput): Scene {
         refs: [{ graphId: input.graphId, nodeId: node.id, portId: port, valueKey, direction: 'input' as const }] }
       fieldDiagnostics.set(JSON.stringify(anchored), anchored)
     }
-    // Retained selectors have no active value projection. Recompute only their
-    // per-depth presentation, without changing the solver or executable types.
-    const retainedSelections = new Map<string, Json>()
-    const retained = retainedValues.get(node.id)
-    if (retained !== undefined && elaborated !== undefined) {
-      for (const field of elabInputsOf(elaborated)) {
-        if (field.kept !== undefined && field.recordSelectionRows !== undefined && Object.hasOwn(retained, field.address.port))
-          retainedSelections.set(field.address.port, retained[field.address.port]!)
-      }
-    }
-    const presentation = schema && retainedSelections.size > 0
-      ? elaborateShown(schema, { ...occurrenceNode, values: { ...occurrenceNode.values, ...Object.fromEntries(retainedSelections) } },
-          connectivityOf(node.id), node.id, problemPorts.get(node.id), view?.views, false)
-      : undefined
-    const layoutElaborated = presentation === undefined || elaborated === undefined ? elaborated : {
-      ...elaborated,
-      items: elaborated.items.map((item) => {
-        if (item.kind !== 'input' || !retainedSelections.has(item.address.port)) return item
-        const selected = elabInputsOf(presentation).find((field) => field.address.port === item.address.port)
-        return selected?.recordSelectionRows === undefined ? item : { ...item, recordSelectionRows: selected.recordSelectionRows }
-      }),
-    }
     const baseLayout = schema
       ? layoutNode(schema, occurrenceNode, input.tokens, measure, input.widgetMeasure, {
           ...(input.seedControllerEnabled !== undefined ? { seedControllerEnabled: input.seedControllerEnabled } : {}),
@@ -1247,7 +1202,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(input.buttonNoticeHeights?.[node.id] === undefined ? {} : { buttonNoticeHeights: input.buttonNoticeHeights[node.id] }),
           ...(connectedByNode.has(node.id) ? { connectedPorts: connectedByNode.get(node.id)! } : {}),
           ...(wirelessByNode.has(node.id) ? { wirelessInputs: wirelessByNode.get(node.id)! } : {}),
-          ...(layoutElaborated !== undefined ? { elaborated: layoutElaborated } : {}),
+          ...(elaborated !== undefined ? { elaborated } : {}),
         })
       : missingLayout(
           node,
@@ -1344,7 +1299,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(input.seedControllerEnabled !== undefined ? { seedControllerEnabled: input.seedControllerEnabled } : {}),
           sectionOverrides: Object.fromEntries(foldedSections.map((id) => [id, false])),
           ...(view?.views ? { widgetRepresentations: view.views } : {}),
-          ...(layoutElaborated !== undefined ? { elaborated: layoutElaborated } : {}),
+          ...(elaborated !== undefined ? { elaborated } : {}),
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
     const sceneNode: SceneNode = {
@@ -2343,7 +2298,6 @@ export function buildScene(input: BuildSceneInput): Scene {
         const index = nodes.findIndex((candidate) => candidate.id === b.node)
         const target = nodes[index]
         if (target === undefined) continue
-        const retained = retainedValues.get(b.node)
         const rows = target.layout.rows.map((row): LayoutRow => {
           if (b.kind === 'construct' && 'reorder' in row && row.reorder !== undefined &&
             (row.reorder.construct === b.port || row.reorder.construct.startsWith(`${b.port}.`)) &&
@@ -2353,9 +2307,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
           return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const, boundaryOwned: true as const } : {}),
-            ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined &&
-              (Object.hasOwn(retained ?? {}, b.port) || Object.hasOwn(fieldValues, item.id))
-              ? { derivedValue: Object.hasOwn(retained ?? {}, b.port) ? retained![b.port]! : fieldValues[item.id]! } : {}),
+            ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
+              ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),
           }
         })
