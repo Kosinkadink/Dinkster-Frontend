@@ -43,7 +43,10 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly schema?: NodeSchema
-  readonly blueprint?: { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
+  /** Blueprint descriptor and its pack or saved library record. */
+  readonly blueprint?:
+    | { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
+    | { readonly recordId: string; readonly descriptor: PackBlueprintDescriptor }
   /** Catalog snapshot identity, revalidated by the shared install action. */
   readonly install?: SearchAction
   readonly fields: readonly { readonly text: string; readonly weight: number }[]
@@ -55,7 +58,9 @@ export function paletteEntryIdentity(
   duplicateNames: ReadonlySet<string>,
 ): { readonly visible?: string; readonly accessible: string } {
   if (!duplicateNames.has(entry.name)) return { accessible: entry.name }
-  const context = [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
+  const context = entry.blueprint !== undefined && 'recordId' in entry.blueprint
+    ? [entry.category, 'Blueprint']
+    : [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
   return { visible: context.join(' - '), accessible: [entry.name, ...context].join(', ') }
 }
 
