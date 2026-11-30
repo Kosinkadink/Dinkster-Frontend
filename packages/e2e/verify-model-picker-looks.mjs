@@ -5,6 +5,7 @@ import { chromium, expect } from "@playwright/test";
 
 const frontend = process.env.DINKSTER_MODEL_LOOKS_FRONTEND;
 const artifacts = process.env.DINKSTER_MODEL_LOOKS_ARTIFACTS;
+const errorsOnly = process.env.DINKSTER_MODEL_LOOKS_ERRORS_ONLY === "1";
 assert.ok(frontend && artifacts);
 assert.equal(new URL(frontend).hostname, "127.0.0.1");
 assert.ok(!["3639", "5199", "8765"].includes(new URL(frontend).port));
@@ -39,6 +40,7 @@ const mounts = ["left", "right"].map((id) => ({
 }));
 const result = {
   controlledCatalog: true,
+  errorsOnly,
   completed: false,
   captures: [],
   requests: [],
@@ -53,6 +55,7 @@ try {
   ]) {
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(30_000);
+    let refuseEntries = errorsOnly;
     page.on("pageerror", (error) => result.pageErrors.push(error.message));
     page.on("request", (request) => {
       if (
@@ -93,6 +96,11 @@ try {
       const match = url.pathname.match(
         /^\/api\/mounts\/(left|right)\/entries$/,
       );
+      if (match && refuseEntries)
+        return route.fulfill({
+          status: 503,
+          json: { error: "Model folder unavailable" },
+        });
       if (match)
         return route.fulfill({
           json: {
@@ -220,6 +228,34 @@ try {
       );
       await page.mouse.click(x, y);
       const editor = page.getByTestId("asset-editor");
+      if (errorsOnly) {
+        const error = editor.getByTestId("asset-error");
+        await expect(error).toBeVisible();
+        await expect(error).toHaveAttribute("role", "alert");
+        for (const control of [error, editor.getByTestId("asset-apply")]) {
+          const box = await control.boundingBox();
+          assert.ok(box);
+          assert.ok(box.x >= 0 && box.y >= 0);
+          assert.ok(box.x + box.width <= viewport.width);
+          assert.ok(box.y + box.height <= viewport.height);
+        }
+        await capture("model-source-error");
+        refuseEntries = false;
+        await editor.getByTestId("logical-model-refresh").click();
+        await expect(error).toHaveCount(0);
+        await expect(
+          editor.locator(".dinkster-models button[aria-expanded]"),
+        ).toHaveCount(1);
+        await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(editor).toBeHidden();
+        assert.deepEqual(
+          await page.evaluate(
+            () => window.__dinksterTest.app.activeTab().store.doc.graphs,
+          ),
+          graphs,
+        );
+        continue;
+      }
       const folder = editor.getByTestId("asset-model-folder");
       const search = editor.getByRole("searchbox", {
         name: "Search models",
