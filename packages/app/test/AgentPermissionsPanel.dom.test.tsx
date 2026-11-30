@@ -96,11 +96,14 @@ describe('AgentPermissionsPanel', () => {
       finishPermission({ execute: true })
       await flush()
       expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
-      connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(403))
-      connection.principalGeneration.set(3)
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
-      expect(button('Try again')).toBeUndefined()
-      expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
+      for (const status of [401, 403, 503]) {
+        connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(status))
+        connection.principalGeneration.set(status)
+        await flush()
+        await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+        expect(button('Try again') !== undefined).toBe(status === 503)
+        expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
+      }
     } finally { unmount() }
   })
 
