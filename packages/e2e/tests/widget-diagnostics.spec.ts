@@ -190,10 +190,7 @@ test('invalid stored mount reports the grammar violation and clears through the 
   await openFixture(page, { mount: '/etc/passwd' })
   await expect(problems(page)).toContainText('mount: Mount must be a mount id')
   await openEditor(page, 'widgets', 'mount')
-  await expect(page.getByTestId('mount-widget-editor')).toHaveAttribute('data-mounts', 'ready')
-  await page.getByTestId('mount-widget-choice').click()
-  await page.locator('[data-option-id="comfy-output"]').click()
-  await page.getByTestId('mount-widget-apply').click()
+  await page.getByRole('option', { name: 'comfy-output', exact: true }).click()
   await expect(problemEntries(page, 'mount:')).toHaveCount(0)
 })
 

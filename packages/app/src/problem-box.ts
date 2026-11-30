@@ -128,6 +128,7 @@ export function problemBoxLines(
             ...(diagnostic.code === 'model.availability.folder-disabled' ? ['model-storage' as const] : []),
             'locate-asset',
           ]
+        : diagnostic.code === 'mount.unavailable' ? []
         : row?.field === true ? ['edit-field'] : []
       return {
         key,

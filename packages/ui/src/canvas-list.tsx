@@ -24,6 +24,8 @@ export interface CanvasListOption {
   /** Unique among the entries; names the entry's element. */
   readonly key: string
   readonly label: string
+  /** Quiet text following the name, without changing its strength. */
+  readonly suffix?: string
   /** A second line, such as the folder or information of a matching leaf. */
   readonly detail?: string
   /** A folder opens without storing; "back" returns to its parent. */
@@ -335,7 +337,7 @@ export function CanvasRowList(
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
       <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
-      <Show when={!statusBelow() && props.status}>{(current) => statusLine(current(), true)}</Show>
+      <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
         id={listboxId}
@@ -365,7 +367,7 @@ export function CanvasRowList(
                 <ChevronLeft class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <span class="dinkster-canvas-list-copy">
-                <span class="dinkster-canvas-list-label">{option.label}</span>
+                <span class="dinkster-canvas-list-label">{option.label}<Show when={option.suffix}>{(suffix) => <span class="dinkster-canvas-list-detail"> {suffix()}</span>}</Show></span>
                 <Show when={option.detail}>
                   <span class="dinkster-canvas-list-detail">{option.detail}</span>
                 </Show>
@@ -386,7 +388,7 @@ export function CanvasRowList(
       </div>
       <Show when={(props.actions?.length ?? 0) > 0 || statusBelow()}>
         <div ref={(element) => (actions = element)} class="dinkster-canvas-list-actions">
-          <Show when={statusBelow() && props.status}>{(current) => statusLine(current(), false)}</Show>
+          <Show when={statusBelow() && props.status} keyed>{(current) => statusLine(current, false)}</Show>
           <For each={props.actions}>{(item) => action(item)}</For>
         </div>
       </Show>

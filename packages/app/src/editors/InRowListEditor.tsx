@@ -1,5 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
 import { effectiveWidgetDefault, formatWidgetValue, type Json } from '@dinkster/core'
+import type { MountSettings } from '@dinkster/client'
 import {
   CanvasListSideLink,
   CanvasRowList,
@@ -15,6 +16,7 @@ import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createComboImplementation } from './ComboEditorImplementation.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
+import { useAppMessage } from '../locale.js'
 
 /**
  * What a declared lookup has for the open row, owned by the host. The list
@@ -85,8 +87,30 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const spec = ed.spec!
   const inRow = ed.inRow!
   const bounds = visibleCanvas(host.boundary)
+  const message = useAppMessage()
+  const mount = ed.viewId === 'core.mount'
+  const [mountSettings, setMountSettings] = createSignal<MountSettings>()
+  const [mountFailed, setMountFailed] = createSignal(false)
   let live = true
   onCleanup(() => { live = false })
+  let mountRequest = 0
+  const loadMounts = (): void => {
+    const request = ++mountRequest
+    setMountSettings(undefined)
+    setMountFailed(false)
+    const backend = host.app.backendForTab(ed.tab)
+    if (backend.protocol !== 'dinkster') { setMountFailed(true); return }
+    void backend.connection.fetchMountSettings().then((settings) => {
+      if (live && request === mountRequest) setMountSettings(settings)
+    }).catch(() => {
+      if (live && request === mountRequest) setMountFailed(true)
+    })
+  }
+  if (mount) {
+    loadMounts()
+    const stop = host.app.backendForTab(ed.tab).connection.onMountsChanged(loadMounts)
+    onCleanup(stop)
+  }
 
   const declared = comboOptions(spec)
   // A press's Pick brings its list's state with it; Try again asks the
@@ -99,17 +123,29 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     refresh: () => { pickList.retry?.(); props.close() },
   })
   const lookupState = (): RowListLookupState | undefined => lookup?.state()
+  const stored = mount ? ed.initial ?? '' : ed.initial
   const options = createMemo<readonly ComboOption[]>(() => {
+    if (mount) {
+      const settings = mountSettings()
+      if (settings === undefined) return []
+      const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
+      const available = ready.map((entry) => ({ value: entry.id, label: entry.id }))
+      return [
+        ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
+          ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),
+        { value: '', label: message('mountWidget.default') },
+        ...available,
+      ]
+    }
     const state = lookupState()
     if (state === undefined) return declared
     if (state.kind === 'ready' || state.kind === 'stale') return state.options
     if (state.kind === 'paused') return state.options ?? []
     return []
   })
-  const stored = ed.initial
   const isStored = (option: ComboOption): boolean => option.value === stored
   const storedOption = (): ComboOption | undefined => options().find(isStored)
-  const missing = (): boolean => stored !== undefined && stored !== null && storedOption() === undefined &&
+  const missing = (): boolean => !mount && stored !== undefined && stored !== null && storedOption() === undefined &&
     (lookupState() === undefined || ['ready', 'stale', 'paused'].includes(lookupState()!.kind))
 
   const [query, setQuery] = createSignal('')
@@ -169,12 +205,13 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         return
       }
       const option = entry.option
-      const parts = [searching ? option.folder : undefined, option.info].filter((part): part is string => part !== undefined && part !== '')
+      const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
       // Two options with one label and nothing else to tell them apart show their values.
       if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
       all.push({
         key: `option:${index}`,
         label: label(option),
+        ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
         ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
         ...(isStored(option) ? { saved: true } : {}),
       })
@@ -191,7 +228,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (props.commitPending()) return
     if (value === stored) { props.close(); focusRow(); return }
     setPicked(text)
-    void props.commitValue(value).then((closed) => {
+    void props.commitValue(mount && value === '' ? null : value).then((closed) => {
       if (closed || !live) focusRow()
     })
   }
@@ -228,6 +265,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
     if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: `Storing ${picked()}` }
+    if (mount) return mountFailed()
+      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), onClick: loadMounts } }
+      : mountSettings() === undefined ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
     const tryAgain = { id: 'retry', label: 'Try again', disabled: refreshing(), onClick: () => lookup.refresh() }
@@ -242,6 +282,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     }
   })
   const empty = (): string | undefined => {
+    if (mount && mountSettings() === undefined) return undefined
     const state = lookupState()
     if (state !== undefined && state.kind !== 'ready' && state.kind !== 'stale' && state.kind !== 'paused') return undefined
     return options().length === 0 ? 'No options available' : 'No matching options'
@@ -250,7 +291,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   // The declared default, stored by its link even when the current options
   // do not hold it: a choice the person makes, checked like any other.
   // A press's Pick has nothing stored and no default.
-  const defaultValue = (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
+  const defaultValue = mount || (inRow.recordSelectionDepth ?? 0) > 0 || ed.target.kind === 'local' && stored === undefined
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
