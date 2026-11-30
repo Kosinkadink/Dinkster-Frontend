@@ -58,6 +58,7 @@ test('mobile dock contents fit their sheets without changing desktop size prefer
     await expect(dock.getByText('3 versions', { exact: true })).toBeVisible()
     const total = (await dock.getByText('3 versions', { exact: true }).boundingBox())!
     expect(total.x + total.width).toBeLessThanOrEqual(edge.x + edge.width)
+    await setShellRegion(page, 'right', false)
     await dock.getByRole('button').filter({ hasText: '3 versions' }).click()
     await dock.locator('.dinkster-models .dinkster-row-details .dinkster-row-main').first().click()
     const copy = dock.getByRole('button', { name: 'Copy name', exact: true })
@@ -68,6 +69,7 @@ test('mobile dock contents fit their sheets without changing desktop size prefer
     await page.screenshot({ path: testInfo.outputPath(`facts-${width}.png`) })
     await refresh.click()
     await expect(dock.getByRole('region', { name: 'Models', exact: true })).toHaveAttribute('aria-busy', 'false')
+    await setShellRegion(page, 'right', true)
     for (const side of ['left', 'right'] as const) {
       const surface = side === 'left' ? dock : rail
       await setShellRegion(page, side, false)
