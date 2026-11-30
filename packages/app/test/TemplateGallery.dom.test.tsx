@@ -150,6 +150,10 @@ describe('TemplatesPage', () => {
       expect(host.textContent).not.toContain('Coordinated starter')
       expect(host.querySelector('[role="alert"]')).toBeNull()
       expect(host.querySelector('input[type="search"]')).toBe(search)
+      let staleAnswer!: (value: typeof settings) => void
+      vi.mocked(backend.connection.fetchModelSettings).mockReturnValueOnce(new Promise((resolve) => { staleAnswer = resolve }))
+      refresh()
+      await vi.waitFor(() => expect(staleAnswer).toBeDefined())
       const other = app.addBackend('http://templates-other.test', 'Other', false, 'dinkster', false)!
       if (other.protocol !== 'dinkster') throw new Error('Expected native backend')
       other.templatesEnabled.set(true)
@@ -165,6 +169,11 @@ describe('TemplatesPage', () => {
       expect(host.textContent).not.toContain('Other engine starter')
       otherAnswer(settings)
       await vi.waitFor(() => expect(host.textContent).toContain('Other engine starter'))
+      staleAnswer(settings)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(host.textContent).toContain('Other engine starter')
+      expect(host.textContent).not.toContain('Coordinated starter')
+      expect(host.querySelector('[role="alert"]')).toBeNull()
       expect(host.querySelector('input[type="search"]')).toBe(search)
     } finally { dispose(); app.dispose() }
   })
