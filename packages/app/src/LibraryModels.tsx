@@ -39,7 +39,7 @@ export function LibraryModels(props: {
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
   const [partialError, setPartialError] = createSignal<PageLoadError>()
-  const [loadFailed, setLoadFailed] = createSignal(false)
+  const [loadFailed, setLoadFailed] = createSignal<PageLoadError>()
   const [busy, setBusy] = createSignal(false)
   const [confirmation, setConfirmation] = createSignal<{
     readonly modelId: string
@@ -105,9 +105,9 @@ export function LibraryModels(props: {
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
       setPartialError(errors.length ? pageLoadFailure(errors[0], message('panel.modelsLoadFailed')) : undefined)
-      setLoadFailed(false)
-    } catch {
-      if (current()) setLoadFailed(true)
+      setLoadFailed(undefined)
+    } catch (cause) {
+      if (current()) setLoadFailed(pageLoadFailure(cause, message('panel.modelsLoadFailed')))
     } finally {
       if (current()) setLoading(false)
     }
@@ -127,7 +127,7 @@ export function LibraryModels(props: {
     setLoading(true)
     setError('')
     setPartialError(undefined)
-    setLoadFailed(false)
+    setLoadFailed(undefined)
     cancelHide()
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
@@ -302,8 +302,8 @@ export function LibraryModels(props: {
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
     <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
-    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.modelsLoadFailed')} action={
-      <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} />
+    <Show when={!loadFailed()} fallback={<ProductPanelMessage tone="error" message={loadFailed()!.message} action={
+      loadFailed()!.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined
     } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={

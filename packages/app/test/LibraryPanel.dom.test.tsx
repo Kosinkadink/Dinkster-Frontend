@@ -164,9 +164,11 @@ describe('LibraryPanel', () => {
     const digest = `blake3:${'a'.repeat(64)}`
     let published = false
     let archiveUnavailable = false
+    let settingsDenied = false
     const locations = ['studio', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: [id], enabled: true, active: true }))
     const connection = new DinksterConnection({ id: asConnectionId('jobs'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/models/settings' && settingsDenied) return new Response('Private access diagnostic', { status: 403 })
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
       if (path === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
       if (path.includes('/archive/') && archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
@@ -272,6 +274,12 @@ describe('LibraryPanel', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[role="alert"]')).toBeNull()
       expect(row('alpha.safetensors').textContent).toContain('2 here')
+      settingsDenied = true
+      jobs.set([{ ...checking }])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+      expect(root.querySelector('[role="alert"] button')).toBeNull()
+      expect(root.textContent).not.toContain('Private access diagnostic')
     } finally { dispose(); root.remove() }
   })
 
