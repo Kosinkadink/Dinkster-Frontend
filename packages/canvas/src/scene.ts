@@ -2307,7 +2307,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
           return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const, boundaryOwned: true as const } : {}),
-            ...(b.kind === 'port' && row.kept !== undefined && Object.hasOwn(fieldValues, item.id)
+            ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
               ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),
           }
