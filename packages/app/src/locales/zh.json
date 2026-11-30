@@ -2417,6 +2417,7 @@
   "installations.remove.state.failed": "移除失败",
   "installations.jobs.unresolved": "仍无法确认安装任务是否已启动。请重新检查后台任务；其他安装任务将保持禁用。",
   "installations.update.action": "更新",
+  "installations.update.to": "更新至 {version}",
   "installations.update.state.running": "正在更新",
   "installations.update.state.cancelling": "正在取消更新",
   "installations.update.state.completed": "更新已完成",

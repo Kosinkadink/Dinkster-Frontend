@@ -922,6 +922,61 @@ const button = (label: string) => [...document.querySelectorAll('button')].find(
 const menuItem = (label: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === label) as HTMLElement | undefined
 
+it('offers the planned channel update beside its version and submits only that reviewed plan', async () => {
+  vi.useFakeTimers()
+  let release = 'installed-release'
+  let baseId = 'installed-base'
+  let unavailable = false
+  let changedOffer = false
+  let job: Record<string, unknown> | null = null
+  let posts = 0
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith('/facts')) return Response.json({ host: { kind: 'local' }, build: {
+      version: '0.0.19', variant: 'linux-cpu', label: 'CPU only', source: 'published', release, baseId,
+    } })
+    if (url.pathname.endsWith('/update')) {
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ planId: 'reviewed-update' })
+        posts++
+        job = { id: 'updating', root: stable.root, operation: 'update', state: 'running' }
+        return Response.json(job)
+      }
+      expect(url.searchParams.get('root')).toBe(stable.root)
+      return unavailable ? Response.json({ error: 'update-unavailable' }, { status: 503 })
+        : Response.json({ plan: { id: changedOffer ? 'different-update' : 'reviewed-update', version: changedOffer ? '0.0.20' : '0.0.19', engineRelease: 'channel-release', baseId: 'channel-base', refusal: null }, activeJob: null })
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeDefined()
+    expect(posts).toBe(0)
+    release = 'channel-release'
+    baseId = 'channel-base'
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    baseId = 'installed-base'
+    unavailable = true
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    unavailable = false
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    const update = button('Update to 0.0.19')!
+    changedOffer = true
+    update.click(); update.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toBe(1)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    expect(rows()[0]).toContain('Updating')
+  } finally { dispose() }
+})
+
 it('keeps the chosen installation, starting contents and one project identity across a lost creation response', async () => {
   vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
   const [view, setView] = createSignal<ReturnType<ProjectsPageShell['view']>>({ kind: 'projects', newProject: true })

@@ -41,7 +41,8 @@ const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 interface InstallationFacts {
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
-  readonly build: { readonly version: string; readonly variant: string; readonly label: string } | null
+  readonly build: { readonly version: string; readonly variant: string; readonly label: string;
+    readonly release: string; readonly baseId: string; readonly source: string } | null
 }
 
 interface InstallationSpace {
@@ -136,11 +137,13 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   </ProductPageLoad>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean }) {
+function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
   const message = useAppMessage()
   const bridge = desktopBridge()
   const page = createPageLoad<InstallationFacts>()
   const space = createPageLoad<InstallationSpace>()
+  const update = createPageLoad<{ readonly plan: { readonly id: string; readonly version: string;
+    readonly engineRelease: string; readonly baseId: string; readonly refusal: unknown }; readonly activeJob: SetupJob | null }>()
   const [folderError, setFolderError] = createSignal<string>()
   const [openingFolder, setOpeningFolder] = createSignal(false)
   const copyModels = bridge?.copyWslModels && bridge.wslJob && bridge.cancelWslJob
@@ -179,6 +182,14 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   }
   const refresh = () => { void page.load(read); void space.load(readSpace) }
   createEffect(() => { void props.revision; refresh() })
+  createEffect(on(() => page.value(), (facts) => {
+    if (facts?.build?.source !== 'published') return
+    void update.load(async () => {
+      const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      if (!response.ok) throw await requestFailure(response)
+      return await response.json()
+    })
+  }))
   onMount(() => {
     globalThis.addEventListener('focus', refresh)
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
@@ -203,7 +214,13 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         }] : []),
       ],
       [
-        { label: message('installations.version'), value: facts.build?.version ?? message('installations.noSelectedBuild') },
+        { label: message('installations.version'), value: facts.build?.version ?? message('installations.noSelectedBuild'),
+          action: <Show when={facts.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
+            && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
+            && update.value() && (update.value()!.plan.engineRelease !== facts.build.release || update.value()!.plan.baseId !== facts.build.baseId)}>
+            <ProductTextButton label={message('installations.update.to', { version: update.value()!.plan.version })}
+              onClick={() => props.onUpdate(update.value()!.plan.id)} />
+          </Show> },
         { label: message('installations.size'), value: <Show when={!space.pending()} fallback={message('installations.sizeLoading')}>
           <Show when={space.value()?.space.allocatedBytes !== null && space.value()} fallback={message('installations.sizeUnknown')}>
             {(result) => formatByteSize(result().space.allocatedBytes!)}
@@ -393,7 +410,8 @@ export function InstallationsView(props: {
                   </Show>} />
                 <JobsReadFailure />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
-                  disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()} />
+                  disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                  onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
                 <InstallationSandbox root={root} engine={installation().engine}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => { void changeEngine(installation(), 'restart') } : undefined} />

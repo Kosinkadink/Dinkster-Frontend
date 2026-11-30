@@ -2421,6 +2421,7 @@
   "installations.remove.state.failed": "Removal failed",
   "installations.jobs.unresolved": "The installation job start is still unconfirmed. Check again for its background job; another installation job stays blocked.",
   "installations.update.action": "Update",
+  "installations.update.to": "Update to {version}",
   "installations.update.state.running": "Updating",
   "installations.update.state.cancelling": "Cancelling update",
   "installations.update.state.completed": "Update completed",
