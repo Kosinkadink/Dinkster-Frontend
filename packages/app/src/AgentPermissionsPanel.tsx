@@ -4,7 +4,7 @@ import { ProductCheckbox } from './ProductControls.js'
 import { createPageLoad, ProductPageLoad, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 
 type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
@@ -51,7 +51,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
         return { principals, delegations, permissionRevision: revision }
       } catch (cause) {
-        throw new Error(failureMessage(cause, message('agentPermissions.loadFailed')))
+        throw pageLoadFailure(cause, message('agentPermissions.loadFailed'))
       }
     }
     return { connection, page, read }

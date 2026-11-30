@@ -70,7 +70,7 @@ describe('AgentPermissionsPanel', () => {
       button('Create delegation').click()
       await flush()
       fail(new Error('unreachable'))
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions.'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
       expect(root.textContent).toContain('Known delegation')
       expect(root.querySelector('#delegate-name')).toBe(name)
       expect(name.value).toBe('Keep my draft')
@@ -96,6 +96,11 @@ describe('AgentPermissionsPanel', () => {
       finishPermission({ execute: true })
       await flush()
       expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+      connection.fetchPrincipals.mockRejectedValueOnce(new RequestFailure('GET', '/api/principals', 403))
+      connection.principalGeneration.set(3)
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      expect(button('Try again')).toBeUndefined()
+      expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
     } finally { unmount() }
   })
 

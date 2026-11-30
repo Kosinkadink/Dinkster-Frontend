@@ -29,7 +29,7 @@ const result = {
 }
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 try {
-  for (const answer of ['ready', 'empty', 'local', 'failure']) {
+  for (const answer of ['ready', 'empty', 'local', 'failure', 'denied']) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion, recordVideo: { dir: out } })
     const page = await context.newPage()
     const pageErrors = []
@@ -55,6 +55,7 @@ try {
         if (gate) await gate
         if (delay) await new Promise((done) => setTimeout(done, delay))
         if (state === 'failure') return route.fulfill({ status: 503, json: { error: 'Delegations unavailable' } })
+        if (state === 'denied') return route.fulfill({ status: 403, json: { error: 'Access denied' } })
         json = state === 'empty' ? [] : [{ id: 'one', displayName: delegationName, kind: 'agent', scope: 'shared', sessionId: null }]
       } else if (path === '/api/models/downloads') json = { instance: 'proof', jobs: [] }
       else if (path === '/api/templates') json = { templates: [] }
@@ -81,9 +82,10 @@ try {
       await expect(panel).toHaveCount(0)
       await settings.screenshot({ path: `${out}/${answer}-loading.png` })
     }
-    if (answer === 'failure') {
+    if (answer === 'failure' || answer === 'denied') {
       await expect(settings.getByRole('alert')).toContainText('Could not load agent permissions')
       await expect(panel).toHaveCount(0)
+      if (answer === 'denied') await expect(settings.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
     } else {
       await expect(panel).toBeVisible()
       await expect(panel.locator('[data-category="edit"]')).toBeChecked()
@@ -98,7 +100,7 @@ try {
     await settings.screenshot({ path: `${out}/${answer}-answer.png` })
     await page.waitForTimeout(1000)
     const frames = await page.evaluate(() => { window.stopPermissionFrames = true; return window.permissionFrames })
-    if (answer === 'failure') expect(frames).toHaveLength(0)
+    if (answer === 'failure' || answer === 'denied') expect(frames).toHaveLength(0)
     else {
       expect(frames.length).toBeGreaterThan(0)
       expect([...new Set(frames)]).toHaveLength(1)
@@ -141,7 +143,7 @@ try {
     expect(await settings.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     expect(pageErrors).toEqual([])
     await context.close()
-    result.cases.push({ answer, frames: frames.length, firstAnswerStable: answer === 'failure' ? 'error, no content' : true, video: await page.video().path() })
+    result.cases.push({ answer, frames: frames.length, firstAnswerStable: answer === 'failure' || answer === 'denied' ? 'error, no content' : true, video: await page.video().path() })
     console.log(answer, 'PASS')
   }
 } finally {
