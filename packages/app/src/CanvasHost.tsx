@@ -2445,7 +2445,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const path = viewInstancePath(tab) ?? []
     const counts = lastRunCounts()
     const provider = props.app.backendForTab(tab).fileFacts
-    return { tab, graphId, path, provider, offers: listCountStates(document, documentResolver(document, held.resolve), graphId, path, {
+    return { tab, graphId, path, provider, generation: provider.generation.get(), offers: listCountStates(document, documentResolver(document, held.resolve), graphId, path, {
       fileFacts: provider.read, isReadingFile: digest => provider.isReading(digest),
       ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
     }) }
@@ -9151,7 +9151,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           onAction={() => {
             const current = countOfferState()
             if (current === undefined || !current.offers.includes(offer) || activeTab() !== current.tab ||
-                props.app.backendForTab(current.tab).fileFacts !== current.provider) return
+                props.app.backendForTab(current.tab).fileFacts !== current.provider ||
+                current.provider.generation.get() !== current.generation) return
             if ('count' in offer) {
               const invocation = useListCountEstimate(current.graphId, current.path, offer)
               if (invocation !== undefined) void props.app.dispatchTo(current.tab, invocation)
