@@ -276,12 +276,15 @@ test('settings search and controls remain reachable in a narrow viewport', async
   await expect(redo.locator('[data-recording="true"] kbd')).toHaveText('Ctrl')
   if (proofDir) await dialog.screenshot({ path: join(proofDir, 'settings-shortcuts-narrow-recording.png') })
   expect(await redo.evaluate((element) => {
-    const row = element.getBoundingClientRect()
-    return Array.from(element.querySelectorAll('button')).every((button) => {
-      const box = button.getBoundingClientRect()
-      return box.left >= row.left && box.right <= row.right
-    })
-  })).toBe(true)
+    const region = element.closest('.dinkster-settings')!.getBoundingClientRect()
+    return {
+      boxesAlignWithName: element.querySelector('[data-shortcut-capture]')!.getBoundingClientRect().left === element.querySelector('label')!.getBoundingClientRect().left,
+      controlsFit: Array.from(element.querySelectorAll('button')).every((button) => {
+        const box = button.getBoundingClientRect()
+        return box.left >= region.left && box.right <= region.right
+      }),
+    }
+  })).toEqual({ boxesAlignWithName: true, controlsFit: true })
   await page.keyboard.press('Escape')
   await page.keyboard.up('Control')
   await expect(redo.locator('kbd')).toHaveText(['Ctrl+Shift+Z', 'Ctrl+Y'])
