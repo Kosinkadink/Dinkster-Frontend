@@ -6,7 +6,7 @@ import {
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
-import { failureMessage } from '../request-failure.js'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -50,11 +50,11 @@ export function InstallationSandbox(props: {
     return response.json()
   }
   const readReadiness = () => request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
-    .catch((failure) => { throw new Error(failureMessage(failure)) })
+    .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
   const readPacks = async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
-      .catch((failure) => { throw new Error(failureMessage(failure)) })
-    if (!result.available || result.packs === null) throw new Error(result.message ?? message('installations.sandbox.packsUnavailable'))
+      .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
+    if (!result.available || result.packs === null) throw new Error(message('installations.sandbox.packsUnavailable'))
     return result.packs
   }
   const refresh = async () => {
@@ -158,9 +158,13 @@ function InternetAddresses(props: {
   let addressInput!: HTMLInputElement
   const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
   const read = async () => {
-    const response = await fetchRequest(path, { cache: 'no-store' })
-    if (!response.ok) throw new Error(failureMessage(await requestFailure(response)))
-    return (await response.json() as { internetAddresses: readonly Address[] }).internetAddresses
+    try {
+      const response = await fetchRequest(path, { cache: 'no-store' })
+      if (!response.ok) throw await requestFailure(response)
+      return (await response.json() as { internetAddresses: readonly Address[] }).internetAddresses
+    } catch (failure) {
+      throw pageLoadFailure(failure, message('installations.sandbox.addressReadFailed'))
+    }
   }
   void page.load(read)
 

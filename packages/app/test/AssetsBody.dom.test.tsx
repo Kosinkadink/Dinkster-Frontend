@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DinksterConnection } from '@dinkster/client'
+import { DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
@@ -403,7 +403,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
       expect(root.textContent).toContain('input: Scanning 4 of 10 files')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Files could not be loaded.')
+      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets')
       expect(root.textContent).not.toContain('temporary mount listing failure')
       expect(root.textContent).toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)
@@ -436,15 +436,22 @@ describe('Assets dock body', () => {
   it('reports mount discovery failures and retries without offering local catalog assets', async () => {
     const listMounts = vi.fn().mockRejectedValueOnce(new Error('mount catalog offline')).mockResolvedValue([{ id: 'input', mode: 'read', state: 'ready' }])
     const connection = stubConnection({ listMounts, listMountEntries: async () => ({ entries: [] }), assetUrl: () => '' })
+    const [current, setCurrent] = createSignal(connection)
     const root = document.createElement('div'); document.body.append(root)
-    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    const dispose = render(() => <AssetsBody connection={current()} backendId="native" />, root)
     try {
-      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Files could not be loaded.'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets'))
       expect(root.textContent).not.toContain('mount catalog offline')
+      expect(root.textContent).not.toContain('No assets yet')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('.asset-source-name')?.textContent).toBe('input'))
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
       expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
+      setCurrent(stubConnection({ listMounts: async () => { throw new RequestFailure('GET', '/api/mounts/settings', 403, 'private mount diagnostic') } }))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('You do not have access.'))
+      expect(root.querySelector('[data-testid="assets-error"] button')).toBeNull()
+      expect(root.textContent).not.toContain('private mount diagnostic')
+      expect(root.textContent).not.toContain('No assets yet')
     } finally { dispose() }
   })
 

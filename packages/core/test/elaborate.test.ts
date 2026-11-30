@@ -132,6 +132,43 @@ describe('static schemas', () => {
     expect(collision.diagnostics.filter((diag) => diag.code === 'elab.additionalInput.reserved')).toHaveLength(3)
   })
 
+  it('formats raw row names without changing identity or authored labels', () => {
+    const values = { noise_seed: 19 }
+    const schema = schemaOf([
+      intInput('noise_seed'),
+      intInput('pack_label', { displayName: 'Pack_Label' }),
+      output('FLOAT'),
+      output('custom_output', 'IMAGE', { displayName: 'Image A' }),
+      { kind: 'section', id: 'advanced_options', rows: [intInput('sampler_name')] },
+      imageGroup('values', { names: ['a', 'image_b'], min: 2 }),
+    ])
+    const before = JSON.stringify({ schema, values })
+    const e = elaborateInterface(schema, { values, dynamic: { values: { members: ['a', 'image_b'] } } })
+    expect(elabInputsOf(e).map((i) => [i.spec.displayName, i.address.port, i.apiName])).toEqual([
+      ['noise seed', 'noise_seed', 'noise_seed'],
+      ['Pack_Label', 'pack_label', 'pack_label'],
+      ['sampler name', 'sampler_name', 'sampler_name'],
+      ['a', 'values.a', 'values.a'],
+      ['image b', 'values.image_b', 'values.image_b'],
+    ])
+    expect(elabOutputsOf(e).map((o) => [o.spec.displayName, o.address.port])).toEqual([
+      ['float', 'FLOAT'], ['Image A', 'custom_output'],
+    ])
+    expect(e.items.find((i) => i.kind === 'section')).toMatchObject({ spec: { id: 'advanced_options', displayName: 'Advanced options' } })
+    expect(e.items.find((i) => i.kind === 'box')).toMatchObject({ label: 'Values' })
+    expect(JSON.stringify({ schema, values })).toBe(before)
+    const records = elaborateInterface(schemaOf([recordGroup('layers')]), noState)
+    expect(records.items.find((i) => i.kind === 'box' && i.box === 'member')).toMatchObject({ label: 'Item 1' })
+    expect(elabInputsOf(records)[0]).toMatchObject({ ownLabel: 'image', spec: { displayName: 'item 1 image' } })
+    const choice = elaborateInterface(schemaOf([choiceOf('output_mode', [
+      { key: 'body_mesh', rows: [intInput('noise_seed')] },
+    ])]), noState)
+    expect(choice.items.find((i) => i.kind === 'box' && i.box === 'option')).toMatchObject({ label: 'Body mesh' })
+    expect(elabInputsOf(choice)[0]).toMatchObject({ spec: { displayName: 'output mode', widget: { options: { options: ['body_mesh'] } } } })
+    const unnamed = parseDinksterSchema('example.raw_node', { body: [] } as never)
+    expect(unnamed.schema).toMatchObject({ type: 'example.raw_node', displayName: 'Example.raw_node' })
+  })
+
   it('elaborates a static schema unchanged, in declared order', () => {
     const schema = schemaOf([
       output('out0'),

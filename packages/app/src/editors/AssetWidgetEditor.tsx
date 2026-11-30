@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type JsonObject } from '@dinkster/core'
 import type { AssetGuessCandidate } from '@dinkster/client'
-import { failureMessage } from '../request-failure.js'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { ProductPanelMessage } from '@dinkster/ui'
 import { Check, RotateCw, Upload, X } from 'lucide-solid'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, committableAssetRef, mediaAcceptsFile, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
@@ -402,7 +403,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         void loadLogicalModels(combined)
       }).catch((reason: unknown) => {
         if (!live) return
-        setMountDiscoveryError(failureMessage(reason, 'Folders could not be loaded.'))
+        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders').message)
         void loadLogicalModels([local])
       })
     }
@@ -795,8 +796,8 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                   </button>
                 </Show>
               </header>
-              <Show when={assetSourcesError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+              <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+              <Show when={mountDiscoveryError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>

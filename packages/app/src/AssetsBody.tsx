@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { ProductErrorBanner, ProductIconButton, ProductLoading, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductIconButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { Grid2X2, List } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
@@ -11,9 +11,8 @@ import { AssetEntryContent } from './asset-browser/presentation.js'
 import { AssetEntrySelection } from './asset-browser/rail.js'
 import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
-import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
-import { failureMessage } from './request-failure.js'
+import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
 
@@ -34,7 +33,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   const project = activeProjectId()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
   const [loading, setLoading] = createSignal(true)
-  const [discoveryError, setDiscoveryError] = createSignal<string>()
+  const [discoveryError, setDiscoveryError] = createSignal<PageLoadError>()
   const [retryTick, setRetryTick] = createSignal(0)
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
@@ -72,7 +71,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         }
       } catch (reason: unknown) {
         if (!active || request !== generation) return
-        setDiscoveryError(failureMessage(reason, 'Files could not be loaded.'))
+        setDiscoveryError(pageLoadFailure(reason, message('panel.assetsLoadFailed')))
         setLoading(false)
         if (scanning) timer = setTimeout(() => { void discover() }, 1000)
       } finally {
@@ -118,12 +117,10 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
       } />
     </Show>
-    <Show when={discoveryError()}>
-      <div data-testid="assets-error"><ProductErrorBanner onDismiss={() => setDiscoveryError(undefined)}>
-        {discoveryError()}{' '}
-        <ProductButton data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('templateGallery.retry')}</ProductButton>
-      </ProductErrorBanner></div>
-    </Show>
+    <Show when={discoveryError()} keyed>{(failure) =>
+      <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
+        ? <ProductTextButton data-testid="assets-retry" label={message('common.tryAgain')} onClick={() => setRetryTick((tick) => tick + 1)} /> : undefined} />
+    }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
       const label = `${mount.id}: ${mount.scanProgress
         ? message('projectFolders.scanning', { done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
@@ -134,6 +131,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
+    <Show when={!discoveryError() || mounts().length > 0}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" recursive={recursive()} sort={sort()}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
@@ -198,5 +196,6 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
+    </Show>
   </div>
 }
