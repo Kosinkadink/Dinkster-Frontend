@@ -3619,7 +3619,7 @@ export class CanvasRenderer {
     const scale = this.viewport.scale
     ctx.save()
     const selected = this.overlay.selection
-    if (selected?.size) ctx.globalAlpha *= Math.max(...[...selected].map((id) => this.nodePresentationForPaint(id).opacity))
+    if (selected?.size) ctx.globalAlpha *= [...selected].reduce((opacity, id) => Math.max(opacity, this.nodePresentationForPaint(id).opacity), 0)
     ctx.beginPath()
     const top = tl.rows[0]?.panel
     const bottom = tl.rows[1]?.panel

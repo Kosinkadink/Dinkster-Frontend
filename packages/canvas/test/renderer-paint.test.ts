@@ -442,7 +442,6 @@ it('keeps a dropped wire and preview until arrival, then fades the node and tool
           expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
           expect(previewTitle()?.globalAlpha).toBeCloseTo(0.6)
           renderer.setScene(scene, true)
-          renderer.setPlacementWire(arriving, undefined)
           renderer.setToolbox([[{ kind: 'button', button: { id: 'test.action', label: 'Action', glyph: 'Action' } },
             { kind: 'button', button: { id: 'test.disabled', label: 'Disabled', glyph: 'Disabled', disabled: true } }]])
           renderer.setOverlay({ selection: new Set([arriving]) })
