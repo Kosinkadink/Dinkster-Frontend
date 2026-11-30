@@ -9,6 +9,7 @@ const remaining = process.env.DINKSTER_ASSETS_REMAINING
 const errorsOnly = remaining === 'errors'
 const designOnly = remaining === 'design'
 const scopeOnly = remaining === 'scope' || remaining === 'scope-recovery'
+const messagesOnly = remaining === 'messages'
 const unconfiguredProject = process.env.DINKSTER_ASSETS_UNCONFIGURED_PROJECT
 assert.ok(origin && artifacts)
 assert.ok(unconfiguredProject)
@@ -92,6 +93,19 @@ try {
     await panel.getByTestId('collection-retry').click()
     await expect(panel.getByTestId('collection-entry')).toHaveCount(shallowRows)
     result.shallowRows = shallowRows
+    await page.close()
+  }
+  if (messagesOnly) {
+    const { page, panel } = await open()
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(60)
+    await panel.getByTestId('collection-search').fill('not-a-file-in-this-lane')
+    await expect(
+      panel.getByText('No matching assets', { exact: true }),
+    ).toBeVisible()
+    await expect(
+      panel.locator('[data-collection-state="no-match"] button'),
+    ).toHaveCount(0)
+    await capture(page, 'no-match-all')
     await page.close()
   }
   if (designOnly) {
@@ -300,7 +314,7 @@ try {
       original.outputMount,
     )
   }
-  if (!scopeOnly && !errorsOnly && !designOnly) {
+  if (!scopeOnly && !errorsOnly && !designOnly && !messagesOnly) {
     let release
     const gate = new Promise((resolve) => {
       release = resolve
