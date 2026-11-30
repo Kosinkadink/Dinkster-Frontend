@@ -10,6 +10,7 @@ import {
   ProductMenu,
   ProductPageAnswer,
   ProductPageLoad,
+  ProductPanel,
   ProductPanelMessage,
   ProductPath,
   ProductProjectFacts,
@@ -125,14 +126,16 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   return <ProductPageLoad page={page} read={read} loadingLabel={message('installations.history.loading')}>
     {(record) => <Show when={record.history.length}>
       <ProductProjectSection title={message('installations.history.title')}>
-        <ProductList label={message('installations.history.title')}>
-          <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
-            description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
-            trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
-            action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductTextButton
-              label={message('installations.restore.title')}
-              onClick={() => props.onRestore(entry.id)} /></Show>} />}</For>
-        </ProductList>
+        <ProductPanel fill="quiet">
+          <ProductList variant="plain" label={message('installations.history.title')}>
+            <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
+              description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
+              trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
+              action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductTextButton
+                label={message('installations.restore.title')}
+                onClick={() => props.onRestore(entry.id)} /></Show>} />}</For>
+          </ProductList>
+        </ProductPanel>
       </ProductProjectSection>
     </Show>}
   </ProductPageLoad>
@@ -356,7 +359,7 @@ export function InstallationsView(props: {
       back={{ label: message('projects.place.installations'), disabled: Boolean(developing()) && jobs.changing(), onSelect: () => { setDeveloping(undefined); setSettingUp(false); setNarrowDetail(false) } }}
       list={<>
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
-          newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSetupHost(undefined); setSettingUp(true); setNarrowDetail(true) }} />
+          newLabel={message('setup.start')} onNew={showSetup() ? undefined : () => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSetupHost(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
           <Show when={!page.error() && page.value()?.all.length === 0}>
             <ProductPanelMessage message={message('installations.empty')} />

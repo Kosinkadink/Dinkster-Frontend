@@ -422,6 +422,7 @@ it('selects installations independently of the running engine and opens setup in
   await settle()
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
   expect(document.querySelector('.dinkster-projects-detail')?.textContent).toContain('Set up Dinkster')
+  expect(document.querySelector('.dinkster-projects-list-header button')).toBeNull()
   const back = document.querySelector<HTMLButtonElement>('.dinkster-projects-back button')!
   expect(back.textContent).toBe('Installations')
   back.click()
@@ -587,6 +588,13 @@ it.each([
   expect(document.body.textContent?.includes('This Windows cannot sandbox packs. An installation in WSL2 can.')).toBe(expected === 'wsl' || expected === 'unavailable')
   const action = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Set up in WSL2')
   expect(Boolean(action)).toBe(expected === 'wsl')
+  if (expected === 'wsl' || expected === 'unavailable') {
+    expect(document.body.textContent).toContain('Off: packs run with your own access')
+    expect(document.body.textContent).not.toContain('Not available:')
+    expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(document.querySelector('details')).toBeNull()
+  }
   if (action) {
     action.click()
     await settle()

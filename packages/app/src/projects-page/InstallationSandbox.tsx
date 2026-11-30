@@ -108,13 +108,13 @@ export function InstallationSandbox(props: {
             const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
             return <div class="dinkster-stack">
             <div class="dinkster-actions">
-              <Show when={(status.available || status.sandboxPacks) && !changing() && !readiness.pending() && !readiness.error()}>
+              <Show when={!(windows && !status.available) && (status.available || status.sandboxPacks) && !changing() && !readiness.pending() && !readiness.error()}>
                 <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
                   onChange={(next) => { void change(next) }} />
               </Show>
               <span>{message('installations.sandbox.switch')}</span>
             </div>
-            <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
+            <Show when={!status.sandboxPacks || windows && !status.available}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
             <Show when={windows && status.available && status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.windowsLimits')}</p></Show>
             <Show when={windows && !status.available}>
               <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
@@ -122,7 +122,7 @@ export function InstallationSandbox(props: {
                 <ProductButton onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
               </div></Show>
             </Show>
-            <Show when={!status.available}>
+            <Show when={!status.available && !windows}>
               <ProductNotice tone="warning" inline>{reason
                 ? message('installations.sandbox.unavailableReason', { reason })
                 : message('installations.sandbox.unavailable')}</ProductNotice>
@@ -130,7 +130,7 @@ export function InstallationSandbox(props: {
               <Show when={explanation}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{explanation}</p></ProductDisclosure></Show>
               <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
-            <Show when={status.sandboxPacks}>
+            <Show when={status.sandboxPacks && !(windows && !status.available)}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
                 {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={rows} columns={[
@@ -149,7 +149,7 @@ export function InstallationSandbox(props: {
                 </Show>}
               </ProductPageLoad>
             </Show>
-            <Show when={props.onRestart}>
+            <Show when={props.onRestart && !(windows && !status.available)}>
               <div class="dinkster-installation-restart">
                 <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
                 <Show when={!changing() && !readiness.pending() && !props.restartDisabled}><ProductButton
