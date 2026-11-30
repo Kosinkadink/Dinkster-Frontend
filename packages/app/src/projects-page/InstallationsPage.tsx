@@ -27,7 +27,7 @@ import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { pageLoadFailure } from '../request-failure.js'
-import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPage.js'
+import { sameInstallation, type EngineState, type PageInstallation, type ProjectsSource } from './ProjectsPage.js'
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRestore } from './InstallationRestore.js'
 import { InstallationMove } from './InstallationMove.js'
@@ -289,7 +289,7 @@ export function InstallationsView(props: {
   const state = (installation: PageInstallation) => {
     const found = page.value()
     if (!found?.engine) return 'unknown'
-    return found.open?.root === installation.root && found.open.engine === installation.engine ? found.engine : 'stopped'
+    return found.open && sameInstallation(found.open, installation) && found.open.engine === installation.engine ? found.engine : 'stopped'
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'

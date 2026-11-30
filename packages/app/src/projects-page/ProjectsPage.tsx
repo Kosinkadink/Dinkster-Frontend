@@ -83,6 +83,11 @@ export interface PageInstallation {
   readonly root: string
   readonly engine: string
   readonly name: string
+  readonly installationId?: string
+}
+
+export function sameInstallation(left: PageInstallation, right: PageInstallation): boolean {
+  return (left.installationId ?? left.root) === (right.installationId ?? right.root)
 }
 
 /** What the page reads; the process in the app, a stand-in in tests. */
@@ -253,16 +258,17 @@ export function processSource(connection: DinksterConnection = processConnection
           return response.json()
         }),
       ]) as [
-        { state?: EngineState; open?: { root: string; engine: string; name?: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string; name?: string }[] },
+        { state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
+        { installations?: readonly { root: string; name?: string; installationId?: string }[] },
       ]
-      const named = (root: string, engine = 'main', name?: string): PageInstallation => ({
+      const named = (root: string, engine = 'main', name?: string, installationId?: string): PageInstallation => ({
         root, engine, name: name?.trim() || folderName(root),
+        ...(installationId ? { installationId } : {}),
       })
-      const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name))
+      const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name, row.installationId))
       const open = status.open ? named(status.open.root, status.open.engine,
-        status.open.name ?? all.find((row) => row.root === status.open!.root)?.name) : undefined
-      if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
+        status.open.name ?? all.find((row) => row.root === status.open!.root)?.name, status.open.installationId) : undefined
+      if (open && !all.some((row) => sameInstallation(row, open))) all.unshift(open)
       return {
         all,
         ...(open ? { open } : {}),
@@ -584,7 +590,10 @@ export function ProjectsView(props: {
     const found = installations()
     if (!found) return undefined
     const root = readChoice(pageKey(project, 'runsOn'))
-    return found.all.find((row) => row.root === root) ?? found.open ?? found.all[0]
+    const open = found.open
+    return found.all.find((row) => row.root === root)
+      ?? (open && found.all.find((row) => sameInstallation(row, open)))
+      ?? open ?? found.all[0]
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])
@@ -999,8 +1008,12 @@ export function ProjectsView(props: {
   const [newInstallation, setNewInstallation] = createSignal<string>()
   const creationInstallations = createMemo<readonly PageInstallation[]>((previous) => installations()?.all ?? previous, [])
   const creationProjects = createMemo<readonly LibraryProject[]>((previous) => live() ?? previous, [])
-  const chosenInstallation = () => creationInstallations().find((row) => row.root === newInstallation())
-    ?? installations()?.open ?? creationInstallations()[0]
+  const chosenInstallation = () => {
+    const open = installations()?.open
+    return creationInstallations().find((row) => row.root === newInstallation())
+      ?? (open && creationInstallations().find((row) => sameInstallation(row, open)))
+      ?? open ?? creationInstallations()[0]
+  }
   const [createError, setCreateError] = createSignal<string>()
   const [creating, setCreating] = createSignal(false)
   const [creationAttempt, setCreationAttempt] = createSignal<{ readonly id: string; readonly creation: ProjectCreation }>()

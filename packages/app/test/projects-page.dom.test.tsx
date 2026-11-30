@@ -67,11 +67,17 @@ const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'm
 
 it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
   const retainedRoot = `${stable.root}/retained`
+  const installationId = '/home/u/Dinkster/current'
+  const otherRoot = '/home/u/Dinkster/unrelated'
+  const requestedRoots: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
-    const path = new URL(String(input), 'http://localhost').pathname
-    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'worker', name: 'Feature branch' } })
+    const url = new URL(String(input), 'http://localhost')
+    const path = url.pathname
+    if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'main', name: 'Feature branch', installationId } })
     if (path === '/supervisor/installations') return Response.json({ installations: [
-      { root: stable.root, name: 'Feature branch' }, { root: nightly.root },
+      { root: stable.root, name: 'Feature branch', installationId }, { root: nightly.root },
+      { root: otherRoot, name: 'Feature branch', installationId: '/home/u/Dinkster/other-current' },
     ] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   }))
@@ -87,9 +93,15 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
       await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
     } else {
       expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
+      expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
+      expect(document.querySelector('[data-project-selection]')?.textContent).toContain('Running')
+      expect(requestedRoots).toContain(stable.root)
+      expect(requestedRoots).not.toContain(retainedRoot)
     }
     expect(button('Stable')).toBeUndefined()
-    expect((await data.installations()).open).toEqual({ root: retainedRoot, engine: 'worker', name: 'Feature branch' })
+    const installations = await data.installations()
+    expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
+    expect(installations.open).toEqual({ root: retainedRoot, engine: 'main', name: 'Feature branch', installationId })
   } finally { dispose() }
 })
 
