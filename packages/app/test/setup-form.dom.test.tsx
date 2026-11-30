@@ -194,29 +194,25 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     dispose = mount()
   }
   vi.stubGlobal('dinksterDesktop', native)
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = 'win32'
+  document.body.append(toolbar)
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return answer({ activeJob: null })
+    if (url.pathname.endsWith('/history')) return answer({ current: null, history: [] })
+    if (url.pathname.endsWith('/usage')) return answer({ projects: 0 })
+    if (url.pathname.endsWith('/space')) return answer({ space: { allocatedBytes: 0, store: null } })
+    if (url.pathname.endsWith('/facts')) return answer({ host: { kind: url.searchParams.get('root') === '/wsl' ? 'wsl' : 'local' }, build: null })
+    if (url.pathname.includes('/folders')) return answer({ places: [] })
+    if (url.pathname.endsWith('/setup')) return answer({ plan: { ...plan, root: url.searchParams.get('root') ?? plan.root }, activeJob: null })
+    return answer({ sandboxPacks: false, available: true, detail: '', packs: [] })
+  })
+  dispose = mount()
+  await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
-    const toolbar = document.createElement('div')
-    toolbar.className = 'dinkster-window-toolbar-host'
-    toolbar.dataset['platform'] = 'win32'
-    document.body.append(toolbar)
-    vi.stubGlobal('fetch', async (url: string) => url.includes('/supervisor/folders')
-      ? answer({ places: [] })
-      : answer({ plan: { ...plan, root: new URL(url, location.href).searchParams.get('root') ?? plan.root }, activeJob: null }))
-    dispose = mount()
-    await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLInputElement>('input[value="wsl"]')!.click()
-    await vi.advanceTimersByTimeAsync(0)
-  } else {
-    vi.stubGlobal('fetch', async (input: string) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname.endsWith('/active')) return answer({ activeJob: null })
-      if (url.pathname.endsWith('/history')) return answer({ current: null, history: [] })
-      if (url.pathname.endsWith('/usage')) return answer({ projects: 0 })
-      if (url.pathname.endsWith('/space')) return answer({ space: { allocatedBytes: 0, store: null } })
-      if (url.pathname.endsWith('/facts')) return answer({ host: { kind: url.searchParams.get('root') === '/wsl' ? 'wsl' : 'local' }, build: null })
-      return answer({ sandboxPacks: false, available: true, detail: '', packs: [] })
-    })
-    dispose = mount()
     await vi.advanceTimersByTimeAsync(0)
   }
   const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
@@ -260,6 +256,25 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     expect(button(action).disabled).toBe(true)
     button(action).click()
   }
+  expect(starts).toBe(1)
+  if (operation === 'prepare') {
+    dispose!()
+    document.body.append(toolbar)
+    dispose = render(() => <InstallationsView source={{ installations: async () => ({
+      all: [{ root: '/wsl', name: 'WSL', engine: 'main' }], engine: 'stopped',
+    }) }} />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    const copy = button('Copy Windows model folder')
+    expect(!copy || copy.disabled).toBe(true)
+    copy?.click()
+  } else {
+    button('Set up').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(button('Prepare Linux environment')).toBeUndefined()
+    expect(document.querySelector<HTMLButtonElement>('.setup-actions button')!.disabled).toBe(true)
+  }
+  await vi.advanceTimersByTimeAsync(0)
   expect(starts).toBe(1)
 })
 

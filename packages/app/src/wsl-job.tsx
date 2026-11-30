@@ -6,32 +6,39 @@ import { useAppMessage } from './locale.js'
 
 export const wslJobActive = (job: WslJob | undefined) => job?.state === 'running' || job?.state === 'cancelling'
 
-const nativeJobs = new WeakMap<object, Partial<Record<'prepare' | 'copy-models', {
-  job: Signal<WslJob | undefined>
-  changing: Signal<boolean>
-  failedRead: Signal<boolean>
-}>>>()
+const nativeJobs = new WeakMap<object, {
+  unresolvedStart: Signal<boolean>
+  jobs: Partial<Record<'prepare' | 'copy-models', {
+    job: Signal<WslJob | undefined>
+    changing: Signal<boolean>
+    failedRead: Signal<boolean>
+  }>>
+}>()
 
 /** Desktop owns the operation; leaving the view only stops observing it. */
 export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 'copyWslModels' | 'wslJob' | 'cancelWslJob'> | undefined, operation: 'prepare' | 'copy-models', onCompleted: () => void) {
-  const jobs = bridge ? nativeJobs.get(bridge) ?? {} : {}
+  const native = (bridge && nativeJobs.get(bridge)) || { unresolvedStart: createSignal(false), jobs: {} }
+  const jobs = native.jobs
   // Native starts can outlive a view, including a lost reply with no job ID.
   const state = jobs[operation] ??= {
     job: createSignal<WslJob>(), changing: createSignal(false), failedRead: createSignal(false),
   }
-  if (bridge) nativeJobs.set(bridge, jobs)
+  if (bridge) nativeJobs.set(bridge, native)
   const [job, setJob] = state.job
   const [changing, setChanging] = state.changing
   const [failedRead, setFailedRead] = state.failedRead
-  const busy = () => changing() || wslJobActive(job()) || failedRead()
+  const [unresolvedStart, setUnresolvedStart] = native.unresolvedStart
+  const busy = () => unresolvedStart() || changing() || wslJobActive(job()) || failedRead()
   const start = async () => {
     if (busy()) return
+    setUnresolvedStart(true)
     setChanging(true)
     setFailedRead(false)
     setJob(undefined)
     try {
       const result = operation === 'prepare' ? await bridge!.prepareWsl!() : await bridge!.copyWslModels!()
       setJob(result)
+      setUnresolvedStart(false)
     } catch {
       setFailedRead(true)
     } finally {
