@@ -46,5 +46,5 @@
 .log-day::before,
 .log-day::after { content: ''; flex: 1; height: var(--dinkster-border-width); background: var(--dinkster-border-subtle); }
 .execution-log-list .execution-log-empty,
-.activity-log-list .activity-log-empty { display: grid; min-height: 100%; place-content: center; justify-items: center; gap: var(--dinkster-space-4); padding: var(--dinkster-space-24); border: none; background: transparent; color: var(--dinkster-text-primary); text-align: center; }
+.activity-log-list .activity-log-empty { margin: var(--dinkster-space-12); }
 .execution-log-resume { position: absolute; right: var(--dinkster-space-24); bottom: var(--dinkster-space-24); box-shadow: var(--dinkster-elevation-high); }

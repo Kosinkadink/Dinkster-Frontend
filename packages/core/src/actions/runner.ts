@@ -134,6 +134,7 @@ export interface AskRequest {
 export interface ActionHost {
   readonly commands: ReadonlyMap<string, CommandDefinition>
   readonly schemaResolverFor?: (doc: WorkflowDocument) => SchemaResolver
+  readonly fileFacts?: ElaborateOptions['fileFacts']
   /** Held field answers, read without starting a lookup. */
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The schema of a node of `graphId` as the canvas resolves it; also asked for a node AddNode creates. */
@@ -527,7 +528,9 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
     return field.automatic?.value ?? (readWhenUnset(field.spec) as Json | undefined)
   }
   const contexts = new Map<string, FormulaContext>()
-  const elaborated = elaborateInterface(schema, node, connectivity, { nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
+  const elaborated = elaborateInterface(schema, node, connectivity, {
+    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
+    ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),
   })
   return { doc, graph, node, schema, elaborated, contexts, connectivity, incomingValue, incomingType, valueOwners: occurrence?.valueOwners.get(node.id) ?? new Map() }
@@ -1995,7 +1998,7 @@ const formulasOf = (value: StepValue | undefined): readonly string[] =>
  * yet, it needs a wired value not known until a run, or every field it sets
  * has a wire.
  */
-export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, host: Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'editorFor'>): ButtonAvailability {
+export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, host: Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'editorFor' | 'fileFacts'>): ButtonAvailability {
   const initial = viewOf(doc, target, host as ActionHost)
   const button = initial && buttonOf(initial, target)
   const initialContext = button && initial!.contexts.get(button.prefix)

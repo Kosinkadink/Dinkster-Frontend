@@ -25,7 +25,7 @@
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { ProductErrorBanner } from '@dinkster/ui'
+import { ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -103,6 +103,7 @@ export function CollectionPanel(props: {
   readonly searchPriority?: 'toolbar' | 'primary'
   readonly searchLabel?: string
   readonly searchPlaceholder?: string
+  readonly errorMessage?: string
   readonly renderState?: (state: CollectionPanelState) => JSX.Element
   readonly entryFallback?: (entry: CollectionEntry) => JSX.Element
   /** An editor shown in place of an entry's title, such as while it is renamed; undefined shows the title. */
@@ -382,7 +383,7 @@ export function CollectionPanel(props: {
         if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(message('collection.state.failed', { source: source()?.label ?? '' }))
+        setError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' }))
       })
   }
 
@@ -736,10 +737,9 @@ export function CollectionPanel(props: {
       data-collection-state={stateProps.state.kind}
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
-        <ProductErrorBanner onDismiss={firstLoadFailed() ? undefined : () => setError(undefined)}>
-          {message('collection.state.failed', { source: stateProps.state.sourceLabel })}{' '}
-          <ProductButton type="button" data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)}>{message('templateGallery.retry')}</ProductButton>
-        </ProductErrorBanner>
+        <ProductPanelMessage tone="error" message={props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={
+          <ProductTextButton data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)} label={message('common.tryAgain')} />
+        } />
       }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState

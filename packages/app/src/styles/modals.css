@@ -29,8 +29,6 @@
 .project-import-results { min-height: 0; max-height: 50vh; overflow: auto; }
 .project-import-added { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-success-foreground); white-space: nowrap; }
 .project-import-error { display: block; color: var(--dinkster-danger-foreground); }
-.product-empty-state.library-blueprint-empty { display: flex; align-items: center; flex-wrap: wrap; }
-.library-blueprint-empty .product-empty-state-action { margin: 0; }
 
 .desktop-management-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }
 .desktop-management-message { margin: 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }

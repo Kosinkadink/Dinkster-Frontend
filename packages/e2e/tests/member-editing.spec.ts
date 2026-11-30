@@ -79,7 +79,7 @@ async function openMembers(
                 sw: {
                   id: 'sw',
                   type: 'MemberSwitch',
-                  values: {},
+                  values: named ? { 'values.b': 7 } : {},
                   dynamic: { [construct]: { members, seq: 4 } },
                 },
                 a: { id: 'a', type: 'MemberSource', values: {} },
@@ -150,9 +150,11 @@ async function openMembers(
 }
 
 const graph = (page: Page) =>
-  page.evaluate(
-    () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!,
-  )
+  page.evaluate(() => {
+    const { nodes, links } =
+      window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+    return { nodes, links }
+  })
 
 async function memberPoint(
   page: Page,
@@ -262,7 +264,81 @@ test('growing members preserve wires and undo, and refusals use one readable toa
       l1: before.links.l1,
       l3: before.links.l3,
     })
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window
+            .__dinksterTest!.renderer!.getScene()
+            .nodes.find((node) => node.id === 'sw')!
+            .layout.pins.filter((pin) => pin.direction === 'in')
+            .map((pin) => ({ port: pin.portId, ghost: pin.ghost === true })),
+        ),
+      )
+      .toEqual([
+        { port: 'values.a', ghost: false },
+        { port: 'values.b', ghost: true },
+        { port: 'values.c', ghost: false },
+      ])
+    const removed = await graph(page)
+    const [from, to] = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const nodes = renderer.getScene().nodes
+      const viewport = renderer.getViewport()
+      const rect = document
+        .querySelector('[data-testid=graph-canvas]')!
+        .getBoundingClientRect()
+      return [
+        { node: 'b', direction: 'out', port: 'value' },
+        { node: 'sw', direction: 'in', port: 'values.b' },
+      ].map((endpoint) => {
+        const node = nodes.find((node) => node.id === endpoint.node)!
+        const pin = node.layout.pins.find(
+          (pin) =>
+            pin.direction === endpoint.direction &&
+            pin.portId === endpoint.port,
+        )!
+        return {
+          x:
+            rect.left +
+            viewport.x +
+            (node.x + (endpoint.direction === 'out' ? node.layout.width : 0)) *
+              viewport.scale,
+          y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
+        }
+      })
+    })
+    await page.mouse.move(from!.x, from!.y)
+    await page.mouse.down()
+    await page.mouse.move(to!.x, to!.y, { steps: 10 })
+    await page.mouse.up()
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window
+            .__dinksterTest!.renderer!.getScene()
+            .nodes.find((node) => node.id === 'sw')!
+            .layout.pins.filter((pin) => pin.direction === 'in')
+            .map((pin) => ({ port: pin.portId, ghost: pin.ghost === true })),
+        ),
+      )
+      .toEqual([
+        { port: 'values.a', ghost: false },
+        { port: 'values.b', ghost: false },
+        { port: 'values.c', ghost: false },
+        { port: 'values.d', ghost: true },
+      ])
+    const rewired = await graph(page)
+    expect(rewired.links.l1).toEqual(before.links.l1)
+    expect(rewired.links.l3).toEqual(before.links.l3)
+    expect(Object.values(rewired.links)).toContainEqual(
+      expect.objectContaining({
+        from: { node: 'b', port: 'value' },
+        to: { node: 'sw', port: 'values.b' },
+      }),
+    )
     await page.getByTestId('graph-canvas').focus()
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => graph(page)).toEqual(removed)
     await page.keyboard.press('Control+z')
     await expect.poll(() => graph(page)).toEqual(before)
   })

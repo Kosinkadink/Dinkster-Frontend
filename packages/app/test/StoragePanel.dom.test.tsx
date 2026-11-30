@@ -65,6 +65,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
   const connection = {
+    status: createCoreSignal('connected'),
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
@@ -408,6 +409,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   ]
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
   let changed = () => {}
+  Object.assign(backend.connection, { status: createCoreSignal('connected') })
   backend.connection.fetchMountSettings = async () => ({ mounts, mountChangesAllowed: true })
   backend.connection.fetchMountLocations = async () => ({ mounts: mounts.map((row) => ({ ...row, path: `/models/${row.id}` })) })
   backend.connection.fetchModelSettings = async () => ({

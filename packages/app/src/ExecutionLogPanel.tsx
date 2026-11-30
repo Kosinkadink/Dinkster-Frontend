@@ -334,7 +334,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       >
         <Show
           when={execution() !== undefined}
-          fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noExecution')} hint={message('executionLog.description.noExecution')} />}
+          fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noExecution')} />}
         >
           <Show when={(execution()?.logsDropped ?? 0) > 0}>
             <p class="execution-log-truncated" data-testid="execution-log-truncated" role="status">
@@ -343,7 +343,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </Show>
           <Show
             when={visibleRows().length > 0}
-            fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noRecords')} hint={message('executionLog.description.noRecords')} />}
+            fallback={<ProductEmptyState class="execution-log-empty" testId="execution-log-empty" title={message('executionLog.empty.noRecords')} />}
           >
             <Index each={visibleRows()}>
               {(row) => (

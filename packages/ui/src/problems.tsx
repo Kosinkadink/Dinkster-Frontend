@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js'
 import { ProductButton, ProductSegmented } from './controls.js'
 import { ProductContextMenu } from './menu.js'
 import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
+import { ProductPanelMessage } from './messages.js'
 
 export interface ProductProblemBlock {
   readonly key: string
@@ -34,7 +35,7 @@ export function ProductProblems(props: {
       ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
       <Show when={props.fixAll}>{(action) => <ProductButton fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
     </div>
-    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><div class="dinkster-problems-empty"><strong>{props.emptyLabel}</strong></div></Show>}>
+    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
       <For each={props.blocks.map((block) => block.key)}>{(key) => {
         const block = () => props.blocks.find((candidate) => candidate.key === key)!
         return <ProductContextMenu

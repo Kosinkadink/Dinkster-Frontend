@@ -577,7 +577,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     // view of a run calls no lookups.
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined)
+    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined,
+      tab.execution === undefined ? backend.fileFacts.read : undefined)
   })
 
   const previewCandidates = createMemo((): readonly PreviewRow[] => {

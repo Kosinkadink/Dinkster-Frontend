@@ -184,7 +184,12 @@ describe('ProblemsPanel browser interactions', () => {
       expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.hidden).toBe(true)
       const actions = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Download models')
       expect(actions).toHaveLength(1)
-      expect([...root.querySelectorAll('.problem-box-message')].some((row) => row.textContent?.includes('portrait.png'))).toBe(true)
+      const mediaLine = [...root.querySelectorAll('[data-testid="problem-box-line"]')].find((row) => row.textContent?.includes('portrait.png'))!
+      expect(mediaLine.querySelector('.problem-box-message')?.textContent).toBe('portrait.png is missing on Models.')
+      expect(mediaLine.textContent).toContain('image:')
+      const mediaProblem = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'image')!
+      expect(mediaProblem.data).toMatchObject({ graph: 'g0', node: 'n1', input: 'image', index: 0 })
+      expect(app.logs.get().some((entry) => entry.message === 'portrait.png is missing on Models: g0/n1/image [1]. (asset.availability.missing)')).toBe(true)
       toggle.click()
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       const list = document.getElementById(toggle.getAttribute('aria-controls')!)!

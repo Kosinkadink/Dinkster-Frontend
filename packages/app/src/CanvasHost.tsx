@@ -4965,6 +4965,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       lookupTick()
       const lookupGeneration = lookupBackend?.lookupGeneration.get() ?? 0
       const lookupAnswers = lookups === undefined ? undefined : lookupAnswersOf(lookups)
+      const fileFacts = lookupBackend?.fileFacts.read
       const currentExtensionRevision = props.app.extensionRevision.get()
       const previousBuild = sceneBuildContext
       const keptRows = keptNumberRows()
@@ -4985,7 +4986,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.buttonNoticeHeights === noticeHeights &&
         previousBuild.editorControls === editorControls
       const valuesUpdated = canReuseScene && path.length === 0
-        ? updateSceneNodeValues(scene, previousBuild.sourceDocument, doc, graphId, (type) => shown?.resolve(type), lookupAnswers)
+        ? updateSceneNodeValues(scene, previousBuild.sourceDocument, doc, graphId, (type) => shown?.resolve(type), lookupAnswers, fileFacts)
         : undefined
       const canReusePositions = canReuseScene &&
         previousBuild.graphNodes.size === graphNodes.size &&
@@ -5005,6 +5006,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled,
           buttonNoticeHeights: noticeHeights,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
+          ...(fileFacts === undefined ? {} : { fileFacts }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -6136,6 +6138,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
           },
           storedAtOpen: stored ?? null,
+          ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: () => setRowHandedOff(untrack(editor)),
           ...(help === undefined ? {} : { help }),
