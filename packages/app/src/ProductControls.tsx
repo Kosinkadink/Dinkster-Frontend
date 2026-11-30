@@ -37,6 +37,7 @@ export function ProductTextInput(props: Omit<JSX.InputHTMLAttributes<HTMLInputEl
   return (
     <input
       {...input}
+      spellcheck={false}
       class={`product-text-input${local.class ? ` ${local.class}` : ''}`}
       aria-invalid={local.invalid === true ? 'true' : input['aria-invalid']}
     />
@@ -50,6 +51,7 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
   return (
     <textarea
       {...textarea}
+      spellcheck={textarea.spellcheck ?? true}
       class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
       aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
     />

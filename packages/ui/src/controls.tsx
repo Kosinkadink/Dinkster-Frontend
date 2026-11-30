@@ -474,7 +474,7 @@ export function ProductTextInput(
   useFieldFocus()
   const [local, input] = splitProps(props, ['density'])
   return (
-    <input {...input} data-density={local.density} class="dinkster-input" />
+    <input {...input} spellcheck={false} data-density={local.density} class="dinkster-input" />
   )
 }
 
@@ -487,7 +487,7 @@ export function ProductTextArea(
   useFieldFocus()
   const [local, input] = splitProps(props, ['density'])
   return (
-    <textarea {...input} data-density={local.density} class="dinkster-input dinkster-textarea" />
+    <textarea {...input} spellcheck={input.spellcheck ?? true} data-density={local.density} class="dinkster-input dinkster-textarea" />
   )
 }
 
