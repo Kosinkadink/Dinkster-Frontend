@@ -6,6 +6,7 @@ import {
   cardinalityOf,
   constructRowOf,
   constructShapeKey,
+  DEFAULT_ELAB_BUDGET,
   defaultValuesOf,
   elaborateInterface,
   initialDynamicStateOf,
@@ -148,6 +149,7 @@ export function replacementSlotMappings(
   readonly losses: readonly SceneLink[]
   readonly dynamic: Readonly<Record<string, DynamicPortState>>
   readonly constructs: readonly ReplacementConstructMapping[] | undefined
+  readonly stable: boolean
 } {
   const values = defaultValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
@@ -160,6 +162,8 @@ export function replacementSlotMappings(
     }
   }
   const mappings: ReplacementSlotMapping[] = []
+  const preservedDynamic = structuredClone(dynamic)
+  let choicesKey: string | undefined
   const losses: SceneLink[] = []
   const connectedInputs = new Set<string>()
   const connectedOutputs = new Set<string>()
@@ -182,54 +186,67 @@ export function replacementSlotMappings(
     const remoteType = wire.toType ?? wire.fromType ?? { kind: 'wildcard' as const }
     return typesCompatible(type, admittedInputType(remoteType, consumer?.spec.acceptsList === true, cardinalityOf(type)))
   }
-  for (const direction of ['input', 'output'] as const) {
-    const groups = new Map<string, { node: string; port: string; name: string; order: number; wires: SceneLink[] }>()
-    for (const wire of wires) {
-      const toSelected = selection.has(sceneEndId(wire.to))
-      if (toSelected !== (direction === 'input')) continue
-      const end = direction === 'input' ? wire.to : wire.from
-      if (end.kind !== 'port' && end.kind !== 'widgetTap') continue
-      const port = end.kind === 'port' ? end.port : end.input
-      const nodeIndex = scene.nodes.findIndex((node) => node.id === end.node)
-      const items = scene.nodes[nodeIndex]?.elaborated?.items ?? []
-      const itemIndex = items.findIndex(
-        (item) =>
-          (item.kind === direction || (end.kind === 'widgetTap' && item.kind === 'input')) &&
-          (item.kind === 'input' || item.kind === 'output') &&
-          item.address.port === port,
-      )
-      const item = items[itemIndex]
-      const name = item?.kind === 'input' || item?.kind === 'output' ? (item.spec.displayName ?? item.spec.id) : port
-      const key = JSON.stringify([end.kind, end.node, port])
-      let group = groups.get(key)
-      if (group === undefined) {
-        group = { node: end.node, port, name, order: nodeIndex, wires: [] }
-        groups.set(key, group)
+  const connectivityKey = () => canonicalJson([[...connectedInputs].sort(), [...connectedOutputs].sort(), dynamic as unknown as Json])
+  const visited = new Set<string>()
+  let stable = false
+  for (let pass = 0; pass < DEFAULT_ELAB_BUDGET.maxItems; pass++) {
+    const before = connectivityKey()
+    if (visited.has(before)) break
+    visited.add(before)
+    mappings.length = 0
+    losses.length = 0
+    for (const direction of ['input', 'output'] as const) {
+      const groups = new Map<string, { node: string; port: string; name: string; order: number; wires: SceneLink[] }>()
+      for (const wire of wires) {
+        const toSelected = selection.has(sceneEndId(wire.to))
+        if (toSelected !== (direction === 'input')) continue
+        const end = direction === 'input' ? wire.to : wire.from
+        if (end.kind !== 'port' && end.kind !== 'widgetTap') continue
+        const port = end.kind === 'port' ? end.port : end.input
+        const nodeIndex = scene.nodes.findIndex((node) => node.id === end.node)
+        const items = scene.nodes[nodeIndex]?.elaborated?.items ?? []
+        const itemIndex = items.findIndex(
+          (item) =>
+            (item.kind === direction || (end.kind === 'widgetTap' && item.kind === 'input')) &&
+            (item.kind === 'input' || item.kind === 'output') &&
+            item.address.port === port,
+        )
+        const item = items[itemIndex]
+        const name = item?.kind === 'input' || item?.kind === 'output' ? (item.spec.displayName ?? item.spec.id) : port
+        const key = JSON.stringify([end.kind, end.node, port])
+        let group = groups.get(key)
+        if (group === undefined) {
+          group = { node: end.node, port, name, order: nodeIndex, wires: [] }
+          groups.set(key, group)
+        }
+        group.wires.push(wire)
       }
-      group.wires.push(wire)
-    }
-    const ordered = [...groups.values()].sort((a, b) => {
-      if (a.order !== b.order) return a.order - b.order
-      const items = scene.nodes[a.order]?.elaborated?.items ?? []
-      const index = (port: string) =>
-        items.findIndex((item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port)
-      return index(a.port) - index(b.port)
-    })
-    for (let attempt = 0; attempt <= ordered.length; attempt++) {
-      const fresh = elaborateInterface(
-        schema,
-        { values, dynamic },
-        {
-          isInputConnected: (port) => connectedInputs.has(port),
-          isOutputConnected: (port) => connectedOutputs.has(port),
-        },
-      )
+      const ordered = [...groups.values()].sort((a, b) => {
+        if (a.order !== b.order) return a.order - b.order
+        const items = scene.nodes[a.order]?.elaborated?.items ?? []
+        const index = (port: string) =>
+          items.findIndex((item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port)
+        return index(a.port) - index(b.port)
+      })
+      const connectivity = {
+        isInputConnected: (port: string) => connectedInputs.has(port),
+        isOutputConnected: (port: string) => connectedOutputs.has(port),
+      }
+      let fresh = elaborateInterface(schema, { values, dynamic }, connectivity)
+      const activeChoices = canonicalJson((fresh.choices ?? {}) as unknown as Json)
+      if (choicesKey !== undefined && choicesKey !== activeChoices) {
+        for (const path of Object.keys(dynamic)) delete dynamic[path]
+        Object.assign(dynamic, structuredClone(preservedDynamic))
+        fresh = elaborateInterface(schema, { values, dynamic }, connectivity)
+      }
+      choicesKey = canonicalJson((fresh.choices ?? {}) as unknown as Json)
       const targets = fresh.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
         ? []
         : fresh.items.filter(
             (item): item is ElaboratedInput | ElaboratedOutput =>
               item.kind === direction &&
               item.origin.kind !== 'selector' &&
+              item.kept === undefined &&
               (item.kind !== 'input' || (item.spec.hidden !== true && item.spec.socketless !== true)) &&
               (item.kind !== 'output' || item.wireable !== false),
           )
@@ -294,20 +311,17 @@ export function replacementSlotMappings(
         if (![...owners.values()].includes(source)) assign(source, new Set())
       }
       const assigned = new Map([...owners].map(([target, source]) => [source, target]))
-      let grew = false
+      const connected = direction === 'input' ? connectedInputs : connectedOutputs
+      connected.clear()
       for (const targetIndex of assigned.values()) {
-        const connected = direction === 'input' ? connectedInputs : connectedOutputs
         const port = targets[targetIndex]!.address.port
-        if (!connected.has(port)) grew = true
         connected.add(port)
         for (const frame of targets[targetIndex]!.materialize ?? []) {
           const state = dynamic[frame.construct] ?? {}
           const members = [...new Set([...(state.members ?? []), ...frame.members])]
-          if (members.length !== (state.members?.length ?? 0)) grew = true
           dynamic[frame.construct] = { ...state, members, seq: Math.max(state.seq ?? 0, frame.seq ?? 0) }
         }
       }
-      if (assigned.size < ordered.length && grew && attempt < ordered.length) continue
       for (const [source, group] of ordered.entries()) {
         const targetIndex = assigned.get(source)
         if (targetIndex === undefined) losses.push(...group.wires)
@@ -316,10 +330,13 @@ export function replacementSlotMappings(
           mappings.push({ direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires })
         }
       }
+    }
+    if (connectivityKey() === before) {
+      stable = true
       break
     }
   }
-  return { mappings, losses, dynamic, constructs }
+  return { mappings, losses, dynamic, constructs, stable }
 }
 
 /** Rewire before deleting the old nodes so deletion only removes unmapped and internal wires. */
@@ -332,7 +349,7 @@ export function replacementSelectionInvocation(
   plan: ReturnType<typeof replacementSlotMappings>,
 ): CommandInvocation | undefined {
   const graphId = graph.id
-  if (plan.constructs === undefined) return undefined
+  if (plan.constructs === undefined || !plan.stable) return undefined
   const invocations: CommandInvocation[] = [
     {
       command: 'node.add',

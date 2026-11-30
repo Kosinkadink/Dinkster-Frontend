@@ -62,7 +62,21 @@ for (const [lossCount, mode] of [
               displayName: 'Keep every wire',
               body: [
                 input('image'),
-                input('detail'),
+                ...(lossCount === 0 && mode === 'node'
+                  ? [
+                      {
+                        kind: 'choice',
+                        id: 'mode',
+                        required: true,
+                        shared: [],
+                        leader: '"wired" if linked(image) else "plain"',
+                        options: [
+                          { key: 'plain', rows: [input('before')] },
+                          { key: 'wired', rows: [input('after')] },
+                        ],
+                      },
+                    ]
+                  : [input('detail')]),
                 ...extraInputs,
                 output,
                 ...constructs.map((row) => ({ ...row, id: 'pictures', displayName: 'Replacement pictures' })),
@@ -287,7 +301,7 @@ for (const [lossCount, mode] of [
     }
     if (lossCount > 0) expect(after.links.detail).toBeUndefined()
     else if (mode !== 'unwired') {
-      expect(after.links.detail!.to).toEqual({ node: inserted.id, port: 'detail' })
+      expect(after.links.detail!.to).toEqual({ node: inserted.id, port: mode === 'node' ? 'mode.after' : 'detail' })
       expect(after.boundary!.body).toEqual([
         { kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: inserted.id, port: 'pictures' } },
       ])

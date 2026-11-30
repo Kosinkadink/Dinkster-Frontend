@@ -4793,7 +4793,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
         { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
       if (invocation === undefined) {
-        showGestureRefusal([diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))])
+        showGestureRefusal([plan.stable
+          ? diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))
+          : diag('warning', 'validation', 'replacement.unstable', message('canvas.editRefused'))])
         return
       }
       const target = captureLifecycleTarget(tab, graphId)

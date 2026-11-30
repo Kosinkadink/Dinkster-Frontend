@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   coreCommandRegistry,
   deriveBoundarySchema,
+  documentResolver,
   DocumentStore,
   loadDocument,
   type BodyRow,
@@ -33,6 +34,7 @@ function fixture(
   links: readonly { readonly id: string; readonly from: unknown; readonly to: unknown }[],
   extra: Record<string, unknown> = {},
   documentExtra: Record<string, unknown> = {},
+  occurrence?: Parameters<typeof buildScene>[0]['occurrence'],
 ) {
   const { graphs: additionalGraphs, ...documentFields } = documentExtra
   const loaded = loadDocument({
@@ -63,7 +65,8 @@ function fixture(
     buildScene({
       document,
       graphId: 'g0',
-      resolve: (type) => byType.get(type),
+      ...(occurrence === undefined ? {} : { occurrence }),
+      resolve: documentResolver(document, (type) => byType.get(type)),
       tokens: defaultTokens,
       measure: (text) => text.length * 6,
       widgetMeasure: () => undefined,
@@ -363,6 +366,70 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
+  it.each(['pins', 'groups', 'chain', 'oscillating'])('rematches a connection-led choice or refuses an unstable interface, %s', (mode) => {
+    const image = schema('image', [output('out', 'IMAGE')])
+    const mask = schema('mask', [output('out', 'MASK')])
+    const old = schema('old', [input('image', 'IMAGE'), input('mask', 'MASK')])
+    const optionRows = (prefix: string): readonly BodyRow[] =>
+      mode === 'groups'
+        ? [
+            {
+              kind: 'group',
+              id: 'items',
+              value: input('mask', 'MASK'),
+              keys: { kind: 'numbered', prefix, start: 0, pad: 0 },
+              grows: 'link',
+              minMembers: 0,
+            },
+          ]
+        : [input(prefix, 'MASK')]
+    const target = schema('target', [
+      input('trigger', 'IMAGE'),
+      {
+        kind: 'choice',
+        id: 'mode',
+        required: true,
+        shared: [],
+        leader:
+          mode === 'oscillating'
+            ? '"wired" if linked(mode.before) else "plain"'
+            : mode === 'chain'
+              ? '"b" if linked(mode.a) else "c" if linked(mode.b) else "d" if linked(mode.c) or linked(mode.d) else "a"'
+              : '"wired" if linked(trigger) else "plain"',
+        options:
+          mode === 'chain'
+            ? ['a', 'b', 'c', 'd'].map((key) => ({ key, rows: optionRows(key) }))
+            : [
+                { key: 'plain', rows: optionRows('before') },
+                { key: 'wired', rows: optionRows('after') },
+              ],
+      },
+    ])
+    const test = fixture([image, mask, old, target], { image: 'image', mask: 'mask', old: 'old' }, [
+      link('imageWire', 'image', 'out', 'old', 'image'),
+      link('maskWire', 'mask', 'out', 'old', 'mask'),
+    ])
+    if (mode === 'oscillating' || mode === 'chain') {
+      const selection = new Set(['old'])
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, (type) =>
+        [image, mask, old, target].find((schema) => schema.type === type),
+      )
+      expect(plan.stable).toBe(false)
+      expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
+      expect(test.store.doc).toEqual(test.document)
+      expect(test.store.canUndo).toBe(false)
+      return
+    }
+    expect(test.replace(['old'], target).losses).toEqual([])
+    expect(test.store.doc.graphs.g0!.links.imageWire!.to).toEqual({ node: 'n100', port: 'trigger' })
+    expect(test.store.doc.graphs.g0!.links.maskWire!.to).toEqual({
+      node: 'n100',
+      port: mode === 'groups' ? 'mode.items.after0' : 'mode.after',
+    })
+    if (mode === 'groups') expect(test.store.doc.graphs.g0!.nodes.n100!.dynamic!['mode.items']!.members).toEqual(['after0'])
+    test.undo()
+  })
+
   it('grows separate dynamic member inputs instead of losing compatible incoming wires', () => {
     const source = schema('source', [output('out', 'IMAGE')])
     const old = schema('old', [input('first', 'IMAGE'), input('second', 'IMAGE'), input('third', 'IMAGE')])
@@ -391,7 +458,7 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
-  it('keeps named nets, reroute legs and subgraph boundary bindings without treating their scene ids as document links', () => {
+  it.each([false, true])('keeps named nets, reroute legs and subgraph boundary bindings, occurrence=%s', (occurrence) => {
     const source = schema('source', [output('image', 'IMAGE')])
     const sink = schema('sink', [input('image', 'IMAGE')])
     const old = schema('old', [input('net', 'IMAGE'), input('image', 'IMAGE'), input('routed', 'IMAGE'), output('image', 'IMAGE')])
@@ -428,7 +495,33 @@ describe('replace a node or selection', () => {
           ],
         },
       },
+      occurrence
+        ? {
+            root: 'parent',
+            graphs: {
+              parent: {
+                id: 'parent',
+                name: 'Parent',
+                nextOrdinal: 0,
+                nets: {},
+                reroutes: {},
+                nodes: {
+                  first: { id: 'first', type: '#g0', values: {} },
+                  second: { id: 'second', type: '#g0', values: {} },
+                  source: { id: 'source', type: 'source', values: {} },
+                  sink: { id: 'sink', type: 'sink', values: {} },
+                },
+                links: {
+                  incoming: link('incoming', 'source', 'image', 'first', 'exposedInput'),
+                  outgoing: link('outgoing', 'first', 'exposedOutput', 'sink', 'image'),
+                },
+              },
+            },
+          }
+        : {},
+      occurrence ? { owner: { instancePath: [], node: 'first' as never }, plannerAvailable: true } : undefined,
     )
+    if (occurrence) expect(test.scene(test.document).links.filter((wire) => wire.effectiveIdentity?.kind === 'parentLeg')).toHaveLength(2)
     expect(test.replace(['old'], target).losses).toEqual([])
     const graph = test.store.doc.graphs.g0!
     expect(graph.nets.incomingNet!.sinks).toEqual([{ node: 'n100', port: 'net' }])
@@ -443,6 +536,13 @@ describe('replace a node or selection', () => {
       { kind: 'input', id: 'routedInput', binds: { kind: 'port', node: 'n100', port: 'routed', viaReroute: 'r2' } },
       { kind: 'output', id: 'exposedOutput', binds: { kind: 'port', node: 'n100', port: 'image' } },
     ])
+    if (occurrence) {
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      expect(test.scene(test.store.doc).links.filter((wire) => wire.effectiveIdentity?.kind === 'parentLeg')).toMatchObject([
+        { from: { kind: 'boundary', side: 'inputs', item: 'exposedInput' }, to: { kind: 'port', node: 'n100', port: 'image' } },
+        { from: { kind: 'port', node: 'n100', port: 'image' }, to: { kind: 'boundary', side: 'outputs', item: 'exposedOutput' } },
+      ])
+    }
     test.undo()
   })
 
