@@ -235,13 +235,13 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   return <ProductDialog title={message('installations.restore.title')} pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={<ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
-      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton>}>
+    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
+      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton> : undefined}>
     <ProductNotice>{message('installations.restore.explanation', { root: props.root })}</ProductNotice>
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductTextButton label={message('setup.retry')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
+        ? <ProductTextButton label={message('common.tryAgain')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
     <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
       <ProductButton disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
@@ -263,5 +263,8 @@ export function InstallationRestore(props: {
         </Show>
       </>}
     </ProductPageLoad>
+    <Show when={!page.value()?.alternatives.length}>
+      <div class="dinkster-dialog-actions"><ProductButton disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
+    </Show>
   </ProductDialog>
 }

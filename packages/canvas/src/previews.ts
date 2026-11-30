@@ -100,8 +100,6 @@ export interface NodeOutputText {
   readonly text: string
   /** Existing execution value is no longer proven current for this document. */
   readonly stale?: true
-  /** Value computed locally from a schema-declared mirror, not executed. */
-  readonly estimate?: true
   /** A schema-declared mirror could not render the current value. */
   readonly error?: true
 }
