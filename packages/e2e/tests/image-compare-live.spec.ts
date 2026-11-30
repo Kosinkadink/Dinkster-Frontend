@@ -60,8 +60,8 @@ test('compares selected files without a run and clears only the side whose input
         b: { id: 'b', type: 'dinkster.image.load_image', values: { image: assets[1] } },
         compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} },
       }, links: {
-        a: { id: 'a', from: { node: 'a', port: 'IMAGE' }, to: { node: 'compare', port: 'image_a' } },
-        b: { id: 'b', from: { node: 'b', port: 'IMAGE' }, to: { node: 'compare', port: 'image_b' } },
+        wire_a: { id: 'wire_a', from: { node: 'a', port: 'IMAGE' }, to: { node: 'compare', port: 'image_a' } },
+        wire_b: { id: 'wire_b', from: { node: 'b', port: 'IMAGE' }, to: { node: 'compare', port: 'image_b' } },
       }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
       view: { graphs: { g0: { nodes: {
         a: { position: { x: -1000, y: 100 } }, b: { position: { x: -1000, y: 400 } },
