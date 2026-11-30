@@ -185,7 +185,7 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
       </ProductField>
       <ProductActionFooter><ProductButton data-testid="combo-selected-apply" disabled={parsedSelection() === undefined} onClick={() => { const value = parsedSelection(); if (value !== undefined) props.commitValue(value) }}>{message('comboAuthoring.applySelected')}</ProductButton></ProductActionFooter>
       <ProductField controlId="combo-menu-draft" label={message('comboAuthoring.menu')} description={message('comboAuthoring.menuHint')} layout="stack" invalid={parsedMenu() === undefined} message={parsedMenu() === undefined ? message('comboAuthoring.invalidMenu') : undefined}>
-        <ProductTextArea id="combo-menu-draft" data-testid="combo-menu-draft" rows={4} value={menuDraft()} invalid={parsedMenu() === undefined} onInput={(event) => setMenuDraft(event.currentTarget.value)} />
+        <ProductTextArea id="combo-menu-draft" data-testid="combo-menu-draft" spellcheck={false} rows={4} value={menuDraft()} invalid={parsedMenu() === undefined} onInput={(event) => setMenuDraft(event.currentTarget.value)} />
       </ProductField>
       <ProductActionFooter><ProductButton data-testid="combo-menu-cancel" onClick={props.close}>{message('comboAuthoring.cancel')}</ProductButton><ProductButton variant="primary" data-testid="combo-menu-apply" disabled={parsedMenu() === undefined} onClick={applyMenu}>{message('comboAuthoring.applyMenu')}</ProductButton></ProductActionFooter>
     </div></Show>

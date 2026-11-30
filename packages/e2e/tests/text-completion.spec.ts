@@ -304,6 +304,7 @@ test('Math Expression saves invalid text and reports the error in its accessible
   const textarea = editor.locator('textarea')
   const suggestions = page.getByTestId('suggestion-surface')
 
+  await expect(textarea).toHaveAttribute('spellcheck', 'false')
   await textarea.fill('s')
   await expect(suggestions.getByRole('option')).toContainText('sin()')
   await expect(suggestions.getByRole('option')).toContainText('Function')
