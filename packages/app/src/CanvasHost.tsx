@@ -1432,6 +1432,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
+    if (diagnostic.code !== 'Frozen') {
+      props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
+        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'error' })
+      return
+    }
     const canvas = canvasEl?.getBoundingClientRect()
     const point = lastCanvasPointer ?? {
       x: canvas === undefined ? window.innerWidth / 2 : canvas.left + canvas.width / 2,
@@ -3388,7 +3393,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const removeMember = (tab: Tab, graphId: string, nodeId: string, construct: string, member: string): void => {
       if (tab.execution !== undefined || refuseFrozenEdit()) return
-      const reg = props.app.registryForTab(tab)
+      const reg = props.app.registryForTab(tab) ?? props.app.keptRegistryForTab(tab)
       const node = tab.store.doc.graphs[graphId]?.nodes[nodeId]
       const schema = node && reg && documentResolver(tab.store.doc, reg.resolve)(node.type)
       if (schema === undefined) return
@@ -7478,11 +7483,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
           >
             <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={
-                <><strong>{refusal.diagnostic.code}</strong>: {refusal.diagnostic.message}</>
-              }>
-                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
-              </Show>
+              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
             </span>
             <ProductButton variant="ghost" size="compact"
               type="button"

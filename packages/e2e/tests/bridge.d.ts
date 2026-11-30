@@ -44,6 +44,9 @@ interface DinksterBridgeSceneNode {
       construct?: string
       label?: string
       frames?: ReadonlyArray<{ construct: string; members: readonly string[] }>
+      crossInset?: number
+      remove?: { construct: string; member: string; disabledReason?: string }
+      reorder?: { construct: string; member: string; gripX: number }
     }>
     pins: ReadonlyArray<{
       portId: string
@@ -497,6 +500,10 @@ interface DinksterTestBridge {
           onLiveTerminal(listener: (execution: DinksterBridgeExecutionRef) => void): () => void
         }
         schemaState: { get(): { status: string } }
+        keptRegistry: {
+          get(): import('@dinkster/client').SchemaRegistry | undefined
+          set(registry: import('@dinkster/client').SchemaRegistry | undefined): void
+        }
         registry: { get(): {
           schemas: Map<string, unknown>
           diagnostics: readonly { code: string; data?: Readonly<Record<string, unknown>> }[]
@@ -506,7 +513,7 @@ interface DinksterTestBridge {
           schemas: ReadonlyMap<string, import('@dinkster/core').NodeSchema>
           diagnostics: readonly import('@dinkster/core').Diagnostic[]
           resolve: import('@dinkster/core').SchemaResolver
-        }): void }
+        } | undefined): void }
         comfyTranslations: {
           get(): readonly import('@dinkster/core').ComfyTranslation[]
           set(records: readonly import('@dinkster/core').ComfyTranslation[]): void

@@ -2351,5 +2351,7 @@
   "shell.opening.unavailable": "此安装没有当前 Dinkster 能打开的编辑器。请更新它以打开其中的项目。",
   "canvas.record.wholeRecord": "整个记录",
   "canvas.record.noFields": "无字段",
-  "canvas.record.fieldOf": "{record} 的字段"
+  "canvas.record.fieldOf": "{record} 的字段",
+  "canvas.members.cannotReorder": "这些项目无法重新排序。",
+  "canvas.editRefused": "无法进行此更改。"
 }

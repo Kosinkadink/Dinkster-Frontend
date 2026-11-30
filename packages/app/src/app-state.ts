@@ -4415,7 +4415,7 @@ export class AppState {
     const sourceRevision = tab.store.revision
     const registry = (): SchemaRegistry | undefined => {
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
-      return live ? this.registryForTab(live) : undefined
+      return live ? this.registryForTab(live) ?? this.keptRegistryForTab(live) : undefined
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -7010,7 +7010,7 @@ export class AppState {
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution)
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === document.lineage)
-      return tab ? this.registryForTab(tab) : initialRegistry
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : initialRegistry
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -7555,7 +7555,7 @@ export class AppState {
     const report = (d: Diagnostic) => this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d])
     const sessionRegistry = (): SchemaRegistry | undefined => {
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === owner)
-      return tab ? this.registryForTab(tab) : undefined
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : undefined
     }
     const sessionResolver = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => sessionRegistry()?.resolve(type), {
