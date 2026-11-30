@@ -1,6 +1,6 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { PreviewData } from '@dinkster/client'
-import { isAssetRefValue, occurrencesForView, parseTypedLiteralWire, type AssetRef, type WidgetParts } from '@dinkster/core'
+import { companionSourcesOf, defaultValuesOf, isAssetRefValue, occurrencesForView, outputsOf, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type Json, type WidgetParts } from '@dinkster/core'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
@@ -10,7 +10,32 @@ export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
 
 /** A known wired image can be shown before the comparison node itself runs. */
 export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
-  const source = editorInputSource(app, tab, at, signal)
+  let source = editorInputSource(app, tab, at, signal)
+  if (source === undefined) {
+    const graph = tab.store.doc.graphs[at.graphId]
+    const resolve = app.registryForTab(tab)?.resolve
+    const node = graph?.nodes[at.nodeId]
+    if (graph === undefined || node === undefined || resolve === undefined) return []
+    const sources = companionSourcesOf(graph, undefined, (id, input) => {
+      const producer = graph.nodes[id]
+      const schema = producer === undefined ? undefined : resolve(producer.type)
+      return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[input]
+    }, resolve)
+    const arriving = sources.get(at.nodeId)?.get(at.inputId)
+    let value = node.values[at.inputId]
+    if (arriving?.kind === 'producer') {
+      const producer = graph.nodes[arriving.node]
+      const schema = producer === undefined ? undefined : resolve(producer.type)
+      const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
+      if (producer === undefined || !supportsOutputRepresentation(represents)
+        || represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
+          choices.includes(producer.dynamic?.[id]?.selected ?? ''))) return []
+      const selected = sources.get(producer.id)?.get(represents.input)
+      value = selected?.kind === 'literal' ? selected.value
+        : selected === undefined ? producer.values[represents.input] : undefined
+    } else if (arriving !== undefined) return []
+    if (value !== undefined) source = { kind: 'literal', value }
+  }
   if (source === undefined) return []
   let payload: Blob
   if (source.kind === 'literal') {

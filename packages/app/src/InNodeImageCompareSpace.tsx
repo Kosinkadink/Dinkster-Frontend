@@ -6,7 +6,7 @@ import { drawImageCompare, frameBitmap, IMAGE_COMPARE_SIDES, type ImageCompareSi
 import { useAppMessage } from './locale.js'
 
 /**
- * The comparison's controls in the node: both images of the last run with
+ * The comparison's controls in the node: known inputs or the last run with
  * the divider between them, dragged in the picture, then Wipe divider (%) and
  * the frame each side shows. Nothing is stored; the divider and the frames
  * start again when the workflow is opened again.
@@ -71,7 +71,7 @@ export function ImageCompareSpace(props: {
   return (
     <>
       <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
-        {...(count() === 0 ? { message: message('inNodeCompare.runToCompare') } : {})}>
+        {...(count() === 0 ? { message: message('inNodeEditor.notKnown') } : {})}>
         <canvas class="node-image-compare" data-images={count()} role="img" aria-label={message('imageCompareWidget.preview')}
           ref={(element) => { canvas = element }}
           onPointerDown={(event) => {

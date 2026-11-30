@@ -7599,7 +7599,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             void readEditorCurve(props.app, at.tab, at.target, abort.signal).then((value) => {
               if (!abort.signal.aborted) setArrivingCurve(value)
             }).catch(() => undefined)
-          } else if (at.current.row.viewId === 'core.imageCompare') {
+          } else if (at.current.row.viewId === 'core.imageCompare' && at.current.field.spec.options['fromInputs'] === true) {
             const parts = at.current.field.parts
             for (const side of IMAGE_COMPARE_SIDES) {
               const inputId = parts?.reads[side] ?? parts?.writes[side]
