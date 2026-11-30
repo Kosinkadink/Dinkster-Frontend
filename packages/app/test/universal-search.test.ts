@@ -109,7 +109,7 @@ describe('universal search model', () => {
     expect(await provider.query('', context)).toEqual([])
     expect(listLibrary).not.toHaveBeenCalled()
     const rows = await provider.query('portrait', context) as readonly SearchResult[]
-    expect(listLibrary).toHaveBeenCalledWith({ scope: 'local', query: 'portrait', label: 'workflow', limit: 20 })
+    expect(listLibrary).toHaveBeenCalledWith({ scope: 'local', project: 'default', query: 'portrait', label: 'workflow', limit: 20 })
     expect(rows.map((item) => [item.title, item.detail])).toEqual([['Portrait upscale', 'clients/acme'], ['Portrait base', undefined]])
     expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score)
     expect(await runSearchAction(app, rows[1]!.action)).toBe(true)
