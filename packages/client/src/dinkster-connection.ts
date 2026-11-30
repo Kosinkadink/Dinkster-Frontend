@@ -2166,6 +2166,7 @@ export class DinksterConnection {
   private localUploadSession: string | undefined
   private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
   private localUploadAttempt: Promise<void> | undefined
+  private localUploadRequests = new AbortController()
   private localUploadTimer: ReturnType<typeof setTimeout> | undefined
   private readonly uploadPolicyChanges = createSignal(0)
   readonly uploadPolicyGeneration: ReadonlySignal<number> = this.uploadPolicyChanges
@@ -2354,11 +2355,20 @@ export class DinksterConnection {
       : {}
   }
 
+  private cancelLocalUpload(): void {
+    this.localUploadRequests.abort()
+    this.localUploadRequests = new AbortController()
+    this.localUploadAttempt = undefined
+    clearTimeout(this.localUploadTimer)
+    this.localUploadCapability = undefined
+  }
+
   private async proveLocalUpload(): Promise<void> {
     if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
         (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
     if (this.localUploadAttempt) return this.localUploadAttempt
     const principal = this.principalRequests.signal
+    const lifetime = this.localUploadRequests.signal
     this.localUploadCapability = undefined
     this.localUploadAttempt = (async () => {
       try {
@@ -2366,7 +2376,7 @@ export class DinksterConnection {
           (byte) => byte.toString(16).padStart(2, '0')).join('')
         const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession,
           'X-Dinkster-Upload-Origin': window.location.origin }
-        const signal = AbortSignal.any([principal, AbortSignal.timeout(3000)])
+        const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
         })
@@ -2390,7 +2400,7 @@ export class DinksterConnection {
         const lease = await redemption.json() as { capability?: unknown; expiresIn?: unknown }
         if (typeof lease.capability !== 'string' || typeof lease.expiresIn !== 'number' ||
             !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
-        principal.throwIfAborted()
+        signal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
         clearTimeout(this.localUploadTimer)
         this.localUploadTimer = setTimeout(() => {
@@ -2399,9 +2409,9 @@ export class DinksterConnection {
         }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
-        this.localUploadCapability = undefined
+        if (!lifetime.aborted) this.localUploadCapability = undefined
       }
-    })().finally(() => { this.localUploadAttempt = undefined })
+    })().finally(() => { if (!lifetime.aborted) this.localUploadAttempt = undefined })
     return this.localUploadAttempt
   }
 
@@ -4776,7 +4786,7 @@ export class DinksterConnection {
       const previousRequests = this.principalRequests
       this.principalRequests = new AbortController()
       previousRequests.abort(new DOMException('Account changed', 'AbortError'))
-      this.localUploadCapability = undefined
+      this.cancelLocalUpload()
       this.localUploadSession = undefined
       this.valuesClient = undefined
       this.mountErrors.set(undefined)
@@ -5122,8 +5132,7 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
-    clearTimeout(this.localUploadTimer)
-    this.localUploadCapability = undefined
+    this.cancelLocalUpload()
     this.socket.disconnect()
   }
 
