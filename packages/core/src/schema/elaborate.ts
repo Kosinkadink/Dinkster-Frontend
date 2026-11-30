@@ -2098,7 +2098,7 @@ function elaboratePass(
       ...(row.keys.kind === 'numbered' ? { seq: keyPosition(row.keys, members.at(-1)!)! + 1 } : {}),
     })
 
-    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string'
+    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string' && schema.selector?.group !== path
       ? new Map<string, ElaboratedItem[]>() : undefined
     const membersStart = items.length
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
