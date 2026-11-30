@@ -46,6 +46,7 @@ export function NamePrompt(props: {
     <div class="net-prompt" data-testid={props.testid} aria-busy={pending()} style={{ left: `${props.x}px`, top: `${props.y}px` }}>
       <input
         data-testid={`${props.testid}-input`}
+        spellcheck={false}
         placeholder={props.placeholder}
         readOnly={pending()}
         aria-invalid={refusal() !== undefined}

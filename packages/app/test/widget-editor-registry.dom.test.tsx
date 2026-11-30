@@ -158,7 +158,7 @@ it('keeps mount recovery inside the Save target editor without changing a wired 
     expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('usb1')
     setRequestState(1)
     expect(button('Use project default')).toBeUndefined()
-    expect(root.querySelector('.dinkster-canvas-target-name')?.getAttribute('title')).toBe('Relative name only')
+    expect(root.querySelector('.dinkster-canvas-target-name')?.getAttribute('data-tooltip-label')).toBe('Relative name only')
     button('Details')!.click()
     const recovery = document.querySelector('[role="dialog"] button') as HTMLButtonElement
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('"usb1" is not on this machine.')
