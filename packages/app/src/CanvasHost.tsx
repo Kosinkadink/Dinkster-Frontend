@@ -6136,6 +6136,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
           },
           storedAtOpen: stored ?? null,
+          ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: () => setRowHandedOff(untrack(editor)),
           ...(help === undefined ? {} : { help }),
@@ -7827,7 +7828,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             void readEditorCurve(props.app, at.tab, at.target, abort.signal).then((value) => {
               if (!abort.signal.aborted) setArrivingCurve(value)
             }).catch(() => undefined)
-          } else if (at.current.row.viewId === 'core.imageCompare') {
+          } else if (at.current.row.viewId === 'core.imageCompare' && at.current.field.spec.options['fromInputs'] === true) {
             const parts = at.current.field.parts
             for (const side of IMAGE_COMPARE_SIDES) {
               const inputId = parts?.reads[side] ?? parts?.writes[side]
@@ -7972,7 +7973,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (at === undefined || at.current.row.viewId !== 'core.imageCompare') return undefined
           executions()
           const streamed = imageCompareFrames(props.app, at.tab, { graphId: at.target.graphId, nodeId: at.target.nodeId, parts: at.current.field.parts })
-          return { image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
+          return { owner: JSON.stringify([at.tab.id, at.tab.store.doc.lineage, viewInstancePath(at.tab), at.target]),
+            image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
             image_b: streamed.image_b.length > 0 ? streamed.image_b : arrivingImages().image_b }
         }
         const cameraAngle = () => {
@@ -8070,8 +8072,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
-              <Show when={compare() !== undefined}>
-                <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />
+              <Show when={compare()?.owner} keyed>
+                {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />}
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>

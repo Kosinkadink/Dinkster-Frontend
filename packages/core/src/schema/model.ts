@@ -295,6 +295,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
  */
 export interface WidgetDescriptorSpec {
   readonly widgetType: string
+  /** Editors: unfolded opens initially, preview replaces the preview area, fromInputs permits input-backed display. */
   readonly options: Readonly<Record<string, unknown>>
   /** Scalar presentation retained by a one-level primitive LIST widget. */
   readonly element?: WidgetDescriptorSpec

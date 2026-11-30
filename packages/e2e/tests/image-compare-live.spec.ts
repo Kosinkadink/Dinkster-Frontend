@@ -19,7 +19,9 @@ test('shows numeric IMAGE literals from Primitive outputs and field taps before 
       if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     }, tap)
-    const editor = await unfoldNodeEditor(page, 'target', 'comparison')
+    const editor = page.locator('.node-editor-space-overlay[data-node-id="target"][data-value-key="comparison"]')
+    await expect(editor).toBeVisible()
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')!.layout.preview)).toBeUndefined()
     const picture = editor.locator('canvas.node-image-compare')
     await expect(picture).toHaveAttribute('data-images', '1')
     await expect(editor.getByRole('button', { name: /^Image A frame/ })).toContainText('1 of 1')
@@ -32,6 +34,71 @@ test('shows numeric IMAGE literals from Primitive outputs and field taps before 
     await editor.screenshot({ path: testInfo.outputPath(`numeric-image-${tap ? 'tap' : 'primitive'}.png`) })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.target!.values)).toEqual({})
   }
+})
+
+test('compares selected files without a run and clears only the side whose input becomes unknown', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const assets: unknown[] = []
+    for (const color of ['#ff000080', '#0000ff']) {
+      const canvas = document.createElement('canvas')
+      canvas.width = 64; canvas.height = 36
+      const context = canvas.getContext('2d')!
+      context.fillStyle = color; context.fillRect(0, 0, 64, 36)
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'))
+      const query = new URLSearchParams({ scope: 'local', kind: 'media/image', name: `${assets.length}.png`, project: 'default' })
+      const response = await fetch(`/api/assets/media?${query}`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob })
+      if (!response.ok) throw new Error(`Image upload failed: ${response.status}`)
+      assets.push((await response.json()).asset)
+    }
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'compare-selected-files', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Compare selected files', nodes: {
+        a: { id: 'a', type: 'dinkster.image.load_image', values: { image: assets[0] } },
+        b: { id: 'b', type: 'dinkster.image.load_image', values: { image: assets[1] } },
+        compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} },
+      }, links: {
+        wire_a: { id: 'wire_a', from: { node: 'a', port: 'IMAGE' }, to: { node: 'compare', port: 'image_a' } },
+        wire_b: { id: 'wire_b', from: { node: 'b', port: 'IMAGE' }, to: { node: 'compare', port: 'image_b' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
+      view: { graphs: { g0: { nodes: {
+        a: { position: { x: -1000, y: 100 } }, b: { position: { x: -1000, y: 400 } },
+        compare: { position: { x: 100, y: 100 } },
+      } } } },
+    } as never, 'Compare selected files')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const editor = page.locator('.node-editor-space-overlay[data-node-id="compare"][data-value-key="comparison"]')
+  const picture = editor.locator('canvas.node-image-compare')
+  await expect(editor).toBeVisible()
+  await expect(picture).toHaveAttribute('data-images', '2')
+  const pixel = (at: number) => picture.evaluate((element, at) => {
+    const canvas = element as HTMLCanvasElement
+    return [...canvas.getContext('2d')!.getImageData(Math.round(canvas.width * at), Math.round(canvas.height / 2), 1, 1).data]
+  }, at)
+  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'b', inputId: 'image', value: null } })
+  })
+  await expect(picture).toHaveAttribute('data-images', '1')
+  await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
+  await page.screenshot({ path: testInfo.outputPath('compare-one-known-input.png') })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'a', inputId: 'image', value: null } })
+  })
+  await expect(picture).toHaveAttribute('data-images', '0')
+  await expect.poll(() => pixel(0.3)).toEqual([0, 0, 0, 0])
+  await page.screenshot({ path: testInfo.outputPath('compare-no-known-inputs.png') })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.executionsForTab(window.__dinksterTest!.app.activeTab()!))).toEqual([])
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.preview)).toBeUndefined()
 })
 
 test('compares real completed image batches in the node with independent keyboard frame selection and local wipe state', async ({ page }, testInfo) => {
@@ -88,9 +155,18 @@ test('compares real completed image batches in the node with independent keyboar
   await openDocument()
   editor = await unfoldNodeEditor(page, 'compare', 'comparison')
   await expect(picture()).toHaveAttribute('data-images', '0')
-  await expect(editor).toContainText('Run to compare')
+  await expect(editor).toContainText('Not known yet')
   await expect(editor.getByRole('button', { name: /^Image A frame/ })).toContainText('No images')
   await capture('compare-empty')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.queueSelection(app.activeTab()!, ['a', 'b'])
+  })
+  await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  await expect(picture()).toHaveAttribute('data-images', '2')
+  await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
+  await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
+  await capture('compare-current-inputs-without-comparison-run')
   await run()
   await expect(picture()).toHaveAttribute('data-images', '2')
   await expect.poll(() => pixel(0.3)).toEqual([255, 0, 0, 255])
