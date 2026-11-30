@@ -179,7 +179,7 @@ export function AudioTransport(props: {
       </div>
       <div class="audio-transport-row">
         <ProductIconButton label={message('audioPreview.loop')} icon={Repeat} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
-        <span class="audio-volume-icon" title={message('audioPreview.volume')}><ProductIcon icon={Volume2} /></span>
+        <span class="audio-volume-icon" data-tooltip-label={message('audioPreview.volume')}><ProductIcon icon={Volume2} /></span>
         <ProductSlider ariaLabel={message('audioPreview.volume')} min={0} max={1} step={0.01} value={gain()} onInput={(value) => { setGain(value); if (element) element.volume = value }} />
         <Show when={batches() > 1}>
           <div class="audio-batch-stepper">
