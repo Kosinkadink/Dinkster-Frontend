@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
+import { openRailPanel } from './fixtures.js'
 
 const EN_DIGEST = `sha256:${'a'.repeat(64)}`
 const ZH_DIGEST = `sha256:${'b'.repeat(64)}`
@@ -37,6 +38,10 @@ const catalogs: Readonly<Record<string, unknown>> = {
     nodes: {
       'proof.localized': {
         displayName: '\u672c\u5730\u5316\u7ed8\u753b',
+        messages: {
+          'Choose red, not blue.': '\u8bf7\u9009\u62e9\u7ea2\u8272\uff0c\u800c\u4e0d\u662f\u84dd\u8272\u3002',
+          'Use red': '\u4f7f\u7528\u7ea2\u8272',
+        },
         inputs: { color: { displayName: '\u989c\u8272' } },
         outputs: { image: { displayName: '\u56fe\u50cf' } },
         combos: { color: { red: '\u7ea2\u8272' } },
@@ -83,6 +88,8 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
           description: 'RAW untranslated description',
           category: 'proof',
           pack: 'proof',
+          validate: [{ check: { formula: 'color == "red"' }, message: 'Choose red, not blue.', fixLabel: 'Use red',
+            fix: [{ step: 'set', field: 'color', value: 'red' }] }],
           body: [
             {
               kind: 'input', id: 'color', label: 'RAW color', required: true,
@@ -162,4 +169,66 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   expect(nodeRequests).toBe(nodeRequestsBeforeLocaleChange)
   expect(localeRequests).toEqual([EN_DIGEST, ZH_DIGEST])
   await page.screenshot({ path: evidencePath('issue-457', 'pack-locale-overlay-zh.png'), fullPage: true })
+
+  await page.keyboard.press('Escape')
+  const language = async (locale: string) => {
+    await page.evaluate((locale) => {
+      const app = window.__dinksterTest!.app as unknown as { settings: { set(id: string, value: string): void } }
+      app.settings.set('dinkster.locale', locale)
+    }, locale)
+    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView)
+      .resolve('proof.localized')!.displayName)).toBe(locale === 'en' ? 'Localized Paint' : '\u672c\u5730\u5316\u7ed8\u753b')
+  }
+  await language('en')
+  expect(await page.evaluate(async () => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'translated-rule', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Translated rule', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+      paint: { id: 'paint', type: 'proof.localized', values: { color: 'blue' } },
+    } } },
+    view: { graphs: { g0: { nodes: { paint: { position: { x: 160, y: 120 } } } } } },
+  }, 'Translated rule'))).toEqual([])
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  const button = panel.getByTestId('problem-box-apply-problem-fix')
+  await expect(panel).toContainText('Choose red, not blue.')
+  await expect(button).toHaveText('Use red')
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    renderer.setViewport({ x: 0, y: 0, scale: 1 })
+    const node = renderer.getScene().nodes.find((node) => node.id === 'paint')!
+    const badge = renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + badge.x + badge.width / 2, y: canvas.top + badge.y + badge.height / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  const box = page.getByTestId('problem-box')
+  await expect(box).toContainText('Choose red, not blue.')
+  await expect(box.getByTestId('problem-box-apply-problem-fix')).toHaveText('Use red')
+  await page.screenshot({ path: evidencePath('issue-1484', 'rule-message-fix-en.png'), fullPage: true })
+  await language('zh')
+  for (const surface of [panel, box]) {
+    await expect(surface).toContainText('\u8bf7\u9009\u62e9\u7ea2\u8272\uff0c\u800c\u4e0d\u662f\u84dd\u8272\u3002')
+    await expect(surface.getByTestId('problem-box-apply-problem-fix')).toHaveText('\u4f7f\u7528\u7ea2\u8272')
+  }
+  await page.screenshot({ path: evidencePath('issue-1484', 'rule-message-fix-zh.png'), fullPage: true })
+  await button.click()
+  const color = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.paint!.values.color)
+  await expect.poll(color).toBe('red')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())).toBe(true)
+  await expect.poll(color).toBe('blue')
+  await expect(button).toHaveText('\u4f7f\u7528\u7ea2\u8272')
+  // A locale change may refresh text, but cannot make an edited offer current again.
+  await page.evaluate(() => window.__dinksterTest!.app.dispatchTo(window.__dinksterTest!.app.activeTab()!, {
+    command: 'node.setValue', params: { graphId: 'g0', nodeId: 'paint', inputId: 'color', value: 'green' },
+  }))
+  await language('en')
+  await expect(button).toHaveText('Use red')
+  await button.click()
+  await expect.poll(color).toBe('green')
+  await expect(panel).toContainText('The workflow changed.')
+  await expect(button).toHaveText('Check again')
+  await button.click()
+  await expect(button).toHaveText('Use red')
+  await button.click()
+  await expect.poll(color).toBe('red')
 })

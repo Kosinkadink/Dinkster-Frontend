@@ -9429,7 +9429,10 @@ export class AppState {
     if (catalogsByPack.size === 0) return
     const localized = overlayPackLocales(source, catalogsByPack)
     this.packLocaleSources.set(localized, source)
+    const ruleOffers = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
+      .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
     backend.registry.set(localized)
+    for (const { tab, before } of ruleOffers) this.problemFixes.refreshRulePresentation(tab, before)
     backend.invalidateRemoteChoices()
   }
 
