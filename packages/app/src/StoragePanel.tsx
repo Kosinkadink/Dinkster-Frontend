@@ -236,17 +236,13 @@ export function StorageFolders(props: {
       void perform(() => props.connection.updateProjectFolders(selected().filter((row) => row.id !== target.id).map((row) => row.id), output))
     }
   }
-  const readFailure = (folder: string | undefined, reason: string | undefined, ids: readonly string[]) => <ProductNotice tone="warning"><span class="storage-save-warning">
-    <span><Show when={folder}>{(value) => <FolderPath value={value()} />}</Show>{folderFailureMessage(reason)}</span><ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
+  const readFailure = (folders: readonly string[], reason: string, ids: readonly string[]) => <ProductNotice tone="warning"><span class="storage-save-warning">
+    <span>{reason}<Show when={folders.length}><br /><code class="dinkster-mono" dir="ltr">{folders.join(', ')}</code></Show></span><ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
       onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id)))) }} />
   </span></ProductNotice>
-  const mountFailure = (mount: MountDescriptor, root?: string) => {
-    const folder = path(mount)?.replaceAll('\\', '/')
-    const base = root?.replaceAll('\\', '/').replace(/\/+$/, '')
-    const relative = base === undefined || folder === base ? undefined
-      : folder?.startsWith(`${base}/`) ? folder.slice(base.length + 1) : path(mount) ?? mount.id
-    return <Show when={mount.state === 'failed'}>{readFailure(relative, mount.error, [mount.id])}</Show>
-  }
+  const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
+    {readFailure([], folderFailureMessage(mount.error), [mount.id])}
+  </Show>
   const modelCount = (ids: readonly string[]) => {
     const mounts = counts(ids)
     return mounts.length !== ids.length || mounts.some((mount) => mount.entryCount === undefined)
@@ -284,6 +280,20 @@ export function StorageFolders(props: {
   const modelRow = (location: ModelSettingsState['locations'][number]) => {
     const [opened, setOpened] = createSignal(false)
     createEffect(() => { if (props.focus?.modelLocationId === location.id) setOpened(true) })
+    const failures = createMemo(() => {
+      const groups = new Map<string, { folders: string[]; ids: string[]; error: MountDescriptor['error'] }>()
+      const base = location.path.replaceAll('\\', '/').replace(/\/+$/, '')
+      for (const mount of counts(location.mounts).filter((row) => row.state === 'failed')) {
+        const reason = folderFailureMessage(mount.error)
+        const group = groups.get(reason) ?? { folders: [], ids: [], error: mount.error }
+        const folder = path(mount)?.replaceAll('\\', '/')
+        const relative = folder === base ? undefined : folder?.startsWith(`${base}/`) ? folder.slice(base.length + 1) : path(mount) ?? mount.id
+        if (relative !== undefined && !group.folders.includes(relative)) group.folders.push(relative)
+        group.ids.push(mount.id)
+        groups.set(reason, group)
+      }
+      return [...groups.values()].map((group) => ({ ...group, reason: folderFailureMessage(group.error, undefined, group.folders.length || 1) }))
+    })
     const disclosure = location.enabled ? { get expanded() { return opened() }, onToggle: setOpened } : {}
     return <Show when={leaving()?.model === true && leaving()?.id === location.id} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id }}
       title={<strong>{location.id}</strong>}
@@ -298,8 +308,8 @@ export function StorageFolders(props: {
       {...disclosure}
       status={location.readError !== undefined || reading(counts(location.mounts)) || counts(location.mounts).some((mount) => mount.state === 'failed')
         ? <><Show when={reading(counts(location.mounts))}>{(progress) => scan(progress())}</Show>
-          <Show when={location.readError !== undefined} fallback={<For each={counts(location.mounts)}>{(mount) => mountFailure(mount, location.path)}</For>}>
-            {readFailure(undefined, location.readError, location.mounts)}
+          <Show when={location.readError !== undefined} fallback={<For each={failures()}>{(group) => readFailure(group.folders, group.reason, group.ids)}</For>}>
+            {readFailure([], folderFailureMessage(location.readError), location.mounts)}
           </Show></> : undefined}
       action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: location.id })} items={[
         { label: message('modelSettings.edit'), disabled: busy() || models()?.changesAllowed !== true, onSelect: () => { setEditModel(location.id); setEditing('model') } },
@@ -310,7 +320,7 @@ export function StorageFolders(props: {
           ? [{ label: message('storagePanel.downloadHere'), disabled: disabled(), onSelect: () => { const state = models()!; void perform(() => props.connection.updateModelSettings({ ...state.settings, downloadLocation: location.id }, state.revision)) } }] : []),
       ]} />}>
         <ProductCountStrip label={message('storagePanel.kinds')} segments={kinds(location.mounts)} />
-        <Show when={kinds(location.mounts).length === 0}><p class="dinkster-metadata">{message('storagePanel.noKinds')}</p></Show>
+        <Show when={kinds(location.mounts).length === 0 && location.readError === undefined && failures().length === 0}><p class="dinkster-metadata">{message('storagePanel.noKinds')}</p></Show>
         <Show when={props.onOpenModels}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
     </ProductListRow>}>
       <li class="dinkster-row" data-model-location={location.id}>{removalQuestion(location.id, true)}</li>
