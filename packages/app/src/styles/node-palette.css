@@ -11,9 +11,6 @@
   overflow: visible;
   background: var(--dinkster-modal-backdrop);
 }
-.node-palette .dinkster-search-preview[data-place='floating'] {
-  max-height: min(100%, calc(100vh - var(--dinkster-space-16)));
-}
 
 .net-prompt {
   position: absolute;
