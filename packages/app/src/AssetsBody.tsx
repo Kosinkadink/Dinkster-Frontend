@@ -1,7 +1,7 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { PageLoadError, ProductIconButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductIconButton, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { Grid2X2, List } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
@@ -17,6 +17,52 @@ import { activeProjectId } from './projects.js'
 import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
+
+function AssetBreadcrumbs(props: { readonly folder: string; readonly navigate: (path: string) => void }) {
+  const message = useAppMessage()
+  const parts = () => props.folder.split('/').filter(Boolean)
+  const [hidden, setHidden] = createSignal(0)
+  let path!: HTMLDivElement
+  let current!: HTMLSpanElement
+  let separator!: HTMLSpanElement
+  let menu!: HTMLSpanElement
+  const measure = () => {
+    const parents = [...path.querySelectorAll<HTMLElement>('.asset-path-parent')]
+    const gap = parseFloat(getComputedStyle(path).columnGap) || 0
+    const widths = parents.map((parent) => parent.getBoundingClientRect().width)
+    let width = widths.reduce((sum, value) => sum + value, 0) + current.scrollWidth
+      + separator.getBoundingClientRect().width + gap * (parents.length + 1)
+    let count = 0
+    if (width > path.clientWidth && parents.length > 0) {
+      width += menu.getBoundingClientRect().width + gap
+      while (count < parents.length && width > path.clientWidth) {
+        width -= widths[count]! + gap
+        count++
+      }
+    }
+    setHidden(count)
+  }
+  createEffect(() => { props.folder; queueMicrotask(measure) })
+  onMount(() => {
+    const observer = new ResizeObserver(measure)
+    observer.observe(path)
+    onCleanup(() => observer.disconnect())
+  })
+  return <div ref={path} class="asset-path-segments">
+    <For each={parts().slice(0, -1)}>{(part, index) => <span class="asset-path-parent" data-hidden={index() < hidden() ? '' : undefined} inert={index() < hidden()}>
+      <span aria-hidden="true">/</span>
+      <ProductTextButton label={part} onClick={() => props.navigate(parts().slice(0, index() + 1).join('/'))} />
+    </span>}</For>
+    <Show when={parts().length > 1}><span ref={menu} class="asset-path-parents" data-hidden={hidden() === 0 ? '' : undefined} inert={hidden() === 0}>
+      <span aria-hidden="true">/</span>
+      <ProductMenu label={message('assets.path.parents')} labelContent="..." fill="quiet"
+        items={parts().slice(0, hidden()).map((part, index) => ({ label: part,
+          onSelect: () => props.navigate(parts().slice(0, index + 1).join('/')) })).reverse()} />
+    </span></Show>
+    <span ref={separator} aria-hidden="true">{parts().length > 0 ? '/' : ''}</span>
+    <span ref={current} class="asset-path-current" aria-current="page" title={parts().at(-1)}>{parts().at(-1)}</span>
+  </div>
+}
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
@@ -151,6 +197,23 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           onSelect={(option) => setSort(option.value)} />}
         navigation={({ selectedId, select, folder, navigate, mode, setMode }) => {
           let appliedFocus: { readonly mountId: string } | undefined
+          const [wrap, setWrap] = createSignal(true)
+          let path!: HTMLElement
+          let source!: HTMLDivElement
+          let depth: HTMLDivElement | undefined
+          let views!: HTMLDivElement
+          const measure = () => {
+            const gap = parseFloat(getComputedStyle(path).columnGap) || 0
+            setWrap(path.clientWidth < source.getBoundingClientRect().width + 120
+              + (depth?.getBoundingClientRect().width ?? 0) + views.getBoundingClientRect().width + gap * 3)
+          }
+          onMount(() => {
+            const observer = new ResizeObserver(measure)
+            observer.observe(path); observer.observe(source); observer.observe(views)
+            measure()
+            onCleanup(() => observer.disconnect())
+          })
+          createEffect(() => { selectedId(); queueMicrotask(measure) })
           createEffect(() => {
             const request = props.mountFocus
             if (!request || request === appliedFocus || !sources().some((source) => source.id === `mount:${request.mountId}`)) return
@@ -163,7 +226,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
             setWiderLabel(selectedId() === 'all-mounts' ? undefined : message(!recursive() ? 'assets.search.subfolders' : 'assets.search.allMounts'))
           })
           return <>
-          <nav class="asset-path" aria-label={message('collection.folder.ariaLabel')}>
+          <nav ref={path} class="asset-path" data-scoped={selectedId() !== 'all-mounts'} data-wrap={wrap()} aria-label={message('collection.folder.ariaLabel')}>
+            <div ref={source} class="asset-path-source">
             <Show when={mounts().length !== 1} fallback={<Show when={folder() !== ''} fallback={<span class="asset-source-name">{mounts()[0]?.id}</span>}>
               <ProductTextButton label={mounts()[0]?.id ?? ''} onClick={() => navigate('')} />
             </Show>}>
@@ -176,17 +240,15 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               onReselect={() => navigate('')}
               onSelect={(option) => { setRecursive(true); select(option.value) }} />
             </Show>
-            <div class="asset-path-segments"><For each={folder().split('/').filter(Boolean)}>{(part, index) => <>
-              <span aria-hidden="true">/</span>
-              <Show when={index() < folder().split('/').length - 1} fallback={<span aria-current="page">{part}</span>}>
-                <ProductTextButton label={part} onClick={() => navigate(folder().split('/').slice(0, index() + 1).join('/'))} />
-              </Show>
-            </>}</For></div>
+            </div>
+            <Show when={selectedId() !== 'all-mounts'}><AssetBreadcrumbs folder={folder()} navigate={navigate} /></Show>
             <Show when={selectedId() !== 'all-mounts'}>
+              <div ref={depth} class="asset-path-depth">
               <ProductSegmented label={message('assets.depth.label')} value={String(recursive())} onChange={(value) => setRecursive(value === 'true')}
                 options={[{ value: 'false', label: message('assets.depth.this') }, { value: 'true', label: message('assets.depth.subfolders') }]} />
+              </div>
             </Show>
-            <div class="asset-view-switch" role="group" aria-label={message('assets.view.label')}>
+            <div ref={views} class="asset-view-switch" role="group" aria-label={message('assets.view.label')}>
               <ProductIconButton icon={List} label={message('assets.view.names')} aria-pressed={mode() === 'list'} onClick={() => setMode('list')} />
               <ProductIconButton icon={Grid2X2} label={message('assets.view.pictures')} aria-pressed={mode() === 'grid'} onClick={() => setMode('grid')} />
             </div>

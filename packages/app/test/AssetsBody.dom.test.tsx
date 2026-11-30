@@ -360,13 +360,16 @@ describe('Assets dock body', () => {
     } finally { dispose() }
   })
 
-  it('browses a single mount without a chooser and returns from a folder through its root name', async () => {
+  it('browses a single mount through real ancestors and returns through its root name', async () => {
     const requests: { mount: string | undefined; path?: string; recursive?: boolean }[] = []
     const connection = stubConnection({
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async (mount: string | undefined, request: { path?: string; recursive?: boolean }) => {
         requests.push({ mount, ...request })
-        return { entries: [], folders: request.path === '' && request.recursive === false ? ['nested'] : [] }
+        const folders = request.recursive === false
+          ? ({ '': ['nested'], nested: ['middle'], 'nested/middle': ['leaf'] } as Record<string, string[]>)[request.path ?? ''] ?? []
+          : []
+        return { entries: [], folders, folderCounts: Object.fromEntries(folders.map((name) => [name, 1])) }
       },
       assetUrl: () => '',
     })
@@ -380,6 +383,15 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="mount:input:nested"]')!.click()
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: 'nested', recursive: false }))
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested/middle"]')?.textContent).toContain('1 item'))
+      expect(root.querySelector('[data-entry="mount:input:nested/middle"]')?.textContent).not.toContain('1 items')
+      root.querySelector<HTMLElement>('[data-entry="mount:input:nested/middle"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested/middle/leaf"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="mount:input:nested/middle/leaf"]')!.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ path: 'nested/middle/leaf' }))
+      const ancestor = [...root.querySelectorAll<HTMLButtonElement>('.asset-path button')].find((button) => button.textContent === 'middle')!
+      ancestor.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ path: 'nested/middle', recursive: false }))
       const rootLink = [...root.querySelectorAll<HTMLButtonElement>('.asset-path button')].find((button) => button.textContent === 'input')!
       rootLink.click()
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '', recursive: false }))

@@ -32,22 +32,26 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
         if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(`${image.naturalWidth} x ${image.naturalHeight}`)
       }} />
     <div class="collection-text">
-      <span class="collection-title">{props.entry.title}</span>
-      <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
-        <span class="collection-badges">
-          <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
-          <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
-        </span>
-      </Show>
+      <div class="asset-entry-heading">
+        <span class="collection-title" title={props.entry.title}>{props.entry.title}</span>
+        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
+          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
+        </Show>
+      </div>
+      <div class="asset-entry-metadata">
+        <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
+          <span class="collection-badges">
+            <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
+            <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
+          </span>
+        </Show>
+        <Show when={assetItemOf(props.entry)?.virtualPath}>{(path) => <span class="asset-entry-folder"
+          title={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}>
+          {path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}
+        </span>}</Show>
+      </div>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>
-    <Show when={assetItemOf(props.entry)?.virtualPath}>{(path) => <span class="asset-entry-folder"
-      title={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}>
-      {path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}
-    </span>}</Show>
-    <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
-      <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
-    </Show>
   </>
 }
 

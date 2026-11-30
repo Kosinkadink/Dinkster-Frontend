@@ -695,6 +695,7 @@
   "assets.depth.label": "Folder depth",
   "assets.depth.this": "This folder",
   "assets.depth.subfolders": "With subfolders",
+  "assets.path.parents": "Parent folders",
   "assets.search.subfolders": "Search with subfolders",
   "assets.search.allMounts": "Search all mounts",
   "assets.selection.dimensions": "{width} x {height}",
