@@ -1621,6 +1621,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (gestureRefusal()?.input === undefined || refusalElement?.contains(event.target as Node)) return
       if (readerMenu() !== undefined) {
         if ((event.target as Element)?.closest?.('.context-menu-cascade')) return
+        event.preventDefault()
+        event.stopImmediatePropagation()
         closeReaderMenu()
       } else dismissRefusal()
     }
@@ -8000,6 +8002,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               </Show>
             </span>
             <Show when={refusal.read}>{(read) => <ProductButton size="compact" ref={(element) => { readerAction = element }}
+              onPointerDown={(event) => {
+                // Keep menu focus until click decides whether to toggle it closed.
+                if (readerMenu() !== undefined) event.preventDefault()
+              }}
               onClick={(event) => {
                 if (!read().valid()) { dismissRefusal(); return }
                 const choices = read().choices
