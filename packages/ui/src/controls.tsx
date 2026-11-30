@@ -570,8 +570,8 @@ export function ProductRadio(
   )
 }
 
-export function ProductFieldError(props: { id?: string | undefined; class?: string; children: JSX.Element }) {
-  return <p id={props.id} class={`dinkster-field-error${props.class ? ` ${props.class}` : ''}`} role="alert">
+export function ProductFieldError(props: { id?: string | undefined; children: JSX.Element }) {
+  return <p id={props.id} class="dinkster-field-error" role="alert">
     <ProductIcon icon={CircleAlert} />{props.children}
   </p>
 }

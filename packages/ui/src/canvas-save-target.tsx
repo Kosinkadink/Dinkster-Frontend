@@ -260,7 +260,7 @@ export function CanvasTargetBox(props: {
         />
       </div>
       <Show when={props.prefixProblem}>
-        <ProductFieldError id={problemId} class="dinkster-canvas-target-note">
+        <ProductFieldError id={problemId}>
           {props.prefixProblem}
         </ProductFieldError>
       </Show>
