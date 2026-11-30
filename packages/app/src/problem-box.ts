@@ -109,10 +109,10 @@ export function problemBoxLines(
     .map((problem, index) => {
       const rejected = problem.diagnostic.runtime?.hints?.find((hint) => hint.code === 'secret-rejected'
         && rows.some((row) => row.key === hint.inputId && row.secret === true))
-      return { problem: rejected?.inputId === undefined ? problem : { ...problem, row: rejected.inputId }, index, rejected }
+      return { key: problemBoxLineKey(problem), problem: rejected?.inputId === undefined ? problem : { ...problem, row: rejected.inputId }, index, rejected }
     })
     .sort((a, b) => rank(a.problem) - rank(b.problem) || strength(a.problem) - strength(b.problem) || a.index - b.index)
-    .map(({ problem, rejected }) => {
+    .map(({ key, problem, rejected }) => {
       const row = problem.row === undefined ? undefined : rows.find((candidate) => candidate.key === problem.row)
       const diagnostic = problem.diagnostic
       const nodeMessage = diagnostic.data?.['nodeMessage']
@@ -130,7 +130,7 @@ export function problemBoxLines(
           ]
         : row?.field === true ? ['edit-field'] : []
       return {
-        key: problemBoxLineKey(problem),
+        key,
         kind: problem.kind,
         ...(problem.row === undefined ? {} : {
           row: problem.row,

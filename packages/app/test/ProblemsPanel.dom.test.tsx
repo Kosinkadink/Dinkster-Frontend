@@ -25,7 +25,10 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
 const schema: NodeSchema = {
   type: 'Sampler', displayName: 'KSampler', category: 'test', source: 'v3', isOutputNode: false,
-  body: [{ kind: 'input', id: 'model', displayName: 'Model input', type: { kind: 'concrete', name: 'MODEL' }, optional: false }],
+  body: [
+    { kind: 'input', id: 'model', displayName: 'Model input', type: { kind: 'concrete', name: 'MODEL' }, optional: false },
+    { kind: 'input', id: 'credential', displayName: 'Service credential', type: { kind: 'concrete', name: 'STRING' }, optional: true, secret: true },
+  ],
 }
 
 const workflow: WorkflowDocument = {
@@ -241,12 +244,21 @@ describe('ProblemsPanel browser interactions', () => {
     unmount()
   })
 
-  it('routes an explicit missing-asset action to its input without editing the document', () => {
+  it('routes missing-asset and secret-refusal actions to their inputs without editing the document', () => {
     const missing = diag('warning', 'validation', 'asset.availability.missing', 'Missing exact file', {
       anchor: { occurrence: { instancePath: [], node: asNodeId('n2') } },
       data: { input: 'image', digest: 'blake3:' + 'a'.repeat(64) },
     })
-    const { root, diagnosticFocus, unmount } = mountPanel(undefined, () => [missing])
+    const refused = diag('error', 'runtime', 'runtime.execution', 'The service refused this secret.', {
+      anchor: { occurrence: { instancePath: [], node: asNodeId('n1') } },
+      runtime: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+        hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
+    })
+    const { root, diagnosticFocus, unmount } = mountPanel(undefined, () => [missing, refused])
+    const replacement = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Replace secret')!
+    expect(replacement).toBeDefined()
+    replacement.click()
+    expect(diagnosticFocus.get()).toMatchObject({ anchor: refused.anchor, openFieldInput: 'credential' })
     const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Locate or replace')!
     expect(button).toBeDefined()
     button.click()
