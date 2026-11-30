@@ -1684,7 +1684,6 @@
   "runtimeSettings.persistence.notPersisted": "Not persisted",
   "runtimeSettings.persistence.persisted": "Persisted",
   "runtimeSettings.persistence.unavailable": "Unavailable",
-  "runtimeSettings.state.empty": "This backend did not report any runtime setting categories.",
   "runtimeSettings.status.clean": "No unsaved changes",
   "runtimeSettings.status.loading": "Loading runtime settings...",
   "runtimeSettings.status.refreshing": "Refreshing...",

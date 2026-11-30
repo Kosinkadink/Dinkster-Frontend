@@ -1699,7 +1699,6 @@
   "runtimeSettings.persistence.notPersisted": "未保存",
   "runtimeSettings.persistence.persisted": "持久化",
   "runtimeSettings.persistence.unavailable": "不可用",
-  "runtimeSettings.state.empty": "这个后端没有报告任何运行时设置类别。",
   "runtimeSettings.status.clean": "无未保存的更改",
   "runtimeSettings.status.loading": "加载运行时设置...",
   "runtimeSettings.status.refreshing": "刷新中...",
