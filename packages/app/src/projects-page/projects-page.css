@@ -14,5 +14,9 @@
 .dinkster-projects-detail .setup-host > :first-child { grid-row: 1; }
 .dinkster-project-header + .setup-host { margin-top: calc(-1 * var(--dinkster-space-8)); }
 @container project-detail (max-width: 640px) {
-  .setup-facts, .setup-facts dd { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-12); }
+  .setup-facts { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-12); }
+  .setup-facts-rows { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-4); }
+  .setup-facts-rows dt:not(:first-child) { margin-top: var(--dinkster-space-12); }
+  .setup-facts-rows dd { grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-4) var(--dinkster-space-12); }
+  .setup-facts-rows dd > span { grid-column: 1 / -1; }
 }
