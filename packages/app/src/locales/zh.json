@@ -2737,6 +2737,8 @@
   "projects.menu.rename": "重命名",
   "projects.menu.delete": "删除",
   "projects.rename.title": "重命名项目",
+  "installations.rename.title": "重命名安装",
+  "projects.rename.empty": "请输入名称。",
   "projects.rename.save": "保存",
   "projects.delete.title": "删除 \"{project}\"？",
   "projects.delete.consequence": "它会连同工作流和输出移到此列表底部的“已删除的项目”中。你可以从那里恢复它。不会删除任何文件。",
