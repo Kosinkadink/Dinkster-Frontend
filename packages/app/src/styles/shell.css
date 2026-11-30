@@ -168,6 +168,10 @@
   border-radius: 8px;
 }
 
+.body > :is(.dock-panel, .rail) { clip-path: inset(0 -6px); }
+.body > :is(.dock-panel, .rail) > .dock-zone { flex: none; width: var(--panel-content-width); height: 100%; }
+.body > .rail > .dock-zone { align-self: flex-end; }
+
 .dock-header {
   display: flex;
   align-items: center;
@@ -384,7 +388,8 @@
 }
 .dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
 .dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
-.dock-zone-tabs .product-tab[aria-selected='true']::after { content: ''; position: absolute; right: 10px; bottom: -2px; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
+.dock-zone-tabs .product-tab-mark { border: 0; }
+.dock-zone-tabs .product-tab-mark::after { content: ''; position: absolute; right: 10px; bottom: -2px; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
 .dock-zone-tabs .product-tab:disabled,
 .dock-zone-tabs .product-tab[hidden] { display: none; }
 .dock-zone-tabs .product-tab[data-dragged='true'] { display: none; }

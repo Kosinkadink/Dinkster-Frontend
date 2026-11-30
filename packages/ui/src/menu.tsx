@@ -8,6 +8,7 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  untrack,
   type JSX,
 } from 'solid-js'
 import {
@@ -102,6 +103,9 @@ function Menu(props: {
 }) {
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
+  const [present, setPresent] = createSignal(false)
+  let exitTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(exitTimer))
   const [query, setQuery] = createSignal('')
   const [activeItem, setActiveItem] = createSignal<HTMLButtonElement>()
   const entries = createMemo(() => {
@@ -123,12 +127,16 @@ function Menu(props: {
   let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
+    if (!open()) return
     setOpen(false)
+    clearTimeout(exitTimer)
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) setPresent(false)
+    else exitTimer = setTimeout(() => setPresent(false), tokens.motion.menuClose)
     if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
-    close()
+    untrack(close)
   })
   const enabledItems = () => [
     ...menu.querySelectorAll<HTMLButtonElement>(
@@ -164,7 +172,9 @@ function Menu(props: {
     ;(item ?? menu).focus({ preventScroll: true })
   }
   const show = (last = false) => {
+    clearTimeout(exitTimer)
     setQuery('')
+    setPresent(true)
     setOpen(true)
     props.onOpen?.()
     queueMicrotask(() => {
@@ -172,7 +182,7 @@ function Menu(props: {
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
       const anchor = contextPoint ?? trigger.getBoundingClientRect()
-      const surface = menu.getBoundingClientRect()
+      const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
       const margin = tokens.space[8]
       const bounds = {
         left: 0,
@@ -334,12 +344,15 @@ function Menu(props: {
           {(attention) => <Attention attention={attention()} />}
         </Show>
       </button></Show>
-      <Show when={open()}>
+      <Show when={present()}>
         <div
           ref={menu}
           id={props.filter ? `${id}-surface` : id}
           class="dinkster-menu dinkster-menu-popover"
           popover="manual"
+          data-closing={!open() ? '' : undefined}
+          inert={!open()}
+          aria-hidden={!open() || undefined}
           data-account={props.account ? '' : undefined}
           data-project={props.project ? '' : undefined}
           role={props.filter ? 'group' : 'menu'}

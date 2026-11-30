@@ -4192,7 +4192,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            setCanvasClientRect(canvasEl.getBoundingClientRect())
+            const previous = canvasClientRect()
+            const bounds = canvasEl.getBoundingClientRect()
+            if (previous.width > 0 && bounds.width > 0 && bounds.left !== previous.left) {
+              // Dock geometry moves the clipping edge, not the graph picture behind it.
+              const viewport = renderer.getViewport()
+              renderer.setViewport({ ...viewport, x: viewport.x + previous.left - bounds.left })
+            }
+            setCanvasClientRect(bounds)
             renderer.refreshDetailMinScale()
             // Synchronous: the callback runs before this frame paints, so a
             // same-frame backing-store resize + redraw never flashes the

@@ -3,8 +3,10 @@
  * It uses the real signal store and backend loop.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
+import { animateProductNumber } from '@dinkster/ui'
+import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
@@ -2512,6 +2514,24 @@ export function App(props: {
   const renderedDockWidth = () => sidePanelSizes().left
   const renderedRailWidth = () => sidePanelSizes().right
   const renderedBottomHeight = () => Math.min(bottomHeight(), maximumRegionSize('bottom'))
+  const [paintedDockWidth, setPaintedDockWidth] = createSolidSignal(0)
+  const [paintedRailWidth, setPaintedRailWidth] = createSolidSignal(0)
+  for (const side of ['left', 'right'] as const) {
+    const target = createMemo(() => side === 'left' ? renderedDockWidth() : renderedRailWidth())
+    const painted = side === 'left' ? paintedDockWidth : paintedRailWidth
+    const publish = side === 'left' ? setPaintedDockWidth : setPaintedRailWidth
+    let previous: number | undefined
+    createEffect(() => {
+      const width = target()
+      // Include the shell gap in the animation so removing the host cannot jump the edge.
+      const end = width > 0 ? width + 6 : 0
+      const toggled = previous !== undefined && (previous === 0) !== (width === 0)
+      previous = width
+      const cancel = animateProductNumber(untrack(painted), end,
+        toggled ? width > 0 ? productMotion.panelOpen : productMotion.panelClose : 0, publish)
+      onCleanup(cancel)
+    })
+  }
   const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
   let panelDragWidth = 0
   let panelDragPointerId: number | undefined
@@ -3624,13 +3644,13 @@ export function App(props: {
             )}
           </For>
         </IconBar>
-        <Show when={leftOpen()}>
+        <Show when={paintedDockWidth() > 0}>
           <aside
             class="dock-panel"
             data-testid="dock-panel"
             data-active-panel={leftActiveId()}
             aria-label={message('shell.primaryDockPanels')}
-            style={{ width: `${renderedDockWidth()}px` }}
+            style={{ width: `${Math.max(0, paintedDockWidth() - 6)}px`, 'min-width': '0', 'margin-right': `${Math.min(0, paintedDockWidth() - 6)}px`, '--panel-content-width': `${renderedDockWidth() || dockWidth()}px` }}
           >
             <DockZoneHost
               zone="left"
@@ -3733,7 +3753,7 @@ export function App(props: {
           </Show>
         </main>
 
-        <Show when={railOpen()}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${renderedRailWidth()}px` }}>
+        <Show when={paintedRailWidth() > 0}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${Math.max(0, paintedRailWidth() - 6)}px`, 'margin-left': `${Math.min(0, paintedRailWidth() - 6)}px`, '--panel-content-width': `${renderedRailWidth() || railWidth()}px` }}>
           <ShellResizeHandle
             region="right"
             label={message('shell.resize.inspectorPanels')}
