@@ -1308,7 +1308,7 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
 })
 
 test('Templates page presents loading error retry and empty search states', async ({ page }, testInfo) => {
-  let mode: 'loading' | 'empty' | 'error' | 'settings-error' = 'loading'
+  let mode: 'loading' | 'empty' | 'error' | 'settings-error' | 'populated' = 'loading'
   let release: (() => void) | undefined
   await page.route('**/gallery-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -1316,7 +1316,10 @@ test('Templates page presents loading error retry and empty search states', asyn
       if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Template fixture unavailable' })
-        : route.fulfill({ json: { templates: [] } })
+        : route.fulfill({ json: { templates: mode === 'populated' ? [
+          { pack: 'native', id: 'image-starter', name: 'Image starter', digest: 'sha256:image', tags: ['image'] },
+          { pack: 'native', id: 'video-starter', name: 'Video starter', digest: 'sha256:video', tags: ['video'] },
+        ] : [] } })
     }
     if (path.endsWith('/api/models/settings')) return mode === 'settings-error'
       ? route.fulfill({ status: 503, body: 'Model settings fixture unavailable' })
@@ -1358,6 +1361,12 @@ test('Templates page presents loading error retry and empty search states', asyn
       expect(search!.x + search!.width).toBeLessThanOrEqual(blank!.x)
       await page.mouse.move(0, 0)
       await screenshot(page, `gallery-${state}-${width}`)
+      await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })
+      if (state !== 'loading') {
+        const message = gallery.locator('.dinkster-templates-main .dinkster-panel-message')
+        await expect(message).toBeVisible()
+        expect(Math.abs((await message.boundingBox())!.x - (await gallery.locator('input[type="search"]').boundingBox())!.x)).toBeLessThanOrEqual(1)
+      }
     }
   }
   await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
@@ -1368,7 +1377,7 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
+  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
@@ -1377,10 +1386,10 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
   await expect(gallery).not.toContainText('GET /api/models/settings')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
+  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   mode = 'empty'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toBeVisible()
+  await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await capture('empty')
   mode = 'error'
@@ -1390,15 +1399,29 @@ test('Templates page presents loading error retry and empty search states', asyn
     connection.ingest({ type: 'mounts_changed' })
   })
   await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
+  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
   mode = 'empty'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await gallery.getByRole('searchbox', { name: 'Search templates' }).fill('unmatched-template-507')
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toBeVisible()
+  await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('button', { name: 'Grant folder', exact: true })).toHaveCount(0)
   await expect(gallery.locator('form')).toHaveCount(0)
+  mode = 'populated'
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
+    connection.ingest({ type: 'mounts_changed' })
+  })
+  await expect(gallery.getByRole('option', { name: 'All 2', exact: true })).toBeVisible()
+  await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
+  await capture('no-matches')
+  await gallery.getByRole('searchbox', { name: 'Search templates' }).fill('Image starter')
+  await expect(gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / })).toBeVisible()
+  await gallery.getByRole('listbox', { name: 'Makes', exact: true }).getByRole('option', { name: 'Video 1', exact: true }).click()
+  await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
+  await capture('makes-no-matches')
 })
 
 test('Problems Selection explains an empty selection and absent document', async ({ page }) => {
