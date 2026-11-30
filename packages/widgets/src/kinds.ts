@@ -1171,8 +1171,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false,
-        { shorter: named.prefix.includes('/') ? [`${named.mount}/.../${named.prefix.split('/').at(-1)}`] : [] })
+      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false)
       return
     }
     compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {

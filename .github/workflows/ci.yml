@@ -27,7 +27,7 @@ env:
 jobs:
   fast:
     name: format, lint, types and unit subset
-    needs: [visual, native-startup]
+    needs: [visual, native-startup, unit-tests]
     if: always()
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 10
@@ -37,6 +37,9 @@ jobs:
       - name: Require native startup on ready pull requests
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: test '${{ needs.native-startup.result }}' = success
+      - name: Require every kept unit test on ready pull requests
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: test '${{ needs.unit-tests.result }}' = success
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -65,11 +68,32 @@ jobs:
       - run: pnpm ci:fast
         env:
           DINKSTER_SOURCE_ROOT: .ci/Dinkster
-      - name: Run every kept unit test on ready pull requests
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        run: pnpm test
-        env:
-          NODE_OPTIONS: --max-semi-space-size=64
+
+  unit-tests:
+    name: every kept unit test
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS)[github.event.pull_request.head.repo.full_name != github.repository && 'forkLinux' || 'linux'] }}
+    timeout-minutes: 10
+    env:
+      NODE_OPTIONS: --max-semi-space-size=64
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
 
   native-startup:
     name: native startup

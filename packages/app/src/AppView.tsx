@@ -70,7 +70,7 @@ import { isTextTarget } from './settings.js'
 import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from './widget-commit.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox, ProductTextArea, ProductTextInput } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductIcon, ProductTextArea as SharedProductTextArea } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea } from '@dinkster/ui'
 import { CancelExecutionButton } from './CancelExecutionButton.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
@@ -2015,9 +2015,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 </ProductButton>
               </Show>
             </Show>
-            <Show when={comboControl() && errors().get(rowKey(row().entry))}>
-              {(text) => <ProductNotice tone="error" testId="app-view-error">{text()}</ProductNotice>}
-            </Show>
             <Show
               when={editable(liveRow())}
               fallback={
@@ -2032,14 +2029,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show when={optionProblem()}>
               {(problem) => <ProductFieldMessage id={optionProblemId} tone="warning" testId="app-view-option-problem">{problem().message}</ProductFieldMessage>}
             </Show>
-            <Show when={!comboControl() && errors().get(rowKey(row().entry))}>
-              {(message) => <ProductNotice tone="error" testId="app-view-error">{message()}</ProductNotice>}
+            <Show when={errors().get(rowKey(row().entry))}>
+              {(message) => <ProductFieldError testId="app-view-error">{message()}</ProductFieldError>}
             </Show>
             <Show when={(() => {
               const remote = row().kind === 'live' ? remoteFor(row() as Extract<ParamRow, { kind: 'live' }>) : undefined
               return remote?.state === 'stale' || remote?.state === 'unavailable' ? remote.message : undefined
             })()}>
-              {(message) => <ProductNotice tone="error" testId="app-view-remote-error">{message()}</ProductNotice>}
+              {(message) => <ProductFieldError testId="app-view-remote-error">{message()}</ProductFieldError>}
             </Show>
           </>
         </Show>

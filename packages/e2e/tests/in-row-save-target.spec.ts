@@ -95,6 +95,72 @@ async function pickMount(page: Page, id: string): Promise<void> {
   await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
 }
 
+test('closed save destinations retain their written prefix and one ellipsis for explicit and default mounts', async ({ page }, testInfo) => {
+  await openTargets(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.registerSchemas([{
+      type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'destination', optional: true, type: { kind: 'concrete', name: 'MOUNT' }, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { kind: 'input', id: 'filename', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: {}, default: 'pictures/portraits/final-session' } },
+        { kind: 'editor', id: 'save', widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, writes: { mount: 'destination', name: 'filename' } } },
+      ],
+    }] as never)
+    const document = app.activeTab()!.store.doc
+    await app.openDocument({ ...document, graphs: { g0: { ...document.graphs.g0!, nodes: {
+      save: { id: 'save', type: 'MappedSave', values: {} },
+    } } } }, 'Save destination cuts')
+    window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
+  })
+  for (const explicit of [false, true]) {
+    const mountId = explicit ? 'archive' : 'output'
+    const destination = `${mountId}/pictures/portraits/final-session`
+    await page.evaluate(async (explicit) => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'save', inputId: 'destination', value: explicit ? 'archive' : null,
+      } })
+    }, explicit)
+    const point = await rowPoint(page, 'save', 'save')
+    await page.mouse.click(point.x, point.y)
+    await expect(box(page).locator('.dinkster-canvas-target-choice')).toHaveAttribute('data-state', 'ready')
+    await page.mouse.click(point.x, point.y)
+    await expect(box(page)).toHaveCount(0)
+    const paintedDestination = () => page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer! as NonNullable<NonNullable<typeof window.__dinksterTest>['renderer']> & { invalidate(): void; renderNow(): void }
+      const node = renderer.getScene().nodes.find((node) => node.id === 'save')!
+      const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'save')!
+      const runs: { text: string; x: number; font: string }[] = []
+      const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
+        const original = prototype.fillText
+        prototype.fillText = function (text, x, y, maxWidth) {
+          if (x >= node.x && x <= node.x + node.layout.width && y >= node.y + row.y && y <= node.y + row.y + row.height && /^(?:archive|output|\/)/.test(text))
+            runs.push({ text, x, font: this.font })
+          return original.call(this, text, x, y, maxWidth)
+        }
+        return () => { prototype.fillText = original }
+      })
+      try {
+        renderer.invalidate()
+        renderer.renderNow()
+      } finally {
+        restore.forEach((reset) => reset())
+      }
+      runs.sort((a, b) => a.x - b.x)
+      return { text: runs.map((run) => run.text).join(''), italicMount: runs.some((run) => /^(?:archive|output)/.test(run.text) && run.font.includes('italic')) }
+    })
+    await expect.poll(async () => (await paintedDestination()).text).toContain(mountId)
+    await page.mouse.move(900, 700)
+    await page.screenshot({ path: testInfo.outputPath(`closed-${explicit ? 'explicit' : 'default'}-dark.png`) })
+    const painted = await paintedDestination()
+    expect.soft(painted.text, destination).toMatch(/^(?:archive|output)\/p[a-z]*\.{3}$/)
+    expect.soft(destination.startsWith(painted.text.slice(0, -3)), painted.text).toBe(true)
+    expect.soft(painted.italicMount).toBe(!explicit)
+  }
+})
+
 test('mounted Save Name help uses complete sentences with and without a declared ending in each language', async ({ page }) => {
   for (const suffix of [null, '', '   ', '.png']) {
     await openTargets(page, undefined, { suffix })
@@ -117,6 +183,55 @@ test('mounted Save Name help uses complete sentences with and without a declared
       await page.mouse.move(point.x, point.y)
       await expect(page.getByRole('tooltip')).toContainText(expected)
       expect(await page.getByRole('tooltip').innerText()).not.toMatch(/ and \.(?:\s|$)|and\s*$/)
+      await page.mouse.move(900, 700)
+    }
+  }
+})
+
+test('a closed mapped destination hover reads the full open-row destination before unchanged Name help in both languages', async ({ page }, testInfo) => {
+  await openTargets(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.registerSchemas([{
+      type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'destination', optional: true, type: { kind: 'concrete', name: 'MOUNT' }, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { kind: 'input', id: 'filename', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: {}, default: 'pictures/portraits/final-session' } },
+        { kind: 'editor', id: 'save', widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, writes: { mount: 'destination', name: 'filename' } } },
+      ],
+    }] as never)
+    const doc = app.activeTab()!.store.doc
+    await app.openDocument({ ...doc, lineage: 'mapped-destination-hover', graphs: { g0: {
+      ...doc.graphs.g0, nodes: { save: { id: 'save', type: 'MappedSave', values: {} } },
+    } } } as never, 'Save destination')
+    window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
+  })
+  for (const locale of ['en', 'zh']) {
+    await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+    for (const picked of [null, 'archive']) {
+      await page.evaluate((value) => {
+        const app = window.__dinksterTest!.app
+        app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'destination', value } })
+      }, picked)
+      const point = await rowPoint(page, 'save', 'save')
+      await page.mouse.click(point.x, point.y)
+      const name = box(page).locator('.dinkster-canvas-target-name')
+      await expect(box(page).locator('.dinkster-canvas-target-choice')).toHaveAttribute('data-state', 'ready')
+      const help = await name.getAttribute('data-tooltip-label') ?? await name.getAttribute('title')
+      expect(help).toBeTruthy()
+      await expect(box(page).locator('input')).toHaveValue('pictures/portraits/final-session')
+      await page.mouse.click(point.x, point.y)
+      await expect(box(page)).toHaveCount(0)
+      await page.mouse.move(900, 700)
+      await page.mouse.move(point.x, point.y)
+      const tooltip = page.getByRole('tooltip')
+      await expect(tooltip).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath(`destination-${locale}-${picked ?? 'default'}.png`) })
+      await expect.soft(tooltip.locator('.app-tooltip-line')).toHaveText([
+        `${picked ?? 'output'}/pictures/portraits/final-session`,
+        ...help!.split('\n\n'),
+      ])
       await page.mouse.move(900, 700)
     }
   }
