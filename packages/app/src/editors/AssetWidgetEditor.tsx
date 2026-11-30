@@ -37,6 +37,7 @@ import { UploadDestination } from '../UploadDestination.js'
 import { activeProjectId } from '../projects.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
+import { FileName } from '../FileName.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
@@ -104,9 +105,9 @@ export function unresolvedAssetBasename(requested: string): string {
 export { mediaAcceptsFile } from '../asset-browser/helpers.js'
 
 function assetPickerState(state: CollectionPanelState, vocabulary: AssetPickerVocabulary, noun: string) {
+  const message = useAppMessage()
   if (state.kind === 'loading') return <SearchState kind="loading" title={`Loading ${vocabulary.plural}`} detail={`Searching ${state.sourceLabel}.`} />
-  const plural = noun === 'audio' ? noun : `${noun}s`
-  return <ProductEmptyState title={state.query ? `No ${plural} match "${state.query}".` : `No ${plural} found.`} />
+  return <ProductEmptyState title={message(`assets.picker.${state.query ? 'noMatch' : 'empty'}.${noun}`)} />
 }
 
 export interface AssetFilePickerProps {
@@ -230,7 +231,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     : undefined
   const classifiedLatent = ed.spec?.widgetType === 'ASSET' && uploadKind === 'data/latent'
   const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
-  const assetUploadLimitLabel = policy.label === undefined ? undefined : `${policy.label} per file`
   const [nativeImport, setNativeImport] = createSolidSignal<boolean>()
   void nativeFileImportAvailable(uploadBackend.baseUrl).then((available) => {
     if (pickerContextCurrent()) setNativeImport(available)
@@ -246,6 +246,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [assetSelection, setAssetSelection] = createSolidSignal<readonly AssetRef[]>(
     isAssetRefArray(ed.initial) ? ed.initial : isAssetRef(ed.initial) ? [ed.initial] : [],
   )
+  const hasInitialValue = ed.initial !== null && ed.initial !== undefined &&
+    (!Array.isArray(ed.initial) || ed.initial.length > 0) && ed.initial !== ''
   const stageAssetSelection = async (
     change: (current: readonly AssetRef[]) => readonly AssetRef[],
     published: () => void = () => {},
@@ -684,10 +686,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     status={<div class="asset-import-line">
       <Show when={!usesLogicalModelSource()}>
         <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
-          label={assetUploading() ? 'Uploading...' : message('assets.quickList.add')}
+          label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
         {summary}
-        <Show when={nativeImport() === false && assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
+        <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
@@ -700,6 +702,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         uploadFiles(files)
       }} />
     <button type="button" onClick={abortAssetUploadAndClose}>Cancel</button>
+    <Show when={assetSelection().length > 0 || hasInitialValue}>
     <button type="button" class="primary" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
@@ -710,10 +713,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           : selection
         commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
       }}>
-      <Icon icon={Check} /> {assetMulti
+      <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
         : `Use ${assetVocabulary().singular}`}
     </button>
+    </Show>
   </ProductActionFooter>
   const destinationPicker = {
     get expanded() { return destinationOpen() },
@@ -894,7 +898,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <div>
                   <h3>{assetMulti && assetSelection().length > 0
                     ? `${assetSelection().length} selected`
-                    : assetSelection()[0]?.name ?? 'Nothing selected'}</h3>
+                    : <Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <FileName value={ref().name} />}</Show>}</h3>
                 </div>
                 <Show when={!assetMulti ? assetSelection()[0]?.size : undefined}>
                   {(size) => <span>{formatByteSize(size())}</span>}
@@ -954,7 +958,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   <For each={assetSelection()}>
                     {(ref, index) => (
                       <span class="asset-chip" data-testid="asset-chip">
-                        <span>{ref.name}</span>
+                        <FileName value={ref.name} />
                         <button
                           type="button"
                           class="asset-chip-remove"

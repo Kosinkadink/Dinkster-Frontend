@@ -5,6 +5,7 @@ import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductSelect } from '../ProductSelect.js'
 import { ProductFileInput } from '../ProductControls.js'
+import { FileName } from '../FileName.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetUploadPolicy, committableAssetRef, mediaKindForAccept } from '../asset-browser/helpers.js'
 import { mountAssetSource, mountAssetSources } from '../asset-browser/mountAssetSource.js'
@@ -131,7 +132,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
               entryContent={(entry) => <AssetEntryContent entry={entry()} />}
               initialSelection={matchesStoredAsset}
               detailRail={(entry) => <Show when={entry}>{(focused) => <div class="asset-quick-caption" data-testid="asset-quick-caption">
-                <span>{focused().title}</span><small>{assetItemOf(focused())?.virtualPath}</small>
+                <FileName value={focused().title} /><small>{assetItemOf(focused())?.virtualPath}</small>
               </div>}</Show>}
               pick={{ pickable: assetEntryPickable(accept, kind),
                 selected: matchesStoredAsset,
@@ -147,7 +148,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
         <ProductButton onClick={() => handOff()}>{message('assets.quickList.browse')}</ProductButton>
         <ProductButton ref={addButton} intent="add" onClick={() => chooser.click()}>
           {message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
-          <span class="asset-scope">{nativeImport() || policy.label === undefined ? message('assets.quickList.anySize') : message('assets.quickList.limit', { size: policy.label })}</span>
+          <Show when={!nativeImport() && policy.label}>{(size) => <span class="asset-scope">{message('assets.quickList.limit', { size: size() })}</span>}</Show>
         </ProductButton>
       </div>
     </CanvasRowPopup>

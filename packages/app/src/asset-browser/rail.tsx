@@ -14,6 +14,7 @@ import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
 import { activeProjectId } from '../projects.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
@@ -134,7 +135,7 @@ function AssetEntrySelectionContent(props: {
             if (naturalWidth > 0 && naturalHeight > 0) setDimensions({ width: naturalWidth, height: naturalHeight })
           }} />}
       </Show>
-      <header class="asset-section-heading"><h3>{props.item.name}</h3></header>
+      <header class="asset-section-heading"><h3><FileName value={props.item.name} /></h3></header>
       <dl class="asset-selection-facts">
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
