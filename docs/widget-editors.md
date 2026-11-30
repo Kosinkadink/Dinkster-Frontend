@@ -464,6 +464,10 @@ the row itself; no card opens. A click on the row makes the row the field, at
 the row's own size, with a side part beside the node (or on its left, or under
 the field when zoomed out) holding what Enter would store or a problem, the
 limits, a `default` link that stores the declared default, and the help text.
+A Single line row holding line breaks shows its first line with an ellipsis
+when closed. It opens a one-row textarea without scrollbars; arrows and the
+wheel move through its lines. Its side part shows the line count above Display.
+Opening and leaving unchanged, or changing Display, preserves the stored text.
 A seed's side part also holds its four after-run modes as one group of icons
 and a `new seed` link; the closed row shows the mode as an icon before the
 value. A slider's fill follows the typed text while it is in range.

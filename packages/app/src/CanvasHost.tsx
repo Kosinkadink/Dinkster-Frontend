@@ -6174,7 +6174,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // the OWNER backend's advertised batch-merge providers.
         ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
         multiline: widgetKind === undefined || hit.row.viewId === 'core.text' ||
-          (hit.row.viewId === 'core.line' && typeof value === 'string' && value.includes('\n')),
+          (!inRow && hit.row.viewId === 'core.line' && typeof value === 'string' && /[\r\n]/u.test(value)),
         // An in-row field and a text box open exactly over the box the canvas
         // paints, so clicking into them moves no pixel of the label or text.
         rect: inRow || hit.row.viewId === 'core.text'
@@ -6230,12 +6230,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
-      // Single-line text that holds a line break opens in the multiline editor,
-      // which keeps the line break.
-      const owner = row.familyOwner
-      const stored = tab.store.doc.graphs[owner?.graphId ?? currentGraphId(tab)]?.nodes[owner?.nodeId ?? node.id]
-        ?.values[owner?.valueKey ?? row.valueKey]
-      if (typeof stored === 'string' && stored.includes('\n')) return false
       const reg = registry()
       const schema = reg ? documentResolver(tab.store.doc, reg.resolve)(node.node.type) : undefined
       return !(schema?.body.some((item) => item.kind === 'described' && item.id === row.valueKey) ?? false)
