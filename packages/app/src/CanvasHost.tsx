@@ -185,7 +185,7 @@ import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from '.
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, mirrorCapabilityOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -3300,14 +3300,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const menuResolve = menuRegistry ? documentResolver(tab.store.doc, menuRegistry.resolve) : undefined
       const targetSchema = targetNode ? menuResolve?.(targetNode.type) : undefined
       const previewCapable = previewCapabilityOf(menuResolve)
-      const mirrorCapable = mirrorCapabilityOf(menuResolve)
       const ctx = canvasMenuContext({
         doc: tab.store.doc,
         namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
         ...(targetNode ? { nodeDisplayName: targetSchema?.displayName ?? targetNode.type } : {}),
         ...(targetSchema?.hasDocs === true ? { nodeHasDocs: true } : {}),
         ...(previewCapable !== undefined ? { previewCapable } : {}),
-        ...(mirrorCapable !== undefined ? { mirrorCapable } : {}),
         ...(menuResolve !== undefined ? { resolve: menuResolve } : {}),
         shortcuts: Object.fromEntries([
           'edit.delete',
