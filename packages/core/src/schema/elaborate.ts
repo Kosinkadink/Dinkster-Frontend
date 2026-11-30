@@ -2171,7 +2171,7 @@ function elaboratePass(
             id: `member:${path}.${key}`,
             box: 'member',
             construct: path,
-            label,
+            label: label.charAt(0).toUpperCase() + label.slice(1),
             member: key,
             ordinal: position,
             ...(ghost ? { ghost: true as const } : {}),

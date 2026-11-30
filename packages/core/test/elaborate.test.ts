@@ -157,6 +157,9 @@ describe('static schemas', () => {
     expect(e.items.find((i) => i.kind === 'section')).toMatchObject({ spec: { id: 'advanced_options', displayName: 'Advanced options' } })
     expect(e.items.find((i) => i.kind === 'box')).toMatchObject({ label: 'Values' })
     expect(JSON.stringify({ schema, values })).toBe(before)
+    const records = elaborateInterface(schemaOf([recordGroup('layers')]), noState)
+    expect(records.items.find((i) => i.kind === 'box' && i.box === 'member')).toMatchObject({ label: 'Item 1' })
+    expect(elabInputsOf(records)[0]).toMatchObject({ ownLabel: 'image', spec: { displayName: 'item 1 image' } })
   })
 
   it('elaborates a static schema unchanged, in declared order', () => {
