@@ -337,6 +337,9 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
     const precision = spec.options['precision']
     const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
       ? precision : Math.max(1, numericStepPrecision(constraints.step))
+    const shown = formatReadOnlyValue(value)
+    if ((digits <= 4 || Number(value.toFixed(digits)) === 0)
+      && (shown.split('.')[1]?.length ?? 0) >= digits) return shown
     return formatNumber(value === 0 ? 0 : value, {
       useGrouping: false,
       minimumFractionDigits: digits,

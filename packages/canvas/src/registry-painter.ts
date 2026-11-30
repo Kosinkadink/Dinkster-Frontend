@@ -258,11 +258,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         : undefined
       const summary = compact === undefined ? undefined : {
         ...compact,
-        ...(numeric ? { text: formatReadOnlyWidgetValue(args.companion.value, row.spec) } : {}),
         ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
+        ...(numeric ? { text: formatWidgetValue(args.companion.value, row.spec) } : {}),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
-      const formatted = words ?? summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec)
+      const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
+        : summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec))
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)
@@ -661,9 +662,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             ctx.font = `italic ${ctx.font}`
           }
           const multilineAvailableWidth = Math.max(0, zoneWidth - multilineTextInset - multilinePadding)
-          // Native schemas carry the input label separately from WidgetSpec;
-          // use it when the placeholder-marked view has no display_name.
-          const texts = wrapText(ctx, placeholder && run === '' ? row.label : run, multilineAvailableWidth)
+          const texts = wrapText(ctx, run, multilineAvailableWidth)
           const firstVisualRow = ty + multilineExtraRows
           multilineExtraRows += texts.length - 1
           multilineVisualRows = Math.max(multilineVisualRows, firstVisualRow + texts.length)

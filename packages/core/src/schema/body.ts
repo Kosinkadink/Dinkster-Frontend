@@ -529,7 +529,7 @@ export function checkBody(
     return next
   }
   const counted = (value: unknown, frames: Frames, skip?: ReadonlySet<string>): void =>
-    refuseCountedReads(value, namesOf(frames), { ...formulas, inMember: memberFrames.has(frames) }, skip, bindings.length > 0)
+    checkFormulaProperties(value, namesOf(frames), { ...formulas, inMember: memberFrames.has(frames) }, skip, bindings.length > 0)
   const scope = (rows: readonly OptionRow[], depth: number, where: string, frames: Frames, member = false): void => {
     visit(rows, depth, where, newIds(), new Map(), within(frames, rows, member))
   }
@@ -609,7 +609,7 @@ export function checkBody(
         case 'group':
           box(depth + 1, `group ${row.id}`)
           scope(memberRowsOf(row), depth + 1, `${where}${row.id}.<key>.`, frames, true)
-          counted(row.memberLabel, within(frames, memberRowsOf(row), true), new Set())
+          counted({ memberLabel: row.memberLabel }, within(frames, memberRowsOf(row), true), new Set())
           checkMemberLabel(row, [...frames, memberRowsOf(row)], formulas)
           break
         case 'choice': {
@@ -661,7 +661,7 @@ export function checkBody(
   }
   scope(body, 0, '', [])
   const top: Frames = [body]
-  counted([node.validate, node.titleSuffix], top)
+  counted({ validate: node.validate, titleSuffix: node.titleSuffix }, top)
   for (const button of node.menu ?? []) counted(button, top)
 }
 
@@ -669,19 +669,19 @@ export function checkBody(
 const CHILD_FIELDS = new Set(['rows', 'member', 'value', 'options', 'shared', 'variants', 'kinds'])
 
 /**
- * Refuses, as the engine does, a formula or a lookup or call argument in a
- * row's own fields that reads the size or the members of a group whose count
- * is a formula: reading the counted members is not built yet.
+ * Checks formula sites in a row's own fields, keeping text fallbacks out of
+ * computation and refusing reads across formula-counted groups. Child rows
+ * are checked in their own scope.
  */
-function refuseCountedReads(
+function checkFormulaProperties(
   value: unknown,
   names: ScopeNames,
   formulas: Pick<FormulaScope, 'tables' | 'derived' | 'inMember'>,
   skip: ReadonlySet<string> = CHILD_FIELDS,
   checkOrdinaryScope = false,
 ): void {
-  if (names.counted.size === 0 && !checkOrdinaryScope) return
   const formula = (text: string, locals: ReadonlyMap<string, FormulaNameKind>): void => {
+    if (names.counted.size === 0 && !checkOrdinaryScope) return
     const scope: FormulaScope = { ...formulas, names: new Map([...names.names, ...locals]), inputs: names.inputs, assets: names.assets }
     for (const name of Formula.parse(text, scope).uses().names) {
       if (!names.counted.has(name)) continue
@@ -689,12 +689,13 @@ function refuseCountedReads(
       throw new Error(`formula '${text}' reads '${name}': reading the size or the members of group '${group}', whose count is a formula, is not built yet`)
     }
   }
-  const walk = (item: unknown, top: boolean, locals: ReadonlyMap<string, FormulaNameKind>): void => {
+  type Context = 'declaration' | 'rule' | 'step' | 'values' | 'value' | 'other'
+  const walk = (item: unknown, top: boolean, locals: ReadonlyMap<string, FormulaNameKind>, context: Context, text = false): void => {
     if (Array.isArray(item)) {
       // Ask and Pick introduce names for later steps, not for other buttons.
       const declared = new Map(locals)
       for (const entry of item) {
-        walk(entry, false, declared)
+        walk(entry, false, declared, context)
         if (typeof entry !== 'object' || entry === null) continue
         if (entry.step === 'pick' && typeof entry.name === 'string') declared.set(entry.name, 'choice')
         if (entry.step !== 'ask' || !Array.isArray(entry.rows)) continue
@@ -709,7 +710,14 @@ function refuseCountedReads(
     }
     if (typeof item !== 'object' || item === null) return
     const fields = item as Record<string, unknown>
-    if (isFormulaSpec(item)) return formula(item.formula, locals)
+    if (typeof fields['formula'] === 'string' && Object.hasOwn(fields, 'fallback') && (!text || !isFormulaSpec(item))) {
+      throw new Error('formula fallback is only allowed on text presentation properties')
+    }
+    if (isFormulaSpec(item)) {
+      return formula(item.formula, locals)
+    }
+    // A step's literal payload is data, not a declaration of formulas.
+    if (context === 'value' && Object.keys(fields).length === 1 && Object.hasOwn(fields, 'value')) return
     const called = typeof fields['lookup'] === 'string' ? fields['lookup'] : fields['step'] === 'call' ? fields['function'] : undefined
     if (called !== undefined && Array.isArray(fields['args'])) {
       for (const argument of fields['args']) {
@@ -723,10 +731,24 @@ function refuseCountedReads(
       if (top && fields['kind'] === 'output' && key === 'mirror') continue
       if (top && key === 'leader' && typeof entry === 'string') formula(entry, locals)
       else if (top && key === 'grows' && typeof entry === 'object' && entry !== null && 'count' in entry) formula(String(entry.count), locals)
-      else walk(entry, false, locals)
+      else {
+        let child: Context = 'other'
+        if (context === 'declaration') {
+          if (key === 'widget' || key === 'element' || key === 'inside' || key === 'representations') child = 'declaration'
+          else if (key === 'steps' || key === 'onEdit') child = 'step'
+          else if (key === 'validate') child = 'rule'
+        } else if (context === 'rule' && key === 'fix') child = 'step'
+        else if (context === 'step') {
+          if (fields['step'] === 'ask' && key === 'rows') child = 'declaration'
+          else if (key === 'values') child = 'values'
+          else if (['value', 'low', 'high', 'options', 'url'].includes(key)) child = 'value'
+        } else if (context === 'values') child = 'value'
+        walk(entry, false, locals, child, context === 'declaration' &&
+          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key))
+      }
     }
   }
-  walk(value, true, new Map())
+  walk(value, true, new Map(), 'declaration')
 }
 
 /** `key()` would show a numbered member's hidden key, so its label may not use it. */
