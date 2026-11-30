@@ -222,7 +222,7 @@ export function LibraryStorageSettings(props: {
               error={id === 'library-storage-limited' && saveError()?.id === id ? saveError()?.text : undefined}
               menuLabel={message('settingsPage.actions', { name: label() })} copyIdLabel={message('runtimeSettings.page.copyId')}
               onReset={() => {}} onCopyId={() => props.onCopyId?.(id)} menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId?.(id) }] : []}>
-              <Show when={loaded().policyAvailable} fallback={<output id={id} class="dinkster-setting-locked">{message('storageSettings.unknown')}</output>}>
+              <Show when={loaded().policyAvailable}>
               <Show when={id === 'library-storage-limited'} fallback={<ProductByteSizeInput id={id} aria-label={label()} value={limit()!}
                 minimum={1} error={saveError()?.id === id ? saveError()?.text : undefined}
                 onCommit={(next) => { void save(next, id) }} />}>

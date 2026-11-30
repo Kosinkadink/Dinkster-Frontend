@@ -402,9 +402,9 @@ describe('SettingsDialog search', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
-    await vi.waitFor(() => expect(root.textContent).toContain('The saved policy is unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The limit could not be read.'))
     expect(root.querySelector('button#library-storage-limited')).toBeNull()
-    expect(root.querySelector('output#library-storage-limited')?.textContent).toBe('Unknown')
+    expect(root.querySelector('output#library-storage-limited')).toBeNull()
     available = true
     ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Refresh')!.click()
     await vi.waitFor(() => expect(root.querySelector('button#library-storage-limited')).not.toBeNull())
