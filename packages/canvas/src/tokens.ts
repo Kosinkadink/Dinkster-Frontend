@@ -963,10 +963,8 @@ export interface DesignTokens {
      */
     readonly companionUnproven: string
     /**
-     * Mirror-estimate companion text: a value the frontend computed locally
-     * from a schema-declared mirror, never recorded by an execution. Keep it
-     * AA-contrasting against widgetBackground and distinct from both
-     * companionValue and companionUnproven.
+     * Detail for a picture preview computed locally before a run. Exact
+     * text and wired values use companionValue instead.
      */
     readonly companionEstimate: string
     /** Header chip naming a muted node's execution mode. */
