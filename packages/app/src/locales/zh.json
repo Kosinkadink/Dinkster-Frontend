@@ -2104,6 +2104,7 @@
   "shell.status.frameRate": "{fps} FPS / 最慢 {slowest} ms",
   "shell.status.frameRateMeasuring": "正在测量帧率...",
   "shell.status.loadingSchemas": "加载模式...",
+  "shell.status.nodeTypesUnavailable": "节点类型不可用",
   "shell.status.nodeSchemas": "{count} 个节点模式",
   "shell.status.problems": "{count, plural, one {# 个问题} other {# 个问题}}，最高严重性为{severity}",
   "shell.tasksNotifications": "任务与通知",
