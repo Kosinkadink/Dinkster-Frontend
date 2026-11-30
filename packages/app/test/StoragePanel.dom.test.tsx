@@ -80,7 +80,7 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   status.set('reconnecting')
   status.set('connected')
   await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
-  expect(action()).toBeNull()
+  expect(notice()).toBeNull()
 })
 
 it('loads the current account folders when account discovery supersedes the startup read', async () => {

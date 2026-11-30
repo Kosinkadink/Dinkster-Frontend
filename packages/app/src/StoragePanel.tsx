@@ -390,7 +390,7 @@ export function StorageFolders(props: {
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>
-        <Show when={settings()?.restartRequired || models()?.restartRequired}><ProductPanelMessage tone="info" testId="storage-restart-required"
+        <Show when={models() && (settings()?.restartRequired || models()?.restartRequired)}><ProductPanelMessage tone="info" testId="storage-restart-required"
           message={message('storagePanel.restart')}
           action={<Show when={models() && props.onRestart}><ProductTextButton label={message('shell.engine.restart')} disabled={busy()} onClick={() => { void restart() }} /></Show>} /></Show>
         <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
