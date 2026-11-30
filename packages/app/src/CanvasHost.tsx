@@ -49,6 +49,7 @@ import {
   type StoredValueRow,
   type LayoutRow,
   type Scene,
+  type SceneLinkEnd,
   type SceneNetStub,
   type SceneNode,
   type ScopeHighlight,
@@ -2546,6 +2547,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   const replacementLosses = (entry: PaletteEntry) => {
     const owner = replacement()
+    if (owner === undefined) return []
+    const remoteNames = (end: SceneLinkEnd, incoming: boolean, visited = new Set<string>()): string[] => {
+      if (end.kind === 'reroute') {
+        if (visited.has(end.reroute)) return []
+        const next = new Set([...visited, end.reroute])
+        return owner.scene.links.flatMap((wire) => {
+          const adjacent = incoming ? wire.to : wire.from
+          return adjacent.kind === 'reroute' && adjacent.reroute === end.reroute
+            ? remoteNames(incoming ? wire.from : wire.to, incoming, next) : []
+        })
+      }
+      if (owner.nodeIds.has(sceneEndId(end))) return []
+      return [owner.scene.nodes.find((node) => node.id === sceneEndId(end))?.layout.title ??
+        (end.kind === 'boundary' ? message(end.side === 'inputs' ? 'palette.ports.inputs' : 'palette.ports.outputs') : sceneEndId(end))]
+    }
     return replacementPlan(entry)?.losses.map((wire) => {
       const incoming = owner!.nodeIds.has(sceneEndId(wire.to))
       const local = incoming ? wire.to : wire.from
@@ -2555,8 +2571,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         (item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port,
       )
       const slot = item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : port
-      const node = owner!.scene.nodes.find((node) => node.id === sceneEndId(remote))?.layout.title ??
-        (remote.kind === 'boundary' ? message(remote.side === 'inputs' ? 'palette.ports.inputs' : 'palette.ports.outputs') : sceneEndId(remote))
+      const node = [...new Set(remoteNames(remote, incoming))].join(', ') || sceneEndId(remote)
       const type = incoming ? wire.fromType : wire.toType ?? wire.fromType
       const paint = type === undefined ? undefined : presentedType(defaultTokens, type)
       return { label: message(incoming ? 'palette.replace.incoming' : 'palette.replace.outgoing', { slot, node }),

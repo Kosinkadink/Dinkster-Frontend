@@ -99,9 +99,15 @@ for (const [lossCount, mode] of [
                         image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'old', port: 'image' } },
                         detail: {
                           id: 'detail',
-                          from: { node: 'source', port: 'image' },
+                          from: lossCount === 5 ? { reroute: 'detail-tail' } : { node: 'source', port: 'image' },
                           to: { node: mode === 'selection' ? 'second' : 'old', port: 'detail' },
                         },
+                        ...(lossCount === 5
+                          ? {
+                              detailHead: { id: 'detailHead', from: { node: 'source', port: 'image' }, to: { reroute: 'detail-head' } },
+                              detailMiddle: { id: 'detailMiddle', from: { reroute: 'detail-head' }, to: { reroute: 'detail-tail' } },
+                            }
+                          : {}),
                         ...(mode === 'selection'
                           ? { internal: { id: 'internal', from: { node: 'old', port: 'image' }, to: { node: 'second', port: 'image' } } }
                           : {}),
@@ -122,7 +128,7 @@ for (const [lossCount, mode] of [
                         },
                       },
                 nets: {},
-                reroutes: {},
+                reroutes: lossCount === 5 ? { 'detail-head': { id: 'detail-head' }, 'detail-tail': { id: 'detail-tail' } } : {},
                 ...(constructs.length > 0
                   ? {
                       boundary: {
@@ -243,7 +249,7 @@ for (const [lossCount, mode] of [
       expect(inserted.dynamic!.images).toEqual({ members: ['image7'], seq: 8 })
       expect(inserted.values).not.toHaveProperty('saved')
     }
-    expect(Object.keys(after.links)).toHaveLength(mode === 'unwired' ? 0 : lossCount === 0 ? 3 : 2)
+    expect(Object.keys(after.links)).toHaveLength(mode === 'unwired' ? 0 : lossCount === 0 ? 3 : lossCount === 5 ? 4 : 2)
     expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual([inserted.id])
     await capture('replace-toast-dark')
     if (lossCount > 0) await toast.getByRole('button', { name: 'Undo', exact: true }).click()
