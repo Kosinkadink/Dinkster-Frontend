@@ -3,6 +3,7 @@ import { Portal } from 'solid-js/web'
 import { Check, ChevronDown } from 'lucide-solid'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { createListPointer } from '@dinkster/ui'
 
 export interface ProductSelectOption<T> {
   readonly id: string
@@ -35,6 +36,7 @@ export function ProductSelect<T>(props: {
   const [open, setOpen] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [activeIndex, setActiveIndex] = createSignal(-1)
+  const pointer = createListPointer((index) => { if (!pending() && props.disabled !== true) setActiveIndex(index) })
   const [position, setPosition] = createSignal({ left: 0, top: 0, width: 160, maxWidth: 160, maxHeight: 240 })
   let trigger: HTMLButtonElement | undefined
   let listbox: HTMLDivElement | undefined
@@ -114,6 +116,7 @@ export function ProductSelect<T>(props: {
   }
   const show = (index = initialActive()): void => {
     if (props.disabled === true || props.options.length === 0) return
+    pointer.keyboard()
     setActiveIndex(index)
     setOpen(true)
     queueMicrotask(() => {
@@ -175,6 +178,7 @@ export function ProductSelect<T>(props: {
   }
 
   const keydown = (event: KeyboardEvent): void => {
+    pointer.keyboard()
     if (event.key === 'Tab') {
       if (open()) close(false)
       return
@@ -228,8 +232,10 @@ export function ProductSelect<T>(props: {
 
   createEffect(() => {
     const index = activeIndex()
+    pointer.shouldReveal()
     if (!open() || index < 0) return
     queueMicrotask(() => {
+      if (!pointer.shouldReveal()) return
       listbox?.querySelector<HTMLElement>(`#${CSS.escape(optionId(index))}`)?.scrollIntoView({ block: 'nearest' })
     })
   })
@@ -273,7 +279,7 @@ export function ProductSelect<T>(props: {
         aria-expanded={open()}
         aria-busy={pending()}
         aria-disabled={props.disabled === true || pending()}
-        aria-activedescendant={open() && activeIndex() >= 0 ? optionId(activeIndex()) : undefined}
+        aria-activedescendant={open() && pointer.visible() && activeIndex() >= 0 ? optionId(activeIndex()) : undefined}
         disabled={props.disabled}
         onFocus={props.onFocus}
         onPointerDown={props.onPointerDown}
@@ -291,6 +297,9 @@ export function ProductSelect<T>(props: {
             class="product-select-listbox floating-surface dinkster-select-list"
             data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
+            onWheel={pointer.wheel}
+            onPointerLeave={pointer.leave}
+            onScroll={() => { if (listbox) pointer.scroll(listbox) }}
             aria-busy={pending()}
             aria-label={props.ariaLabel}
             aria-labelledby={props.ariaLabelledBy}
@@ -302,6 +311,7 @@ export function ProductSelect<T>(props: {
               'max-height': `${position().maxHeight}px`,
             }}
             onPointerDown={(event) => {
+              pointer.wheel(event)
               event.preventDefault()
               event.stopPropagation()
             }}
@@ -313,12 +323,12 @@ export function ProductSelect<T>(props: {
                   <div
                     id={optionId(index())}
                     class="dinkster-canvas-list-option"
-                    data-active={index() === activeIndex()}
+                    data-active={pointer.visible() && index() === activeIndex()}
                     data-option-id={id}
                     role="option"
                     aria-selected={id === props.selectedId}
                     aria-disabled={option().disabled === true || pending()}
-                    onPointerMove={() => { if (!pending() && option().disabled !== true) setActiveIndex(index()) }}
+                    onPointerMove={(event) => { if (!pending() && option().disabled !== true) pointer.move(event, index()) }}
                     onClick={() => choose(index())}
                   >
                     <span class="dinkster-canvas-list-copy">
