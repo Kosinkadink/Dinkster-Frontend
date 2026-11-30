@@ -366,7 +366,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
     row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
     expect(row.textContent).not.toContain('No model kinds reported yet.')
   }
-  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
+  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
   expect(root.textContent).not.toContain('Permission denied:')
