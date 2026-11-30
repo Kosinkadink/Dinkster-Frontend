@@ -6,6 +6,7 @@ type NumericFacts = NonNullable<ReturnType<NonNullable<ElaborateOptions['fileFac
 interface Entry {
   readonly controller: AbortController
   readonly completion: Promise<void>
+  reading: boolean
   facts?: NumericFacts
   reason?: string
 }
@@ -26,13 +27,27 @@ export class FileFacts {
     return this.active ? this.entries.get(digest)?.reason : undefined
   }
 
+  isReading(digest: string): boolean {
+    return this.active && this.entries.get(digest)?.reading === true
+  }
+
+  /** Retry only this file; concurrent requests still share the same read. */
+  retry(digest: string): Promise<void> {
+    const previous = this.entries.get(digest)
+    if (previous !== undefined && !previous.reading) {
+      previous.controller.abort()
+      this.entries.delete(digest)
+    }
+    return this.ensure(digest)
+  }
+
   ensure(digest: string): Promise<void> {
     if (!this.active) return Promise.resolve()
     const previous = this.entries.get(digest)
     if (previous !== undefined) return previous.completion
     const controller = new AbortController()
     // Publish the entry before the transport can complete or another consumer asks.
-    const entry: Entry = { controller, completion: Promise.resolve().then(async () => {
+    const entry: Entry = { controller, reading: true, completion: Promise.resolve().then(async () => {
       try {
         const payload = await requestWithDeadline((signal) => this.fetchMetadata(digest, signal), undefined, controller.signal)
         if (this.entries.get(digest) !== entry || controller.signal.aborted) return
@@ -65,9 +80,13 @@ export class FileFacts {
         if (controller.signal.aborted || this.entries.get(digest) !== entry) return
         entry.reason = failureMessage(error, error instanceof Error ? error.message : 'The engine could not read this file.')
       }
-      if (this.entries.get(digest) === entry) this.generation.update((value) => value + 1)
+      if (this.entries.get(digest) === entry) {
+        entry.reading = false
+        this.generation.update((value) => value + 1)
+      }
     }) }
     this.entries.set(digest, entry)
+    this.generation.update((value) => value + 1)
     return entry.completion
   }
 
