@@ -1,5 +1,111 @@
 import { expect, nativeTest as test } from './fixtures.js'
 
+test('imports independent project-owned blueprints without exposing foreign records in search', async ({ page }, testInfo) => {
+  const backend = process.env['DINKSTER_NATIVE_BACKEND']!
+  const suffix = Date.now().toString(36)
+  const sourceProject = `source-${suffix}`
+  const emptyProject = `empty-${suffix}`
+  const name = `Imported image tools ${suffix}`
+  for (const [id, title] of [[sourceProject, 'A source studio'], [emptyProject, 'Z empty studio']]) {
+    expect((await page.request.post(`${backend}/api/projects`, { data: { id, name: title } })).ok()).toBe(true)
+  }
+  const body = await page.request.get(`${backend}/api/packs/dinkster-nodes-dev/blueprints/node-features`)
+  expect(body.ok()).toBe(true)
+  const document = await body.json()
+  const uploaded = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  expect(uploaded.ok()).toBe(true)
+  const { digest } = await uploaded.json() as { digest: string }
+  const createdSource = await page.request.post(`${backend}/api/library`, { data: {
+    scope: 'local', project: sourceProject, name, digest, mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'],
+  } })
+  expect(createdSource.status()).toBe(201)
+  const source = await createdSource.json() as { id: string; revision: number }
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
+    .some((item) => item.registry.get()?.schemas.has('dev.features.slot')))).toBe(true)
+  const canvas = page.getByTestId('graph-canvas')
+  await expect(canvas).toBeVisible()
+  await page.getByTestId('library-toggle').click()
+  const library = page.getByTestId('library-overlay')
+  await library.getByRole('radio', { name: 'Blueprints', exact: true }).check()
+  const open = library.getByRole('button', { name: 'Add from another project', exact: true })
+  await expect(open).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('import-empty-library.png') })
+  await open.first().hover()
+  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
+  await page.screenshot({ path: testInfo.outputPath('import-toolbar-tooltip.png') })
+  await open.first().click()
+  const dialog = page.getByRole('dialog')
+  const row = dialog.locator('.dinkster-row').filter({ hasText: name })
+  await expect(row).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-dialog-list.png') })
+  await page.route('**/api/library', async (route) => {
+    if (route.request().method() === 'POST') await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"copy refused"}' })
+    else await route.continue()
+  })
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(row.getByRole('alert')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-copy-refused.png') })
+  await page.unroute('**/api/library')
+  const copyResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const firstResponse = await copyResponse
+  expect(firstResponse.status()).toBe(201)
+  const copy = await firstResponse.json() as { id: string; project: string; revision: number }
+  expect(copy.id).not.toBe(source.id)
+  expect(copy.project).toBe('default')
+  await expect(row).toContainText('Added')
+  await expect(row.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+  await expect(library.getByTestId('collection-entry').filter({ hasText: name })).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('import-dialog-added.png') })
+  await dialog.getByRole('combobox', { name: 'Source project' }).click()
+  await page.getByRole('option', { name: 'Z empty studio', exact: true }).click()
+  await expect(dialog).toContainText('No saved blueprints in Z empty studio')
+  await page.screenshot({ path: testInfo.outputPath('import-empty-project.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await open.first().click()
+  const secondResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const second = await (await secondResponse).json() as { id: string }
+  expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
+  await page.keyboard.press('Escape')
+  document.graphs[document.root].nodes.mirror.values.gain = 1.75
+  const edited = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  expect(edited.ok()).toBe(true)
+  const editedDigest = (await edited.json()).digest as string
+  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign tools only', digest: editedDigest } })
+  expect(patch.ok()).toBe(true)
+  const unchanged = await (await page.request.get(`${backend}/api/library/${copy.id}?scope=local`)).json()
+  expect(unchanged.name).toBe(name)
+  expect(unchanged.digest).toBe(digest)
+  const copiedBody = await (await page.request.get(`${backend}/api/assets/${unchanged.digest}`)).json()
+  expect(copiedBody.graphs[copiedBody.root].nodes.mirror.values.gain).toBe(0.5)
+  expect((await page.request.delete(`${backend}/api/library/${copy.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${backend}/api/library/${source.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${backend}/api/library/${second.id}?scope=local`)).ok()).toBe(true)
+  await page.reload()
+  await expect(canvas).toBeVisible()
+  if (await library.isVisible()) await page.getByTestId('library-toggle').click()
+  await canvas.focus()
+  await page.keyboard.press('Control+k')
+  const search = page.getByTestId('universal-search-input')
+  await search.fill(name)
+  await expect(page.locator('[data-group="core.blueprints"]').getByRole('option', { name: new RegExp(name) })).toBeVisible()
+  await search.fill('Foreign tools only')
+  await expect(page.locator('[data-group="core.blueprints"]').getByRole('option')).toHaveCount(0)
+  await search.fill('Add blueprints from another project')
+  await page.getByRole('option', { name: /Add blueprints from another project/ }).click()
+  await expect(page.getByTestId('project-import')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 1 }))
+  await canvas.dblclick({ position: { x: 100, y: 150 } })
+  await page.getByTestId('palette-search').fill(name)
+  await expect(page.getByTestId('node-palette').locator(`[data-key="entry:blueprint:saved/${second.id}"]`)).toBeVisible()
+  await page.getByTestId('palette-search').fill('Foreign tools only')
+  await expect(page.getByTestId('node-palette').locator(`[data-key="entry:blueprint:saved/${source.id}"]`)).toHaveCount(0)
+})
+
 test('served dev blueprint copies its graph independently and undoes as one insertion', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()

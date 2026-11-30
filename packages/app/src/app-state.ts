@@ -8917,6 +8917,19 @@ export class AppState {
     }
   }
 
+  /** Copy immutable document bytes into a new record owned by this window's project. */
+  async copyProjectLibraryRecord(record: LibraryRecord, owner: string, project: string, label: string): Promise<void> {
+    const backend = this.libraryBackend()
+    if (!backend || backend.id !== owner || backend.protocol !== 'dinkster') throw new Error('Import destination changed')
+    const stillCurrent = (): boolean => activeProjectId() === project && this.libraryBackend() === backend && this.backends.get().includes(backend)
+    if (!stillCurrent()) throw new Error('Import destination changed')
+    const source = await backend.connection.getLibraryRecord(record.id, LIBRARY_SCOPE)
+    if (!source || !source.project || source.project !== record.project || source.project === project || source.mediaType !== WORKFLOW_MEDIA_TYPE || !source.labels.includes(label)) throw new Error('Source document is unavailable')
+    if (!stillCurrent()) throw new Error('Import destination changed')
+    await backend.connection.createLibraryRecord({ scope: LIBRARY_SCOPE, project, name: source.name, digest: source.digest, mediaType: source.mediaType, labels: source.labels })
+    if (stillCurrent()) this.savedBlueprintsChanged()
+  }
+
   /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
   async renameSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
     const backend = this.ownedLibraryBackend(owner)

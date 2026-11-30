@@ -9,7 +9,8 @@ import { ProductSelect } from './ProductSelect.js'
 import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
-import { Ellipsis } from 'lucide-solid'
+import { Download, Ellipsis } from 'lucide-solid'
+import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
 
 const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
@@ -26,6 +27,7 @@ export interface LibraryPanelProps {
   readonly models?: (() => JSX.Element) | undefined
   readonly modelsFocus?: object | undefined
   readonly blueprintsFocus?: object | undefined
+  readonly onImportBlueprints?: (() => void) | undefined
   readonly onSourceChange?: (id: string) => void
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
@@ -211,7 +213,7 @@ function LibraryDetailRail(props: {
   )
 }
 
-function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
+function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage; readonly onImportBlueprints?: (() => void) | undefined }) {
   const source = () => props.state.sourceLabel.toLocaleLowerCase()
   if (props.state.kind === 'loading') {
     return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} hint={props.message('library.state.loading.directDetail', { source: props.state.sourceLabel, backend: props.backend.label })} />
@@ -229,7 +231,8 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
     return <ProductEmptyState title={props.message('library.state.noTemplates.title')} hint={props.message('library.state.noTemplates.detail', { backend: props.backend.label })} />
   }
   if (props.state.sourceLabel === 'Blueprints') {
-    return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} hint={props.message('library.state.noBlueprints.detail')} />
+    return <ProductEmptyState class="library-blueprint-empty" title={props.message('library.state.noBlueprints.title')} action={props.onImportBlueprints
+      ? <ProductTextButton label={props.message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
@@ -476,13 +479,15 @@ export function LibraryPanel(props: LibraryPanelProps) {
           message={message}
         /></Show>
         }}
+        toolbarActions={(id) => id === 'blueprints' && props.onImportBlueprints
+          ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined}
         modeKey="dinkster.library.view.v1"
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         searchPlaceholder={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
           ? props.catalogRecovery
           : directSource()
-          ? <DirectLibraryState state={state} backend={props.backend()} message={message} />
+          ? <DirectLibraryState state={state} backend={props.backend()} message={message} onImportBlueprints={props.onImportBlueprints} />
           : activitySource()
             ? <ActivityState state={state} backend={props.backend()} message={message} />
             : inheritedState(state, message)}

@@ -10,7 +10,9 @@ import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
-import type { DinksterValuesClient, ExecutionState } from '@dinkster/client'
+import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
+import { ProjectImportDialog, listImportProjects } from './ProjectImportDialog.js'
+import { BlueprintIcon } from '@dinkster/ui'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -632,6 +634,47 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
+  const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
+  const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string }>()
+  const blueprintImportKind = {
+    get title() { return message('projectImport.blueprints.title') },
+    icon: BlueprintIcon,
+    label: 'blueprint',
+    get searchLabel() { return message('projectImport.blueprints.search') },
+    emptyLabel: (project: string) => message('projectImport.blueprints.empty', { project }),
+  }
+  createEffect(() => {
+    libraryOwner()
+    backendsTick()
+    const backend = app.libraryBackend()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setImportProjects([])
+    if (backend?.protocol !== 'dinkster') return
+    void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
+      if (!controller.signal.aborted) setImportProjects(projects)
+    }, () => {})
+  })
+  const openBlueprintImport = (): void => {
+    const backend = app.libraryBackend()
+    if (backend?.protocol !== 'dinkster') return
+    setImportTarget({ backend, project: activeProjectId() })
+    app.modalPanel.set('project-import')
+  }
+  createEffect(() => {
+    libraryOwner()
+    backends()
+    const target = importTarget()
+    if (target && (app.libraryBackend() !== target.backend || !app.backends.get().includes(target.backend) || activeProjectId() !== target.project)) {
+      if (app.modalPanel.get() === 'project-import') app.modalPanel.set('')
+      setImportTarget(undefined)
+    }
+  })
+  onCleanup(app.frontendDoors.command('blueprint.importProject', {
+    get label() { return message('projectImport.blueprints.title') },
+    run: openBlueprintImport,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+  }))
   // Re-page the open library when the corpus behind it moves: backends
   // (dis)connect/reload packs, executions arrive or change status, or the
   // library backend itself changes (remote sources now serve a different
@@ -1453,6 +1496,7 @@ export function App(props: {
       sources={librarySources()}
       modelsFocus={libraryModelsFocus()}
       blueprintsFocus={blueprintLibraryRequest()}
+      onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
       onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
       models={libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined}
       backend={() => {
@@ -2026,6 +2070,14 @@ export function App(props: {
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       placement: 'modal', allowedPlacements: ['modal'], order: 19,
       component: () => <SettingsContent modal />,
+    }),
+    registerBuiltinPanel({
+      id: 'project-import', get title() { return blueprintImportKind.title },
+      placement: 'modal', allowedPlacements: ['modal'], order: 18,
+      component: () => <Show when={importTarget()} keyed>{(target) => <ProjectImportDialog
+        connection={target.backend.connection} project={target.project} kind={blueprintImportKind}
+        onCopy={(record) => app.copyProjectLibraryRecord(record, target.backend.id, target.project, blueprintImportKind.label)}
+      />}</Show>,
     }),
     registerBuiltinPanel({
       id: 'projects', get title() { return message('shell.panel.projects.title') },
