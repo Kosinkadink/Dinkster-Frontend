@@ -334,7 +334,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
   const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
-  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
+  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
   expect(warnings('[data-model-location="portraits"]')).toHaveLength(0)
   const studioWarnings = warnings('[data-model-location="studio"]')
