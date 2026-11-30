@@ -22,6 +22,8 @@ export function VideoPreview(props: {
   const message = useAppMessage()
   let video: HTMLVideoElement | undefined
   let poster: HTMLCanvasElement | undefined
+  let presentedTime: number | undefined
+  let presentationRequest: number | undefined
   let focused = false
   let frameRequest: AbortController | undefined
   let thumbsRequest: AbortController | undefined
@@ -88,6 +90,13 @@ export function VideoPreview(props: {
     setPlaying(!video.paused)
     props.onActiveChange?.(focused || !video.paused)
   }
+  const trackPresentation = (): void => {
+    if (!video?.requestVideoFrameCallback) return
+    presentationRequest = video.requestVideoFrameCallback((_now, metadata) => {
+      presentedTime = metadata.mediaTime
+      trackPresentation()
+    })
+  }
   const play = async (): Promise<void> => {
     if (!video) return
     setInspecting(false)
@@ -102,6 +111,8 @@ export function VideoPreview(props: {
   }
   createEffect(on(source, () => {
     selection++
+    presentedTime = undefined
+    if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
     selectionRequest?.abort()
     releaseFrame()
     releaseThumbs()
@@ -134,7 +145,7 @@ export function VideoPreview(props: {
     poster.height = props.media.height ?? 1
     poster.getContext('2d')?.drawImage(image, 0, 0, poster.width, poster.height)
   })
-  const seek = async (selector: number | `${number}s`): Promise<void> => {
+  const seek = async (selector: number | `${number}s`, delta = 0): Promise<void> => {
     if (busy()) return
     setInspecting(true)
     video?.pause()
@@ -154,13 +165,23 @@ export function VideoPreview(props: {
     frameRequest = controller
     setFramePending(true)
     try {
-      const result = await source.request('frame', { frame: selector, signal: controller.signal })
+      let result = await source.request('frame', { frame: selector, signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (delta !== 0 && result.available && result.frameIndex !== undefined) {
+        const next = Math.max(0, Math.min(result.frameIndex + delta, lastFrame()))
+        if (next !== result.frameIndex) result = await source.request('frame', { frame: next, signal: controller.signal })
+      }
       if (controller.signal.aborted) return
       if (!result.available) { setError(`Frame unavailable. ${result.error}`); return }
       if (result.mime !== 'image/png') { setError('Frame unavailable: expected a PNG rendition'); return }
+      if (result.frameIndex === undefined || result.frameTime === undefined) { setError('Frame unavailable: missing decoded position'); return }
       if (frame()) URL.revokeObjectURL(frame()!)
       setFrame(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
-      setIndexedFrame(typeof selector === 'number' ? selector : undefined)
+      setIndexedFrame(result.frameIndex)
+      const time = Math.max(0, result.frameTime)
+      presentedTime = time
+      setPosition(time)
+      if (video) video.currentTime = time
       setColor(result.colorTransform)
       setError('')
     } catch (error) {
@@ -172,8 +193,11 @@ export function VideoPreview(props: {
   const step = (delta: number): void => {
     if (!canStep()) return
     const current = indexedFrame()
-    const index = current === undefined ? 0 : Math.max(0, Math.min(current + delta, lastFrame()))
-    void seek(index)
+    if (current === undefined) void seek(`${presentedTime ?? video?.currentTime ?? position()}s`, delta)
+    else {
+      const index = Math.max(0, Math.min(current + delta, lastFrame()))
+      if (index !== current) void seek(index)
+    }
   }
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
@@ -214,6 +238,7 @@ export function VideoPreview(props: {
       setInspection(result.inspection)
       setMime(result.mime)
       setSrc(selectedUrl)
+      presentedTime = undefined
       setPosition(0)
       setInspecting(false)
       setColor(result.colorTransform)
@@ -229,6 +254,7 @@ export function VideoPreview(props: {
     selection++
     selectionRequest?.abort()
     video?.pause()
+    if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
     releaseFrame()
     releaseThumbs()
     if (selectedUrl) URL.revokeObjectURL(selectedUrl)
@@ -262,6 +288,8 @@ export function VideoPreview(props: {
             muted={props.overview === true || preferences().muted}
             onLoadedMetadata={(event) => {
               sync()
+              if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
+              trackPresentation()
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               if (preferences().autoplay) void play()
             }} onTimeUpdate={sync} onPlay={sync} onPause={sync}

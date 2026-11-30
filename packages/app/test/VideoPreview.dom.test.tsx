@@ -39,7 +39,7 @@ it.each([
   const { root } = mount({
     duration: 65.9, fps, frameCount, ...(frameCountKind === undefined ? {} : { frameCountKind }),
     index: 0, count: 1, canSelectFrame: true,
-    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' }),
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 }),
     select: async () => { throw new Error('No second video') },
   })
   const timing = root.querySelector('[data-testid="video-timing"]')!
@@ -73,7 +73,7 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
   expect(next.getAttribute('aria-disabled')).toBe('true')
-  frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' })
+  frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 })
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24'))
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
@@ -100,7 +100,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }), chooseDirectory: async () => undefined, saveFile }
   const inspection: VideoInspection = {
     index: 0, count: 1, canSelectFrame: true,
-    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' }),
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 }),
     select: async () => { throw new Error('No second video') },
   }
   const root = document.createElement('div')
