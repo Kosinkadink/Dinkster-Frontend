@@ -1,5 +1,5 @@
 import { onCleanup, onMount, type JSX } from 'solid-js'
-import { X } from 'lucide-solid'
+import X from 'lucide-solid/icons/x'
 import { Icon } from './Icon.js'
 
 /**

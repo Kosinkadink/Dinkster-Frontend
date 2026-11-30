@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
-import { Plus, X } from 'lucide-solid'
+import Plus from 'lucide-solid/icons/plus'
+import X from 'lucide-solid/icons/x'
 import {
   ProductButton, ProductErrorBanner, ProductField, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,

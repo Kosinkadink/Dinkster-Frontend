@@ -7,7 +7,10 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { Check, ChevronLeft, ChevronRight, CircleAlert } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { createListPointer } from './list-pointer.js'
 import {

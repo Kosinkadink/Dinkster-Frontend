@@ -8,7 +8,9 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
-import { Plus, Trash2, TriangleAlert } from 'lucide-solid'
+import Plus from 'lucide-solid/icons/plus'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import {
   boundaryConditionScope,

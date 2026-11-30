@@ -1,5 +1,6 @@
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
-import { ArrowUp, Folder } from 'lucide-solid'
+import ArrowUp from 'lucide-solid/icons/arrow-up'
+import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize } from '@dinkster/core'
 import {
   ProductButton,

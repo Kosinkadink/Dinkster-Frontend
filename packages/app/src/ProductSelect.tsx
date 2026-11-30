@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { Check, ChevronDown } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { createListPointer } from '@dinkster/ui'

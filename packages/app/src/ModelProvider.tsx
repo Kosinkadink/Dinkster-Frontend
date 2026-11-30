@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { X } from 'lucide-solid'
+import X from 'lucide-solid/icons/x'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
 import { PageLoadError, ProductButton, ProductField, ProductIconButton, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'

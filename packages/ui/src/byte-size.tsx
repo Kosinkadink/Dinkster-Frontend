@@ -8,7 +8,7 @@ import {
   splitProps,
   type ComponentProps,
 } from 'solid-js'
-import { CircleAlert } from 'lucide-solid'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { ProductIcon, ProductTextInput } from './controls.js'
 import { useProductStrings } from './strings.js'
 

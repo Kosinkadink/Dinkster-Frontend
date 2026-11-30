@@ -6,7 +6,10 @@ import {
   createUniqueId,
   type JSX,
 } from 'solid-js'
-import { Check, ChevronLeft, Download, Search } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Download from 'lucide-solid/icons/download'
+import Search from 'lucide-solid/icons/search'
 import { ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'

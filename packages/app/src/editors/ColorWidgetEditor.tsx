@@ -1,5 +1,6 @@
 import { colorKind, hexToHsv, hsvToHex, intKind, integerColorHex } from '@dinkster/widgets'
-import { Check, X } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
 import { createSignal, onCleanup, type Component } from 'solid-js'
 import { Icon } from '../Icon.js'
 import { InRowColorImplementation } from './InRowColorEditor.js'

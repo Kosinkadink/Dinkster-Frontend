@@ -1,5 +1,5 @@
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
-import { Ellipsis } from 'lucide-solid'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
 import {
   createPageLoad,
   PageLoadError,

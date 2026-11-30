@@ -1,6 +1,6 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type CollectionEntry, type CollectionSource } from '@dinkster/core'
 import { ProductBoard, ProductErrorBanner } from '@dinkster/ui'
-import { Images } from 'lucide-solid'
+import Images from 'lucide-solid/icons/images'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { AppState, Backend } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'

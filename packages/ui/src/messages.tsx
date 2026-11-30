@@ -1,5 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type JSX } from 'solid-js'
-import { Check, CircleAlert, Info, TriangleAlert, X, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Info from 'lucide-solid/icons/info'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
 import {
   ProductButton,
   ProductIcon,

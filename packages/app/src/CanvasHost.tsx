@@ -146,7 +146,12 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 'lucide-solid'
+import CheckCircle2 from 'lucide-solid/icons/circle-check'
+import FileUp from 'lucide-solid/icons/file-up'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import Snowflake from 'lucide-solid/icons/snowflake'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runClock } from './execution-activity.js'

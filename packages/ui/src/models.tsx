@@ -7,7 +7,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js'
-import { Download } from 'lucide-solid'
+import Download from 'lucide-solid/icons/download'
 import { ProductFacts } from './account.js'
 import { ProductTextButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'

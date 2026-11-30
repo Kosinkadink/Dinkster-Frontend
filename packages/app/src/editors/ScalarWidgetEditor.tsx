@@ -13,7 +13,8 @@ import {
   type Json,
 } from '@dinkster/core'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
-import { Check, X } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
 import { ProductShortcutText } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
 import { ProductSlider } from '../ProductSlider.js'

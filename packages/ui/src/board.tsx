@@ -10,22 +10,20 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import {
-  Ellipsis,
-  Images,
-  MousePointer2,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  SlidersHorizontal,
-  SquareDashed,
-  Square,
-  Trash2,
-  Type,
-  Undo2,
-  Workflow,
-} from 'lucide-solid'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Images from 'lucide-solid/icons/images'
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import Plus from 'lucide-solid/icons/plus'
+import Redo2 from 'lucide-solid/icons/redo-2'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareDashed from 'lucide-solid/icons/square-dashed'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Type from 'lucide-solid/icons/type'
+import Undo2 from 'lucide-solid/icons/undo-2'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BOARD_MIN_SIDE,
   boardDropSection,

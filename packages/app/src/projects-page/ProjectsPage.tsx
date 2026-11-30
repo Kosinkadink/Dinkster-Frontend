@@ -7,7 +7,16 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Eye from 'lucide-solid/icons/eye'
+import EyeOff from 'lucide-solid/icons/eye-off'
+import File from 'lucide-solid/icons/file'
+import ImageIcon from 'lucide-solid/icons/image'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import Search from 'lucide-solid/icons/search'
+import Server from 'lucide-solid/icons/server'
+import Workflow from 'lucide-solid/icons/workflow'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {

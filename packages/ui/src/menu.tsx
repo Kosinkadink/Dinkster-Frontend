@@ -10,17 +10,15 @@ import {
   onCleanup,
   type JSX,
 } from 'solid-js'
-import {
-  Check,
-  ChevronDown,
-  ExternalLink,
-  FolderOpen,
-  LayoutGrid,
-  LogOut,
-  Plus,
-  User,
-  type LucideIcon,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import LogOut from 'lucide-solid/icons/log-out'
+import Plus from 'lucide-solid/icons/plus'
+import User from 'lucide-solid/icons/user'
 import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
