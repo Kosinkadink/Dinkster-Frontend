@@ -84,6 +84,37 @@ export async function checkDesignSystem(args = []) {
     for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
       classes.add(match[1])
   })
+  const appStylesRoot = resolve(repository, 'packages/ui/app-styles')
+  const appStyles = new Map()
+  const appClasses = new Set(classes)
+  async function readAppStyles(path) {
+    if (appStyles.has(path)) return
+    const tree = postcss.parse(await readFile(path, 'utf8'), { from: path })
+    appStyles.set(path, tree)
+    tree.walkRules((rule) => {
+      for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
+        appClasses.add(match[1])
+    })
+    const imports = []
+    tree.walkAtRules('import', (rule) => {
+      const specifier = /^['"](.+\.css)['"]$/u.exec(rule.params)?.[1]
+      const target = specifier && resolve(dirname(path), specifier)
+      if (
+        !target ||
+        !ts
+          .normalizePath(target)
+          .startsWith(`${ts.normalizePath(appStylesRoot)}/`)
+      )
+        report(
+          path,
+          rule.source.start.line,
+          'App stylesheet imports must stay in packages/ui/app-styles',
+        )
+      else imports.push(target)
+    })
+    for (const target of imports) await readAppStyles(target)
+  }
+  await readAppStyles(resolve(appStylesRoot, 'app.css'))
   const checkDeclarations = (tree, path, fontsOnly = false) => {
     const nodeWidget =
       fontsOnly &&
@@ -189,8 +220,15 @@ export async function checkDesignSystem(args = []) {
         ts
           .normalizePath(relative(repository, path))
           .startsWith('packages/ui/app-styles/')
-      )
+      ) {
+        if (!appStyles.has(path))
+          report(
+            path,
+            1,
+            'App styles must be imported by packages/ui/app-styles/app.css',
+          )
         checkDeclarations(postcss.parse(text, { from: path }), path, true)
+      }
       return
     }
     if (shortcutsOnly && !/\.[cm]?[jt]sx?$/u.test(path)) return
@@ -505,8 +543,13 @@ export async function checkDesignSystem(args = []) {
   }
 
   function checkClasses(value, path, line) {
+    const declared = ts
+      .normalizePath(relative(repository, path))
+      .startsWith('packages/app/src/')
+      ? appClasses
+      : classes
     for (const name of value.split(/\s+/u).filter(Boolean))
-      if (!classes.has(name))
+      if (!declared.has(name))
         report(path, line, `Class ${name} is not in the shared stylesheet`)
   }
   for (const directory of sources) await visitDirectory(directory)
