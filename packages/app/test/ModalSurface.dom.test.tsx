@@ -1523,6 +1523,7 @@ describe('ASSET widget modal integration', () => {
 
   it.each([
     { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
+    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024, multi: true },
     { transport: 'stream', policy: null, label: undefined, maximum: undefined },
     { transport: 'stream', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'native', policy: null, label: undefined, maximum: undefined },
@@ -1531,7 +1532,9 @@ describe('ASSET widget modal integration', () => {
     { transport: 'refused', policy: null, label: undefined, maximum: undefined },
     { transport: 'refused', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
     { transport: 'error', policy: null, label: undefined, maximum: undefined },
-  ])('routes a typed video widget by $transport using engine upload policy $label', async ({ transport, policy, label, maximum }) => {
+  ])('routes a typed video widget by $transport using engine upload policy $label (multi: $multi)', async (testCase) => {
+    const { transport, policy, label, maximum } = testCase
+    const multi = 'multi' in testCase
     const root = document.createElement('div')
     document.body.append(root)
     const digest = `blake3:${'f'.repeat(64)}`
@@ -1546,7 +1549,8 @@ describe('ASSET widget modal integration', () => {
     const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>(
       () => new Promise<typeof canonical>((resolve) => { resolveUpload = resolve }),
     )
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-upload')
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
+      blob instanceof File ? 'blob:video-upload' : 'blob:downloaded-preview')
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
     const close = vi.fn()
@@ -1556,7 +1560,9 @@ describe('ASSET widget modal integration', () => {
       target: { kind: 'input', nodeId: 'video', valueKey: 'video' },
       label: 'Source video',
       spec: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } },
-      declaredType: { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } },
+      declaredType: multi
+        ? { kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } } }
+        : { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } },
       multiline: false,
       rect: { x: 20, y: 20, width: 180, height: 24 },
       initial: null,
@@ -1582,6 +1588,7 @@ describe('ASSET widget modal integration', () => {
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
         uploadMediaAsset,
+        fetchAssetBytes: async () => new Uint8Array([1, 2, 3]).buffer,
         listMounts: vi.fn().mockResolvedValue([]),
       } }),
       dispatchEditTo: dispatchTo,
@@ -1636,6 +1643,7 @@ describe('ASSET widget modal integration', () => {
 
     if (transport !== 'native') resolveUpload(canonical)
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('large.webm'))
+    expect(root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')?.getAttribute('src')).toBe('blob:video-upload')
     if (transport !== 'stream') expect(importFile).toHaveBeenCalledWith(`${window.location.origin}/`, file, {
       name: 'large.webm', mediaType: 'video/webm', kind: 'media/video',
     })
@@ -1645,7 +1653,7 @@ describe('ASSET widget modal integration', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(dispatchTo).toHaveBeenCalledWith(ed.tab, expect.objectContaining({
-      command: 'node.setValue', params: expect.objectContaining({ value: canonical }),
+      command: 'node.setValue', params: expect.objectContaining({ value: multi ? [canonical] : canonical }),
     }))
     unmount()
     expect(createObjectUrl).toHaveBeenCalledWith(file)

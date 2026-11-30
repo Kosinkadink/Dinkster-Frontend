@@ -459,7 +459,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       // Apply button commits. The local file preview is already showing.
       if (assetMulti) {
         if (!await addAssetSelection(ref)) return false
-        void publishAssetRefPreview(ref)
       } else {
         if (!await stageAssetSelection(() => [ref])) return false
       }
