@@ -30,6 +30,56 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
 })
 
+test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
+  await setShellRegion(page, 'right', false)
+  for (const width of [390, 520, 521, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const [toggle, body] of [
+      ['assets-toggle', 'assets-overlay'],
+      ['library-toggle', 'library-overlay'],
+      ['backends-sidebar-toggle', 'backends-panel'],
+      ['storage-sidebar-toggle', 'storage-panel'],
+      ['extensions-toggle', 'extensions-panel'],
+    ] as const) {
+      await page.getByTestId(toggle).click()
+      const panel = page.getByTestId(body)
+      await expect(panel).toBeVisible()
+      const dock = page.getByTestId('dock-panel')
+      await expect.poll(async () => {
+        const sheet = (await dock.boundingBox())!
+        const content = (await panel.boundingBox())!
+        return content.x >= sheet.x - 1 && content.x + content.width <= sheet.x + sheet.width + 1
+      }).toBe(true)
+      if (body === 'assets-overlay' || body === 'library-overlay') {
+        const sheet = (await dock.boundingBox())!
+        const search = (await panel.getByTestId('collection-search').boundingBox())!
+        expect(search.x).toBeGreaterThan(sheet.x)
+        expect(search.x + search.width).toBeLessThan(sheet.x + sheet.width)
+        const collection = panel.locator('.collection-panel')
+        expect(await collection.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
+        if (body === 'assets-overlay') {
+          for (const view of ['Pictures', 'Names']) {
+            await panel.getByRole('button', { name: view, exact: true }).click()
+            expect(await collection.evaluate((element) => element.scrollLeft)).toBe(0)
+          }
+        }
+      }
+      await page.getByTestId('dock-zone-left').getByTestId('dock-zone-close').click()
+      await expect(dock).not.toBeVisible()
+    }
+    await setShellRegion(page, 'right', true)
+    const rail = page.getByRole('complementary', { name: 'Inspector panels' })
+    const zone = page.getByTestId('dock-zone-right')
+    await expect.poll(async () => {
+      const sheet = (await rail.boundingBox())!
+      const content = (await zone.boundingBox())!
+      return content.x >= sheet.x - 1 && content.x + content.width <= sheet.x + sheet.width + 1
+    }).toBe(true)
+    await zone.getByTestId('dock-zone-close').click()
+    await expect(rail).not.toBeVisible()
+  }
+})
+
 test('bottom zone repairs its rendered active tab across when flips and runtime registration', async ({ page }) => {
   await page.getByTestId('bottom-panel-toggle').click()
   const zone = page.getByTestId('dock-zone-bottom')
