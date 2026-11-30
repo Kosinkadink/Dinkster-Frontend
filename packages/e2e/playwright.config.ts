@@ -84,7 +84,7 @@ const BACKEND_SERIAL_SPECS = [
   'local-assets-live.spec.ts',
 ]
 
-const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts']
+const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']
 
 export default defineConfig({
   testDir: './tests',
