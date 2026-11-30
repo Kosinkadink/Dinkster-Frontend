@@ -1427,12 +1427,13 @@ test('pending confirmation dismissal controls dim without a page root and recove
   await page.goto('/#confirmations')
   // The app mounts dialogs outside a page root; the gallery body normally masks that context.
   await page.evaluate(() => document.body.classList.remove('dinkster-root'))
-  const opener = page.getByRole('button', { name: 'Review working', exact: true })
+  const opener = page.getByRole('button', { name: 'Review removal', exact: true })
   await opener.click()
   const dialog = page.getByRole('dialog', { name: 'Remove "Studio B"?' })
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
   const close = dialog.getByRole('button', { name: 'Close', exact: true })
   const action = dialog.getByRole('button', { name: 'Remove backend', exact: true })
+  await action.click()
   for (const control of [cancel, close]) {
     await expect(control).toBeDisabled()
     await expect(control).toHaveCSS('opacity', '0.45')
@@ -1446,14 +1447,22 @@ test('pending confirmation dismissal controls dim without a page root and recove
   await page.mouse.click(1, 1)
   await expect(dialog).toBeVisible()
   await page.clock.runFor(600)
-  for (const control of [cancel, close]) {
-    await expect(control).toBeEnabled()
-    await expect(control).toHaveCSS('opacity', '1')
-  }
-  await expect(action).not.toHaveAttribute('aria-busy', 'true')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await expect(cancel).toBeEnabled()
+  await expect(close).toBeEnabled()
   await cancel.click()
   await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
+  await page.getByRole('button', { name: 'Review working', exact: true }).click()
+  await expect(dialog.getByRole('status')).toHaveText('Working...')
+  await expect(cancel).toHaveCount(0)
+  await expect(action).toHaveCount(0)
+  await page.clock.runFor(600)
+  await expect(cancel).toBeEnabled()
+  await expect(action).toBeEnabled()
+  await cancel.click()
 })
 
 test('wide dialogs use their own width and preserve narrow margins and dismissal', async ({

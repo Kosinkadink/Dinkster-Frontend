@@ -285,7 +285,7 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       </Show>
       {props.children}
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
-      <div class="dinkster-confirmation-actions">
+      <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
