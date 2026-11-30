@@ -1135,9 +1135,9 @@ export function ProjectsView(props: {
     </>
   )
 
-  const setupInstructions = () => (
+  const setupInstructions = createMemo(() => firstRun() ? (
     <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={() => void rereadPage()} />
-  )
+  ) : undefined)
   const setup = () => (
       <div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
