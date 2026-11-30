@@ -1,19 +1,25 @@
 import { readFileSync } from 'node:fs'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import {
   asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, boundaryOf, coreCommandRegistry,
   createLocalSession, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, semanticHashOf,
   type NodeSchema, type OccurrenceSolveOptions, type WorkflowDocument,
 } from '@dinkster/core'
 import { listCountOffers, useListCountEstimate } from '../src/list-count-offers.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
-it('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice', () => {
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice', async () => {
+  vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
   const wire = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8'))
   const parsed = parseDinksterSchema('dinkster.utilities.unpack', wire['dinkster.utilities.unpack']).schema!
   const unpack: NodeSchema = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
     ? { ...row, listCountOf: 'list' } : row) }
   const source: NodeSchema = { ...parsed, type: 'source', body: [
     { kind: 'input', id: 'video', type: { kind: 'concrete', name: 'ASSET' }, optional: false },
+    { kind: 'input', id: 'steps', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: { min: 0, max: 10 }, default: 1 } },
     { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } },
       listCount: { formula: 'frames(video)' } },
   ] }
@@ -86,6 +92,56 @@ it('uses or answers estimates independently per occurrence, survives reload and 
       expect(session.doc).toBe(before)
       expect(session.undo()).toBe(true)
       expect(read(session.doc, 85)).toHaveLength(1)
+    }
+    for (const policy of ['ask', 'apply']) {
+      const app = createWorkflowApp([unpack, source])
+      try {
+        const promoted: WorkflowDocument = nested ? { ...document, graphs: { ...document.graphs,
+          body: { ...body, boundary: boundaryOf([{ id: asPortId('chosen'), promoted: true,
+            binds: { kind: 'port', node: asNodeId('unpack'), port: asPortId('count') } }], []) },
+        } } : document
+        await app.openDocument(promoted, 'Count choices')
+        app.settings.set('automaticFixes.numberOutsideLimits', policy)
+        const tab = app.activeTab()!
+        vi.spyOn(app.backendForTab(tab).fileFacts, 'read').mockReturnValue({ frames: 85 })
+        const read = (doc: WorkflowDocument, at = path, frames = 85) => listCountOffers(doc,
+          documentResolver(doc, schemas), 'body', at, { fileFacts: () => ({ frames }) })
+        const initial = tab.store.doc
+        if (nested) {
+          expect(tab.store.dispatch({ command: 'occurrence.setListCount', params: {
+            graphId: 'body', nodeId: 'unpack', instancePath: path, inputId: 'count', value: 0,
+          } }).ok).toBe(true)
+          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'root', nodeId: 'left', inputId: 'chosen', value: 7,
+          } })).ok).toBe(true)
+          expect(read(tab.store.doc)).toHaveLength(1)
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.undo()).toBe(true)
+        }
+        expect((await app.dispatchEditTo(tab, { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
+          graphId: 'body', nodeId: 'unpack', inputId: 'count', value: 2, ...(nested ? { instancePath: path } : {}),
+        } })).ok).toBe(true)
+        const reloaded = loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).document!
+        expect(read(reloaded)).toEqual([])
+        expect(read(reloaded, path, 86)[0]?.count).toBe(86)
+        if (nested) expect(read(reloaded, ['right'])).toHaveLength(1)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(initial)
+        const graphId = nested ? 'root' : 'body'
+        const nodeId = nested ? 'left' : 'unpack'
+        const inputId = nested ? 'chosen' : 'count'
+        expect((await app.dispatchEditTo(tab, policy === 'ask'
+          ? { command: 'node.setValues', params: { graphId, nodeId, values: { [inputId]: 2 } } }
+          : { command: 'batch', params: { invocations: [
+            { command: 'node.setValue', params: { graphId, nodeId, inputId, value: 2 } },
+            { command: 'node.setValue', params: { graphId: 'body', nodeId: 'source', inputId: 'steps', value: 900 } },
+          ] } })).ok).toBe(true)
+        expect(read(tab.store.doc)).toEqual([])
+        if (policy === 'apply') expect(tab.store.doc.graphs.body!.nodes.source!.values['steps']).toBe(10)
+        if (nested) expect(read(tab.store.doc, ['right'])).toHaveLength(1)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(initial)
+      } finally { app.dispose() }
     }
   }
 })

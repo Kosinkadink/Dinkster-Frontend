@@ -7,6 +7,8 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import { answerListCountValueEdits } from './list-count-offers.js'
+import { lastRunListCounts } from './scene-overlays.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -101,6 +103,7 @@ import {
   numericStepConstraints,
   outputsOf,
   occurrenceDynamicView,
+  occurrenceKey,
   EMPTY_SUBGRAPH_DEFINITION,
   EMPTY_SUBGRAPH_VIEW,
   planFreshSubgraphCreate,
@@ -7074,10 +7077,25 @@ export class AppState {
     ].includes(invocation.command)
   }
 
+  private withListCountAnswers(tab: Tab, invocation: CommandInvocation): CommandInvocation {
+    const registry = this.registryForTab(tab)
+    if (registry === undefined || tab.execution) return invocation
+    return answerListCountValueEdits(tab.store.doc, documentResolver(tab.store.doc, registry.resolve), () => {
+      const execution = this.executionForTab(tab)
+      const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
+        Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
+      const live = hasListCounts ? this.previewComparisonCompile(tab) : undefined
+      const counts = lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
+      return { fileFacts: this.backendForTab(tab).fileFacts.read,
+        ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
+      }
+    }, invocation)
+  }
+
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
-    const outcome = tab.store.dispatch(invocation)
+    const outcome = tab.store.dispatch(this.withListCountAnswers(tab, invocation))
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
   }
@@ -7086,7 +7104,8 @@ export class AppState {
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
-    const prepared = store.prepareDispatch?.(invocation)
+    const answered = this.withListCountAnswers(tab, invocation)
+    const prepared = store.prepareDispatch?.(answered)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
       reportFailure(prepared.diagnostics)
@@ -7105,8 +7124,8 @@ export class AppState {
     }
     let stored: Extract<CommandOutcome, { ok: true }> | undefined
     return this.applyProblemFixes(tab, fixes, true, {
-      lead: invocation.command === 'batch'
-        ? (invocation.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [invocation],
+      lead: answered.command === 'batch'
+        ? (answered.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [answered],
       unchanged: (document) => tab.store === store && document === prepared.currentDocument,
       onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
     }).then((outcome): CommandOutcome => {
