@@ -90,7 +90,8 @@ test('wired number rows and open editor facts keep the declared step without cha
     window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
   })
   const paintedNumbers = () => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
+    const testApi = window.__dinksterTest!
+    const renderer = testApi.renderer! as NonNullable<typeof testApi.renderer> & { invalidate(): void; renderNow(): void }
     const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
     const row = sink.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')!
     const text: string[] = []
