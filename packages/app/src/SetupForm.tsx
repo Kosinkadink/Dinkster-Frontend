@@ -7,7 +7,6 @@ import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
-import './styles/setup.css'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
 
@@ -301,7 +300,7 @@ export function SetupForm(props: {
           }>
             {message(repairable() ? plan().variant ? 'setup.graphics.cpuRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
           </ProductNotice></Show>
-          <Show when={setup.job()}><div class="setup-job" role="status">
+          <Show when={setup.job()}><div data-testid="setup-job" role="status">
             <strong>{jobLine()}</strong>
             <Show when={setupJobActive(setup.job())}><ProductProgress label={progress() ?? jobLine()} value={progressValue()} /></Show>
             <Show when={setupJobActive(setup.job()) && progress()}><p class="dinkster-description">{progress()}</p></Show>

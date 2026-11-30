@@ -198,7 +198,7 @@ describe('canvas view controls', () => {
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
-    expect([...root.querySelectorAll('.view-menu [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
+    expect([...root.querySelectorAll('.lens-menu [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
     expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
     dispose()
   })
@@ -208,7 +208,7 @@ describe('canvas view controls', () => {
     expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toBe('')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: Graph')
     setViewMenuOpen(true)
-    const items = [...root.querySelectorAll('.view-menu [role="menuitemradio"]')]
+    const items = [...root.querySelectorAll('.lens-menu [role="menuitemradio"]')]
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Graph', 'App'])
     dispose()
   })
@@ -227,7 +227,7 @@ describe('canvas view controls', () => {
   it('switches the editor kind and updates the active view name', () => {
     const { root, selectView, setViewMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    click([...root.querySelectorAll('.view-menu [role="menuitemradio"]')][1]!)
+    click([...root.querySelectorAll('.lens-menu [role="menuitemradio"]')][1]!)
     expect(selectView).toHaveBeenCalledWith(APP_EDITOR_KIND)
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: App')
     dispose()
@@ -252,7 +252,7 @@ describe('canvas view controls', () => {
     })
     const { root, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    const viewMenu = root.querySelector('.view-menu')!
+    const viewMenu = root.querySelector('.lens-menu')!
     const graphItem = viewMenu.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!
     graphItem.focus()
 
@@ -260,7 +260,7 @@ describe('canvas view controls', () => {
 
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toContain('[Diagrammansicht]')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
-    expect(root.querySelector('.view-menu')).toBe(viewMenu)
+    expect(root.querySelector('.lens-menu')).toBe(viewMenu)
     expect(document.activeElement).toBe(graphItem)
     expect(viewMenu.textContent).toContain('[Editoransichten]')
     expect(viewMenu.textContent).toContain('[App-Ansicht]')

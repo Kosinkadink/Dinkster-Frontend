@@ -143,7 +143,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
   // A third, frozen tab opened and became active.
   const tabs = page.getByTestId('tab-bar').locator('.tab')
   await expect(tabs).toHaveCount(3)
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
 
   const banner = page.getByTestId('frozen-banner')
   await expect(banner).toBeVisible()
@@ -159,7 +159,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
 
   // Reopening the same execution reuses the tab instead of stacking another.
   await page.getByTestId('frozen-go-live').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(0)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(0)
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(tabs).toHaveCount(3)
 })
@@ -167,7 +167,7 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
 test('frozen snapshot survives live edits and reports the divergence', async ({ page }) => {
   await queueAndComplete(page)
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
   await expect(page.getByTestId('frozen-banner')).toHaveAttribute('data-sync', 'in-sync')
   const frozenTabId = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.id)
   // The frozen view draws what the run did; the engine may serve it from cache.
@@ -179,7 +179,7 @@ test('frozen snapshot survives live edits and reports the divergence', async ({ 
   // The live editor carries no execution chip once the run has finished,
   // and leaves what ran, came from cache or was skipped to the frozen view.
   await page.getByTestId('frozen-go-live').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(0)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(0)
   await expect(page.getByTestId('sync-chip')).toHaveCount(0)
   await settlePaint(page)
   expect(Object.values(await drawnStates(page)).filter((state) => state !== 'error')).toEqual([])
@@ -202,7 +202,7 @@ test('frozen snapshot survives live edits and reports the divergence', async ({ 
   await expect(page.getByTestId('frozen-banner')).toHaveAttribute('data-sync', 'diverged')
 
   // Closing the frozen tab lands back on a live tab.
-  const frozenTab = page.getByTestId('tab-bar').locator('.tab.frozen')
+  const frozenTab = page.getByTestId('tab-bar').locator('.tab[data-frozen="true"]')
   await frozenTab.hover()
   await frozenTab.getByTestId('tab-close').click()
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(2)

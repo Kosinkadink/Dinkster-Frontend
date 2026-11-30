@@ -4,6 +4,8 @@ import components from '@dinkster/branding/components' with { type: 'json' }
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { semanticCssRoot } from '@dinkster/core/tokens'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
+import { preprocessCSS, resolveConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
 
 const root = new URL('./', import.meta.url)
 const dist = new URL('dist/', root)
@@ -19,7 +21,8 @@ const geometry = Object.fromEntries(
   ]),
 )
 geometry['search-pin-size'] = `${defaultTokens.pinRadius * 2}px`
-geometry['search-list-pin-size'] = `${defaultTokens.pinRadius * 2 * canvasPaintTokens.pin.diamondScale}px`
+geometry['search-list-pin-size'] =
+  `${defaultTokens.pinRadius * 2 * canvasPaintTokens.pin.diamondScale}px`
 const siteGeometry = Object.fromEntries(
   Object.entries(components.siteLayout).map(([key, value]) => [
     `site-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
@@ -50,7 +53,16 @@ const classes = (await readFile(new URL('styles.css', root), 'utf8'))
     `${components.layout.toolbarExpandedRowWidth}px`,
   )
   .replaceAll('DINKSTER_TOAST_TIMEOUT', `${rules.messages.success.timeoutMs}ms`)
-const css = `${fonts.replaceAll("url('/fonts/", "url('./fonts/")}\n${semanticCssRoot}\n:root {\n${declarations(geometry)}\n}\n[data-density="site"] {\n${declarations(siteType)}\n${declarations(siteGeometry)}\n${declarations(siteInteraction)}\n}\n${classes}`
+const appStyles = new URL('app-styles/app.css', root)
+const app = await preprocessCSS(
+  await readFile(appStyles, 'utf8'),
+  fileURLToPath(appStyles),
+  await resolveConfig(
+    { configFile: false, root: fileURLToPath(root) },
+    'build',
+  ),
+)
+const css = `${fonts.replaceAll("url('/fonts/", "url('./fonts/")}\n${semanticCssRoot}\n:root {\n${declarations(geometry)}\n}\n[data-density="site"] {\n${declarations(siteType)}\n${declarations(siteGeometry)}\n${declarations(siteInteraction)}\n}\n${classes}\n@scope (html[data-dinkster-app]) {\n${app.code}\n}`
 await writeFile(new URL('dinkster.css', dist), css)
 await cp(new URL('../app/public/fonts/', root), new URL('fonts/', dist), {
   recursive: true,

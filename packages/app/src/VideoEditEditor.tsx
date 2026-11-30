@@ -265,7 +265,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
               width: `${cropRect()!.width / dimensions()!.width * 100}%`,
               height: `${cropRect()!.height / dimensions()!.height * 100}%`,
             }}>
-              <For each={['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']}>{(edge) => (
+              <For each={['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const}>{(edge) => (
                 <ProductButton
                   type="button"
                   size="compact"

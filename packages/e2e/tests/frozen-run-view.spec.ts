@@ -19,8 +19,8 @@ const pointOn = (page: Page, nodeId: string, part: 'header' | 'section' | 'widge
 const arrangement = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n0!)
 const graph = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0)
 const identityViewport = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
-const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab.frozen')
-const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not(.frozen)').getByRole('tab', { name: /^Portrait,/ })
+const frozenTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab[data-frozen="true"]')
+const liveTab = (page: Page) => page.getByTestId('tab-bar').locator('.tab:not([data-frozen="true"])').getByRole('tab', { name: /^Portrait,/ })
 const openRun = async (page: Page) => {
   await page.getByTestId('execution-row').first().locator('.execution-open').click()
   await expect(page.getByTestId('frozen-banner')).toBeVisible()

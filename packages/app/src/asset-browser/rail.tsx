@@ -302,7 +302,7 @@ export function LogicalModelVariantFacts(props: {
         <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
         <div><dt>{message('assets.logicalModel.availability')}</dt><dd>{variant().availability}</dd></div>
         <Show when={props.detail.aliases.length > 0}>
-          <div class="logical-model-alias-fact"><dt>{message('assets.logicalModel.aliases')}</dt><dd>{props.detail.aliases.join(', ')}</dd></div>
+          <div><dt>{message('assets.logicalModel.aliases')}</dt><dd>{props.detail.aliases.join(', ')}</dd></div>
         </Show>
         <Show when={variant().dtype}>{(value) => <div><dt>{message('assets.logicalModel.dtype')}</dt><dd>{value()}</dd></div>}</Show>
         <Show when={variant().precision}>{(value) => <div><dt>{message('assets.logicalModel.precision')}</dt><dd>{value()}</dd></div>}</Show>

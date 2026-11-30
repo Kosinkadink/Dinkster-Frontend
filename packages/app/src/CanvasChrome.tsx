@@ -77,7 +77,7 @@ export function CanvasViewControls(props: {
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
   const lensNamed = () => props.activeLens.id !== 'standard'
   return (
-    <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
+    <div class="canvas-view-controls">
       <div class="canvas-view-control">
         <ProductButton variant="ghost"
           ref={viewTrigger}
@@ -92,7 +92,7 @@ export function CanvasViewControls(props: {
           onClick={props.onToggleViewMenu}
         ><Icon icon={appActive() ? AppWindow : Workflow} /></ProductButton>
         <Show when={props.viewMenuOpen}>
-          <div class="lens-menu view-menu" role="menu" aria-busy={pending()}>
+          <div class="lens-menu" role="menu" aria-busy={pending()}>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error" testId="net-display-error">{text()}</ProductNotice>}</Show>
             <div class="lens-menu-heading">{message('canvas.viewControls.heading.views')}</div>
             <ProductButton variant="ghost" role="menuitemradio" aria-checked={props.activeView === GRAPH_EDITOR_KIND} onClick={() => props.onSelectView(GRAPH_EDITOR_KIND)}><strong>{message('canvas.viewControls.active.graph')}</strong></ProductButton>

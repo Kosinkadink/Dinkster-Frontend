@@ -1833,7 +1833,7 @@ export function App(props: {
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
       <Show when={!pageInFront()}>
-        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
@@ -3156,7 +3156,6 @@ export function App(props: {
     return (
       <section
         class="editor-group"
-        classList={{ focused: paneFocused() }}
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? 'true' : 'false'}

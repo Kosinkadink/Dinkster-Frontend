@@ -1,11 +1,11 @@
 import { waitForWorkspaceReady } from './fixtures.js'
 /**
  * Native catalog presentation proofs. This spec intentionally imports the
- * Playwright base directly: the shared legacy fixture disables same-origin
+ * Visual base directly: the shared legacy fixture disables same-origin
  * /api/nodes and therefore cannot prove native catalog identity.
  */
 import type { NodeSchema } from '@dinkster/core'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../visual.js'
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 

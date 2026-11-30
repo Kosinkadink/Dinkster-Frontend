@@ -7,7 +7,6 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { failureMessage } from './request-failure.js'
 import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
-import './video-preview.css'
 
 export function VideoPreview(props: {
   readonly media: NodePreview
@@ -266,7 +265,7 @@ export function VideoPreview(props: {
             }} onTimeUpdate={sync} onPlay={sync} onPause={sync}
             onError={() => { setError('Video preview unavailable: the browser could not decode this rendition.'); props.onMediaError?.() }} />
         </Show>
-        <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={`Video ${frameLabel()}`} />}</Show>
+        <Show when={frame()}>{(url) => <img data-testid="video-preview-frame" src={url()} alt={`Video ${frameLabel()}`} />}</Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={`${inspection()?.thumbnailCount} video timeline thumbnails`} /><Show when={thumbColor()}>{(label) => <span>Thumbnails: {label()}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">

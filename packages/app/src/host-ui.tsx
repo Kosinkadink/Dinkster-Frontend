@@ -91,7 +91,10 @@ export class HostUiContributionRegistry {
 }
 
 function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: CommandRegistry; readonly idPrefix: string; readonly core?: boolean }) {
-  const toneClass = () => `host-ui-tone-${props.node.kind === 'group' ? 'neutral' : (props.node.tone ?? 'neutral')}`
+  const toneClass = () => {
+    const tone = props.node.kind === 'group' ? 'neutral' : (props.node.tone ?? 'neutral')
+    return tone === 'neutral' ? '' : `host-ui-tone-${tone}` as const
+  }
   return <Switch>
     <Match when={props.node.kind === 'group' ? props.node : undefined}>{(node) => (
       <span class={`host-ui-group host-ui-${node().direction}`} data-host-ui-key={node().key}>
@@ -101,9 +104,14 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
     <Match when={props.node.kind === 'text' ? props.node : undefined}>{(node) => (
       <span class={`host-ui-text ${toneClass()}`} data-host-ui-key={node().key}>{node().text}</span>
     )}</Match>
-    <Match when={props.node.kind === 'status' ? props.node : undefined}>{(node) => (
-      <span class={`host-ui-status ${toneClass()}${props.core && node().key === 'core.connection' ? ` conn-status ${node().text}` : ''}`} data-host-ui-key={node().key} role="status" aria-live={node().live}>{node().text}</span>
-    )}</Match>
+    <Match when={props.node.kind === 'status' ? props.node : undefined}>{(node) => {
+      const connectionClass = () => {
+        if (!props.core || node().key !== 'core.connection') return ''
+        const status = node().text
+        return status === 'connected' || status === 'connecting' || status === 'reconnecting' || status === 'disconnected' ? `conn-status ${status}` as const : 'conn-status'
+      }
+      return <span class={`host-ui-status ${toneClass()} ${connectionClass()}`} data-host-ui-key={node().key} role="status" aria-live={node().live}>{node().text}</span>
+    }}</Match>
     <Match when={props.node.kind === 'action' ? props.node : undefined}>{(node) => {
       const command = () => props.commands.get(node().command)
       const disabled = () => node().disabled === true || command() === undefined || command()!.enabled?.() === false
@@ -117,7 +125,7 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
         <ProductButton
           variant="ghost"
           size="compact"
-          class={`host-ui-action ${toneClass()}`}
+          class={toneClass()}
           data-host-ui-key={node().key}
           disabled={disabled()}
           aria-describedby={disabled() && node().disabledReason ? reasonId() : undefined}

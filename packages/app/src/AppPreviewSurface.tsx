@@ -155,7 +155,7 @@ export function AppPreviewSurface(props: {
             <Show when={dimensionsLabel() !== undefined || countLabel() !== undefined || preview().colorTransform !== undefined}>
               <div class="app-preview-caption" data-testid="app-preview-caption">
                 <Show when={dimensionsLabel()}>
-                  {(label) => <span class="app-preview-dimensions" data-testid="app-preview-dimensions">{label()}</span>}
+                  {(label) => <span data-testid="app-preview-dimensions">{label()}</span>}
                 </Show>
                 <Show when={countLabel()}>
                   {(label) => <span class="app-preview-count">{label()}</span>}

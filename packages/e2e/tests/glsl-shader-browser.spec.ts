@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../visual.js'
 
 const SHADER = `#version 300 es
 #pragma passes 2

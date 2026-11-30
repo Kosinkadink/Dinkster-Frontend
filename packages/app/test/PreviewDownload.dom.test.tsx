@@ -17,7 +17,7 @@ describe('explicit recorded download', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this) })
-    dispose = render(() => <PreviewDownload class="download" label="Download output"
+    dispose = render(() => <PreviewDownload class="" label="Download output"
       download={{ src: 'https://remote.test/audio', name: 'recording.wav', load }} />, root)
   })
   afterEach(() => { dispose(); root.remove(); vi.restoreAllMocks() })

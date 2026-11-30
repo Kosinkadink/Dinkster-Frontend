@@ -14,7 +14,6 @@ import { activeProjectId } from '../projects.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
-import './painter-widget-editor.css'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()

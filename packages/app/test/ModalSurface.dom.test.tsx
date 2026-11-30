@@ -1905,7 +1905,7 @@ describe('registered interactive widget expanded-editor integration', () => {
     field.value = '#abcdef'
     field.dispatchEvent(new InputEvent('input', { bubbles: true }))
     field.focus()
-    const cancelButton = mounted.root.querySelector<HTMLButtonElement>('.color-editor-footer button')!
+    const cancelButton = mounted.root.querySelector<HTMLButtonElement>('.product-action-footer button')!
     cancelButton.focus()
     expect(document.activeElement).toBe(cancelButton)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
@@ -2110,7 +2110,7 @@ describe('registered interactive widget expanded-editor integration', () => {
     }))
 
     const combo = mountWidget(widgetState('COMBO', { options: ['one', 'two'] }, 'one'))
-    expect([...combo.root.querySelectorAll('.combo-option')].map((row) => row.textContent)).toEqual(['one', 'two'])
+    expect([...combo.root.querySelectorAll('[data-entry-kind="option"]')].map((row) => row.textContent)).toEqual(['one', 'two'])
     const search = combo.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

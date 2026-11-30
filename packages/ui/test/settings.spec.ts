@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 import { chooseOption } from '../../e2e/choices.js'
 
 test('settings changes survive navigation, search changes the same value, and row reset restores its default', async ({ page }) => {

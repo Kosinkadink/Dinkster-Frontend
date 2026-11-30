@@ -18,11 +18,11 @@ export function formatActivityTimestamp(timestamp: number): string {
   return formatDate(timestamp, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 }
 
-export function LogTimestamp(props: { readonly timestamp: number; readonly class: string }) {
+export function LogTimestamp(props: { readonly timestamp: number }) {
   const locale = useSignal(activeLocale)
   const timestamp = () => { locale(); return formatActivityTimestamp(props.timestamp) }
   return (
-    <time class={props.class} datetime={new Date(props.timestamp).toISOString()}>
+    <time datetime={new Date(props.timestamp).toISOString()}>
       {timestamp()}
     </time>
   )
@@ -121,7 +121,7 @@ export function ActivityLog(props: ActivityLogProps) {
                 <div class="log-day">{dayLabel(entry.timestamp)}</div>
               </Show>
               <ProductLogRow
-                time={<LogTimestamp class="activity-log-time" timestamp={entry.timestamp} />}
+                time={<LogTimestamp timestamp={entry.timestamp} />}
                 source={<ProductMiddleText text={entry.source} />}
                 {...(entry.severity === 'info' ? {} : { severity: { level: entry.severity === 'warn' ? 'warning' as const : 'error' as const, label: message(`executionLog.level.${entry.severity === 'warn' ? 'warning' : 'error'}`) } })}
               >{entry.message}</ProductLogRow>

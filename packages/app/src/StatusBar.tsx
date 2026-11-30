@@ -207,7 +207,7 @@ export function StatusBar(props: {
           <Show when={props.setupStatus?.() !== undefined || connection() !== 'connected'}><span>{connectionWords()}</span></Show>
         </ProductButton>
         <Show when={workflowTab()}>
-          <ProductButton variant="ghost" size="compact" class="status-item status-run" data-testid="status-run"
+          <ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-run"
             aria-label={runLabel()} data-tooltip-label={runLabel()} onClick={props.openRuns}>
             <Show when={props.tab()?.execution !== undefined}><Icon icon={Snowflake} /><span>{message(run().frozen !== undefined && !busy() && runWords() !== '' ? 'shell.status.frozenEnded' : 'shell.status.frozen')}</span></Show>
             <Show when={busy()} fallback={<Show when={props.tab()?.execution === undefined}><ProductRunIcon icon={Workflow} /></Show>}>
@@ -226,13 +226,13 @@ export function StatusBar(props: {
               onOpen={() => props.app.reopenAdjustmentNotice(props.tab()!.id)} />
           </span>
         </Show>
-        <Show when={allTasks().length > 0}><ProductButton variant="ghost" size="compact" class="status-item status-background" data-testid="status-background"
+        <Show when={allTasks().length > 0}><ProductButton variant="ghost" size="compact" class="status-item" data-testid="status-background"
           aria-label={backgroundLabel()} data-tooltip-label={backgroundLabel()} onClick={props.openAppLog}>
           <Icon icon={Download} /><span class="status-background-description">{allTasks().length === 1 ? allTasks()[0]!.text : message('shell.status.tasks', { count: allTasks().length })}</span>
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
         <Show when={props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status !== 'ready'}>
-          <span class="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('shell.status.nodeTypesUnavailable') : message('shell.status.loadingSchemas')}</span>
+          <span data-testid="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('shell.status.nodeTypesUnavailable') : message('shell.status.loadingSchemas')}</span>
         </Show>
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">

@@ -133,7 +133,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   const slider = controls.getByRole('slider', { name: 'Video position' })
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
   await expect(controls.getByTestId('video-timing')).toContainText('0:00 / 0:01 - 24 frames')
-  await expect(controls.locator('.video-preview-frame')).toBeVisible()
+  await expect(controls.getByTestId('video-preview-frame')).toBeVisible()
   const downloaded = await controls.getByRole('link', { name: 'Download preview' }).evaluate(async (element) =>
     Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
   expect(Buffer.from(downloaded)).toEqual(png)

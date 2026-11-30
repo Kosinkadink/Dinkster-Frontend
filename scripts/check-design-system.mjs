@@ -1,6 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parse } from 'parse5'
 import postcss from 'postcss'
 import ts from 'typescript'
 
@@ -31,9 +32,9 @@ const sharedFontShorthand =
   /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
 // #1026 excludes the node/widget inventory, not host selectors in these files.
 const nodeWidgetFonts = new Map([
-  ['packages/app/src/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
-  ['packages/app/src/styles/editors.css', /^\.(?:curve-|glsl-)/u],
-  ['packages/app/src/video-preview.css', /^\.video-preview\b/u],
+  ['packages/ui/app-styles/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
+  ['packages/ui/app-styles/styles/editors.css', /^\.(?:curve-|glsl-)/u],
+  ['packages/ui/app-styles/video-preview.css', /^\.video-preview\b/u],
 ])
 const memberName = (node) =>
   ts.isPropertyAccessExpression(node)
@@ -73,6 +74,24 @@ export async function checkDesignSystem(args = []) {
       resolve(repository, 'packages/site/src'),
     )
 
+  let appProgram
+  function appSource(path) {
+    if (!appProgram) {
+      const directory = resolve(repository, 'packages/app')
+      const config = ts.readConfigFile(
+        resolve(directory, 'tsconfig.json'),
+        ts.sys.readFile,
+      )
+      const parsed = ts.parseJsonConfigFileContent(
+        config.config,
+        ts.sys,
+        directory,
+      )
+      appProgram = ts.createProgram(parsed.fileNames, parsed.options)
+      appProgram.getTypeChecker()
+    }
+    return appProgram.getSourceFile(path)
+  }
   const problems = []
   const report = (path, line, message) =>
     problems.push(`${relative(repository, path)}:${line}: ${message}`)
@@ -84,6 +103,37 @@ export async function checkDesignSystem(args = []) {
     for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
       classes.add(match[1])
   })
+  const appStylesRoot = resolve(repository, 'packages/ui/app-styles')
+  const appStyles = new Map()
+  const appClasses = new Set(classes)
+  async function readAppStyles(path) {
+    if (appStyles.has(path)) return
+    const tree = postcss.parse(await readFile(path, 'utf8'), { from: path })
+    appStyles.set(path, tree)
+    tree.walkRules((rule) => {
+      for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
+        appClasses.add(match[1])
+    })
+    const imports = []
+    tree.walkAtRules('import', (rule) => {
+      const specifier = /^['"](.+\.css)['"]$/u.exec(rule.params)?.[1]
+      const target = specifier && resolve(dirname(path), specifier)
+      if (
+        !target ||
+        !ts
+          .normalizePath(target)
+          .startsWith(`${ts.normalizePath(appStylesRoot)}/`)
+      )
+        report(
+          path,
+          rule.source.start.line,
+          'App stylesheet imports must stay in packages/ui/app-styles',
+        )
+      else imports.push(target)
+    })
+    for (const target of imports) await readAppStyles(target)
+  }
+  await readAppStyles(resolve(appStylesRoot, 'app.css'))
   const checkDeclarations = (tree, path, fontsOnly = false) => {
     const nodeWidget =
       fontsOnly &&
@@ -179,15 +229,28 @@ export async function checkDesignSystem(args = []) {
       return
     }
     if (shortcutsOnly && path.endsWith('.css')) {
+      const sourcePath = ts.normalizePath(relative(repository, path))
+      if (
+        sourcePath.startsWith('packages/app/src/') &&
+        sourcePath !== 'packages/app/src/fonts.css'
+      )
+        report(path, 1, 'App styles belong in packages/ui/app-styles')
       if (
         ts
           .normalizePath(relative(repository, path))
-          .startsWith('packages/app/src/')
-      )
+          .startsWith('packages/ui/app-styles/')
+      ) {
+        if (!appStyles.has(path))
+          report(
+            path,
+            1,
+            'App styles must be imported by packages/ui/app-styles/app.css',
+          )
         checkDeclarations(postcss.parse(text, { from: path }), path, true)
+      }
       return
     }
-    if (shortcutsOnly && !/\.[cm]?[jt]sx?$/u.test(path)) return
+    if (shortcutsOnly && !/\.[cm]?[jt]sx?$|\.html$/u.test(path)) return
     if (path.endsWith('.css')) {
       if (path !== stylesheet)
         report(path, 1, 'Styles belong in packages/ui/styles.css')
@@ -195,23 +258,44 @@ export async function checkDesignSystem(args = []) {
       return
     }
     if (path.endsWith('.html')) {
-      if (/<style\b|\bstyle\s*=/iu.test(text))
+      if (!shortcutsOnly && /<style\b|\bstyle\s*=/iu.test(text))
         report(path, 1, 'Inline styles are outside the shared stylesheet')
-      for (const match of text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/gu))
-        checkClasses(match[1], path, 1)
-      if (/<(?:button|input|textarea|select|dialog)\b/iu.test(text))
+      const nodes = [parse(text, { sourceCodeLocationInfo: true })]
+      while (nodes.length) {
+        const node = nodes.pop()
+        for (const attribute of node.attrs ?? [])
+          if (attribute.name === 'class')
+            checkClasses(
+              attribute.value,
+              path,
+              node.sourceCodeLocation?.attrs?.class?.startLine ?? 1,
+            )
+        nodes.push(...(node.childNodes ?? []))
+        if (node.content) nodes.push(node.content)
+      }
+      if (
+        !shortcutsOnly &&
+        /<(?:button|input|textarea|select|dialog)\b/iu.test(text)
+      )
         report(path, 1, 'Raw control; use a shared Product component')
       return
     }
-    const source = ts.createSourceFile(
-      path,
-      text,
-      ts.ScriptTarget.Latest,
-      true,
-      path.endsWith('.tsx') || path.endsWith('.jsx')
-        ? ts.ScriptKind.TSX
-        : ts.ScriptKind.TS,
-    )
+    const app =
+      shortcutsOnly &&
+      ts
+        .normalizePath(relative(repository, path))
+        .startsWith('packages/app/src/')
+    const source =
+      (app && appSource(path)) ||
+      ts.createSourceFile(
+        path,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        path.endsWith('.tsx') || path.endsWith('.jsx')
+          ? ts.ScriptKind.TSX
+          : ts.ScriptKind.TS,
+      )
     const line = (node) =>
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
     const shortcutSource = resolve(repository, 'packages/ui/src/shortcut.tsx')
@@ -239,6 +323,25 @@ export async function checkDesignSystem(args = []) {
       }
     }
     const visitShortcut = (node) => {
+      if (
+        shortcutsOnly &&
+        ts
+          .normalizePath(relative(repository, path))
+          .startsWith('packages/app/src/')
+      ) {
+        if (
+          ts.isImportDeclaration(node) &&
+          ts.isStringLiteralLike(node.moduleSpecifier)
+        )
+          checkStylesheetImport(node.moduleSpecifier.text, node)
+        if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0] &&
+          ts.isStringLiteralLike(node.arguments[0])
+        )
+          checkStylesheetImport(node.arguments[0].text, node)
+      }
       if (path !== resolve(repository, 'packages/core/src/byte-size.ts')) {
         const unit = /^(?:[KMGT]i?B|B)$/u
         const unitTable =
@@ -317,7 +420,385 @@ export async function checkDesignSystem(args = []) {
       ts.forEachChild(node, visitShortcut)
     }
     visitShortcut(source)
-    if (shortcutsOnly) return
+    if (shortcutsOnly) {
+      if (app) checkAppClasses()
+      return
+    }
+    function checkAppClasses() {
+      const checker = appProgram.getTypeChecker()
+      const forwarded = '\0'
+      const componentParameter = (declaration) => {
+        if (
+          !ts.isParameter(declaration) ||
+          declaration.parent.parameters?.[0] !== declaration
+        )
+          return false
+        const owner = declaration.parent
+        const name =
+          owner.name ??
+          (ts.isVariableDeclaration(owner.parent)
+            ? owner.parent.name
+            : undefined)
+        return name && ts.isIdentifier(name) && /^[A-Z]/u.test(name.text)
+      }
+      const componentProps = (node) => {
+        if (!ts.isIdentifier(node)) return false
+        const declarations =
+          checker.getSymbolAtLocation(node)?.declarations ?? []
+        return declarations.some((declaration) => {
+          if (componentParameter(declaration)) return true
+          if (
+            !ts.isBindingElement(declaration) ||
+            !ts.isArrayBindingPattern(declaration.parent)
+          )
+            return false
+          const binding = declaration.parent.parent
+          const call = ts.isVariableDeclaration(binding) && binding.initializer
+          if (!call || !ts.isCallExpression(call) || !call.arguments[0])
+            return false
+          const imported = checker.getSymbolAtLocation(call.expression)
+            ?.declarations?.[0]
+          if (
+            !imported ||
+            !ts.isImportSpecifier(imported) ||
+            (imported.propertyName ?? imported.name).text !== 'splitProps'
+          )
+            return false
+          const module = imported.parent.parent.parent.moduleSpecifier
+          if (!ts.isStringLiteralLike(module) || module.text !== 'solid-js')
+            return false
+          return checker
+            .getSymbolAtLocation(call.arguments[0])
+            ?.declarations?.some(componentParameter)
+        })
+      }
+      const combine = (left, right) =>
+        left && right && left.flatMap((a) => right.map((b) => a + b))
+      const values = (node) => {
+        if (ts.isStringLiteralLike(node)) return [node.text]
+        if (ts.isJsxExpression(node))
+          return node.expression ? values(node.expression) : ['']
+        if (
+          ts.isParenthesizedExpression(node) ||
+          ts.isAsExpression(node) ||
+          ts.isNonNullExpression(node)
+        )
+          return values(node.expression)
+        if (ts.isConditionalExpression(node)) {
+          const yes = values(node.whenTrue),
+            no = values(node.whenFalse)
+          return yes && no && [...yes, ...no]
+        }
+        if (ts.isBinaryExpression(node)) {
+          if (node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+            return combine(values(node.left), values(node.right))
+          if (
+            [
+              ts.SyntaxKind.AmpersandAmpersandToken,
+              ts.SyntaxKind.QuestionQuestionToken,
+              ts.SyntaxKind.BarBarToken,
+            ].includes(node.operatorToken.kind)
+          ) {
+            const left = values(node.left)
+            if (!left) return undefined
+            const result = []
+            for (const value of left) {
+              const takeRight =
+                node.operatorToken.kind ===
+                ts.SyntaxKind.AmpersandAmpersandToken
+                  ? Boolean(value)
+                  : node.operatorToken.kind ===
+                      ts.SyntaxKind.QuestionQuestionToken
+                    ? value == null
+                    : !value
+              if (takeRight) {
+                const right = values(node.right)
+                if (!right) return undefined
+                result.push(...right)
+              } else result.push(value)
+            }
+            return result
+          }
+        }
+        if (ts.isTemplateExpression(node)) {
+          let result = [node.head.text]
+          for (const span of node.templateSpans)
+            result = combine(combine(result, values(span.expression)), [
+              span.literal.text,
+            ])
+          return result
+        }
+        if (
+          (ts.isPropertyAccessExpression(node) ||
+            ts.isElementAccessExpression(node)) &&
+          memberName(node) === 'class' &&
+          componentProps(node.expression)
+        ) {
+          const type = checker.getTypeAtLocation(node)
+          if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+            return undefined
+          const result = [forwarded, '']
+          for (const variant of type.isUnion() ? type.types : [type]) {
+            if (variant.flags & ts.TypeFlags.Undefined) result.push(undefined)
+            if (variant.flags & ts.TypeFlags.Null) result.push(null)
+          }
+          return result
+        }
+        const type = checker.getTypeAtLocation(node)
+        const result = []
+        for (const variant of type.isUnion() ? type.types : [type]) {
+          if (variant.flags & ts.TypeFlags.StringLiteral)
+            result.push(variant.value)
+          else if (variant.flags & ts.TypeFlags.Undefined)
+            result.push(undefined)
+          else if (variant.flags & ts.TypeFlags.Null) result.push(null)
+          else if (variant.flags & ts.TypeFlags.Never) continue
+          else if (variant.flags & ts.TypeFlags.BooleanLiteral)
+            result.push(variant.intrinsicName === 'true')
+          else return undefined
+        }
+        return result
+      }
+      const hasMember = (node, name) =>
+        node &&
+        (memberName(node) === name ||
+          (ts.isElementAccessExpression(node) &&
+            values(node.argumentExpression)?.includes(name)))
+      const check = (node, coerce = false) => {
+        const choices = values(node)
+        if (!choices)
+          report(
+            path,
+            line(node),
+            'Class names must resolve to shared stylesheet classes or a component class prop',
+          )
+        else
+          for (const value of new Set(choices))
+            for (const name of String(!coerce && value == null ? '' : value)
+              .split(/\s+/u)
+              .filter(Boolean))
+              if (name !== forwarded) checkClasses(name, path, line(node))
+      }
+      const visit = (node) => {
+        if (ts.isJsxSpreadAttribute(node)) {
+          const type = checker.getTypeAtLocation(node.expression)
+          if (
+            !componentProps(node.expression) &&
+            (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+              checker.getIndexInfoOfType(type, ts.IndexKind.String) ||
+              ['class', 'className', 'classList'].some((name) =>
+                checker.getPropertyOfType(type, name),
+              ))
+          )
+            report(
+              path,
+              line(node),
+              'Pass class names explicitly instead of spreading class attributes',
+            )
+        }
+        if (ts.isJsxAttribute(node)) {
+          if (['class', 'className'].includes(node.name.text)) {
+            if (node.initializer) check(node.initializer)
+            else
+              report(path, line(node), 'Class names require an explicit value')
+          }
+          if (node.name.text === 'classList') {
+            const object =
+              node.initializer &&
+              ts.isJsxExpression(node.initializer) &&
+              node.initializer.expression
+            if (!object || !ts.isObjectLiteralExpression(object))
+              report(
+                path,
+                line(node),
+                'classList must declare its shared class keys explicitly',
+              )
+            else
+              for (const property of object.properties) {
+                if (
+                  !ts.isPropertyAssignment(property) &&
+                  !ts.isShorthandPropertyAssignment(property)
+                )
+                  report(
+                    path,
+                    line(property),
+                    'classList must declare its shared class keys explicitly',
+                  )
+                else if (ts.isComputedPropertyName(property.name))
+                  check(property.name.expression, true)
+                else checkClasses(property.name.text, path, line(property))
+              }
+          }
+        }
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+        ) {
+          if (
+            ts.isElementAccessExpression(node.left) &&
+            !values(node.left.argumentExpression) &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(node.left.expression),
+              'className',
+            )
+          )
+            report(
+              path,
+              line(node),
+              'DOM property names must be statically declared',
+            )
+          if (
+            hasMember(node.left, 'className') ||
+            (hasMember(node.left, 'baseVal') &&
+              hasMember(node.left.expression, 'className')) ||
+            (hasMember(node.left, 'value') &&
+              hasMember(node.left.expression, 'classList'))
+          )
+            if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+              check(node.right, true)
+            else
+              report(
+                path,
+                line(node),
+                'Assign complete shared class names instead of appending to class strings',
+              )
+        }
+        if (ts.isCallExpression(node)) {
+          const [first, second] = node.arguments
+          if (
+            hasMember(node.expression, 'assign') &&
+            first &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(first),
+              'className',
+            ) &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(first),
+              'setAttribute',
+            )
+          )
+            for (const properties of node.arguments.slice(1)) {
+              if (!ts.isObjectLiteralExpression(properties)) {
+                report(
+                  path,
+                  line(properties),
+                  'Declare copied DOM properties explicitly',
+                )
+                continue
+              }
+              for (const property of properties.properties) {
+                const names =
+                  property.name &&
+                  (ts.isComputedPropertyName(property.name)
+                    ? values(property.name.expression)
+                    : [property.name.text])
+                if (!names)
+                  report(
+                    path,
+                    line(property),
+                    'Declare copied DOM properties explicitly',
+                  )
+                else if (names.includes('className')) {
+                  if (ts.isPropertyAssignment(property))
+                    check(property.initializer, true)
+                  else if (ts.isShorthandPropertyAssignment(property))
+                    check(property.name, true)
+                  else
+                    report(
+                      path,
+                      line(property),
+                      'Assign shared class names explicitly',
+                    )
+                }
+              }
+            }
+          const namespaced = hasMember(node.expression, 'setAttributeNS')
+          const attribute = namespaced ? second : first
+          const value = namespaced ? node.arguments[2] : second
+          if (
+            (namespaced || hasMember(node.expression, 'setAttribute')) &&
+            attribute &&
+            value
+          ) {
+            const attributes = values(attribute)
+            if (!attributes)
+              report(
+                path,
+                line(node),
+                'DOM attribute names must be statically declared',
+              )
+            else if (
+              attributes.some(
+                (attribute) => String(attribute).toLowerCase() === 'class',
+              )
+            )
+              check(value, true)
+          }
+          if (
+            node.expression.expression &&
+            hasMember(node.expression.expression, 'classList')
+          ) {
+            if (
+              ['add', 'remove'].some((method) =>
+                hasMember(node.expression, method),
+              )
+            )
+              node.arguments.forEach((argument) => check(argument, true))
+            else if (
+              ['toggle', 'contains', 'replace'].some((method) =>
+                hasMember(node.expression, method),
+              )
+            ) {
+              if (first) check(first, true)
+              if (hasMember(node.expression, 'replace') && second)
+                check(second, true)
+            } else
+              report(path, line(node), 'Use explicit shared classList names')
+          }
+        }
+        if (hasMember(node, 'classList')) {
+          const access = node.parent
+          const operation = access.parent
+          if (
+            !(
+              (ts.isCallExpression(operation) &&
+                operation.expression === access) ||
+              (hasMember(access, 'value') &&
+                ts.isBinaryExpression(operation) &&
+                operation.left === access)
+            )
+          )
+            report(path, line(node), 'Use explicit shared classList names')
+        }
+        if (
+          ['setAttribute', 'setAttributeNS'].some((method) =>
+            hasMember(node, method),
+          ) &&
+          !(ts.isCallExpression(node.parent) && node.parent.expression === node)
+        )
+          report(path, line(node), 'Call DOM attribute methods directly')
+        if (
+          hasMember(node, 'className') &&
+          checker.getPropertyOfType(
+            checker.getTypeAtLocation(node),
+            'baseVal',
+          ) &&
+          !(
+            hasMember(node.parent, 'baseVal') &&
+            ts.isBinaryExpression(node.parent.parent) &&
+            node.parent.parent.left === node.parent
+          )
+        )
+          report(
+            path,
+            line(node),
+            'Assign SVG class names explicitly through baseVal',
+          )
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
     const classExpression = (node) => {
       if (ts.isStringLiteralLike(node))
         checkClasses(node.text, path, line(node))
@@ -336,7 +817,7 @@ export async function checkDesignSystem(args = []) {
           'Class names must be statically declared in the shared stylesheet',
         )
     }
-    const checkStylesheetImport = (specifier, node) => {
+    function checkStylesheetImport(specifier, node) {
       if (
         /\.(?:css|scss|sass|less)(?:[?#]|$)/iu.test(specifier) &&
         specifier !== '@dinkster/ui/styles.css' &&
@@ -458,18 +939,21 @@ export async function checkDesignSystem(args = []) {
             line(node),
             `Raw ${first.text}; use a shared Product component`,
           )
+        const attribute = method === 'setAttributeNS' ? second : first
+        const value = method === 'setAttributeNS' ? node.arguments[2] : second
         if (
-          method === 'setAttribute' &&
-          first &&
-          ts.isStringLiteralLike(first)
+          ['setAttribute', 'setAttributeNS'].includes(method) &&
+          attribute &&
+          ts.isStringLiteralLike(attribute)
         ) {
-          if (first.text === 'style')
+          const name = attribute.text.toLowerCase()
+          if (name === 'style')
             report(
               path,
               line(node),
               'Inline styles are outside the shared stylesheet',
             )
-          if (first.text === 'class' && second) classExpression(second)
+          if (name === 'class' && value) classExpression(value)
         }
       }
       if (ts.isStringLiteralLike(node) && colorLiteral.test(node.text))
@@ -480,14 +964,23 @@ export async function checkDesignSystem(args = []) {
   }
 
   function checkClasses(value, path, line) {
+    const declared = ts
+      .normalizePath(relative(repository, path))
+      .startsWith('packages/app/')
+      ? appClasses
+      : classes
     for (const name of value.split(/\s+/u).filter(Boolean))
-      if (!classes.has(name))
+      if (!declared.has(name))
         report(path, line, `Class ${name} is not in the shared stylesheet`)
   }
   for (const directory of sources) await visitDirectory(directory)
   if (!args.length)
+    await visitDirectory(resolve(repository, 'packages/ui/app-styles'), true)
+  if (!args.length)
     for (const name of ['app', 'canvas', 'client', 'core', 'widgets'])
       await visitDirectory(resolve(repository, `packages/${name}/src`), true)
+  if (!args.length)
+    await checkFile(resolve(repository, 'packages/app/index.html'), true)
   if (problems.length) throw new Error(problems.join('\n'))
 }
 

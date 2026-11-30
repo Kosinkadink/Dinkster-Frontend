@@ -298,7 +298,7 @@ export function ProductSelect<T>(props: {
           <div
             ref={listbox}
             id={listboxId}
-            class="product-select-listbox floating-surface dinkster-select-list"
+            class="floating-surface dinkster-select-list"
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
             aria-hidden={presence.closing() || undefined}

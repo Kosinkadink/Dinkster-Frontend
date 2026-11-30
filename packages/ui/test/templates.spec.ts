@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 import { chooseOption } from '../../e2e/choices.js'
 
 test('a narrow page returns from a template to the search and blank workflow', async ({ page }) => {

@@ -71,7 +71,7 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
     testId="import-asset-resolution-dialog"
     onRequestClose={cancel}
   >
-    <div ref={decisionEl} class="asset-decision import-asset-resolution-dialog" aria-busy={busy()}>
+    <div ref={decisionEl} class="asset-decision" aria-busy={busy()}>
       <section class="asset-decision-intro">
         <span class="asset-decision-eyebrow">{message('importAssetResolution.eyebrow')}</span>
         <p id="import-asset-resolution-intro">{message('importAssetResolution.intro')}</p>
@@ -92,14 +92,14 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
               <strong>{message(reasonHeadingKey[reason()])}</strong>
               <span id={reasonId} data-testid="import-asset-reason">{message(reasonLabelKey[reason()])}</span>
             </div>
-            <ProductRadio class="asset-decision-option import-asset-unresolved" disabled={busy()} checked={!selected().has(match.query)} onSelect={() => choose(match.query)} ariaLabel={message('importAssetResolution.leaveUnresolved.title')}>
+            <ProductRadio class="asset-decision-option" disabled={busy()} checked={!selected().has(match.query)} onSelect={() => choose(match.query)} ariaLabel={message('importAssetResolution.leaveUnresolved.title')}>
               <span class="asset-decision-option-copy"><strong>{message('importAssetResolution.leaveUnresolved.title')}</strong><small>{message('importAssetResolution.leaveUnresolved.detail')}</small></span>
             </ProductRadio>
             <Show when={match.candidates.length === 0}><ProductEmptyState testId="import-asset-empty" title={message('importAssetResolution.noCandidates.title')} hint={message('importAssetResolution.noCandidates.detail')} /></Show>
             <For each={match.candidates}>{(candidate) => {
               const complete = assetGuessCandidateToRef(candidate) !== undefined
               return <ProductRadio
-                class="asset-decision-option import-asset-candidate"
+                class="asset-decision-option"
                 disabled={!complete || busy()}
                 checked={selected().get(match.query) === candidate}
                 onSelect={() => choose(match.query, candidate)}
@@ -112,7 +112,7 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
                     <Show when={candidate.mountId}><span>{message('importAssetResolution.mount', { id: candidate.mountId! })}</span></Show>
                     <Show when={candidate.size !== undefined}><span>{formatByteSize(candidate.size!)}</span></Show>
                   </span>
-                  <span class="asset-decision-fact asset-decision-digest"><span>{message('importAssetResolution.fact.digest')}</span><code>{candidate.digest}</code></span>
+                  <span class="asset-decision-fact"><span>{message('importAssetResolution.fact.digest')}</span><code>{candidate.digest}</code></span>
                   <span class="asset-decision-fact"><span>{message('importAssetResolution.fact.path')}</span><code>{candidate.virtualPath ?? message('importAssetResolution.fact.notProvided')}</code></span>
                   <Show when={candidate.mediaType}><span class="asset-decision-fact"><span>{message('importAssetResolution.fact.mediaType')}</span><code>{candidate.mediaType}</code></span></Show>
                   <Show when={!candidate.held && candidate.declaredBy?.length}><small>{message('importAssetResolution.declaredBy', { packs: candidate.declaredBy!.join(', ') })}</small></Show>

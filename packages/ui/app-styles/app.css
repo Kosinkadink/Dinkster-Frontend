@@ -1,3 +1,11 @@
+@import './styles/setup.css';
+@import './audio-controls.css';
+@import './media-value-inspector.css';
+@import './image-compare.css';
+@import './editors/bounding-box-widget-editor.css';
+@import './editors/painter-widget-editor.css';
+@import './video-preview.css';
+@import './projects-page/projects-page.css';
 @import './styles/base.css';
 @import './styles/product-controls.css';
 @import './styles/search.css';

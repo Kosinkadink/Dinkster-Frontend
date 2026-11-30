@@ -36,8 +36,8 @@
 .desktop-mount-form input { min-width: 0; min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-8); color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); font: inherit; }
 .desktop-mount-form input:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .desktop-mount-form input:focus { border-color: var(--dinkster-border-subtle); }
-:where(:root[data-field-focus='pointer']) .desktop-mount-form input:focus { border-color: var(--dinkster-border-focus); }
-:root[data-field-focus='pointer'] .desktop-mount-form input:focus-visible { outline: 0; }
+:where(:scope[data-field-focus='pointer']) .desktop-mount-form input:focus { border-color: var(--dinkster-border-focus); }
+:scope[data-field-focus='pointer'] .desktop-mount-form input:focus-visible { outline: 0; }
 .desktop-mount-form code { grid-column: 1 / -1; padding: var(--dinkster-space-8); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {

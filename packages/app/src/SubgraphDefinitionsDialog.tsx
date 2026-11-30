@@ -82,7 +82,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
           const definition = (id: string) => [...current().removable, ...current().retained]
             .find((entry) => entry.id === id)
           return <>
-          <section class="subgraph-cleanup-summary" aria-labelledby="subgraph-cleanup-heading">
+          <section aria-labelledby="subgraph-cleanup-heading">
             <h2 id="subgraph-cleanup-heading">Unused definitions</h2>
             <Show when={current().removable.length > 0} fallback={
               <div data-state="empty">

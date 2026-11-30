@@ -68,7 +68,7 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
 }
 
 const optionLabels = (root: ParentNode): string[] =>
-  [...root.querySelectorAll<HTMLElement>('.combo-option')].map((row) => row.textContent ?? '')
+  [...root.querySelectorAll<HTMLElement>('[data-entry-kind="option"]')].map((row) => row.textContent ?? '')
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
@@ -185,8 +185,8 @@ describe('combo search', () => {
     for (const [index, value] of choices.entries()) {
       const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: choices } }, value), { widgetRegistry } as Partial<AppState>)
       await flushMicrotasks()
-      expect(mounted.root.querySelectorAll('.combo-option')[index]?.getAttribute('aria-selected')).toBe('true')
-      mounted.root.querySelectorAll<HTMLElement>('.combo-option')[index]!.click()
+      expect(mounted.root.querySelectorAll('[data-entry-kind="option"]')[index]?.getAttribute('aria-selected')).toBe('true')
+      mounted.root.querySelectorAll<HTMLElement>('[data-entry-kind="option"]')[index]!.click()
       expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         command: 'node.setValue', params: expect.objectContaining({ value }),
       }))
@@ -390,11 +390,11 @@ describe('combo search', () => {
     ), root)
 
     await flushMicrotasks()
-    expect(root.querySelector('.combo-option.active')?.textContent).toBe(values[20])
+    expect(root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe(values[20])
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
 
     scrollIntoView.mockClear()
-    const option = root.querySelectorAll<HTMLElement>('.combo-option')[2]!
+    const option = root.querySelectorAll<HTMLElement>('[data-entry-kind="option"]')[2]!
     option.dispatchEvent(new MouseEvent('mouseenter'))
     await flushMicrotasks()
     expect(option.classList.contains('active')).toBe(true)
@@ -403,7 +403,7 @@ describe('combo search', () => {
     const search = root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
     await flushMicrotasks()
-    expect(root.querySelector('.combo-option.active')?.textContent).toBe(values.at(-1))
+    expect(root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe(values.at(-1))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
 
     unmount()
@@ -416,7 +416,7 @@ describe('combo search', () => {
     ))
     await flushMicrotasks()
 
-    const rows = mounted.root.querySelectorAll<HTMLElement>('.combo-option')
+    const rows = mounted.root.querySelectorAll<HTMLElement>('[data-entry-kind="option"]')
     expect([...rows].map((row) => row.textContent)).toEqual(['alpha', 'Seven'])
     rows[1]!.click()
 
@@ -556,13 +556,13 @@ describe('combo search', () => {
       search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     }
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('match-d')
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('match-d')
 
     mounted.root.querySelector<HTMLButtonElement>(`[data-testid="${refreshId}"]`)!.click()
     refresh.resolve(['match-a', 'match-b'])
     await flushMicrotasks()
 
-    const active = mounted.root.querySelector<HTMLElement>('.combo-option.active')
+    const active = mounted.root.querySelector<HTMLElement>('[data-entry-kind="option"].active')
     expect(active?.textContent).toBe('match-b')
     expect(active?.getAttribute('aria-selected')).toBe('true')
     mounted.unmount()
@@ -713,7 +713,7 @@ describe('combo search', () => {
 
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
     expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
-    const selected = mounted.root.querySelector<HTMLElement>('.combo-option')!
+    const selected = mounted.root.querySelector<HTMLElement>('[data-entry-kind="option"]')!
     selected.click()
     expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       params: expect.objectContaining({ value: 'selected-oov' }),
@@ -825,7 +825,7 @@ describe('combo search', () => {
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('Seven')
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('Seven')
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -911,8 +911,8 @@ describe('combo render window', () => {
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
 
-    expect(mounted.root.querySelectorAll('.combo-option')).toHaveLength(COMBO_RENDER_CAP)
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-500')
+    expect(mounted.root.querySelectorAll('[data-entry-kind="option"]')).toHaveLength(COMBO_RENDER_CAP)
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('option-500')
     expect(mounted.root.querySelector('[data-testid="combo-earlier"]')?.textContent).toBe('300 earlier options')
     expect(mounted.root.querySelector('[data-testid="combo-more"]')?.textContent).toBe('400 more options - type to narrow')
     mounted.unmount()
@@ -925,12 +925,12 @@ describe('combo render window', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-more"]')!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-600')
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('option-600')
     expect(optionLabels(mounted.root)[0]).toBe('option-450')
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-earlier"]')!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-449')
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('option-449')
     expect(optionLabels(mounted.root)[0]).toBe('option-150')
     mounted.unmount()
   })
@@ -939,15 +939,15 @@ describe('combo render window', () => {
     const values = Array.from({ length: 1000 }, (_, index) => `option-${index}`)
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: values } }, 'option-500'))
     await flushMicrotasks()
-    const firstRow = mounted.root.querySelector<HTMLElement>('.combo-option')!
+    const firstRow = mounted.root.querySelector<HTMLElement>('[data-entry-kind="option"]')!
     expect(firstRow.textContent).toBe('option-300')
 
     // Re-anchoring on hover would rebuild the rows starting at option-150,
     // moving the list under the stationary pointer.
     firstRow.dispatchEvent(new MouseEvent('mouseenter'))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-option.active')?.textContent).toBe('option-300')
-    expect(mounted.root.querySelector<HTMLElement>('.combo-option')).toBe(firstRow)
+    expect(mounted.root.querySelector('[data-entry-kind="option"].active')?.textContent).toBe('option-300')
+    expect(mounted.root.querySelector<HTMLElement>('[data-entry-kind="option"]')).toBe(firstRow)
     expect(mounted.root.querySelector('[data-testid="combo-earlier"]')?.textContent).toBe('300 earlier options')
     mounted.unmount()
   })
@@ -962,7 +962,7 @@ describe('combo render window', () => {
     search.dispatchEvent(new Event('input', { bubbles: true }))
     await flushMicrotasks()
     // option-99 plus option-990 through option-999
-    expect(mounted.root.querySelectorAll('.combo-option')).toHaveLength(11)
+    expect(mounted.root.querySelectorAll('[data-entry-kind="option"]')).toHaveLength(11)
     expect(mounted.root.querySelector('[data-testid="combo-earlier"]')).toBeNull()
     expect(mounted.root.querySelector('[data-testid="combo-more"]')).toBeNull()
     mounted.unmount()

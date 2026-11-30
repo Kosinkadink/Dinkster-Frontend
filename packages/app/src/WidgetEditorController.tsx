@@ -446,7 +446,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const HostUiEditor = () => (
     <div
       ref={bindHostUiPopover}
-      class="widget-editor floating-surface widget-editor-popover widget-editor-host-ui"
+      class="widget-editor floating-surface widget-editor-popover"
       data-testid="widget-editor"
       data-editor-target={ed.target.kind}
       data-editor-mode={ed.spec?.widgetType ?? 'raw'}

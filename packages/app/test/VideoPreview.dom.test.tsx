@@ -78,16 +78,16 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 - 24 frames')
-  expect(root.querySelector('.video-preview-frame')).not.toBeNull()
+  expect(root.querySelector('[data-testid="video-preview-frame"]')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
-  expect(root.querySelector('.video-preview-frame')).toBeNull()
+  expect(root.querySelector('[data-testid="video-preview-frame"]')).toBeNull()
   next.click()
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 - 24 frames'))
   setMedia({ ...media(), src: 'blob:replacement' })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
-  expect(root.querySelector('.video-preview-frame')).toBeNull()
+  expect(root.querySelector('[data-testid="video-preview-frame"]')).toBeNull()
 })
 
 it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop rather than a browser anchor', async (kind) => {
@@ -112,7 +112,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   try {
     if (kind === 'frame') {
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
-      await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="video-preview-frame"]')).not.toBeNull())
     }
     const link = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
     expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
