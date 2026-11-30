@@ -4425,7 +4425,7 @@ export class AppState {
     const sourceRevision = tab.store.revision
     const registry = (): SchemaRegistry | undefined => {
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
-      return live ? this.registryForTab(live) : undefined
+      return live ? this.registryForTab(live) ?? this.keptRegistryForTab(live) : undefined
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -7006,7 +7006,7 @@ export class AppState {
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution)
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === document.lineage)
-      return tab ? this.registryForTab(tab) : initialRegistry
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : initialRegistry
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -7136,21 +7136,21 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+    if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
   }
 
   /** A person's edit and its newly caused numeric corrections share one undo step. */
-  dispatchEditTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation)
+  dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
-    if (prepared === undefined) return this.dispatchTo(tab, invocation)
+    if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
-      this.reportProblems(tab.id, prepared.diagnostics)
+      reportFailure(prepared.diagnostics)
       return prepared
     }
     if (prepared.forward.length === 0) return prepared.commit()
@@ -7161,7 +7161,7 @@ export class AppState {
       JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
     if (fixes.length === 0) {
       const outcome = prepared.commit()
-      if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
       return outcome
     }
     let stored: Extract<CommandOutcome, { ok: true }> | undefined
@@ -7173,7 +7173,7 @@ export class AppState {
     }).then((outcome): CommandOutcome => {
       if (stored !== undefined) return stored
       const diagnostics = [diag('error', 'command', 'problemFix.editRefused', outcome.message ?? t('problemFix.workflowChanged'))]
-      this.reportProblems(tab.id, diagnostics)
+      reportFailure(diagnostics)
       return { ok: false, diagnostics }
     })
   }
@@ -7551,7 +7551,7 @@ export class AppState {
     const report = (d: Diagnostic) => this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d])
     const sessionRegistry = (): SchemaRegistry | undefined => {
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === owner)
-      return tab ? this.registryForTab(tab) : undefined
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : undefined
     }
     const sessionResolver = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => sessionRegistry()?.resolve(type), {
@@ -11539,7 +11539,14 @@ export class AppState {
    */
   executionForTab(tab: Tab): ExecutionState | undefined {
     if (tab.execution) return this.store.get(tab.execution)
-    return this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
+    const execution = this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
+    if (!execution?.resolvedSecretErrors?.length) return execution
+    const resolved = new Set(execution.resolvedSecretErrors)
+    const errors = execution.errors.filter((error) => !resolved.has(error))
+    const repairedNodes = new Set(execution.resolvedSecretErrors.map((error) => error.data?.['runtimeId']))
+    for (const error of errors) repairedNodes.delete(error.data?.['runtimeId'])
+    return { ...execution, errors, nodes: Object.fromEntries(Object.entries(execution.nodes)
+      .filter(([id, progress]) => progress.state !== 'error' || !repairedNodes.has(id))) }
   }
 
   /**

@@ -14,6 +14,7 @@ import { Check, ChevronDown } from 'lucide-solid'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
+import { ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 
 export interface ProductSelectOption {
@@ -43,6 +44,7 @@ export function ProductSelect(
     readonly onChange?: (value: string) => void
     readonly onSelect?: (value: string) => void
     readonly name?: string
+    readonly placeholder?: string
   } & (
       | {
           readonly editable: true
@@ -61,10 +63,11 @@ export function ProductSelect(
     'onChange',
     'onSelect',
     'name',
+    'editable',
+    'placeholder',
     'id',
     'disabled',
     'ref',
-    'editable',
   ])
   const id = createUniqueId()
   const triggerId = () => local.id ?? `select-${id}`
@@ -74,8 +77,9 @@ export function ProductSelect(
   const value = () =>
     local.value ??
     chosen() ??
-    local.options.find((option) => !option.disabled)?.value ??
-    ''
+    (local.editable
+      ? ''
+      : (local.options.find((option) => !option.disabled)?.value ?? ''))
   const [open, setOpen] = createSignal(false)
   const [active, setActive] = createSignal(-1)
   const pointer = createListPointer(setActive)
@@ -144,9 +148,11 @@ export function ProductSelect(
   }
   const move = (delta: -1 | 1) => {
     const count = local.options.length
-    const start = open() ? active() : initial()
+    const start = open() ? active() : local.editable ? -1 : initial()
     for (let offset = 1; offset <= count; offset++) {
-      const next = (start + delta * offset + count) % count
+      const next =
+        ((start < 0 && delta === -1 ? 0 : start) + delta * offset + count) %
+        count
       if (enabled(next)) {
         if (!open()) show(next)
         else setActive(next)
@@ -187,14 +193,19 @@ export function ProductSelect(
       else setActive(next)
       return
     }
-    if (event.key === 'Enter' || (event.key === ' ' && !local.editable)) {
-      if (local.editable && !open()) return
-      event.preventDefault()
-      if (open()) pick(active())
-      else if (!local.editable) show()
+    if (local.editable) {
+      if (event.key === 'Enter' && open() && enabled(active())) {
+        event.preventDefault()
+        pick(active())
+      }
       return
     }
-    if (local.editable) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      if (open()) pick(active())
+      else show()
+      return
+    }
     if (
       event.key.length !== 1 ||
       event.ctrlKey ||
@@ -224,7 +235,8 @@ export function ProductSelect(
     const selected = value()
     if (local.disabled) close()
     if (!open()) return
-    if (!enabled(active())) setActive(initial())
+    if (!enabled(active()) && !(local.editable && active() === -1))
+      setActive(initial())
     void [options, selected]
     pointer.shouldReveal()
     queueMicrotask(() => {
@@ -313,21 +325,26 @@ export function ProductSelect(
           </button>
         }
       >
-        <span class="dinkster-select-editable">
-          <input
-            {...(button as JSX.InputHTMLAttributes<HTMLInputElement>)}
+        <div class="dinkster-editable-select">
+          <ProductTextInput
             ref={(element) => {
               trigger = element
               if (props.editable && typeof props.ref === 'function')
                 props.ref(element)
             }}
             id={triggerId()}
-            class="dinkster-input"
-            value={value()}
             disabled={local.disabled}
+            value={value()}
+            placeholder={local.placeholder}
+            autofocus={button.autofocus}
+            autocomplete="off"
+            spellcheck={false}
             role="combobox"
             aria-autocomplete="list"
-            aria-haspopup="listbox"
+            aria-label={button['aria-label']}
+            aria-labelledby={button['aria-labelledby']}
+            aria-describedby={button['aria-describedby']}
+            aria-invalid={button['aria-invalid']}
             aria-expanded={open()}
             aria-controls={open() ? listId : undefined}
             aria-activedescendant={
@@ -340,12 +357,12 @@ export function ProductSelect(
             onInput={(event) => {
               const next = event.currentTarget.value
               setChosen(next)
-              close()
               local.onChange?.(next)
+              show(-1)
             }}
           />
           <ChevronDown class="dinkster-icon" aria-hidden="true" />
-        </span>
+        </div>
       </Show>
       <Show when={open()}>
         <Portal mount={trigger.closest('dialog') ?? document.body}>
