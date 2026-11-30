@@ -140,7 +140,7 @@ export function adminView(options: AdminOptions) {
         (cause.status === 401 || cause.status === 403)
       throw new PageLoadError(
         accessDenied
-          ? 'Could not load administration. You do not have access.'
+          ? 'You do not have access to administration'
           : 'Could not load administration',
         !accessDenied,
       )

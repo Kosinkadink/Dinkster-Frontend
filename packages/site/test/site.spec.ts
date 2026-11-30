@@ -164,7 +164,7 @@ test('administration waits for answers and retains controls while refreshing', a
     const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
     state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
   })
-  await expect(page.getByRole('alert')).toContainText('You do not have access.')
+  await expect(page.getByRole('alert')).toHaveText('You do not have access to administration')
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
   await expect(page.getByText('No changes yet.')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })

@@ -66,7 +66,7 @@ try {
       await page.screenshot({ path: `${out}/${name}-loading.png` })
     }
     if (state === 'failure' || state === 'denied') {
-      await expect(page.getByRole('alert')).toContainText(state === 'denied' ? 'You do not have access.' : 'Could not load administration')
+      await expect(page.getByRole('alert')).toContainText(state === 'denied' ? 'You do not have access to administration' : 'Could not load administration')
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(state === 'denied' ? 0 : 1)
     } else {
       await expect(page.locator('.dinkster-page-load-answer')).toBeVisible()
