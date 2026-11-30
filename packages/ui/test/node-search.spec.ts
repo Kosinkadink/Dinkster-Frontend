@@ -64,6 +64,7 @@ test('ordinary empty node search omits empty groups and restores populated headi
 
 test('a dropped image wire offers compatible installed nodes and blueprints and names their target inputs', async ({ page }) => {
   await page.goto('/#node-search')
+  await page.clock.install()
   const search = page.getByTestId('node-search-wire')
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText([
     'Image Batch to Listinto batch', 'Image Statsinto image',
@@ -75,8 +76,13 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   await expect(dot).toBeVisible()
   await expect(dot.locator('circle')).toHaveAttribute('fill', '#64B5F6')
   const chip = search.getByRole('group', { name: 'Takes image', exact: true })
-  await expect(chip).toHaveAttribute('title', 'Takes image')
+  await expect(chip).not.toHaveAttribute('title')
   await expect(chip).toHaveText('image')
+  await chip.hover()
+  await page.clock.fastForward(1000)
+  await expect(page.getByRole('tooltip')).toHaveText('Takes image')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   expect(await chip.evaluate((element) => {
     const dot = element.querySelector('svg')!.getBoundingClientRect()
     const word = element.querySelector('.dinkster-search-type-label > span')!.getBoundingClientRect()

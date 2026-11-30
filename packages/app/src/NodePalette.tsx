@@ -44,6 +44,9 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly schema?: NodeSchema
+  /** Wire capabilities for frontend utilities that have no node schema. */
+  readonly acceptsAnyType?: boolean
+  readonly givesAnyType?: boolean
   /** Blueprint descriptor and its pack or saved library record. */
   readonly blueprint?:
     | { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
@@ -210,7 +213,8 @@ export function NodePalette(props: {
         }
         return (!typed || hintsMatchPortFilters(hints, filters)) && (!picked || hintsMatchPortFilters(hints, selected))
       }
-      return !typed && entry.kind === 'utility'
+      return ((filters.inputs?.length ?? 0) + selected.inputs.length === 0 || entry.acceptsAnyType === true) &&
+        ((filters.outputs?.length ?? 0) + selected.outputs.length === 0 || entry.givesAnyType === true)
     })
     if (filters.text !== '') return rankSearch(filters.text, pool, (entry) => entry.fields, { limit: 200, nameOf: (entry) => entry.name })
     const recent = recentFirst(pool, (entry) => entry.type, props.recentTypes(), entries().length)
@@ -291,6 +295,39 @@ export function NodePalette(props: {
   }
   const typeShape = (type: string) => cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' as const : 'circle' as const
   let searchInput!: HTMLInputElement
+  const changeQuery = (value: string) => {
+    const start = searchInput.selectionStart ?? value.length
+    const end = searchInput.selectionEnd ?? start
+    const selectionDirection = searchInput.selectionDirection ?? undefined
+    let nextStart = start
+    let nextEnd = end
+    const added: { direction: 'takes' | 'gives'; type: string }[] = []
+    const text = value.replace(/(?<!\S)(in|out):(\S+)\s/gi, (token: string, prefix: string, name: string, offset: number) => {
+      const side = prefix.toLowerCase() === 'in' ? 'in' : 'out'
+      const known = typeOptions(side).filter((type) => {
+        const canonical = type.toLowerCase()
+        return canonical === name.toLowerCase() || canonical.slice(canonical.lastIndexOf('.') + 1) === name.toLowerCase()
+      })
+      if (known.length !== 1) return token
+      const type = known[0]!
+      const direction = side === 'in' ? 'takes' : 'gives'
+      const drop = props.anchor.linkDrop
+      const wireSelected = drop !== undefined && (drop.seeking === 'in' ? 'takes' : 'gives') === direction &&
+        typeExprCanonicalLabel(drop.anchorType) === type
+      if (!wireSelected && ![...requirements(), ...added].some((item) => item.direction === direction && item.type === type))
+        added.push({ direction, type })
+      nextStart -= Math.min(token.length, Math.max(0, start - offset))
+      nextEnd -= Math.min(token.length, Math.max(0, end - offset))
+      return ''
+    })
+    if (added.length > 0) setRequirements((items) => [...items, ...added])
+    setQuery(text)
+    setCurrent(undefined)
+    if (text !== value) {
+      searchInput.value = text
+      searchInput.setSelectionRange(nextStart, nextEnd, selectionDirection)
+    }
+  }
   const typeMenu = (direction: 'takes' | 'gives') => {
     const wireType = () => {
       const drop = props.anchor.linkDrop
@@ -357,7 +394,7 @@ export function NodePalette(props: {
       </Show>
       <ProductSearch label={message(props.replacement !== undefined ? 'palette.replace.action' : 'palette.action.addNode')}
         placeholder={message(props.replacement !== undefined ? 'palette.replace.placeholder' : 'palette.search.addNodePlaceholder')}
-        query={query()} onQuery={(value) => { setQuery(value); setCurrent(undefined) }}
+        query={query()} onQuery={changeQuery}
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[
           ...(props.anchor.linkDrop === undefined ? [] : [{

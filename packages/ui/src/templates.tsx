@@ -494,7 +494,8 @@ export function ProductTemplateDetail(props: {
                   <li class="dinkster-template-model">
                     <span
                       class="dinkster-template-model-name"
-                      title={model.name}
+                      data-tooltip-label={model.name}
+                      data-tooltip-visible-label
                     >
                       {model.name}
                     </span>

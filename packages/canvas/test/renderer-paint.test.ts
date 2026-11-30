@@ -1316,6 +1316,42 @@ describe('viewport culling regressions', () => {
 })
 
 describe('lens capability paint', () => {
+  it('keeps type text between the pin names, shortening the type before either name', () => {
+    for (const name of ['IMAGE', 'seg-pack.SEGS', 'pack.AVeryLongTypeNameThatCannotFitInAnOrdinaryNode']) {
+      const schema: NodeSchema = {
+        type: 'Pair', displayName: 'Pair', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'in', displayName: 'incoming', type: typed(name), optional: false },
+          { kind: 'output', id: 'out', displayName: 'out', type: typed(name) },
+        ],
+      }
+      const loaded = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'lens-labels', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Labels', nextOrdinal: 2,
+          nodes: { pair: { id: 'pair', type: 'Pair', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+        view: { graphs: {} },
+      })
+      const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+        tokens: defaultTokens, measure, widgetMeasure })
+      const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))
+      const texts = calls.filter((call) => call.method === 'fillText')
+      const input = texts.find((call) => call.args[0] === 'incoming')!
+      const output = texts.find((call) => call.args[0] === 'out')!
+      const type = texts.find((call) => call.font.startsWith('600 10px'))!
+      expect(input).toBeDefined()
+      expect(output).toBeDefined()
+      expect(type).toBeDefined()
+      expect(String(type.args[0]).length).toBeGreaterThan(0)
+      const typeLeft = Number(type.args[1]) - String(type.args[0]).length * 6
+      const outputLeft = Number(output.args[1]) - 'out'.length * 6
+      expect(Number(type.args[1])).toBeLessThan(outputLeft)
+      if (Math.abs(Number(input.args[2]) - Number(type.args[2])) < defaultTokens.rowHeight / 2)
+        expect(typeLeft).toBeGreaterThan(Number(input.args[1]) + 'incoming'.length * 6)
+      expect(typeLeft).toBeGreaterThanOrEqual(scene.nodes[0]!.x + defaultTokens.padX)
+      if (name.includes('VeryLong')) expect(String(type.args[0])).toMatch(/\.\.\.$/)
+    }
+  })
+
   it('paints retained type adornments only when the capability is active', () => {
     const scene = emptyScene({ links: [typedLensLink('typed', 'FLOAT')] })
     const active = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))

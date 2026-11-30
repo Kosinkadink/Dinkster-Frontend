@@ -12,12 +12,148 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
-it('assigns an observed child inside its parent and refuses stale undo without losing another folder', async () => {
+it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
+  const locations = ['models', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'readwrite' as const, visibility: 'default-on' as const }))
+  let destination = 'models'
+  let available = true
+  let changed = () => {}
+  const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      const body = path === '/api/models/settings' ? {
+        settings: { version: 1, locations, downloadLocation: destination },
+        locations: locations.map((row, index) => ({ ...row, enabled: true, active: true, mounts: [],
+          space: available ? { status: 'available', filesystem: row.id, freeBytes: (index + 1) * 1024 ** 3 } : { status: 'unavailable' },
+        })), revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+      } : { mounts: [], mountChangesAllowed: true }
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+    } })
+  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
+  await vi.waitFor(() => expect(row('models').textContent).toContain('Downloads land here - 1 GB free'))
+  expect(row('archive').textContent).not.toContain('free')
+  destination = 'archive'; changed()
+  await vi.waitFor(() => expect(row('archive').textContent).toContain('Downloads land here - 2 GB free'))
+  expect(row('models').textContent).not.toContain('free')
+  available = false; changed()
+  await vi.waitFor(() => expect(row('archive').textContent).not.toContain('free'))
+  expect(row('archive').textContent).toContain('Downloads land here')
+})
+
+it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {
+  const app = new AppState()
+  const active = app.backends.get()[0]!
+  const selected = app.addBackend('http://storage-restart.test', 'Storage engine', false, 'dinkster', false)!
+  if (selected.protocol !== 'dinkster') throw new Error('Native backend missing')
+  const location = { id: 'empty', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
+  let required = true
+  let mountRequired = false
+  let operator = true
+  let refused = false
+  let queued = 0
+  let running: string[] = []
+  let queueUnavailable = false
+  let release!: () => void
+  const restarted = new Promise<void>((resolve) => { release = resolve })
+  const requests: string[] = []
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    const request = new URL(url)
+    if (request.pathname === '/api/mounts') return json({ mounts: [], mountChangesAllowed: true, restartRequired: mountRequired })
+    if (request.pathname === '/api/mounts/locations') return json({ mounts: [] })
+    if (request.pathname === '/api/models/locations/empty/children') return json({
+      location: 'empty', revision: 'saved', knownKinds: [], children: { status: 'available', entries: [] },
+    })
+    if (request.pathname === '/memory/status') return queueUnavailable ? json({}, 503) : json({
+      devices: {}, queue: { queued, running, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
+    })
+    if (request.pathname === '/api/models/settings') return operator ? json({
+      settings: { version: 1, locations: [location], downloadLocation: null },
+      locations: [{ ...location, mounts: [], enabled: true, active: !required }], revision: 'saved', project: 'default',
+      changesAllowed: true, restartRequired: required, pendingRemovals: [],
+    }) : json({ error: 'operator-required' }, 403)
+    if (request.pathname === '/supervisor/engine/restart') {
+      requests.push(`${init?.method} ${request.origin}`)
+      if (refused) return json({ error: 'restart-unavailable', message: 'Engine restart refused' }, 409)
+      await restarted
+      return json({ protocol: 1, state: 'starting' })
+    }
+    if (request.pathname === '/supervisor/status') return json({ protocol: 1, state: 'ready' })
+    throw new Error(`Unexpected request: ${url}`)
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
+  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
+  Object.assign(selected.connection, { status })
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
+  disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
+  const notice = () => root.querySelector('[data-testid="storage-restart-required"]')
+  const action = () => notice()?.querySelector<HTMLButtonElement>('button')
+  await vi.waitFor(() => expect(notice()?.textContent).toContain('Restart the engine to use these folder changes'))
+  expect(action()).toBeNull()
+  selected.supervisor.set({ protocol: 1, state: 'ready' })
+  expect(action()?.textContent).toBe('Restart engine')
+  const dialog = () => document.querySelector('dialog')
+  const dialogButton = (label: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
+  for (const work of ['queued', 'running']) {
+    queued = work === 'queued' ? 1 : 0
+    running = work === 'running' ? ['another-client-workflow'] : []
+    action()!.click()
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('The running workflow stops and is not resumed.'))
+    expect(requests).toEqual([])
+    expect(dialog()?.textContent).toContain('Restart the engine?')
+    dialogButton('Cancel').click()
+    expect(dialog()).toBeNull()
+  }
+  refused = true
+  action()!.click()
+  await vi.waitFor(() => expect(dialog()).not.toBeNull())
+  dialogButton('Restart engine').click()
+  await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
+  expect(notice()?.textContent).toContain('Could not restart the engine')
+  expect(action()?.textContent).toBe('Try again')
+  expect(requests).toEqual(['POST http://storage-restart.test'])
+  queued = 0; running = []; queueUnavailable = true
+  action()!.click()
+  await vi.waitFor(() => expect(action()?.textContent).toBe('Try again'))
+  expect(requests).toHaveLength(1)
+  refused = false; queueUnavailable = false
+  action()!.click()
+  expect(action()).toBeNull()
+  await vi.waitFor(() => expect(requests).toHaveLength(2))
+  status.set('reconnecting')
+  expect(notice()?.textContent).toContain('Restart the engine to use these folder changes')
+  expect(action()).toBeNull()
+  status.set('connected')
+  release()
+  await vi.waitFor(() => expect(app.logs.get().filter((row) => row.message === 'requesting engine restart')).toHaveLength(2))
+  expect(notice()).not.toBeNull()
+  expect(action()).toBeNull()
+  required = false
+  status.set('reconnecting')
+  status.set('connected')
+  await vi.waitFor(() => expect(notice()).toBeNull())
+  const row = root.querySelector('[data-model-location="empty"]')!
+  expect(row.textContent).toContain('0 models')
+  row.querySelector<HTMLButtonElement>('.dinkster-row-main[aria-expanded="false"]')!.click()
+  await vi.waitFor(() => expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull())
+  expect(row.textContent).not.toContain('Show these models')
+  expect(row.textContent).not.toContain('No model kinds reported yet.')
+  mountRequired = true; operator = false
+  status.set('reconnecting')
+  status.set('connected')
+  await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
+  expect(notice()).toBeNull()
+})
+
+it('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder', async () => {
   const parent = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
-  const other = { ...parent, id: 'models-backup', path: '/models-backup' }
+  const other = { ...parent, id: 'models-seedvr2', path: '/models-backup' }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [parent, other], downloadLocation: null },
-    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: row.id === 'models' ? ['models-portraits'] : [] })),
+    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: row.id === 'models' ? ['models-seedvr2-portraits'] : [] })),
     revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
   }
   let unavailable = false
@@ -26,20 +162,22 @@ it('assigns an observed child inside its parent and refuses stale undo without l
     fetchFn: async (url, init) => {
       const path = new URL(url).pathname
       if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
-        { id: 'models-portraits', path: '/models/portraits', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
+        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
         ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7 })),
       ], mountChangesAllowed: true })
       if (path === '/api/models/settings' && init?.method === 'PUT') {
         const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
         if (body.revision !== state.revision) return json({ error: 'Model folders changed' }, 409)
-        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: true, mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-portraits'] : [] })) }
+        if (body.settings.locations.some((row) => !/^[a-z0-9][a-z0-9-]*$/.test(row.id))) return json({ error: 'Invalid mount id' }, 400)
+        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: true, mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-seedvr2-portraits'] : [] })) }
         return json(state)
       }
       if (path === '/api/models/settings') return json(state)
       if (path === '/api/models/locations/models/children') return json({ location: 'models', revision: state.revision,
         knownKinds: ['model/lora', 'model/vae'], children: unavailable ? { status: 'unavailable', reason: 'permission-denied' } : { status: 'truncated', entries: [
           { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
-          { name: 'portraits', kinds: [], state: 'available' },
+          { name: 'SEEDVR2', kinds: [], state: 'available' },
+          { name: 'SEEDVR2_Pro', kinds: [], state: 'available' },
           { name: 'style-experiments', kinds: [], state: 'available' },
           { name: 'outside', kinds: [], state: 'symlink' },
           { name: 'denied', kinds: [], state: 'unavailable' },
@@ -47,8 +185,15 @@ it('assigns an observed child inside its parent and refuses stale undo without l
       throw new Error(`Unexpected request: ${path}`)
     } })
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ modelLocationId: 'models' }} />, root))
+  let selectedModelLocation: string | undefined
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onOpenModels={(id) => { selectedModelLocation = id }} focus={{ modelLocationId: 'models' }} />, root))
   await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
+  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('Other sub-folders'))!
+  expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
+  expect(otherFolders().textContent).toContain('4')
+  expect(root.querySelector('[data-model-child]')).toBeNull()
+  expect(root.textContent).not.toContain('Show these models')
+  otherFolders().click()
   expect(root.textContent).not.toContain('This list is incomplete.')
   expect(root.textContent).not.toContain('outside')
   expect(root.querySelector('[data-model-child="denied"]')?.textContent).toContain('Could not read')
@@ -57,14 +202,16 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   const parentRow = () => root.querySelector('[data-model-location="models"]')!
   const childNames = () => [...parentRow().querySelectorAll('[data-model-child]')].map((row) => row.getAttribute('data-model-child'))
   const before = childNames()
+  button('Show these models').click()
+  expect(selectedModelLocation).toBe('models')
   expect(parentRow().textContent).toContain('7 models')
-  root.querySelector<HTMLButtonElement>('[data-model-child="portraits"] button')!.click()
+  root.querySelector<HTMLButtonElement>('[data-model-child="SEEDVR2"] button')!.click()
   button('LoRAs').click()
   await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
-  expect(state.settings.locations[2]).toEqual({ id: 'models-portraits', path: '/models/portraits', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
-  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Not this kind'))
-  expect(root.querySelector('[data-model-location="models-portraits"]')).toBeNull()
-  expect(parentRow().querySelector('[data-model-location="models-backup"]')).toBeNull()
+  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-2', path: '/models/SEEDVR2', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="SEEDVR2"]')?.textContent).toContain('Not this kind'))
+  expect(root.querySelector('[data-model-location="models-seedvr2-2"]')).toBeNull()
+  expect(parentRow().querySelector('[data-model-location="models-seedvr2"]')).toBeNull()
   expect(childNames()).toEqual(before)
   expect(parentRow().textContent).toContain('7 models')
   expect(root.querySelector('.dinkster-toast-message')).toBeNull()
@@ -76,27 +223,42 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   button('Not this kind').click()
   await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
   expect(state.settings.readFoldersWhileRunning).toBe(true)
-  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Set kind'))
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="SEEDVR2"]')?.textContent).toContain('Set kind'))
   expect(childNames()).toEqual(before)
   expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.querySelector('.dinkster-toast-message')).toBeNull()
+  otherFolders().click()
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+  expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
+  expect(childNames()).toEqual([])
+  otherFolders().click()
+  root.querySelector<HTMLButtonElement>('[data-model-child="SEEDVR2_Pro"] button')!.click()
+  button('LoRAs').click()
+  await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
+  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-pro', path: '/models/SEEDVR2_Pro', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="SEEDVR2_Pro"]')?.textContent).toContain('Not this kind'))
+  button('Not this kind').click()
+  await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
   unavailable = true
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+  expect(otherFolders().getAttribute('aria-expanded')).toBe('true')
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
   expect(parentRow().textContent).toContain('7 models')
   expect(parentRow().textContent).not.toContain('This folder cannot be reached')
-  expect(root.querySelector('[data-model-child="portraits"]')).toBeNull()
+  expect(root.querySelector('[data-model-child="SEEDVR2"]')).toBeNull()
   button('Try again').click()
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
-it('loads the current account folders when account discovery supersedes the startup read', async () => {
+it('loads the current account folders when an account switch supersedes the startup read', async () => {
   let release!: (response: Response) => void
   let started!: () => void
   const pending = new Promise<Response>((resolve) => { release = resolve })
   const reading = new Promise<void>((resolve) => { started = resolve })
   let startup = true
+  let principalRevision = 'local'
   const mounts = [{ id: 'current', mode: 'read', state: 'ready', path: '/current' }]
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   const connection = new DinksterConnection({
@@ -104,7 +266,7 @@ it('loads the current account folders when account discovery supersedes the star
     fetchFn: async (url) => {
       const path = new URL(url).pathname
       if (path === '/api/account') return json({ available: true, canStartSignIn: true, signInUnavailableReason: null,
-        signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' })
+        signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision })
       if (path === '/api/mounts') {
         if (startup) { startup = false; started(); return pending }
         return json({ mounts, mountChangesAllowed: true })
@@ -117,9 +279,11 @@ it('loads the current account folders when account discovery supersedes the star
       throw new Error(`Unexpected request: ${path}`)
     },
   })
+  await connection.accountStatus()
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   await reading
+  principalRevision = 'another-account'
   await connection.accountStatus()
   release(json({ mounts: [{ id: 'obsolete', mode: 'read', state: 'ready' }], mountChangesAllowed: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-mount-id="current"]')).not.toBeNull())
@@ -217,7 +381,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
   expect(root.querySelector('[data-model-location="models"] [aria-expanded="true"]')).not.toBeNull()
-  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('No model kinds reported yet.')
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).not.toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
   retry(root.querySelector('[data-model-location="studio"]')!)
@@ -543,6 +707,22 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   expect(total()).toBe('15.8 KB')
   expect(widths()[0]).toBeCloseTo(8192 / 16128 * 100)
   expect(widths()[2]).toBeCloseTo(3072 / 16128 * 100)
+
+  for (const index of [0, 1, 2, 7]) {
+    const size = mounts[index]!.folderSize!
+    if (size.status !== 'available') throw new Error('Missing fixture size')
+    mounts[index] = { ...mounts[index]!, folderSize: { ...size, hardlinks: { shared: 1024 } } }
+  }
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '2 KB', '768 B']))
+  expect(total()).toBe('13.8 KB')
+  expect(widths()[2]).toBeCloseTo(2048 / 15104 * 100)
+  for (const index of [0, 1, 2, 7]) {
+    const size = mounts[index]!.folderSize!
+    if (size.status !== 'available') throw new Error('Missing fixture size')
+    const { hardlinks: _, ...unshared } = size
+    mounts[index] = { ...mounts[index]!, folderSize: unshared }
+  }
 
   mounts[1] = { ...mounts[1]!, folderSize: { status: 'unavailable' } }
   changed()

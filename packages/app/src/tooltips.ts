@@ -303,7 +303,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(note === undefined ? {} : { note }),
       lines: [...incoming, ...stored, ...(!t.connected && saveTarget ? [
         ...(input?.tooltip ? [input.tooltip] : []),
-        translate('saveTargetWidget.naming', { suffix: typeof options['suffix'] === 'string' ? options['suffix'] : '' }),
+        typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
+          ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })
+          : translate('saveTargetWidget.naming'),
       ] : [])],
       ...(opts.detailed && detail.length ? { detail } : {}),
       ...(context.measureLine === undefined && (incomingReadout.length > 1 || storedReadout.length > 1) ? { fit: (lines: number, measureLine: (text: string) => number) =>

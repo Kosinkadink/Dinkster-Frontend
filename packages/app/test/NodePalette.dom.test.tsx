@@ -113,6 +113,40 @@ describe('NodePalette shared search', () => {
       } finally { view.dispose() }
     }
   })
+
+  it('keeps any-type wire utilities but not portless utilities for typed and picked requirements', async () => {
+    const reroute: PaletteEntry = {
+      type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility',
+      acceptsAnyType: true, givesAnyType: true,
+      fields: [{ text: 'Reroute', weight: 3 }],
+    }
+    const note: PaletteEntry = {
+      type: 'note', name: 'Note', category: 'Utility', kind: 'utility',
+      fields: [{ text: 'Note', weight: 3 }],
+    }
+    const inputOnly: PaletteEntry = { ...reroute, type: 'sink', name: 'Sink', givesAnyType: false }
+    const view = mount(() => [reroute, note, inputOnly, entry('image', 'Image node', 'Image', 'IMAGE', 'IMAGE')])
+    const results = () => rows(view.root).map((row) => row.dataset.key).sort()
+    try {
+      for (const [prefix, label, expected] of [
+        ['in', 'Takes', ['entry:image', 'entry:reroute', 'entry:sink']],
+        ['out', 'Gives', ['entry:image', 'entry:reroute']],
+      ] as const) {
+        view.search(`${prefix}:IMAGE`)
+        expect(results()).toEqual(expected)
+        view.search(`${prefix}:IMAGE `)
+        expect(button(view.root, `Remove ${label} IMAGE`)).toBeTruthy()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+        button(view.root, label).click()
+        await flush()
+        button(view.root, `${label} IMAGE`).click()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+      }
+    } finally { view.dispose() }
+  })
+
   it('orders pack types by shown names and finds both the shown name and canonical id', async () => {
     const view = mount(() => [
       entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),
@@ -243,13 +277,79 @@ describe('NodePalette shared search', () => {
       view.search('in:STRING node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both'])
       button(view.root, 'Remove Takes IMAGE').click()
-      expect(chips()).toEqual(['Gives LATENT'])
+      expect(chips()).toEqual(['Gives LATENT', 'Takes STRING'])
       expect(document.activeElement).toBe(view.input)
-      expect(view.input.value).toBe('in:STRING node')
+      expect(view.input.value).toBe('node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:mixed'])
       const trigger = button(view.root, 'Gives')
       expect(trigger.hasAttribute('title')).toBe(false)
       expect(trigger.textContent).toContain('Gives')
+    } finally { view.dispose() }
+  })
+
+  it('converts only whitespace-completed known requirements into picked chips without moving the remaining text or caret', async () => {
+    const commit = vi.fn()
+    const corpus: PaletteEntry[] = [entry('image', 'Image node'), entry('text', 'Text node', 'Text', 'STRING', 'STRING'),
+      entry('mixed', 'Mixed node', 'Text', 'STRING', 'LATENT'),
+      { type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility', fields: [{ text: 'Reroute', weight: 3 }] }]
+    const view = mount(() => corpus, { onCommit: commit })
+    const chips = () => [...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label'))
+    const results = () => rows(view.root).map((row) => row.dataset.key)
+    const edit = (text: string, start = text.length, end = start) => {
+      view.input.value = text
+      view.input.setSelectionRange(start, end)
+      view.input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }
+    try {
+      await flush()
+      edit('node in:iMaGe')
+      expect(chips()).toEqual([])
+      expect(results()).toEqual(['entry:image'])
+      key(view.input, 'ArrowDown')
+      key(view.input, 'Tab')
+      expect(chips()).toEqual([])
+      button(view.root, 'All').click()
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledExactlyOnceWith(corpus[0])
+      expect(view.input.value).toBe('node in:iMaGe')
+      edit('node in:iMaGe ')
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(view.input.value).toBe('node ')
+      expect(view.input.selectionStart).toBe(5)
+      expect(results()).toEqual(['entry:image'])
+      button(view.root, 'Remove Takes IMAGE').click()
+      expect(results().sort()).toEqual(['entry:image', 'entry:mixed', 'entry:text'])
+      button(view.root, 'Takes').click()
+      await flush()
+      button(view.root, 'Takes IMAGE').click()
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(results()).toEqual(['entry:image'])
+
+      edit('in:image node out:latent  tail', 9, 28)
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(view.input.value).toBe('node  tail')
+      expect([view.input.selectionStart, view.input.selectionEnd]).toEqual([0, 8])
+      edit('node in:IMAGE\tout:LATENT\t')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(view.input.value).toBe('node ')
+      expect(results()).toEqual(['entry:image'])
+      edit('in: in:IM in:unknown kind:node ordinary ')
+      expect(view.input.value).toBe('in: in:IM in:unknown kind:node ordinary ')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      edit('')
+      key(view.input, 'ArrowLeft')
+      key(view.input, 'ArrowRight')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      key(view.input, 'Backspace')
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(view.input.value).toBe('')
+      key(view.input, 'Backspace')
+      expect(chips()).toEqual([])
+      edit('in:STRING out:LATENT ')
+      expect(results()).toEqual(['entry:mixed'])
+      button(view.root, 'Remove Takes STRING').click()
+      expect(results()).toEqual(['entry:image', 'entry:mixed'])
+      expect(document.activeElement).toBe(view.input)
     } finally { view.dispose() }
   })
 

@@ -236,6 +236,7 @@ export function ProductNumberInput(props: {
         class="product-number-field"
         data-testid={props.testId}
         type="text"
+        spellcheck={false}
         inputmode={props.inputMode ?? 'decimal'}
         role="spinbutton"
         aria-label={props.ariaLabel}

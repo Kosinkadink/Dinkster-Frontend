@@ -315,13 +315,13 @@ export function LogicalModelVariantFacts(props: {
         </div>
       </Show>
       <Show when={variant().compatibility.status === 'incompatible'}>
-        <ProductNotice tone="warning" class="logical-model-compatibility">
+        <ProductNotice tone="warning">
           <strong>{message('assets.logicalModel.incompatible')}</strong>
           <Show when={variant().compatibility.reason}>{(reason) => `: ${reason()}`}</Show>
         </ProductNotice>
       </Show>
       <Show when={variant().conflicts.length > 0}>
-        <ProductNotice tone="warning" class="logical-model-conflict" testId="logical-model-conflict">
+        <ProductNotice tone="warning" testId="logical-model-conflict">
           {message('assets.logicalModel.nameConflict')}
         </ProductNotice>
       </Show>

@@ -75,7 +75,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
             <div><dt>{message('assetConsent.summary.selected')}</dt><dd data-testid="asset-consent-selected-count">{selected().size}</dd></div>
           </dl>
         </section>
-        <Show when={selectable().length > 0 && !request()?.busy}><ProductNotice tone="warning" class="asset-decision-notice">{message('assetConsent.notice.available')}</ProductNotice></Show>
+        <Show when={selectable().length > 0 && !request()?.busy}><ProductNotice tone="warning">{message('assetConsent.notice.available')}</ProductNotice></Show>
         <ul class="asset-decision-list dinkster-list-rows" tabindex="0" aria-label={message('assetConsent.listAriaLabel')}>
           <For each={request()?.assets ?? []}>{(asset, index) => {
             const display = () => presentAssetPlan(asset, message)
@@ -105,8 +105,8 @@ export function AssetConsentDialog(props: { app: AppState }) {
             </li>
           }}</For>
         </ul>
-        <Show when={selectable().length === 0 && request()?.assets.some((asset) => !asset.disabledLocations?.length)}><ProductNotice tone="warning" class="asset-decision-notice">{message('assetConsent.notice.unresolvable')}</ProductNotice></Show>
-        <Show when={request()?.busy}><ProductNotice tone="status" class="asset-decision-notice" testId="asset-consent-progress">{request()?.enablingLocation ? message('assetConsent.enablingFolder', { folder: request()!.enablingLocation! }) : message('assetConsent.notice.busy')}</ProductNotice></Show>
+        <Show when={selectable().length === 0 && request()?.assets.some((asset) => !asset.disabledLocations?.length)}><ProductNotice tone="warning">{message('assetConsent.notice.unresolvable')}</ProductNotice></Show>
+        <Show when={request()?.busy}><ProductNotice tone="status" testId="asset-consent-progress">{request()?.enablingLocation ? message('assetConsent.enablingFolder', { folder: request()!.enablingLocation! }) : message('assetConsent.notice.busy')}</ProductNotice></Show>
         <ProductActionFooter status={<span role="status" aria-live="polite" data-testid="asset-consent-selection-status">{selectionStatus()}</span>}>
           <ProductButton data-testid="asset-consent-cancel" onClick={dismiss}>{message(request()?.busy ? 'assetConsent.action.dismiss' : 'assetConsent.action.cancel')}</ProductButton>
           <Show when={request()?.retry !== undefined}><ProductButton variant="primary" data-testid="asset-consent-acquire" disabled={request()?.busy === true || selected().size === 0} onClick={() => void request()?.retry?.([...selected()])}>

@@ -84,6 +84,41 @@ describe('deriveDataPanels: output rows', () => {
     expect(recordedTextOutputForNode(node('a'), { ...context, frozen: true })).toEqual({ text: 'hello' })
   })
 
+  it('keeps exact numeric strings in Data rows without treating them as text results', () => {
+    const digits = '18446744073709551615'
+    const context = {
+      execNodes: { a: done({ result: { typeId: 'INT', value: digits } }) },
+      runtimeIdsOf: (id: string) => [id],
+      frozen: true,
+    }
+    for (const typeId of ['INT', 'FLOAT', 'BOOLEAN']) {
+      const numeric = { ...context, execNodes: { a: done({ result: { typeId, value: digits } }) } }
+      expect(recordedTextOutputForNode(node('a'), numeric)).toBeNull()
+      expect(deriveDataPanels({ ...numeric, nodes: [node('a')] })['a']).toEqual([
+        { label: 'result', text: digits, tone: 'value' },
+      ])
+    }
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: { a: done({ result: { typeId: 'STRING', value: digits } }) },
+    })).toEqual({ text: digits })
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: { a: done({
+        result: { typeId: 'INT', value: digits },
+        text: { typeId: 'STRING', value: 'literal text' },
+      }) },
+    })).toEqual({ text: 'literal text' })
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: {
+        a: done({ result: { typeId: 'STRING', value: digits } }),
+        other: done({ result: { typeId: 'INT', value: digits } }),
+      },
+      runtimeIdsOf: () => ['a', 'other'],
+    })).toBeNull()
+  })
+
   it('suppresses ambiguous multiple-string and disagreeing-occurrence outputs', () => {
     const context = {
       execNodes: {
