@@ -131,6 +131,37 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('keeps portable arithmetic previews but abstains only for evaluated floating-point sums', () => {
+    const schema = mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 3 })
+    const preview = (expression: string, a: number | boolean = 7) => deriveMirrorEstimates(graph({
+      id: 'g0',
+      nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a']) },
+    }), () => schema).get('math')
+
+    expect(preview('21 * 2')?.outputs).toEqual({ float: 42, int: 42, boolean: true })
+    expect(preview('sum(a, 2)')?.outputs.int).toBe(9)
+    expect(preview('sum(values)', false)?.outputs.int).toBe(0)
+    expect(preview('sum(9007199254740992, 1) - 9007199254740992')?.outputs.int).toBe(1)
+    expect(preview('a / 2', -7)?.outputs.float).toBe(-3.5)
+    expect(preview('sum(a, 2)', 0.5)).toBeUndefined()
+    expect(preview('sum(values)', 0.5)).toBeUndefined()
+    expect(preview('sum(1e16, 1, -1e16)')).toBeUndefined()
+    expect(preview('sum(1e16, 3, -1e16)')).toBeUndefined()
+    expect(preview('sum(0.0, 1)')).toBeUndefined()
+    expect(preview('42 if True else sum(1.0, 2)')?.outputs.int).toBe(42)
+    expect(preview('int("ff", 16)')?.outputs.int).toBe(255)
+    expect(preview('a +')?.error).toBe('ends too early')
+
+    const producer: NodeSchema = { ...intSchema, type: 'FloatNode', body: [output('out', 'FLOAT')] }
+    const linked = graph({ id: 'g0', nodes: {
+      src: node('src', producer.type), math: node('math', schema.type, { expression: 'sum(a, 2)' }, ['a']),
+    }, links: { l1: link('l1', port('src', 'out'), member('math', 'a')) } })
+    const resolve = (type: string) => type === producer.type ? producer : schema
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 1 }).get('math')).toBeUndefined()
+    ;(linked.nodes['math']!.values as Record<string, unknown>)['expression'] = 'sum(a, a, 1, -a, -a)'
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => 4503599627370496 }).get('math')).toBeUndefined()
+  })
+
   it('previews current Math Expression outputs only from the inputs the expression needs', () => {
     const schema: NodeSchema = {
       ...mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 2 }),
