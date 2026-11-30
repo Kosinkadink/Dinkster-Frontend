@@ -10,8 +10,10 @@ import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
 import { problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
 export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
-  const actionLabel = (action: ProblemBoxAction): string => action === 'edit-field'
-    ? message('problemBox.editField')
+  const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
+    ? message('problems.action.setSecret')
+    : action === 'replace-secret' ? message('problems.action.replaceSecret')
+    : action === 'edit-field' ? message('problemBox.editField')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')
     : action === 'model-storage' ? message('problems.action.modelStorage')

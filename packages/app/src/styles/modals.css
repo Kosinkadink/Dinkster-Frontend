@@ -5,6 +5,16 @@
 .modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
 .modal-surface[open] { display: flex; flex-direction: column; }
 .modal-surface::backdrop { background: var(--dinkster-modal-backdrop); }
+.modal-surface[data-modal='settings'] { width: min(960px, calc(100vw - var(--dinkster-space-32))); height: min(760px, calc(100vh - var(--dinkster-space-32))); max-width: calc(100vw - var(--dinkster-space-32)); max-height: calc(100vh - var(--dinkster-space-32)); min-width: 0; }
+.modal-surface[data-modal='settings'] .dinkster-settings-sidebar { padding-top: var(--dinkster-space-16); }
+.modal-surface[data-modal='settings'] .dinkster-settings-sidebar > h1 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+.modal-surface[data-modal='settings'] .dinkster-settings-main { overflow: hidden; }
+.modal-surface[data-modal='settings'] .dinkster-settings-main > * { max-width: none; }
+.modal-surface[data-modal='settings'] .dinkster-settings-content { flex: 1; min-height: 0; overflow: auto; }
+.modal-surface[data-modal='settings'] .dinkster-settings[data-searching='true'] .dinkster-search { flex: 1; min-height: 0; }
+.modal-surface[data-modal='settings'] .dinkster-search-panel { overflow: hidden; }
+.modal-surface[data-modal='settings'] .dinkster-search-body { flex: 1; min-height: 0; }
+.modal-surface[data-modal='settings'] .dinkster-search-list { overflow: auto; }
 .modal-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .desktop-management-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }
 .desktop-management-message { margin: 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }

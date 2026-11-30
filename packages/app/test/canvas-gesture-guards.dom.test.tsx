@@ -81,11 +81,11 @@ describe('armed placement presentation', () => {
     expect((topLeft.y + geometry.headerHeight / 2) * zoom + viewport.y).toBe(pointerCss.y)
   })
 
-  it('arms ordinary nodes and blueprints while preserving immediate link and reroute picks', () => {
+  it('arms ordinary and wire-drop nodes while preserving immediate splice and reroute picks', () => {
     const anchor: PaletteAnchor = { x: 10, y: 20, worldX: 30, worldY: 40 }
     expect(palettePickCommitsImmediately('KSampler', anchor)).toBe(false)
     expect(palettePickCommitsImmediately('blueprint:pack/item', anchor)).toBe(false)
-    expect(palettePickCommitsImmediately('KSampler', { ...anchor, linkDrop: {} as never })).toBe(true)
+    expect(palettePickCommitsImmediately('KSampler', { ...anchor, linkDrop: {} as never })).toBe(false)
     expect(palettePickCommitsImmediately('KSampler', { ...anchor, splice: {} as never })).toBe(true)
     expect(palettePickCommitsImmediately('__dinkster.reroute', anchor)).toBe(true)
   })

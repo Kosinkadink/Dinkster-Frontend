@@ -295,6 +295,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
  */
 export interface WidgetDescriptorSpec {
   readonly widgetType: string
+  /** Editors: unfolded opens initially, preview replaces the preview area, fromInputs permits input-backed display. */
   readonly options: Readonly<Record<string, unknown>>
   /** Scalar presentation retained by a one-level primitive LIST widget. */
   readonly element?: WidgetDescriptorSpec
@@ -609,6 +610,8 @@ export interface InputSpec extends PortSpecBase {
   readonly forceInput?: boolean
   /** A field with no input pin (declared `pin=False`); values and output taps are unchanged. */
   readonly socketless?: boolean
+  /** The stored string names a host credential; it never contains its value. */
+  readonly secret?: true
   /**
    * Declared `sent=False`: stored and edited like any field, but never sent
    * to the run and outside both signatures. Always socketless.
