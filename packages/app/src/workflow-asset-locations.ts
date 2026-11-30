@@ -1,4 +1,4 @@
-import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 
 export function isAssetRef(value: unknown): value is AssetRef {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -104,15 +104,47 @@ export function workflowModelOccurrences(
   return visit(doc.root, [], new Set())
 }
 
-export function workflowAssetOccurrences(doc: WorkflowDocument): readonly WorkflowAssetOccurrence[] {
+export function workflowAssetOccurrences(doc: WorkflowDocument, resolveSchema?: SchemaResolver): readonly WorkflowAssetOccurrence[] {
   const paths = instancePaths(doc)
-  return Object.values(doc.graphs).flatMap((graph) => Object.values(graph.nodes).flatMap((node) =>
+  const stored = Object.values(doc.graphs).flatMap((graph) => Object.values(graph.nodes).flatMap((node) =>
     Object.entries(node.values).flatMap(([input, value]) => {
       const values = Array.isArray(value) ? value : [value]
       return values.flatMap((asset, index) => isAssetRef(asset)
         ? [{ graph: graph.id, node: node.id, input, index, asset,
             ...(paths.has(graph.id) ? { instancePath: paths.get(graph.id)! } : {}) }] : [])
     })))
+  if (resolveSchema === undefined) return stored
+  const defaults: WorkflowAssetOccurrence[] = []
+  const resolve = documentNodeResolver(doc, resolveSchema)
+  const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
+    const graph = doc.graphs[graphId]
+    if (graph === undefined || ancestors.has(graphId)) return
+    const view = occurrenceDynamicView(doc, resolveSchema, path, path.length === 0 ? graphId : doc.root)
+    const connected = buildGraphConnectivity(graph)
+    for (const node of Object.values(graph.nodes)) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) {
+        visit(child, [...path, node.id], new Set(ancestors).add(graphId))
+        continue
+      }
+      const effective = { ...node, values: view.values.get(node.id) ?? node.values,
+        ...(view.dynamic.has(node.id) ? { dynamic: view.dynamic.get(node.id)! } : {}) }
+      const schema = resolve(graph.id, effective, path.map(asNodeId))
+      if (schema === undefined) continue
+      for (const field of elabInputsOf(elaborateInterface(schema, effective, connected(node.id), { promoteGhosts: false }))) {
+        const input = valueKeyOf(field)
+        if (Object.hasOwn(effective.values, input)) continue
+        const value = readWhenUnset(field.spec)
+        const values = Array.isArray(value) ? value : [value]
+        values.forEach((asset, index) => {
+          if (isAssetRef(asset)) defaults.push({ graph: graph.id, node: node.id, input, index, asset, instancePath: path })
+        })
+      }
+    }
+  }
+  visit(doc.root, [], new Set())
+  for (const graphId of Object.keys(doc.graphs)) if (!paths.has(graphId)) visit(graphId, [], new Set())
+  return [...stored, ...defaults]
 }
 
 const isObject = (value: Json | undefined): value is { readonly [key: string]: Json } =>

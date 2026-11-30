@@ -5,6 +5,7 @@ import { createLookupClient, valueFromWire, type LookupClient } from '@dinkster/
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { createButtonPresses, type ButtonSurfaces } from '../src/button-presses.js'
 import type { AppState, Tab } from '../src/app-state.js'
+import { FileFacts } from '../src/file-facts.js'
 
 const fixtures = JSON.parse(readFileSync(new URL('../../core/test/fixtures/button_schemas.json', import.meta.url), 'utf8')) as Record<string, DinksterWireSchema>
 const schema = parseDinksterSchema('dev.buttons.call_probe', fixtures['dev.buttons.call_probe']!).schema!
@@ -21,7 +22,7 @@ function setup(call: () => Promise<CallAnswer>, nodeSchema = schema, lookups?: L
   const tab = { id: 'tab', store } as Tab
   let tabs = [tab]
   let schemaState = { status: 'ready' }
-  const makeBackend = () => ({ connection: { callPackFunction: call }, lookups, schemaState: { get: () => schemaState } })
+  const makeBackend = () => ({ connection: { callPackFunction: call }, lookups, fileFacts: new FileFacts(async () => undefined), schemaState: { get: () => schemaState } })
   let backend = makeBackend()
   let registry = { resolve }
   const app = {
@@ -92,7 +93,7 @@ describe('button press authority and typed answers', () => {
     }, view: { graphs: {} } } as unknown as WorkflowDocument
     const store = createLocalSession(doc, coreCommandRegistry([], resolve), { schemaResolverFor: () => resolve })
     const tab = { id: 'editor', store } as Tab
-    const registry = { resolve }, state = { status: 'ready' }, backend = { schemaState: { get: () => state } }
+    const registry = { resolve }, state = { status: 'ready' }, backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined) }
     const app = { registryForTab: () => registry, backendForTab: () => backend, tabs: { get: () => [tab] },
       widgetRegistryForTab: () => ({ kind: () => ({}) }), recordHostLog: () => undefined } as unknown as AppState
     let initial: unknown
@@ -142,7 +143,7 @@ describe('button press authority and typed answers', () => {
     const tab = { id: 'placement', store } as Tab
     const registry = { resolve }
     const state = { status: 'ready' }
-    const backend = { schemaState: { get: () => state } }
+    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined) }
     const app = { registryForTab: () => registry, widgetRegistryForTab: () => ({ kind: () => undefined }),
       backendForTab: () => backend,
       tabs: { get: () => [tab] }, recordHostLog: () => undefined } as unknown as AppState
@@ -225,7 +226,7 @@ describe('button press authority and typed answers', () => {
     let entered!: () => void
     const waiting = new Promise<void>((resolve) => { entered = resolve })
     const response = new Promise<CallAnswer>((resolve) => { answer = resolve })
-    const backend = { schemaState: { get: () => state }, connection: { callPackFunction: () => { entered(); return response } } }
+    const backend = { schemaState: { get: () => state }, fileFacts: new FileFacts(async () => undefined), connection: { callPackFunction: () => { entered(); return response } } }
     const registry = { resolve }
     const app = { backendForTab: () => backend, registryForTab: () => registry, tabs: { get: () => [tab] }, recordHostLog: () => undefined } as unknown as AppState
     const presses = createButtonPresses(app, {} as ButtonSurfaces)

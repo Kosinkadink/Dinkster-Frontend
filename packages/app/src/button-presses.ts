@@ -31,8 +31,9 @@ import { canvasMeasures } from './canvas-measures.js'
 import { lookupAnswersOf } from './lookup-demand.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { RequestFailure } from '@dinkster/client'
+import { RequestFailure, requestWithDeadline } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
+import { isAssetRef } from './workflow-asset-locations.js'
 
 /** The box under a button's line: a note or skip (circled i), or a failure (warning triangle). */
 export interface ButtonBox {
@@ -121,7 +122,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
   const lookupsOf = (tab: Tab) => app.backendForTab(tab).lookups
 
   /** What `buttonAvailability` reads; cheap enough for every repaint and hover. */
-  const lookOf = (place: ButtonPlace): Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'editorFor' | 'lookupAnswers'> => {
+  const lookOf = (place: ButtonPlace): Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'editorFor' | 'lookupAnswers' | 'fileFacts'> => {
     const { tab } = place
     const resolve = resolverOf(tab)
     const editorFor = (field: ElaboratedInput) => {
@@ -135,6 +136,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
       schemaOf: (doc, graphId, node) => documentNodeResolver(doc, resolve)(graphId, node, place.instancePath as readonly NodeId[] | undefined),
       schemaResolverFor: (doc) => documentResolver(doc, resolve),
       lookupAnswers: lookupAnswersOf(lookupsOf(tab)),
+      fileFacts: app.backendForTab(tab).fileFacts.read,
       editorFor,
     }
   }
@@ -143,6 +145,11 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
     const { tab } = place
     const resolve = resolverOf(tab)
     const backend = app.backendForTab(tab)
+    const preparePicked = async (value: Json | undefined, signal: AbortSignal): Promise<Json | undefined> => {
+      if (isAssetRef(value)) await requestWithDeadline(() => backend.fileFacts.ensure(value.digest), undefined, signal)
+      signal.throwIfAborted()
+      return value
+    }
     return {
       ...lookOf(place),
       commands: coreCommandRegistry([], resolve),
@@ -206,6 +213,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
         const spec = field.spec.widget
         if (spec === undefined) return Promise.reject(new Error(`${field.spec.id} has no picker.`))
         return surfacesOf().edit({ place, label: field.spec.displayName ?? field.spec.id, spec, initial: undefined }, signal)
+          .then((value) => preparePicked(value, signal))
       },
       async pasteImage(field, signal) {
         const spec = field.spec.widget
@@ -215,7 +223,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
         const stagedFile = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
         const value = await surfacesOf().edit({ place, label: field.spec.displayName ?? field.spec.id, spec, initial: undefined, stagedFile }, signal)
         if (value === undefined) throw new Error('The image was not stored.')
-        return value
+        return (await preparePicked(value, signal))!
       },
       copy: (text) => navigator.clipboard.writeText(text),
       async download(filename, content) {
