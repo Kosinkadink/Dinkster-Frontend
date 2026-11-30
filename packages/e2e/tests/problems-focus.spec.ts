@@ -84,7 +84,7 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
         anchor: { port: { node: 'target', port: 'out' } } },
       { severity: 'warning', origin: 'environment', code: 'environment.global', message: 'Workflow-wide notice' },
       ...['first', 'second'].map((instance) => ({
-        severity: 'error' as const, origin: 'compile' as const, code: 'node.rule.failed', message: 'Inner rule failed',
+        severity: 'error' as const, origin: 'compile' as const, code: 'node.rule.failed', message: `Inner rule failed in ${instance}`,
         refs: [{ graphId: 'inner', nodeId: 'target' }],
         anchor: { occurrence: { instancePath: [instance], node: 'target' } },
         data: { rule: 0, hasFix: false },
@@ -95,8 +95,8 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   const warning = panel.getByTestId('problem-box-line').filter({ hasText: 'Root output warning' })
   const global = panel.getByRole('group').filter({ hasText: 'Workflow-wide notice' })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  const first = panel.getByRole('group', { name: 'Inner source in First detail', exact: true })
-  const second = panel.getByRole('group', { name: 'Inner source in Second detail', exact: true })
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
   for (const occurrence of [undefined, first, second]) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
