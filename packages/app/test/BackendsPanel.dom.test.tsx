@@ -37,7 +37,7 @@ describe('BackendsPanel', () => {
     const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
       devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     }))
-    const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(undefined)
+    const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(true)
     const pressRestart = () => root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.click()
     const confirmation = () => document.querySelector<HTMLDialogElement>('dialog')
 
