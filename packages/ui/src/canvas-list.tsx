@@ -221,7 +221,7 @@ export function CanvasRowList(
   const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
-    props.onHeadingSize?.({ width: heading.offsetWidth, height: (root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0 })
+    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: (root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0 })
     // Offsets and scrollHeight measure the contents without removing the
     // height limit, which would reset the keyboard's scroll position.
     const items = [...entries.children] as HTMLElement[]
