@@ -1419,9 +1419,37 @@ describe('formula properties', () => {
       { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: 7 } } },
       { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: '', extra: true } } },
     ]) expect(parseDinksterSchema('Refused', { body: [{ kind: 'input', id: 'subject', type: text }, row] } as never).schema).toBeUndefined()
+    for (const values of [
+      { value: fallback },
+      { type: { value: 'STRING' }, label: fallback },
+      { kind: { value: 'input' }, placeholder: fallback },
+      { widgetType: { value: 'STRING' }, tooltip: fallback },
+    ]) {
+      for (const step of ['addNode', 'addMember']) {
+        const decoded = parseDinksterSchema('Refused', { body: [
+          { kind: 'button', id: 'run', label: 'Run', steps: [{ step, nodeType: 'Target', to: 'added', group: 'items', values }] },
+        ] } as never)
+        expect(decoded.schema).toBeUndefined()
+        expect(decoded.diagnostics[0]?.message).toContain('fallback')
+      }
+    }
+    for (const key of ['kind', 'type', 'widgetType', 'value']) {
+      for (const argument of [{ [key]: 'STRING', label: fallback }, { [key]: { label: fallback } }]) {
+        const decoded = parseDinksterSchema('Refused', { body: [
+          { kind: 'button', id: 'run', label: 'Run', steps: [{ step: 'call', function: 'pack.run', args: [argument], writes: ['subject'] }] },
+        ] } as never)
+        expect(decoded.schema).toBeUndefined()
+        expect(decoded.diagnostics[0]?.message).toContain('fallback')
+      }
+    }
     const literal = parseDinksterSchema('Literal', { body: [
       { kind: 'input', id: 'prompt', type: text, widget: { type: 'STRING', placeholder: 'Plain hint' } },
-      { kind: 'button', id: 'set', label: 'Set', steps: [{ step: 'set', field: 'prompt', value: { value: { formula: 'data', fallback: '' } } }] },
+      { kind: 'button', id: 'set', label: 'Set', steps: [
+        { step: 'set', field: 'prompt', value: { value: { formula: 'data', fallback: '' } } },
+        { step: 'addNode', nodeType: 'Target', to: 'added', values: { value: { value: fallback } } },
+        { step: 'addMember', group: 'items', values: { type: { value: 'STRING' }, label: { value: fallback } } },
+        { step: 'ask', title: 'Prompt', rows: [{ id: 'answer', type: text, widget: { type: 'STRING', placeholder: fallback } }] },
+      ] },
     ] } as never)
     expect(literal.diagnostics).toEqual([])
     expect(elabInputsOf(elaborateInterface(literal.schema!, { values: {} }))[0]!.spec.widget!.options['placeholder']).toBe('Plain hint')

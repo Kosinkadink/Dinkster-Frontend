@@ -689,12 +689,13 @@ function checkFormulaProperties(
       throw new Error(`formula '${text}' reads '${name}': reading the size or the members of group '${group}', whose count is a formula, is not built yet`)
     }
   }
-  const walk = (item: unknown, top: boolean, locals: ReadonlyMap<string, FormulaNameKind>, text = false): void => {
+  type Context = 'declaration' | 'rule' | 'step' | 'values' | 'value' | 'other'
+  const walk = (item: unknown, top: boolean, locals: ReadonlyMap<string, FormulaNameKind>, context: Context, text = false): void => {
     if (Array.isArray(item)) {
       // Ask and Pick introduce names for later steps, not for other buttons.
       const declared = new Map(locals)
       for (const entry of item) {
-        walk(entry, false, declared)
+        walk(entry, false, declared, context)
         if (typeof entry !== 'object' || entry === null) continue
         if (entry.step === 'pick' && typeof entry.name === 'string') declared.set(entry.name, 'choice')
         if (entry.step !== 'ask' || !Array.isArray(entry.rows)) continue
@@ -716,7 +717,7 @@ function checkFormulaProperties(
       return formula(item.formula, locals)
     }
     // A step's literal payload is data, not a declaration of formulas.
-    if (Object.keys(fields).length === 1 && Object.hasOwn(fields, 'value')) return
+    if (context === 'value' && Object.keys(fields).length === 1 && Object.hasOwn(fields, 'value')) return
     const called = typeof fields['lookup'] === 'string' ? fields['lookup'] : fields['step'] === 'call' ? fields['function'] : undefined
     if (called !== undefined && Array.isArray(fields['args'])) {
       for (const argument of fields['args']) {
@@ -730,11 +731,24 @@ function checkFormulaProperties(
       if (top && fields['kind'] === 'output' && key === 'mirror') continue
       if (top && key === 'leader' && typeof entry === 'string') formula(entry, locals)
       else if (top && key === 'grows' && typeof entry === 'object' && entry !== null && 'count' in entry) formula(String(entry.count), locals)
-      else walk(entry, false, locals, (top || 'kind' in fields || 'widgetType' in fields || 'type' in fields) &&
-        ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key))
+      else {
+        let child: Context = 'other'
+        if (context === 'declaration') {
+          if (key === 'widget' || key === 'element' || key === 'inside') child = 'declaration'
+          else if (key === 'steps' || key === 'onEdit') child = 'step'
+          else if (key === 'validate') child = 'rule'
+        } else if (context === 'rule' && key === 'fix') child = 'step'
+        else if (context === 'step') {
+          if (fields['step'] === 'ask' && key === 'rows') child = 'declaration'
+          else if (key === 'values') child = 'values'
+          else if (['value', 'low', 'high', 'options', 'url'].includes(key)) child = 'value'
+        } else if (context === 'values') child = 'value'
+        walk(entry, false, locals, child, context === 'declaration' &&
+          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key))
+      }
     }
   }
-  walk(value, true, new Map())
+  walk(value, true, new Map(), 'declaration')
 }
 
 /** `key()` would show a numbered member's hidden key, so its label may not use it. */
