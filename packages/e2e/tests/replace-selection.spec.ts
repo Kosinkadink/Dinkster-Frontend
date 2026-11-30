@@ -181,12 +181,16 @@ for (const [lossCount, mode] of [
         const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
         return { x: rect.left + (node.x + 80) * viewport.scale + viewport.x, y: rect.top + (node.y + 16) * viewport.scale + viewport.y }
       }, mode)
+      await capture('replace-before-dark')
       await page.mouse.click(point.x, point.y, { button: 'right' })
       await expect(page.getByRole('menuitem', { name: 'Replace...', exact: true })).toBeVisible()
       await capture('replace-action-dark')
       await page.getByRole('menuitem', { name: 'Replace...', exact: true }).click()
       await expect(page.getByRole('dialog', { name: 'Replace', exact: true })).toBeVisible()
-      await expect(page.getByTestId('palette-search')).toHaveAttribute('placeholder', 'Replace with...')
+      await expect(page.getByTestId('palette-search')).toHaveAttribute(
+        'placeholder',
+        mode === 'selection' ? 'Replace 2 nodes with...' : 'Replace with...',
+      )
     }
     await open()
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
@@ -274,6 +278,13 @@ for (const [lossCount, mode] of [
       await expect(page.getByTestId('node-palette')).not.toBeVisible()
       expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(changed)
       expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['old'])
+      await open()
+      await page.getByTestId('palette-search').fill('Original image')
+      await page.locator('[data-key="entry:ReplaceOld"]').click()
+      const reset = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
+      expect(reset.nodes.old).toBeUndefined()
+      expect(Object.values(reset.nodes).find((node) => node.type === 'ReplaceOld')!.values).not.toHaveProperty('saved')
+      await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
       for (const selection of [[], ['source']]) {
         await open()
         await page.getByTestId('palette-search').fill('Keep every wire')

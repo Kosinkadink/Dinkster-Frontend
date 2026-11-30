@@ -1475,6 +1475,7 @@
   "palette.replace.action": "Replace",
   "palette.replace.menu": "Replace...",
   "palette.replace.placeholder": "Replace with...",
+  "palette.replace.selectionPlaceholder": "Replace {count} nodes with...",
   "palette.replace.hint": "replace",
   "palette.replace.loses": "Loses",
   "palette.replace.lossCount": "loses {count, plural, one {# wire} other {# wires}}",

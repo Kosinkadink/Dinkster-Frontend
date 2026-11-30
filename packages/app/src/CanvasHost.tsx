@@ -8596,7 +8596,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         {(p) => (
           <NodePalette
             anchor={p()}
-            replacement={replacement() === undefined ? undefined : { losses: replacementLosses }}
+            replacement={replacement() === undefined ? undefined : { count: replacement()!.nodeIds.size, losses: replacementLosses }}
             entries={paletteEntries}
             recentTypes={recentNodeTypes}
             widgetRegistry={widgetRegistry()}

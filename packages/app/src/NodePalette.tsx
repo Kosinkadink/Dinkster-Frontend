@@ -149,6 +149,7 @@ export function NodePalette(props: {
   typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
   replacement?: {
+    readonly count: number
     readonly losses: (entry: PaletteEntry) => readonly {
       readonly label: string
       readonly color?: string
@@ -393,7 +394,8 @@ export function NodePalette(props: {
         <ProductButton onClick={() => { setCategory(undefined); setCurrent(undefined) }}><ProductIcon icon={ArrowLeft} />{message('palette.category.back')}</ProductButton>
       </Show>
       <ProductSearch label={message(props.replacement !== undefined ? 'palette.replace.action' : 'palette.action.addNode')}
-        placeholder={message(props.replacement !== undefined ? 'palette.replace.placeholder' : 'palette.search.addNodePlaceholder')}
+        placeholder={props.replacement === undefined ? message('palette.search.addNodePlaceholder') : props.replacement.count > 1
+          ? message('palette.replace.selectionPlaceholder', { count: props.replacement.count }) : message('palette.replace.placeholder')}
         query={query()} onQuery={changeQuery}
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[

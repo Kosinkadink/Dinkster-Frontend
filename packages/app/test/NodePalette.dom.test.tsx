@@ -59,9 +59,10 @@ describe('NodePalette shared search', () => {
     const commit = vi.fn()
     const view = mount(() => [lossy, lossless], {
       recent: ['lossy'], onCommit: commit,
-      replacement: { losses: (candidate) => candidate.type === 'lossy' ? [{ label: 'detail from Load Detail' }] : [] },
+      replacement: { count: 2, losses: (candidate) => candidate.type === 'lossy' ? [{ label: 'detail from Load Detail' }] : [] },
     })
     try {
+      expect(view.input.placeholder).toBe('Replace 2 nodes with...')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:lossless', 'entry:lossy'])
       expect(rows(view.root)[0]!.textContent).not.toContain('loses')
       expect(rows(view.root)[1]!.textContent).toContain('loses 1 wire')

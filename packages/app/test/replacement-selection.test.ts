@@ -300,12 +300,14 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it('replaces an unwired node in place and restores its saved values with one undo', () => {
-    const old = schema('old', [input('image', 'IMAGE')])
-    const target = schema('target', [output('text', 'STRING')])
-    const test = fixture([old, target], { old: 'old' }, [])
-    expect(test.replace(['old'], target).losses).toEqual([])
+  it('replaces an unwired node with its own kind using fresh defaults and restores its saved values with one undo', () => {
+    const old = schema('old', [{ ...input('strength', 'FLOAT'), widget: { widgetType: 'FLOAT', options: {}, default: 0.5 } }])
+    const test = fixture([old], { old: 'old' }, [], {
+      nodes: { old: { id: 'old', type: 'old', values: { strength: 0.9 } } },
+    })
+    expect(test.replace(['old'], old).losses).toEqual([])
     expect(Object.keys(test.store.doc.graphs.g0!.nodes)).toEqual(['n100'])
+    expect(test.store.doc.graphs.g0!.nodes.n100!.values).toEqual({ strength: 0.5 })
     expect(test.store.doc.view.graphs.g0!.nodes.n100!.position).toEqual({ x: 80, y: 130 })
     test.undo()
   })
