@@ -197,7 +197,7 @@ describe('AgentPermissionsPanel', () => {
     connection.fetchDelegations.mockResolvedValue([delegation])
     const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
     button('Create delegation').click()
-    await flush()
+    await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(1))
     expect(connection.mintDelegation).toHaveBeenCalledWith({ scope: 'shared', displayName: 'My agent' })
     expect(root.textContent).not.toContain('test-delegation')
     expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(1)
@@ -211,7 +211,7 @@ describe('AgentPermissionsPanel', () => {
     expect(copy).toHaveBeenCalledWith('test-delegation')
     connection.fetchDelegations.mockResolvedValue([])
     button('Revoke').click()
-    await flush()
+    await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(0))
     expect(connection.revokeDelegation).toHaveBeenCalledWith('d1')
     expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(0)
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
