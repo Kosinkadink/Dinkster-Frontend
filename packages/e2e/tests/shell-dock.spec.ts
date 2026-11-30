@@ -32,6 +32,14 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
+  const mount = 'photography-studio-numbered-render-library'
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [
+    { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 0 },
+    { id: mount, mode: 'read', state: 'ready', entryCount: 0 },
+  ] } }))
+  await page.route('**/api/mounts/*/entries?*', (route) => route.fulfill({ json: { entries: [] } }))
+  await page.reload()
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
   await setShellRegion(page, 'right', false)
   for (const width of [390, 520, 521, 1440]) {
     await page.setViewportSize({ width, height: 844 })
@@ -45,6 +53,10 @@ test('phone side sheets keep their content and controls inside both edges', asyn
       await page.getByTestId(toggle).click()
       const panel = page.getByTestId(body)
       await expect(panel).toBeVisible()
+      if (body === 'assets-overlay') {
+        await panel.getByTestId('asset-source-select').click()
+        await page.getByRole('option', { name: `${mount} 0`, exact: true }).click()
+      }
       const dock = page.getByTestId('dock-panel')
       await expect.poll(async () => {
         const sheet = (await dock.boundingBox())!
@@ -53,17 +65,24 @@ test('phone side sheets keep their content and controls inside both edges', asyn
       }).toBe(true)
       if (body === 'assets-overlay' || body === 'library-overlay') {
         const sheet = (await dock.boundingBox())!
+        await expect(panel.getByTestId('collection-search')).toBeVisible()
         const search = (await panel.getByTestId('collection-search').boundingBox())!
         expect(search.x).toBeGreaterThan(sheet.x)
         expect(search.x + search.width).toBeLessThan(sheet.x + sheet.width)
         const collection = panel.locator('.collection-panel')
-        expect(await collection.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
         if (body === 'assets-overlay') {
+          const source = panel.getByTestId('asset-source-select')
           for (const view of ['Pictures', 'Names']) {
             await panel.getByRole('button', { name: view, exact: true }).click()
+            const choice = (await source.boundingBox())!
+            const slot = (await panel.locator('.asset-path-source').boundingBox())!
+            expect(choice.x).toBeGreaterThan(sheet.x)
+            expect(choice.x + choice.width).toBeLessThan(sheet.x + sheet.width)
+            expect(choice.x + choice.width).toBeLessThanOrEqual(slot.x + slot.width)
             expect(await collection.evaluate((element) => element.scrollLeft)).toBe(0)
           }
         }
+        expect(await collection.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
       }
       await page.getByTestId('dock-zone-left').getByTestId('dock-zone-close').click()
       await expect(dock).not.toBeVisible()
