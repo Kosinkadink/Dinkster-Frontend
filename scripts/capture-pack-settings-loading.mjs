@@ -95,6 +95,11 @@ try {
       if (state === 'empty') await expect(settings.getByText('No settings', { exact: true })).toBeVisible()
     }
     await page.evaluate(() => document.fonts.ready)
+    await settings.evaluate(async (node) => {
+      await Promise.all(node.getAnimations({ subtree: true }).filter((animation) =>
+        animation.effect?.target instanceof Element && animation.effect.target.matches('.dinkster-page-load-answer'),
+      ).map((animation) => animation.finished))
+    })
     await page.screenshot({ path: `${out}/${state}-answer.png` })
     await page.waitForTimeout(500)
     const frames = await page.evaluate(() => { window.stopPackFrames = true; return window.packFrames })
