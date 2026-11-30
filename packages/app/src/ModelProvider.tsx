@@ -1,10 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-<<<<<<< HEAD
-import { PageLoadError, ProductButton, ProductConfirmation, ProductField, ProductIconButton, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
-=======
-import { PageLoadError, ProductButton, ProductField, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
->>>>>>> origin/feature/node-declaration
+import { PageLoadError, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
