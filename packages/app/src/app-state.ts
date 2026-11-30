@@ -3166,13 +3166,14 @@ export class AppState {
   }
 
   private observeModelDownloads(backend: Backend, project: string, listener: () => void): () => void {
-    const observe = (): (() => void) => !this.disposed && this.backends.get().includes(backend)
+    let subscribed = true
+    const observe = (): (() => void) => subscribed && !this.disposed && this.backends.get().includes(backend)
       ? this.modelDownloadsFor(backend, project).observe() : () => {}
     const unsubscribe = this.modelDownloadsChanged.subscribe(listener)
     let stop = observe()
     const unsubscribePrincipal = backend.protocol === 'dinkster'
       ? backend.connection.principalGeneration.subscribe(() => { stop(); stop = observe() }) : () => {}
-    return () => { unsubscribe(); unsubscribePrincipal(); stop() }
+    return () => { subscribed = false; unsubscribe(); unsubscribePrincipal(); stop() }
   }
 
   private publishModelDownloadTasks(backend: Backend): void {
@@ -3228,7 +3229,8 @@ export class AppState {
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])
   readonly logsDropped: Signal<number> = createSignal(0)
-  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests', failure.message), true)
+  private readonly unsubscribeRequestFailures = subscribeRequestFailures((failure) => this.log('error', 'Requests',
+    failure.serverMessage === undefined ? failure.message : `${failure.message}: ${failure.serverMessage}`), true)
   /**
    * All connected backends; index 0 is the default (never removable). Most
    * users have exactly one and see none of the multi-backend chrome.
