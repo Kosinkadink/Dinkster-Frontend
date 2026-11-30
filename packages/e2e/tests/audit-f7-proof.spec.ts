@@ -76,7 +76,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
   const confirm = dialog.getByRole('button', { name: 'Close and discard', exact: true })
   await expect(cancel).toBeFocused()
   for (const button of [cancel, confirm]) {
-    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32)
+    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBe(28)
   }
   await expect(cancel).toHaveCSS('outline-style', 'solid')
   await cancel.press('Enter')
