@@ -26,7 +26,7 @@ const orderedCategories = (categories: Readonly<Record<string, boolean>>): reado
 export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
-  const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>> }>()
+  const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
   const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
   const [delegations, setDelegations] = createSignal<readonly Delegation[]>([])
   const [name, setName] = createSignal(message('agentPermissions.defaultName'))
@@ -79,7 +79,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
     const id = principal.principalId
-    const state = writes.get(id) ?? { pending: Promise.resolve(), revision: 0, stored: principal.categories }
+    const state = writes.get(id) ?? { pending: Promise.resolve(), revision: 0, stored: principal.categories, errors: new Map<string, string>() }
     writes.set(id, state)
     const submitted = ++state.revision
     setPrincipals((current) => current?.map((item) => item.principalId === id ? { ...item, categories: { ...item.categories, [category]: value } } : item))
@@ -87,10 +87,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     state.pending = state.pending.then(async () => {
       try {
         state.stored = await props.connection.updatePrincipalPermissions(id, { [category]: value })
+        state.errors.delete(category)
       } catch (cause) {
-        if (submitted === state.revision) setErrors((current) => ({ ...current, [id]: failureMessage(cause, message('request.permissionsSaveFailed')) }))
+        state.errors.set(category, failureMessage(cause, message('request.permissionsSaveFailed')))
       } finally {
-        if (submitted === state.revision) setPrincipals((current) => current?.map((item) => item.principalId === id ? { ...item, categories: state.stored } : item))
+        if (submitted === state.revision) {
+          setPrincipals((current) => current?.map((item) => item.principalId === id ? { ...item, categories: state.stored } : item))
+          setErrors((current) => ({ ...current, [id]: [...state.errors.values()].join(' ') }))
+        }
       }
     })
     await state.pending

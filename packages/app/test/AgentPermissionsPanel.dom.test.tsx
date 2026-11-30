@@ -154,13 +154,31 @@ describe('AgentPermissionsPanel', () => {
   })
 
   it('keeps old values and shows a row error when the PUT fails', async () => {
-    const { root } = mount(async () => [agent()], vi.fn(async () => { throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503) }))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored = agent().categories
+    let refuseExecution = true
+    const update = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => {
+      await held
+      if (changes.execute === true && refuseExecution) throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503)
+      stored = { ...stored, ...changes }
+      return stored
+    })
+    const { root } = mount(async () => [agent()], update)
     await flush()
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-category="edit"]')!.click()
+    release()
+    await vi.waitFor(() => expect(stored.edit).toBe(false))
     await flush()
 
     expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(stored.edit).toBe(false)
     expect(root.querySelector<HTMLButtonElement>('[data-category="execute"]')?.disabled).toBe(false)
     expect(root.querySelector('[data-testid="agent-permissions-error"]')?.textContent).toBe('Permissions could not be saved. The engine reported an error.')
+    refuseExecution = false
+    root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    await vi.waitFor(() => expect(stored.execute).toBe(true))
+    expect(root.querySelector('[data-testid="agent-permissions-error"]')).toBeNull()
   })
 })
