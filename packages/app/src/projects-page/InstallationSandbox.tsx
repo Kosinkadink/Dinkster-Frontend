@@ -96,7 +96,12 @@ export function InstallationSandbox(props: {
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
         <ProductPageLoad page={readiness} read={readReadiness} loadingLabel={message('installations.sandbox.loading')}>
-          {(status) => <div class="dinkster-stack">
+          {(status) => {
+            const detail = status.detail.trim()
+            const boundary = /;\s+|\r?\n/.exec(detail)
+            const reason = boundary ? detail.slice(0, boundary.index) : detail
+            const explanation = boundary ? detail.slice(boundary.index + boundary[0].length).trim() : ''
+            return <div class="dinkster-stack">
             <div class="dinkster-actions">
               <Show when={status.available || status.sandboxPacks}>
                 <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
@@ -107,8 +112,11 @@ export function InstallationSandbox(props: {
             </div>
             <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
             <Show when={!status.available}>
-              <ProductNotice tone="warning">{message('installations.sandbox.unavailable')}</ProductNotice>
-              <ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{status.detail}</p></ProductDisclosure>
+              <ProductNotice tone="warning" inline>{reason
+                ? message('installations.sandbox.unavailableReason', { reason })
+                : message('installations.sandbox.unavailable')}</ProductNotice>
+              <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
+              <Show when={explanation}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{explanation}</p></ProductDisclosure></Show>
               <ProductButton disabled={changing() || readiness.pending()} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton>
             </Show>
             <Show when={status.sandboxPacks}>
@@ -135,7 +143,7 @@ export function InstallationSandbox(props: {
                   onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton>
               </div>
             </Show>
-          </div>}
+          </div>}}
         </ProductPageLoad>
       </ProductPanel>
     </div>

@@ -29,7 +29,9 @@ function installationFactsReply(input: unknown): Response | undefined {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? new Response(JSON.stringify(url.includes('/supervisor/folders/places')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? (url.includes('/sandbox/readiness')
+    ? Response.json({ sandboxPacks: false, available: true, detail: '' })
+    : new Response(JSON.stringify(url.includes('/supervisor/folders/places')
     ? { places: [{ kind: 'home', name: 'Home', path: '/custom', freeBytes: null }] }
     : url.includes('/supervisor/folders?')
     ? { path: new URL(url, location.href).searchParams.get('path'), parent: '/custom', folders: [] }
@@ -39,7 +41,7 @@ beforeEach(() => {
       engineRelease: 'r1', baseId: 'b1', detectedCards: [], choices: [], gpus: [],
       downloadBytes: null, runtimeDownloadBytes: 0, freeBytes: 9000, refusal: null },
     activeJob: null,
-  }))))
+  })))))
 })
 afterEach(() => {
   document.body.replaceChildren()
@@ -451,6 +453,7 @@ it('offers setup only after a failed installations read recovers to a known empt
 
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
+  let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
   vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const facts = installationFactsReply(input)
@@ -464,7 +467,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
       throw new Error('Reply lost')
     }
     return Response.json(url.pathname.endsWith('/readiness')
-      ? { sandboxPacks: saved.get(root), available, detail: 'bubblewrap is missing' }
+      ? { sandboxPacks: saved.get(root), available, detail }
       : { available: true, packs: [] })
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
@@ -472,7 +475,10 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle()).toBeNull()
   expect(document.body.textContent).toContain('Off: packs run with your own access')
-  expect(document.querySelector('details')?.textContent).toContain('bubblewrap is missing')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing')
+  expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
+  expect(document.querySelector('details')?.textContent).not.toContain('bubblewrap is missing')
+  expect(document.body.textContent).not.toContain('Packs do not run until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
@@ -484,13 +490,23 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   available = false
+  detail = 'bubblewrap is missing'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
+  expect(document.body.textContent).toContain('Packs do not run until this is fixed or the sandbox is turned off.')
+  expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
+  expect(document.querySelector('details')).toBeNull()
   toggle().click()
   await settle()
   expect(toggle()).toBeNull()
+  expect(document.body.textContent).not.toContain('Packs do not run until this is fixed or the sandbox is turned off.')
+  detail = ''
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
+  await settle()
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available')
+  expect(document.querySelector('details')).toBeNull()
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -1940,7 +1956,7 @@ it('uses browser folder choices as Move parents and exact development sources wi
     if (init?.method === 'POST') posts.push(url.pathname)
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [{ kind: 'home', name: 'Home', path: '/work', freeBytes: null }] })
     if (url.pathname.endsWith('/folders')) return Response.json({ path: url.searchParams.get('path') || '/work', parent: '/', folders: [] })
-    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   const menu = async (label: string) => {
