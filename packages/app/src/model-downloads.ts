@@ -29,7 +29,7 @@ export function modelDownloadTotals(rows: readonly ModelDownloadState[]) {
   let count = 0
   let bytes = 0
   let unavailable = false
-  const filesystems = new Map<string, { bytes: number; freeBytes: number }>()
+  const filesystems = new Map<string, { folder: string; bytes: number; freeBytes: number }>()
   for (const row of rows) {
     if (row.pending || row.queued || row.plan?.status !== 'consent-required' || (row.job && active(row.job))) continue
     count++
@@ -38,14 +38,17 @@ export function modelDownloadTotals(rows: readonly ModelDownloadState[]) {
     if (space?.status !== 'available') { unavailable = true; continue }
     const previous = filesystems.get(space.filesystem)
     filesystems.set(space.filesystem, {
+      folder: previous?.folder ?? row.plan.destination.replace(/[\\/][^\\/]*$/, ''),
       bytes: (previous?.bytes ?? 0) + row.plan.size,
       freeBytes: Math.min(previous?.freeBytes ?? space.freeBytes, space.freeBytes),
     })
   }
   const observations = [...filesystems.values()]
+  const shortage = observations.find((entry) => entry.bytes > entry.freeBytes)
   return { count, bytes,
     freeBytes: unavailable || count === 0 ? undefined : observations.reduce((total, entry) => total + entry.freeBytes, 0),
-    insufficient: observations.some((entry) => entry.bytes > entry.freeBytes),
+    insufficient: shortage !== undefined,
+    ...(shortage === undefined ? {} : { shortage }),
   }
 }
 

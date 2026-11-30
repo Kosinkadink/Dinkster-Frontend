@@ -166,8 +166,9 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   const ready = () => models().length > 0 && models().every((row) => !row.pending && (row.plan?.status === 'local' || row.job?.status === 'completed'))
   const active = () => models().some((row) => row.queued || (row.job && !['completed', 'failed', 'cancelled'].includes(row.job.status)))
   const footer = () => active() ? message('modelDownloads.keepGoing') : totals().count ?
-    message(totals().insufficient ? totals().freeBytes === undefined ? 'modelDownloads.insufficientUnknown' : locations().length > 1 ? 'modelDownloads.insufficientOtherLocation' : 'modelDownloads.insufficient' : 'modelDownloads.total', {
-      size: formatByteSize(totals().bytes), free: formatByteSize(totals().freeBytes ?? 0),
+    message(totals().insufficient ? locations().length > 1 ? 'modelDownloads.insufficientOtherLocation' : 'modelDownloads.insufficient' : 'modelDownloads.total', {
+      folder: totals().shortage?.folder ?? '', size: formatByteSize(totals().shortage?.bytes ?? totals().bytes),
+      free: formatByteSize(totals().shortage?.freeBytes ?? totals().freeBytes ?? 0),
     }) : rows().some((row) => row.state === 'needs') ? message('modelDownloads.nothing') : ''
   const remaining = () => rows().filter((row) => row.state !== 'ready').length
   const focusedRow = createMemo(() => props.request.focusedModel && models().every((row) =>
