@@ -490,7 +490,7 @@ function variadicSum(args: readonly EvalValue[], compensated = false): Expressio
     if (compensated && typeof total === 'number') {
       // CPython 3.12+ sum uses Neumaier compensation after its first float.
       const next = toFloat(scalar)
-      const sum = total + next
+      const sum: number = total + next
       correction += Math.abs(total) >= Math.abs(next) ? (total - sum) + next : (next - sum) + total
       total = sum
     } else {
