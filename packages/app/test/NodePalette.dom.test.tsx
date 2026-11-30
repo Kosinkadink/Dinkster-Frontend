@@ -49,6 +49,39 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('keeps any-type wire utilities but not portless utilities for typed and picked requirements', async () => {
+    const reroute: PaletteEntry = {
+      type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility',
+      acceptsAnyType: true, givesAnyType: true,
+      fields: [{ text: 'Reroute', weight: 3 }],
+    }
+    const note: PaletteEntry = {
+      type: 'note', name: 'Note', category: 'Utility', kind: 'utility',
+      fields: [{ text: 'Note', weight: 3 }],
+    }
+    const inputOnly: PaletteEntry = { ...reroute, type: 'sink', name: 'Sink', givesAnyType: false }
+    const view = mount(() => [reroute, note, inputOnly, entry('image', 'Image node', 'Image', 'IMAGE', 'IMAGE')])
+    const results = () => rows(view.root).map((row) => row.dataset.key).sort()
+    try {
+      for (const [prefix, label, expected] of [
+        ['in', 'Takes', ['entry:image', 'entry:reroute', 'entry:sink']],
+        ['out', 'Gives', ['entry:image', 'entry:reroute']],
+      ] as const) {
+        view.search(`${prefix}:IMAGE`)
+        expect(results()).toEqual(expected)
+        view.search(`${prefix}:IMAGE `)
+        expect(button(view.root, `Remove ${label} IMAGE`)).toBeTruthy()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+        button(view.root, label).click()
+        await flush()
+        button(view.root, `${label} IMAGE`).click()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+      }
+    } finally { view.dispose() }
+  })
+
   it('orders pack types by shown names and finds both the shown name and canonical id', async () => {
     const view = mount(() => [
       entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),

@@ -9,7 +9,7 @@ import { useSignal } from '../../app/src/solid-adapter.js'
 import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
 import {
   ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow, ProductTextButton,
-  ProductSettingsPage, ProductSettingsSection, ProductShortcutCapture, ProductShortcutText, ProductSwitch,
+  ProductSettingsPage, ProductSettingsSection, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch,
   ProductTextArea, ProductTextInput, ProductToast, ProductErrorBanner, ProductSearchText, type ProductSearchGroup,
 } from '../src/index.js'
 
@@ -87,6 +87,8 @@ const commands = [
   { id: 'workflow.open', label: 'Open workflow library', keys: 'Ctrl+O' },
   { id: 'workflow.cancel', label: 'Cancel current run', keys: '' },
   { id: 'edit.undo', label: 'Undo', keys: 'Ctrl+Z' },
+  { id: 'edit.delete', label: 'Delete selection', keys: 'Delete', additionalCombos: ['Backspace'] },
+  { id: 'edit.redo', label: 'Redo', keys: 'Ctrl+Shift+Z', additionalCombos: ['Ctrl+Y'] },
   { id: 'view.zoomIn', label: 'Zoom in', keys: 'Alt+=' },
 ]
 
@@ -100,11 +102,11 @@ export function SettingsGallery() {
   const preferences = new SettingsRegistry({ getItem: () => null, setItem: () => {} })
   registerAutomaticFixSettings(preferences)
   const keybindings = new KeybindingRegistry(preferences)
-  for (const command of commands) keybindings.register({ command: command.id, combo: command.keys })
+  for (const command of commands) keybindings.register({ command: command.id, combo: command.keys, ...(command.additionalCombos ? { additionalCombos: command.additionalCombos } : {}) })
   keybindings.set('workflow.open', 'Ctrl+Shift+O')
   const changed = useSignal(preferences.changed)
-  const combo = (id: string) => { changed(); return keybindings.combo(id) ?? '' }
-  const [capture, setCapture] = createSignal<string>()
+  const combos = (id: string) => { changed(); return keybindings.combos(id) }
+  const [capture, setCapture] = createSignal<{ command: string; index: number }>()
   const [pendingKeys, setPendingKeys] = createSignal('')
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
@@ -149,25 +151,38 @@ export function SettingsGallery() {
       </Show>
     </Show>
   }
-  const shortcutError = (id: string) => combo(id) && keybindings.conflicts().get(combo(id)) ? message('settingsDialog.keybinding.conflict', { commands: commands.filter((other) => other.id !== id && combo(other.id) === combo(id)).map((other) => other.label).join(', ') }) : undefined
-  const shortcutControl = (command: typeof commands[number]) => <ProductShortcutCapture id={command.id}
-    aria-label={`Record shortcut for ${command.label}`} aria-describedby={shortcutError(command.id) ? `${command.id}-warning` : undefined}
-    keys={combo(command.id)} recording={capture() === command.id} pendingKeys={pendingKeys()}
-    noneLabel="None" recordingLabel="Press the keys" cancelLabel="Esc cancels"
-    onClick={() => { setPendingKeys(''); setCapture(command.id) }} />
+  const shortcutError = (id: string) => {
+    const warnings = combos(id).flatMap((combo) => {
+      const others = (keybindings.conflicts().get(combo) ?? []).filter((other) => other !== id)
+      return others.length ? [message(combos(id).length === 1 ? 'settingsDialog.keybinding.conflict' : 'settingsDialog.keybinding.comboConflict', {
+        shortcut: productShortcutKeys(combo).join('+'), commands: commands.filter((command) => others.includes(command.id)).map((command) => command.label).join(', '),
+      })] : []
+    })
+    return warnings.length ? warnings.join(' ') : undefined
+  }
+  const shortcutControl = (command: typeof commands[number]) => <ProductShortcutBindings id={command.id}
+    commandId={command.id}
+    shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: command.label, shortcut })} describedBy={shortcutError(command.id) ? `${command.id}-warning` : undefined}
+    combos={combos(command.id)} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={pendingKeys()}
+    noneLabel="None" recordingLabel="Press the keys" cancelLabel="Esc cancels" addLabel="Add shortcut" removeLabel="Remove shortcut"
+    copyIdLabel="Copy command ID" onCopyId={() => { void copyId(command.id) }}
+    onRecord={(index) => { setPendingKeys(''); setCapture({ command: command.id, index }) }}
+    onRemove={(index) => { setCapture(undefined); keybindings.set(command.id, combos(command.id).filter((_, at) => at !== index)) }} />
   const shortcutMenu = (command: typeof commands[number]) => ({
     label: `Actions for ${command.label}`,
     get items() { return [
-      ...(combo(command.id) ? [{ label: message('settingsPage.removeShortcut'), onSelect: () => keybindings.set(command.id, null) }] : []),
+      { label: 'Add shortcut', onSelect: () => { setPendingKeys(''); setCapture({ command: command.id, index: combos(command.id).length }) } },
+      ...combos(command.id).map((combo, index) => ({ label: combos(command.id).length === 1 ? 'Remove shortcut' : `Remove ${productShortcutKeys(combo).join('+')}`, intent: 'remove' as const,
+        onSelect: () => { setCapture(undefined); keybindings.set(command.id, combos(command.id).filter((_, at) => at !== index)) } })),
       { label: 'Copy command ID', description: command.id, onSelect: () => { void copyId(command.id) } },
     ] },
   })
   const shortcutRow = (command: typeof commands[number]) => <ProductSettingRow
-    id={command.id} label={command.label} markQuery={query()} modified={combo(command.id) !== keybindings.defaultCombo(command.id)}
+    id={command.id} label={command.label} markQuery={query()} modified={JSON.stringify(combos(command.id)) !== JSON.stringify(keybindings.defaultCombos(command.id))}
     warning={shortcutError(command.id)}
     resetLabel="Reset" menuLabel={`Actions for ${command.label}`} copyIdLabel="Copy command ID"
     menuItems={shortcutMenu(command).items}
-    onReset={() => keybindings.reset(command.id)} onCopyId={() => { void copyId(command.id) }}>
+    onReset={() => { setCapture(undefined); keybindings.reset(command.id) }} onCopyId={() => { void copyId(command.id) }}>
     {shortcutControl(command)}
   </ProductSettingRow>
   const limited = createMemo(() => (values()['storage.limited'] ?? true) === true)
@@ -227,14 +242,19 @@ export function SettingsGallery() {
     </ProductSettingRow>
   }
   const record = (event: KeyboardEvent) => {
-    const id = capture()
-    if (!id) return
+    const active = capture()
+    if (!active) return
     event.preventDefault(); event.stopPropagation()
     const result = captureKeydown(event)
     if (result.kind === 'cancel') setCapture(undefined)
     else if (result.kind === 'pending') setPendingKeys(result.combo)
     else if (result.kind === 'complete') {
-      keybindings.set(id, result.combo); setCapture(undefined)
+      const next = [...combos(active.command)]
+      setCapture(undefined)
+      if (!next.some((combo, index) => combo === result.combo && index !== active.index)) {
+        next[active.index] = result.combo
+        keybindings.set(active.command, next)
+      }
     }
   }
   return <ProductPage table title="Settings page" description="Shared page and controls with in-memory settings, shortcuts and service examples.">

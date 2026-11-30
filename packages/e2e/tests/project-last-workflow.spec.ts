@@ -46,6 +46,7 @@ test('Projects Open restores only this person and project selection without losi
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
     if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
+    if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     const project = projects.find(candidate => path === `/api/projects/${candidate.id}`)
     if (project) return route.fulfill({ json: { project } })
     if (path === '/api/nodes') return route.fulfill({ json: {
@@ -200,6 +201,7 @@ for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname
       if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
+      if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
       if (path === '/api/projects/bookshop') return route.fulfill({ json: { project: projects[0] } })
       if (path === '/api/principals') {
         principalReads += 1
