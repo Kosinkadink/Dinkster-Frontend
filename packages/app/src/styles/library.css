@@ -324,7 +324,7 @@
 .asset-path-segments { position: relative; display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); font-family: var(--dinkster-font-mono); white-space: nowrap; }
 .asset-path-parent, .asset-path-parents { display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .asset-path-parents { order: -1; }
-.asset-path-segments [data-hidden] { position: absolute; width: max-content; visibility: hidden; pointer-events: none; }
+.asset-path-segments [data-hidden] { position: absolute; inset-inline-end: 0; width: max-content; visibility: hidden; pointer-events: none; }
 .asset-path-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .asset-path-segments > [aria-current] { color: var(--dinkster-text-primary); }
 .asset-path-segments button { font-family: inherit; }
