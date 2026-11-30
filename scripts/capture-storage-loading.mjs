@@ -120,6 +120,7 @@ try {
       await expect(panel.locator('#library-storage-temporaryBytes')).toHaveText('37 bytes')
       await panel.getByRole('alert').scrollIntoViewIfNeeded()
       await settings.screenshot({ path: `${out}/${answer}-refresh-error.png` })
+      await page.waitForTimeout(1000)
       gate = undefined
       state = 'unavailable'
       bytes = 83
