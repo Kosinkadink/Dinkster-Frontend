@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('replacement search names lost wires and shortens long loss lists', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-replace')
   await expect(search.getByRole('option').first()).toHaveText('Blend Masked Imagesdev / image')
@@ -15,14 +16,29 @@ test('replacement search names lost wires and shortens long loss lists', async (
   await search.getByRole('button', { name: 'Takes', exact: true }).click()
   await search.getByRole('menuitemcheckbox', { name: 'Takes mask', exact: true }).click()
   await expect(search.getByRole('group', { name: 'Takes mask', exact: true })).toBeVisible()
-  await expect(search.getByRole('option')).toHaveCount(2)
+  await expect(search.getByRole('option')).toHaveCount(4)
   for (const name of ['Remove Takes image', 'Remove Takes mask', 'Remove Gives image']) {
     await search.getByRole('button', { name, exact: true }).click()
   }
-  await input.fill('Latent Passthrough')
-  await expect(search.getByRole('option')).toHaveText('Latent Passthroughloses 5 wiresdev / image')
+  await input.fill('Blend Image Rows')
+  await expect(search.getByRole('option')).toHaveText('Blend Image Rowsloses 1 subgraph rowdev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveText('Losesimages on Blur stack')
+  await expect(search.locator('.dinkster-search-node-losses')).toBeVisible()
+  await expect(search.locator('.dinkster-search-node-loss-wire svg')).toHaveCount(0)
+  await input.fill('Mask Image Rows')
+  await expect(search.getByRole('option')).toHaveText('Mask Image Rowsloses 2 wires and 1 subgraph rowdev / image')
   await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
-    'Loses', 'image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'and 2 more',
+    'Loses', 'image from Load Image', 'image to Save Image', 'images on Blur stack',
+  ])
+  await input.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: '2 wires and 1 subgraph row removed' })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByTestId('node-search-replace-chosen')).toHaveText('Original selection restored')
+  await page.getByRole('button', { name: 'Replace selection', exact: true }).click()
+  await input.fill('Latent Passthrough')
+  await expect(search.getByRole('option')).toHaveText('Latent Passthroughloses 5 wires and 1 subgraph rowdev / image')
+  await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
+    'Loses', 'image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'and 3 more',
   ])
   await expect(search.locator('.dinkster-search-node-loss-wire circle')).toHaveCount(3)
   await expect(search.locator('.dinkster-search-node-loss-more svg')).toHaveCount(0)

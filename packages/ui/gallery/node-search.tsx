@@ -187,14 +187,20 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
 
 function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
   const candidates = [
-    { schema: node('Blend Masked Images', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes two pictures through a mask.'), losses: [] },
-    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }] },
-    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }, { label: 'mask from Load Image', type: 'MASK' }] },
+    { schema: node('Blend Masked Images', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes two pictures through a mask.'), rows: [], losses: [] },
+    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }] },
+    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }, { label: 'mask from Load Image', type: 'MASK' }] },
+    { schema: node('Blend Image Rows', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes pictures without an exposed image group.'), rows: ['images on Blur stack'], losses: [] },
+    { schema: node('Mask Image Rows', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask without an exposed image group.'), rows: ['images on Blur stack'], losses: [{ label: 'image from Load Image', type: 'IMAGE' }, { label: 'image to Save Image', type: 'IMAGE' }] },
     { schema: node('Latent Passthrough', [['latent', 'LATENT']], [['latent', 'LATENT']], 'Passes a latent without decoding it.'), losses: [
       { label: 'image from Load Image', type: 'IMAGE' }, { label: 'detail from Load Detail', type: 'IMAGE' },
       { label: 'mask from Load Image', type: 'MASK' }, { label: 'image to Save Image', type: 'IMAGE' }, { label: 'image to Preview Image', type: 'IMAGE' },
-    ] },
+    ], rows: ['images on Blur stack'] },
   ]
+  const lossSummary = (item: typeof candidates[number]) => [
+    ...(item.losses.length === 0 ? [] : [`${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'}`]),
+    ...(item.rows.length === 0 ? [] : [`${item.rows.length} subgraph ${item.rows.length === 1 ? 'row' : 'rows'}`]),
+  ].join(' and ')
   const [query, setQuery] = createSignal('')
   const [requirements, setRequirements] = createSignal([
     { direction: 'takes' as const, type: 'IMAGE' },
@@ -237,8 +243,8 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
     if (item === undefined) return
     setChosen(`Replaced with ${item.schema.displayName}`)
     setOpen(false)
-    setNotification(item.losses.length === 0 ? undefined : {
-      message: `${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'} removed`,
+    setNotification(lossSummary(item) === '' ? undefined : {
+      message: `${lossSummary(item)} removed`,
       action: { label: 'Undo', onSelect: () => { setChosen('Original selection restored'); setNotification(undefined) } },
     })
   }
@@ -256,7 +262,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         })}
         groups={[{ key: 'replacements', label: 'Nodes', rows: found().map((item) => ({
           key: item.schema.type, title: item.schema.displayName, icon: PanelTop, detail: 'dev / image',
-          ...(item.losses.length === 0 ? {} : { status: `loses ${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'}` }),
+          ...(lossSummary(item) === '' ? {} : { status: `loses ${lossSummary(item)}` }),
         })) }]}
         {...(selected() === undefined ? {} : { current: selected()!.schema.type })}
         onCurrent={setCurrent} onActivate={choose} onClose={() => setOpen(false)}
@@ -264,9 +270,9 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         hints={[{ keys: ['Up', 'Down'], label: 'move' }, { keys: ['Enter'], label: 'replace' }, { keys: ['Esc'], label: 'close' }]}
         preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
           title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
-          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), moreLabel: (count) => `and ${count} more` }}
+          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), rows: item().rows, moreLabel: (count) => `and ${count} more` }}
           drawing={<NodeDrawing schema={item().schema} registry={props.registry} />} />}</Show>}
-        previewPlace="beside" />
+        previewPlace="floating" />
     </Show>
     <p class="dinkster-metadata" data-testid="node-search-replace-chosen">{chosen()}</p>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />

@@ -731,9 +731,14 @@ export function ProductSearchNodePreview(props: {
       readonly color?: string
       readonly shape?: 'circle' | 'diamond'
     }[]
+    readonly rows?: readonly string[]
     readonly moreLabel: (count: number) => string
   }
 }) {
+  const lines = () => [
+    ...(props.losses?.wires ?? []).map((wire) => ({ kind: 'wire' as const, wire })),
+    ...(props.losses?.rows ?? []).map((label) => ({ kind: 'row' as const, label })),
+  ]
   return (
     <div class="dinkster-search-node">
       <Show when={props.drawing}>
@@ -751,15 +756,15 @@ export function ProductSearchNodePreview(props: {
           </For>
         </p>
       </Show>
-      <Show when={props.losses !== undefined && props.losses.wires.length > 0 ? props.losses : undefined}>
+      <Show when={props.losses !== undefined && lines().length > 0 ? props.losses : undefined}>
         {(losses) => <div class="dinkster-search-node-losses">
           <p class="dinkster-search-node-loss-heading">{losses().label}</p>
-          <For each={losses().wires.length > 4 ? losses().wires.slice(0, 3) : losses().wires}>
-            {(wire) => <p class="dinkster-search-node-loss-wire"><ProductSearchTypeLabel
-              label={wire.label} direction="takes" color={wire.color} shape={wire.shape} /></p>}
+          <For each={lines().length > 4 ? lines().slice(0, 3) : lines()}>
+            {(line) => <p class="dinkster-search-node-loss-wire">{line.kind === 'row' ? line.label : <ProductSearchTypeLabel
+              label={line.wire.label} direction="takes" color={line.wire.color} shape={line.wire.shape} />}</p>}
           </For>
-          <Show when={losses().wires.length > 4}>
-            <p class="dinkster-search-node-loss-more">{losses().moreLabel(losses().wires.length - 3)}</p>
+          <Show when={lines().length > 4}>
+            <p class="dinkster-search-node-loss-more">{losses().moreLabel(lines().length - 3)}</p>
           </Show>
         </div>}
       </Show>
