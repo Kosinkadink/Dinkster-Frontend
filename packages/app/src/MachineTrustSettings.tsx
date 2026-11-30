@@ -110,13 +110,14 @@ export function MachineTrustSettings(props: {
               copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
               menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
               <Show when={machine().canChangeTrust && machine().machineId !== null && machine().trustSource !== 'account' && machine().trustSource !== 'service'} fallback={
-                <div class="machine-trust-locked">
+                // The engine knows nothing about an offline machine without an identity, so its row says nothing about trust.
+                <Show when={machine().machineId !== null || machine().status === 'connected'}><div class="machine-trust-locked">
                   <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
                   <Show when={machine().canStopTrust && stopping() !== machine().name}>
                     <ProductTextButton intent="remove" label={message('machineSettings.stop')} disabled={saving() !== undefined}
                       onClick={() => { setError(undefined); setStopping(machine().name) }} />
                   </Show>
-                </div>
+                </div></Show>
               }>
                 <ProductSwitch id={id} label={message('machineSettings.trust', { name: machine().name })}
                   aria-describedby={`${id}-description${rowError() === undefined ? '' : ` ${id}-error`}`}

@@ -445,6 +445,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
     { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
     { name: 'TravelLaptop', status: 'connected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+    { name: 'OldLaptop', status: 'disconnected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
     { name: 'dinkster-cloud', status: 'connected', machineId: 'service-cloud-02', trusted: true, trustSource: 'service', canChangeTrust: false, canStopTrust: false },
     { name: 'Studio', status: 'connected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
   ]
@@ -480,6 +481,10 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(settings.locator('[data-machine="local"] output')).toHaveText('Trusted')
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
   await expect(settings.locator('[data-machine="dinkster-cloud"] output')).toHaveText('Trusted, Dinkster service')
+  const offline = settings.locator('[data-machine="OldLaptop"]')
+  await expect(offline).toContainText('Not connected')
+  await expect(offline.locator('.dinkster-setting-control')).toHaveText('')
+  await expect(offline.locator('output, [role="switch"], button')).toHaveCount(0)
   const studio = settings.locator('[data-machine="Studio"]')
   await expect(studio.locator('output')).toHaveText('Cannot be trusted: it is not connected securely.')
   await expect(studio.getByRole('button')).toHaveCount(0)
