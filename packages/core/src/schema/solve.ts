@@ -672,7 +672,10 @@ export function solveGraphTypes(
           data: { sourceNode: from.node, sourcePort: from.port },
         }),
       )
-      if (accepted && hasVariable(toType)) {
+      if (accepted && (containsRecord(fromType) || containsRecord(toType))) {
+        // Keep record fields and producer bindings, not just their atom names.
+        unify(fromType, toType, from, to, source, false, fromVariableKeys)
+      } else if (accepted && hasVariable(toType)) {
         const admitted = (atomNamesOf(fromType) ?? []).flatMap((atom) => catalogAdmittedTypeIds(atom, toType, typeAcceptance!))
         if (admitted.length > 0) unify(admitted.length === 1 ? typeExprFromTypeId(admitted[0]!) : { kind: 'union', names: admitted }, toType, from, to, source, false, fromVariableKeys)
       }
