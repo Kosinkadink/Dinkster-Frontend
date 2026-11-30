@@ -46,6 +46,11 @@ export interface EditorSpaceItem {
   readonly node: EditorWorldRect
   /** The space within the node. */
   readonly space: EditorWorldRect
+  /** Paint-only entry and disclosure state; controls keep their full layout while clipped. */
+  readonly opacity?: number
+  readonly paintScale?: number
+  readonly clip?: EditorWorldRect
+  readonly departing?: boolean
   /** Where the editor's value is kept: its own row, or for an editor row the one row it writes. */
   readonly valueKey: string
   readonly value: Json | undefined
@@ -276,10 +281,21 @@ export function NodeEditorSpaceOverlay(props: {
       metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
     }))
   }
+  const clip = (): EditorWorldRect | undefined => {
+    const bounds = props.item.clip
+    return bounds === undefined ? undefined : {
+      x: props.rect.x + (bounds.x - props.item.space.x) * props.scale,
+      y: props.rect.y + (bounds.y - props.item.space.y) * props.scale,
+      width: bounds.width * props.scale,
+      height: bounds.height * props.scale,
+    }
+  }
   return (
     <div class="node-editor-space-overlay" data-node-id={props.item.nodeId} data-value-key={props.item.row.valueKey}
       data-view-id={props.item.row.viewId}
-      style={overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers)}
+      inert={props.item.departing === true}
+      aria-hidden={props.item.departing === true ? true : undefined}
+      style={{ ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
