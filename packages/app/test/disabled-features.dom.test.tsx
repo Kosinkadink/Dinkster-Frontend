@@ -118,7 +118,7 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(locations.querySelector('button[title^="/old/"]')).toBeNull()
   ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
   await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/next/output/current.bin'))
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show on this computer')!.click()
+  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!.click()
   await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://next.test:9000/', { digest: current.digest, scope: 'local', project: 'default' }))
   expect(revealFile).toHaveBeenCalledTimes(1)
 })
