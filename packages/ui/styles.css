@@ -509,7 +509,7 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-folder-bar { grid-template-columns: minmax(0, 1fr) auto; }
   .dinkster-folder-path { grid-column: 1 / -1; }
 }
-.dinkster-empty { display: grid; justify-items: center; gap: var(--dinkster-space-16); width: 100%; max-width: var(--dinkster-empty-state-max-width); margin-inline: auto; padding: var(--dinkster-space-32); text-align: center; }
+.dinkster-dialog .dinkster-dialog-empty { display: grid; justify-items: center; gap: var(--dinkster-space-16); width: 100%; max-width: var(--dinkster-empty-state-max-width); margin-inline: auto; padding: var(--dinkster-space-32); text-align: center; }
 .dinkster-spinner { display: inline-block; flex: none; width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); border: var(--dinkster-indicator-width) solid var(--dinkster-border-subtle); border-top-color: var(--dinkster-accent-border); border-radius: var(--dinkster-radius-capsule); animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
 .dinkster-button .dinkster-spinner { border-color: currentColor; border-right-color: transparent; }
 .dinkster-spinner-status { display: inline-flex; }

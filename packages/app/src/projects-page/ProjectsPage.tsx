@@ -27,7 +27,6 @@ import {
   ProductButton,
   ProductConfirmationDialog,
   ProductDialog,
-  ProductEmptyState,
   ProductErrorBanner,
   ProductField,
   ProductIcon,
@@ -35,6 +34,7 @@ import {
   createPageLoad,
   ProductPageAnswer,
   ProductPageLoad,
+  ProductPanelMessage,
   ProductPath,
   ProductProjectFacts,
   ProductProjectHeader,
@@ -479,9 +479,8 @@ export function ProjectsView(props: {
   const [hiddenChange, setHiddenChange] = createSignal(0)
   const [restoreFailed, setRestoreFailed] = createSignal<string>()
 
-  const selectedId = (): string | undefined =>
-    chosen() ?? props.shell.selectedProjectId() ?? live()?.[0]?.id
-  const selected = createMemo(() => live()?.find((project) => project.id === selectedId()))
+  const selected = createMemo(() => live()?.find((project) => project.id === (chosen() ?? props.shell.selectedProjectId())) ?? live()?.[0])
+  const selectedId = () => selected()?.id
   const readDetail = async (project: LibraryProject) => {
     const [workflows, outputs, usage, definitions, needs] = await Promise.all([
       props.source.listWorkflows(project.id).catch(() => null),
@@ -772,7 +771,7 @@ export function ProjectsView(props: {
         />
         <ProductProjectSection
           title={message('projects.workflows.title')}
-          aside={<span class="dinkster-metadata">{workflows()?.length ?? ''}</span>}
+          aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
         </>}
       >
@@ -780,8 +779,11 @@ export function ProjectsView(props: {
             <Show
               when={(workflows()?.length ?? 0) > 0}
               fallback={
-                <ProductEmptyState
-                  message={message(workflows() === null ? 'projects.workflows.unreadable' : installation() ? 'projects.workflows.empty' : 'projects.workflows.emptyWithoutInstallation')}
+                <ProductPanelMessage
+                  tone={workflows() === null ? 'error' : undefined}
+                  message={message(workflows() === null ? 'projects.workflows.unreadable' : 'projects.workflows.empty')}
+                  action={workflows() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
+                    disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
                 />
               }
             >
@@ -840,8 +842,11 @@ export function ProjectsView(props: {
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
-              <ProductEmptyState
+              <ProductPanelMessage
+                tone={outputs() === null ? 'error' : undefined}
                 message={message(outputs() === null ? 'projects.outputs.unreadable' : 'projects.outputs.empty')}
+                action={outputs() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
+                  disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
               />
             }
           >
@@ -1136,6 +1141,10 @@ export function ProjectsView(props: {
   )
   const setup = () => (
       <div class="projects-page-first-run" data-testid="projects-first-run">
+        <Show when={projects() === null}>
+          <ProductPanelMessage tone="error" message={message('projects.unreadable')}
+            action={<ProductTextButton label={message('projects.action.tryAgain')} disabled={page.pending()} onClick={() => void rereadPage()} />} />
+        </Show>
         {setupInstructions()}
       </div>
   )
@@ -1170,7 +1179,14 @@ export function ProjectsView(props: {
             newLabel={message('projects.action.new')}
             onNew={() => props.shell.showProjects({ newProject: true })}
           />
-          <ProductPageAnswer page={page}>
+          <ProductPageLoad page={page} read={readPage} loadingLabel={message('projects.loading')} arrival="fade">
+          <Show when={projects() !== null} fallback={
+            <ProductPanelMessage tone="error" message={message('projects.unreadable')}
+              action={<ProductTextButton label={message('projects.action.tryAgain')} disabled={page.pending()} onClick={() => void rereadPage()} />} />
+          }>
+          <Show when={projects()?.length === 0}>
+            <ProductPanelMessage message={message('projects.empty')} />
+          </Show>
           <ProductProjectRows
             labelledBy={projectHeading}
             projects={entries}
@@ -1197,7 +1213,8 @@ export function ProjectsView(props: {
               },
             }}
           />
-          </ProductPageAnswer>
+          </Show>
+          </ProductPageLoad>
           </>
         }
       >
@@ -1205,15 +1222,6 @@ export function ProjectsView(props: {
           <Show
             when={displayed()?.id}
             keyed
-            fallback={
-              <>
-              <ProductPageLoad page={page} read={readPage} loadingLabel={message('projects.loading')} arrival="fade">
-              <Show when={!selected()}>
-                  <ProductEmptyState message={message(projects() === null ? 'projects.unreadable' : 'projects.empty')} />
-              </Show>
-              </ProductPageLoad>
-              </>
-            }
           >
             {(_id) => detail(() => displayed()!)}
           </Show>
