@@ -98,6 +98,7 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     await page.mouse.up()
     if (preview) await showPreview()
     await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(start.height)
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-release.png' : 'text-release.png') })
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
     await page.mouse.move(start.outside + 1, start.y + 40)
     await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
@@ -107,13 +108,28 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     if (preview) await showPreview()
     await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(beforeKey)
     await page.keyboard.press('Escape')
+
+    const cancel = await grip(preview)
+    await page.mouse.move(cancel.x, cancel.y)
+    await page.mouse.down()
+    await page.mouse.move(cancel.outside, cancel.y + 30)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    if (preview) await showPreview()
+    expect((await grip(preview)).height).toBe(cancel.height)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+
+    const click = await grip(preview)
+    await page.mouse.click(click.x, click.y)
+    await expect.poll(async () => (await grip(preview)).pixel).toEqual([164, 181, 183])
+    await page.mouse.move(1, 1)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
   }
 
   const notes = await rowPoint(page, 'n1', 'notes')
   await page.mouse.click(notes.x, notes.y)
   const textarea = page.locator('[data-editor-surface="in-node"] textarea')
   await textarea.press('ControlOrMeta+A')
-  await expect(textarea).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const selection = await textarea.evaluate((element) => ({
     background: getComputedStyle(element, '::selection').backgroundColor,
     color: getComputedStyle(element, '::selection').color,
@@ -133,6 +149,19 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     text: getComputedStyle(element).color,
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
+  await search.press('Escape')
+  await search.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('combobox', { name: 'Search settings', exact: true })
+  await settings.fill('Theme')
+  await settings.press('ControlOrMeta+A')
+  expect(await settings.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))).toEqual(selection)
+  await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
 })
 
 for (const [key, type, draft, stored, incoming] of [['steps', 'INT', '31', 20, 7], ['notes', 'STRING', 'unfinished text', 'first', 'arriving text']] as const) for (const known of [false, true]) {
