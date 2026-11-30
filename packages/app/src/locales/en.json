@@ -2740,6 +2740,8 @@
   "projects.menu.rename": "Rename",
   "projects.menu.delete": "Delete",
   "projects.rename.title": "Rename project",
+  "installations.rename.title": "Rename installation",
+  "projects.rename.empty": "Enter a name.",
   "projects.rename.save": "Save",
   "projects.delete.title": "Delete \"{project}\"?",
   "projects.delete.consequence": "It moves to Deleted projects at the bottom of this list, with its workflows and outputs. You can restore it from there. No files are removed.",
