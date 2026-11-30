@@ -5,7 +5,7 @@
  * running. Opening a project goes through the shell, which writes the opening
  * line and the failure the page draws.
  */
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
@@ -487,7 +487,7 @@ export function ProjectsView(props: {
       props.source.listOutputs(project.id, OUTPUT_LIMIT).catch(() => null),
       props.source.usage(project.id).catch(() => undefined),
       props.source.definitions(project.id).catch(() => undefined),
-      props.source.needs(project.id).catch(() => null),
+      props.source.needs(project.id).catch(() => { throw new Error(message('projects.detail.failed')) }),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
       [workflow.digest, await props.source.workflowDocument(workflow.digest).catch(() => undefined)] as const,
@@ -495,10 +495,9 @@ export function ProjectsView(props: {
     return { project, workflows, outputs, usage, definitions, documents, needs }
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
-  createEffect(() => {
-    const project = selected()
-    if (project) void projectDetail.load(() => readDetail(project))
-  })
+  createEffect(on(selected, (project) => {
+    if (project) void projectDetail.load(() => readDetail(project), { retainValue: projectDetail.value()?.project.id === project.id })
+  }))
 
   const when = (at: number) => {
     locale()
@@ -671,6 +670,7 @@ export function ProjectsView(props: {
         loadingLabel={message('projects.detail.loading')}
         arrival="fade"
         known={<>
+        <Show when={data()} fallback={<ProductProjectHeader title={project().name} />}>
         <ProductProjectHeader
           title={project().name}
           subtitle={time() === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time()!) })}
@@ -771,6 +771,7 @@ export function ProjectsView(props: {
           title={message('projects.workflows.title')}
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
+        </Show>
         </>}
       >
         <div class="projects-page-detail">
@@ -1146,8 +1147,6 @@ export function ProjectsView(props: {
         {setupInstructions()}
       </div>
   )
-  const displayed = createMemo(() => live()?.some((project) => project.id === projectDetail.value()?.project.id) ? projectDetail.value()?.project : selected())
-
   return (
     <div class="projects-page-content" data-testid="projects-content">
     <Show when={!pickingTemplate() || !newProject()} fallback={
@@ -1218,10 +1217,10 @@ export function ProjectsView(props: {
       >
         <Show when={!newProject()} fallback={newProjectForm()}>
           <Show
-            when={displayed()?.id}
+            when={selected()?.id}
             keyed
           >
-            {(_id) => detail(() => displayed()!)}
+            {(_id) => detail(() => selected()!)}
           </Show>
         </Show>
       </ProductProjectsView>

@@ -625,12 +625,10 @@ it.each([
   { required: [], extra: [], unknown: 0, text: 'None needed', names: null },
   { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked', names: null },
   { required: [], extra: ['c'], unknown: 0, text: 'None needed, 1 added', names: 'c' },
-  { required: [], extra: [], unknown: -1, text: 'Not known yet', names: null },
 ])('shows project pack facts, not installation state: $text', async ({ required, extra, unknown, text, names }) => {
   render(() => <ProjectsView shell={shell()} source={{
     ...source(projects),
     needs: async () => {
-      if (unknown < 0) throw new Error('unavailable')
       return { packs: required.map((pack) => ({ pack, version: null })), extra,
         unknown: Array.from({ length: unknown }, (_, i) => ({ scope: 'local', id: `w${i}` })),
         installed: [{ pack: 'unrelated', version: null }] }
@@ -692,67 +690,91 @@ it('shows slow loading at 200 ms and retains it for at least 300 ms', async () =
   expect(loading('Loading projects')).toBeUndefined()
 })
 
-it('shows known headings and actions before slow project facts arrive', async () => {
+it('shows only the known project name before slow project facts arrive', async () => {
   vi.useFakeTimers({ now: NOW })
   const workflows = deferred<readonly never[]>()
   render(() => <ProjectsView shell={shell()} source={{
     ...source(projects), listWorkflows: () => workflows.promise,
   }} />, document.body)
   await vi.advanceTimersByTimeAsync(199)
-  expect(loading('Loading project')).toBeUndefined()
+  expect(loading('Loading project...')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(loading('Loading project')).toBeDefined()
+  expect(loading('Loading project...')).toBeDefined()
   expect(loading('Loading projects')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('h3')?.textContent).toBe('Workflows')
+  expect(document.querySelector('h3')).toBeNull()
   expect(document.body.textContent).not.toContain('Latest outputs')
-  expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   expect(document.body.textContent).not.toContain('No workflows yet')
   workflows.resolve([])
   await vi.advanceTimersByTimeAsync(300)
-  expect(loading('Loading project')).toBeUndefined()
+  expect(loading('Loading project...')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('keeps the first painted elements unchanged as detail arrives, and keeps old detail until a project switch settles', async () => {
-  const film = deferred<readonly never[]>()
-  const valley = deferred<readonly never[]>()
-  render(() => <ProjectsView shell={shell()} source={{
-    ...source(projects), listProjects: async () => projects.map((project) => ({ ...project })),
-    listWorkflows: (id) => id === 'p-film' ? film.promise : valley.promise,
+it('clears old project controls immediately, shows slow selection loading, and retries a failed detail as one answer', async () => {
+  vi.useFakeTimers({ now: NOW })
+  let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
+  let reject!: (error: Error) => void
+  const pending = () => new Promise<Awaited<ReturnType<ProjectsSource['needs']>>>((resolve, fail) => { finish = resolve; reject = fail })
+  let answer = pending()
+  const navigation = shell()
+  const openFolder = vi.fn(async () => {})
+  const dispose = render(() => <ProjectsView shell={navigation} source={{
+    ...source(projects.map((entry) => ({ ...entry, filesFolder: `/projects/${entry.id}` }))),
+    needs: (id) => id === 'p-valley' ? answer : Promise.resolve({ packs: [], extra: [], unknown: [] }),
     usage: async (id) => ({ outputs: 12, bytes: id === 'p-film' ? 0 : 1536 }),
+    openFolder,
   }} />, document.body)
-  await settle()
-  expect(document.querySelector('.dinkster-skeleton')).toBeNull()
-  expect(document.body.textContent).not.toContain('No workflows yet')
-  const painted = [...document.querySelectorAll('*')].filter((element) => !element.children.length && element.textContent?.trim()).map((element) => [element, element.textContent] as const)
-  expect(painted.length).toBeGreaterThan(0)
-  film.resolve([])
-  await settle()
-  for (const [element, text] of painted) {
-    expect(element.isConnected).toBe(true)
-    expect(element.textContent).toBe(text)
-  }
-  const detail = document.querySelector('.dinkster-projects-detail')!
-  expect(detail.textContent).toContain('0 B')
-  const original = detail.textContent
-  const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
-  row.focus()
-  globalThis.dispatchEvent(new Event('focus'))
-  await settle()
-  expect(document.activeElement).toBe(row)
-  expect(row.isConnected).toBe(true)
-  row.click()
-  await settle()
-  expect(detail.isConnected).toBe(true)
-  expect(detail.textContent).toBe(original)
-  valley.resolve([])
-  await settle()
-  expect(document.querySelector('h2')?.textContent).toBe('Valley matte paintings')
-  expect(detail.textContent).toContain('1.5 KB')
-  expect(document.querySelector('[aria-label="valley.png"]')).not.toBeNull()
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    const detail = () => document.querySelector('.dinkster-projects-detail')!
+    expect(detail().textContent).toContain('0 B')
+    const oldOpen = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
+    row.click()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect([...detail().querySelectorAll('button')].map((entry) => entry.textContent)).toEqual(['Projects'])
+    expect(oldOpen.isConnected).toBe(false)
+    expect(navigation.openProject).not.toHaveBeenCalled()
+    expect(openFolder).not.toHaveBeenCalled()
+    expect(loading('Loading project...')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(loading('Loading project...')).toBeDefined()
+    expect(detail().textContent).not.toContain('Film grain tests')
+    expect(detail().textContent).not.toContain('/projects/p-film')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(detail().querySelector('form')).toBeNull()
+    expect(detail().textContent).not.toContain('Workflows')
+    expect(detail().textContent).not.toContain('Latest outputs')
+    await vi.advanceTimersByTimeAsync(300)
+    reject(new Error('Private needs failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading('Loading project...')).toBeUndefined()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().textContent).not.toContain('Private needs failure')
+    answer = pending()
+    button('Try again')!.click()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(loading('Loading project...')).toBeDefined()
+    finish({ packs: [{ pack: 'valley-tools', version: null }], extra: [], unknown: [] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading('Loading project...')).toBeUndefined()
+    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('[aria-label="valley.png"]')).not.toBeNull()
+    expect(detail().querySelector('[role="alert"]')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('p-valley', stable, 'Valley matte paintings')
+    button('Show in folder')!.click()
+    expect(openFolder).toHaveBeenCalledWith('p-valley')
+    const painted = detail().textContent
+    await vi.advanceTimersByTimeAsync(500)
+    expect(detail().textContent).toBe(painted)
+  } finally { dispose() }
 })
 
 it('lists projects by opening time, with never-opened projects last regardless of creation or runs', async () => {
