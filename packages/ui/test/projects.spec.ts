@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 import axe from 'axe-core'
 
 test('shortened paths reveal and copy their full value without wrapping', async ({ page, context }) => {

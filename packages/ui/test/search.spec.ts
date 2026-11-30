@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '../../e2e/shared-class-test.js'
 
 const example = (page: Page, id: string) => page.getByTestId(id)
 const field = (search: Locator) => search.getByRole('combobox', { name: 'Search Dinkster' })

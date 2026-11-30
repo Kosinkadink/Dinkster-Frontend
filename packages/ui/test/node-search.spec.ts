@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 
 test('catalog recovery replaces empty-search announcements until nodes return', async ({ page }) => {
   await page.goto('/#node-search')

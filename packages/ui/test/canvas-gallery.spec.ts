@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
@@ -378,6 +378,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   playwright,
   baseURL,
   viewport,
+  sharedClassMonitor,
 }) => {
   // The tall comparison page otherwise switches between LCD and grayscale text on different raster backends.
   const browser = await playwright.chromium.launch({
@@ -388,6 +389,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
     viewport: viewport!,
     reducedMotion: 'reduce',
   })
+  await sharedClassMonitor(page.context())
   try {
     for (const theme of ['dark', 'light'] as const) {
       await openPage(page, 'save-target-box', theme)

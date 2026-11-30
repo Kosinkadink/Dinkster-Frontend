@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import { fileURLToPath } from 'node:url'
 import type * as frameEquivalence from '../../canvas/gallery/frame-equivalence.js'

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../visual.js'
 import type { WidgetSpec } from '@dinkster/core'
 
 async function controls(page: Page, width: number) {
