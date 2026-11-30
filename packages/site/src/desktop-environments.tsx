@@ -584,6 +584,7 @@ function Environments() {
         <Show when={busy()}>
           <ProductLoading label="Waiting for Desktop to finish the environment operation..." />
         </Show>
+        <Show when={!loadFailed()}>
         <ProductSection title="Saved environments">
           <ProductList label="Saved environments">
             <For
@@ -1187,6 +1188,7 @@ function Environments() {
             Save remote binding
           </ProductButton>
         </ProductDisclosure>
+        </Show>
         <ProductToast
           notification={notification()}
           onDismiss={() => setNotification(undefined)}

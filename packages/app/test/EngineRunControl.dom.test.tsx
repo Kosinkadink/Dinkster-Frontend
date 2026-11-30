@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SupervisorStatus } from '@dinkster/client'
+import { probeSupervisorStatus } from '@dinkster/client'
 import { asLineageId } from '@dinkster/core'
 import { WorkflowQueueControl } from '../src/WorkflowQueueControl.js'
 import { EngineRunControl } from '../src/EngineRunControl.js'
@@ -24,6 +25,46 @@ function mount(initial: SupervisorStatus, onRestart: () => Promise<void> = async
 }
 
 describe('EngineRunControl', () => {
+  it('explains a sandbox refusal from public status without diagnosing other failures as sandbox problems', async () => {
+    const restart = vi.fn(async () => undefined)
+    const { root, setStatus, button } = mount({ protocol: 1, state: 'stopped' }, restart)
+    for (const [reason, detail, heading] of [
+      [{ code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }, 'pack sandbox unavailable: bubblewrap is missing', 'Pack sandboxing is not available: bubblewrap is missing.'],
+      [{ code: 'sandbox-unavailable', detail: 'bubblewrap is missing.' }, undefined, 'Pack sandboxing is not available: bubblewrap is missing.'],
+      [{ code: 'sandbox-unavailable' }, undefined, 'Pack sandboxing is not available.'],
+      [undefined, 'engine exited with code 7', 'Engine exited with code 7'],
+      [{ code: 'unknown-failure', detail: 'bubblewrap is missing' }, 'connection refused', 'Connection refused'],
+      [undefined, 'pack sandbox unavailable: unknown error', 'Pack sandbox unavailable: unknown error'],
+      [undefined, undefined, 'The engine is not answering'],
+    ] as const) {
+      vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.endsWith('/status')
+        ? { protocol: 1, state: 'failed', detail, reason }
+        : { available: true, text: 'Engine diagnostic log', truncated: false }), { status: 200 }))
+      const result = await probeSupervisorStatus('http://engine.test')
+      if (result.kind !== 'status') throw new Error('Supervisor did not answer')
+      setStatus(result.status)
+      button('Engine failed').click()
+      expect(root.querySelector('[role="dialog"] strong')?.textContent).toBe(heading)
+      if (reason?.code === 'sandbox-unavailable') {
+        expect(root.querySelector('[role="dialog"] p')?.textContent).toBe('This installation does not start until this is fixed or the sandbox is turned off.')
+      } else {
+        expect(root.querySelector('[role="dialog"] p')).toBeNull()
+      }
+      const previous = restart.mock.calls.length
+      button('Restart engine').click()
+      await Promise.resolve()
+      expect(restart.mock.calls.length).toBe(previous + 1)
+      expect(root.querySelector('[role="dialog"]')).toBeNull()
+      button('Restart').click()
+      await Promise.resolve()
+      expect(restart.mock.calls.length).toBe(previous + 2)
+      button('Engine failed').click()
+      button('Show log').click()
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Engine diagnostic log'))
+      document.querySelector('dialog')!.dispatchEvent(new Event('close'))
+    }
+  })
+
   it('tracks stopped, starting, failed and ready without retaining the failure reason', () => {
     const { root, setStatus, button } = mount({ protocol: 1, state: 'stopped' })
     expect(button('Start engine').disabled).toBe(false)

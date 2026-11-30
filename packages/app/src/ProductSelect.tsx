@@ -8,6 +8,7 @@ import { createListPointer } from '@dinkster/ui'
 export interface ProductSelectOption<T> {
   readonly id: string
   readonly label: string
+  readonly labelContent?: JSX.Element
   readonly value: T
   readonly disabled?: boolean
 }
@@ -334,7 +335,7 @@ export function ProductSelect<T>(props: {
                     onClick={() => choose(index())}
                   >
                     <span class="dinkster-canvas-list-copy">
-                      <span class="dinkster-canvas-list-label">{option().label}</span>
+                      <span class="dinkster-canvas-list-label">{option().labelContent ?? option().label}</span>
                     </span>
                     <Show when={id === props.selectedId}>
                       <Check class="dinkster-canvas-list-check" aria-hidden="true" />

@@ -240,7 +240,7 @@ export interface WidgetEditorImplementationProps {
   commitPending: () => boolean
   commitError: () => string | undefined
   editor: WidgetEditorProps
-  header: Component<{ type: string }>
+  header: Component<{ type?: string; label?: string }>
   popoverStyle: JSX.CSSProperties
 }
 
@@ -413,14 +413,16 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     ? ed.spec?.widgetType ?? 'JSON'
     : canonicalTypeIdOf(ed.declaredType) ?? ed.spec?.widgetType ?? 'JSON')
   const pillStyle = { color: contrastingTextColor(pillBackground), background: pillBackground }
-  const EditorHeader = (headerProps: { type: string }) => {
+  const EditorHeader = (headerProps: { type?: string; label?: string }) => {
     return (
       <>
       <header class="widget-editor-header" data-testid="widget-editor-header">
-        <span data-testid="widget-editor-label">{ed.label}</span>
-        <span class="widget-editor-header-actions">
-          <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
-        </span>
+        <span data-testid="widget-editor-label">{headerProps.label ?? ed.label}</span>
+        <Show when={headerProps.type}>
+          <span class="widget-editor-header-actions">
+            <span class="widget-editor-type" data-testid="widget-editor-type" style={pillStyle}>{headerProps.type}</span>
+          </span>
+        </Show>
       </header>
       <Show when={wiredWrite}>{(row) => <ProductNotice tone="info" testId="widget-write-wired">{message('widgetEditor.writeWired', { row: row() })}</ProductNotice>}</Show>
       <Show when={props.modal === undefined && commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>

@@ -361,7 +361,6 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
   if (v['previews'] !== undefined && (typeof v['previews'] !== 'string' || !PREVIEW_MODES.has(v['previews']))) {
     c.fail(`${path}.previews`, `expected one of ${[...PREVIEW_MODES].join('|')}`)
   }
-  c.optBool(v['mirrorPreviews'], `${path}.mirrorPreviews`)
   c.optExt(v['ext'], `${path}.ext`)
 }
 
