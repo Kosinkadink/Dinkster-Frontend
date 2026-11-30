@@ -2076,7 +2076,7 @@
   "settingsDialog.search.showOnlyCategoryAria": "Show only {category} results, {count} results",
   "settingsDialog.search.summary": "{count, plural, one {# result} other {# results}} for \"{query}\"",
   "settingsDialog.search.summaryInCategory": "{count, plural, one {# result} other {# results}} for \"{query}\" in {category}",
-  "settingsDialog.validation.finiteNumber": "Enter a finite number.",
+  "settingsDialog.validation.finiteNumber": "Enter a number.",
   "settingsDialog.validation.maximum": "Enter {maximum} or less.",
   "settingsDialog.validation.minimum": "Enter {minimum} or greater.",
   "shell.action.cancel": "Cancel",
