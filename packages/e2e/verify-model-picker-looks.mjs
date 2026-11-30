@@ -246,7 +246,9 @@ try {
         await expect(
           editor.locator(".dinkster-models button[aria-expanded]"),
         ).toHaveCount(1);
-        await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+        await editor
+          .getByRole("button", { name: "Cancel", exact: true })
+          .click();
         await expect(editor).toBeHidden();
         assert.deepEqual(
           await page.evaluate(
