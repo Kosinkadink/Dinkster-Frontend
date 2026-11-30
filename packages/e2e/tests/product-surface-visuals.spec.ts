@@ -1808,7 +1808,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await fixture.getByRole('button', { name: 'Add backend', exact: true }).click()
   await fixture.getByTestId('backend-url-input').fill('file:///invalid-server')
   await fixture.getByTestId('backend-add').click()
-  await expect(fixture.locator('#backend-add-error')).toHaveText('A profile needs an absolute http(s) address without embedded credentials.')
+  await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')
   await expect(fixture.getByTestId('backend-row')).toHaveCount(2)
   await expect(fixture.getByTestId('backend-url-input')).toHaveValue('file:///invalid-server')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
