@@ -24,7 +24,7 @@ test('shows numeric IMAGE literals from Primitive outputs and field taps before 
     expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'target')!.layout.preview)).toBeUndefined()
     const picture = editor.locator('canvas.node-image-compare')
     await expect(picture).toHaveAttribute('data-images', '1')
-    await expect(editor.getByRole('button', { name: /^Image A frame/ })).toHaveCount(0)
+    await expect(editor.getByRole('button', { name: /^image a frame/ })).toHaveCount(0)
     await expect.poll(() => picture.evaluate((element) => {
       const canvas = element as HTMLCanvasElement
       const side = Math.min(canvas.width, canvas.height)
@@ -75,8 +75,8 @@ test('compares selected files without a run and clears only the side whose input
   const picture = editor.locator('canvas.node-image-compare')
   await expect(editor).toBeVisible()
   await expect(picture).toHaveAttribute('data-images', '2')
-  await expect(editor.getByRole('button', { name: /^Wipe divider/ })).toBeVisible()
-  await expect(editor.getByRole('button', { name: /^Image [AB] frame/ })).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: /^wipe divider/ })).toBeVisible()
+  await expect(editor.getByRole('button', { name: /^image [ab] frame/ })).toHaveCount(0)
   const nodeHeight = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.height)
   await expect.poll(() => editor.locator('.dinkster-canvas-editor-controls').evaluate((element) => (element as HTMLElement).offsetHeight)).toBeGreaterThan(0)
   const twoSideHeight = await nodeHeight()
@@ -88,7 +88,7 @@ test('compares selected files without a run and clears only the side whose input
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
   await page.screenshot({ path: testInfo.outputPath('compare-files-without-run.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'compare')!.layout.pins
-    .filter((pin) => pin.portId === 'image_a' || pin.portId === 'image_b').map((pin) => pin.label).sort())).toEqual(['Image A', 'Image A', 'Image B', 'Image B'])
+    .filter((pin) => pin.portId === 'image_a' || pin.portId === 'image_b').map((pin) => pin.label).sort())).toEqual(['image a', 'image a', 'image b', 'image b'])
   const header = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((entry) => entry.id === 'compare')!
@@ -198,20 +198,20 @@ test('compares real completed image batches in the node with independent keyboar
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
   // Opening a side's frame choice and stepping up from the first entry picks its last frame.
   const chooseLastFrame = async (side: string): Promise<void> => {
-    await editor.getByRole('button', { name: new RegExp(`^Image ${side} frame`) }).click()
-    await expect(page.getByRole('listbox', { name: `Image ${side} frame options` })).toBeVisible()
+    await editor.getByRole('button', { name: new RegExp(`^image ${side} frame`) }).click()
+    await expect(page.getByRole('listbox', { name: `image ${side} frame options` })).toBeVisible()
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter')
   }
-  await chooseLastFrame('A')
+  await chooseLastFrame('a')
   await expect.poll(() => pixel(0.3)).toEqual([0, 255, 0, 255])
   await expect.poll(() => pixel(0.7)).toEqual([0, 0, 255, 255])
-  await chooseLastFrame('B')
+  await chooseLastFrame('b')
   await expect.poll(() => pixel(0.7)).toEqual([0, 255, 255, 255])
-  await expect(editor.getByRole('button', { name: /^Image A frame/ })).toContainText('2 of 2')
-  await expect(editor.getByRole('button', { name: /^Image B frame/ })).toContainText('3 of 3')
+  await expect(editor.getByRole('button', { name: /^image a frame/ })).toContainText('2 of 2')
+  await expect(editor.getByRole('button', { name: /^image b frame/ })).toContainText('3 of 3')
   await capture('compare-paired')
   const setDivider = async (value: number): Promise<void> => {
-    await editor.getByRole('button', { name: /^Wipe divider \(%\):/ }).click()
+    await editor.getByRole('button', { name: /^wipe divider \(%\):/ }).click()
     await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.type(String(value)); await page.keyboard.press('Enter')
   }
   await setDivider(0)
@@ -226,8 +226,8 @@ test('compares real completed image batches in the node with independent keyboar
   editor = await unfoldNodeEditor(page, 'compare', 'comparison')
   await expect(picture()).toHaveAttribute('data-images', '1')
   await expect.poll(() => pixel(0.7)).toEqual([255, 0, 0, 255])
-  await expect(editor.getByRole('button', { name: /^Image B frame/ })).toHaveCount(0)
-  await expect(editor.getByRole('button', { name: /^Wipe divider/ })).toHaveCount(0)
-  await expect(editor.getByRole('button', { name: /^Image A frame/ })).toBeVisible()
+  await expect(editor.getByRole('button', { name: /^image b frame/ })).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: /^wipe divider/ })).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: /^image a frame/ })).toBeVisible()
   await capture('compare-single')
 })

@@ -1,9 +1,7 @@
 /**
- * Native type relations. Advisory, not load-bearing: the UI uses them to
- * highlight legal drop targets and diagnostics use it to warn, but documents
- * are never rejected on type grounds (dynamic types can drift; a stale doc
- * must stay loadable and fixable). Structural invariants (one driver per
- * input, endpoints resolve) are what commands enforce.
+ * Native type relations. Catalog-backed incompatibilities can refuse a run,
+ * but documents stay loadable and fixable. Relations without a catalog stay
+ * advisory; structural invariants are what document commands enforce.
  */
 
 import { canonicalTypeIdOf, cardinalityOf, listTypeId, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type TypeExpr } from './model.js'
@@ -50,6 +48,42 @@ export const recordFieldTypeFits = (from: TypeExpr, to: TypeExpr): boolean => {
   if (from.kind === 'tuple' && to.kind === 'tuple') return from.elements.length === to.elements.length && from.elements.every((element, index) => recordFieldTypeFits(element, to.elements[index]!))
   if (from.kind === 'wildcard') return true
   return canonicalTypeIdOf(from) !== undefined && canonicalTypeIdOf(from) === canonicalTypeIdOf(to)
+}
+
+/** Incoming atom acceptance and coercion providers from the pinned engine catalog. */
+export interface TypeAcceptance {
+  readonly atoms: Readonly<Record<string, readonly string[]>>
+  readonly assetDecoders: readonly string[]
+  readonly batchMerges: readonly string[]
+}
+
+/** Undefined leaves unresolved producer types to the constraint solver. */
+export function catalogTypesCompatible(from: TypeExpr, to: TypeExpr, facts: TypeAcceptance): boolean | undefined {
+  const hasVariable = (type: TypeExpr): boolean => type.kind === 'variable' || type.kind === 'tuple_element' ||
+    (type.kind === 'tuple' && type.elements.some(hasVariable)) ||
+    ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && hasVariable(type.element))
+  if (hasVariable(from) || to.kind === 'tuple_element') return undefined
+  if (typesDirectlyCompatible(from, to)) return true
+  const sources = atomNamesOf(from)
+  if (sources === undefined) return undefined
+  return sources.some((source) => catalogAdmittedTypeIds(source, to, facts).length > 0)
+}
+
+/** Runtime spellings after input admission, before worker-side variable binding. */
+export function catalogAdmittedTypeIds(source: string, to: TypeExpr, facts: TypeAcceptance): readonly string[] {
+  if (typesDirectlyCompatible(typeExprFromTypeId(source), to)) return [source]
+  // Equivalence belongs to the runtime atom, never recursively to wrappers.
+  const counterparts = (atomNamesOf(to) ?? []).filter((destination) =>
+    Object.hasOwn(facts.atoms, destination) && facts.atoms[destination]!.includes(source))
+  if (counterparts.length > 0) return counterparts
+  const decoded = parseAssetTypeId(source)
+  if (decoded !== undefined) return facts.assetDecoders.includes(decoded) && typesDirectlyCompatible(typeExprFromTypeId(decoded), to) ? [decoded] : []
+  const element = parseListTypeId(source)
+  const target = element === undefined ? undefined : parseAssetTypeId(element)
+  if (target === undefined || !facts.assetDecoders.includes(target)) return []
+  const lifted = listTypeId(target)
+  if (typesDirectlyCompatible(typeExprFromTypeId(lifted), to)) return [lifted]
+  return cardinalityOf(to) === 'scalar' && parseListTypeId(target) === undefined && facts.batchMerges.includes(target) && typesDirectlyCompatible(typeExprFromTypeId(target), to) ? [target] : []
 }
 
 /** A whole-list input lifts its declared element type only for a list source. */

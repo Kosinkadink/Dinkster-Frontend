@@ -6,10 +6,10 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { ProductButton } from './controls.js'
+import { ProductTextButton } from './controls.js'
 import { ProductLoading } from './layout.js'
-import { ProductNotice } from './messages.js'
-import { createPageLoad } from './page-load.js'
+import { ProductPanelMessage } from './messages.js'
+import { createPageLoad, PageLoadError } from './page-load.js'
 import { useProductStrings } from './strings.js'
 
 /** An additional region shares its main region's read, without duplicate feedback. */
@@ -119,17 +119,13 @@ export function ProductPageLoad<T>(props: {
         </div>
       </Show>
       <div class="dinkster-page-load-content">
-        <Show when={props.page.error()}>
+        <Show when={props.page.error()} keyed>
           {(error) => (
-            <div class="dinkster-stack">
-              <ProductNotice tone="error">{error().message}</ProductNotice>
-              <ProductButton
-                disabled={props.page.pending()}
-                onClick={() => void props.page.load(props.read)}
-              >
-                {strings.tryAgain}
-              </ProductButton>
-            </div>
+            <ProductPanelMessage tone="error" message={error.message}
+              action={!(error instanceof PageLoadError) || error.retryable ?
+                <ProductTextButton label={strings.tryAgain} disabled={props.page.pending()}
+                  onClick={() => void props.page.load(props.read)} />
+              : undefined} />
           )}
         </Show>
         <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>

@@ -25,7 +25,7 @@
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -39,6 +39,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
+import { pageLoadFailure } from './request-failure.js'
 
 const PAGE_SIZE = 24
 const DEBOUNCE_MS = 120
@@ -69,7 +70,6 @@ export function CollectionPanel(props: {
     readonly mode: () => CollectionViewMode
     readonly setMode: (mode: CollectionViewMode) => void
   }) => JSX.Element
-  readonly toolbarActions?: JSX.Element
   readonly recursive?: boolean
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
@@ -185,7 +185,7 @@ export function CollectionPanel(props: {
   const [total, setTotal] = createSolidSignal<number | undefined>(undefined)
   const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
-  const [error, setError] = createSolidSignal<string | undefined>(undefined)
+  const [error, setError] = createSolidSignal<PageLoadError | undefined>(undefined)
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
   // the replacement resolves, but page-scoped actions must not treat them
@@ -284,7 +284,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (error() !== undefined) return { ...common, kind: 'error', message: error() }
+    if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
     if (loading()) return { ...common, kind: 'loading' }
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
@@ -378,7 +378,7 @@ export function CollectionPanel(props: {
         setTotal(page.total)
         setDisabledActions(page.disabledActions ?? [])
         setPageOwner(page.owner)
-        setError(page.error)
+        setError(page.error === undefined ? undefined : new PageLoadError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
         setLoading(false)
         if (!append && pendingInitialSelection !== undefined && selectedId() === undefined) {
           const match = pendingInitialSelection
@@ -394,7 +394,7 @@ export function CollectionPanel(props: {
           })
         }
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         if (gen !== generation) return // superseded (incl. our own abort)
         if (scope !== loadedScope) {
           setItems([])
@@ -403,7 +403,7 @@ export function CollectionPanel(props: {
         if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' }))
+        setError(pageLoadFailure(reason, props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
       })
   }
 
@@ -764,9 +764,8 @@ export function CollectionPanel(props: {
       data-collection-state={stateProps.state.kind}
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
-        <ProductPanelMessage tone="error" message={props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={
-          <ProductTextButton data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)} label={message('common.tryAgain')} />
-        } />
+        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
+          ? <ProductTextButton data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)} label={message('common.tryAgain')} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState
@@ -855,7 +854,6 @@ export function CollectionPanel(props: {
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed() || props.navigation !== undefined} fallback={<SourceControl />}>
         <Controls />
-        {props.toolbarActions}
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
             <button
@@ -907,7 +905,7 @@ export function CollectionPanel(props: {
 
       <Show when={error() !== undefined && visibleItems().length > 0}>
         <div class="collection-continuation-error">
-          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error() }} />
+          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>
       </Show>
 

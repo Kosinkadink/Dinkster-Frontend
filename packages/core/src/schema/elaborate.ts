@@ -1511,10 +1511,15 @@ function elaboratePass(
     return outcome.kind === 'value' && typeof outcome.value === type ? outcome.value as string | boolean : undefined
   }
 
-  /** A label: its literal or its formula's answer, else the id. */
+  /** Explicit labels stay authored; raw names are lowercase words, not stored ids. */
   const labelOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
     const label = answer(value, scope, 'string')
-    return label === undefined || label === '' ? id : label
+    return label === undefined || label === '' ? id.replaceAll('_', ' ').toLowerCase() : label
+  }
+
+  const headingOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
+    const label = labelOf(value, id, scope)
+    return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
   /**
@@ -1733,7 +1738,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,
@@ -1795,7 +1800,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -1967,13 +1972,13 @@ function elaboratePass(
       depth--
       return
     }
-    const label = answer(row.displayName, scope, 'string') || undefined
+    const label = headingOf(row.displayName, row.id, scope)
     if (!scope.hidden) push({
       kind: 'section',
       spec: {
         kind: 'section',
         id,
-        ...(label !== undefined ? { displayName: label } : {}),
+        displayName: label,
         ...(row.collapsedByDefault ? { collapsedByDefault: true } : {}),
         ...(row.openName === false ? { openName: false as const } : {}),
       },
@@ -2015,9 +2020,9 @@ function elaboratePass(
       })
       if (outcome.kind === 'value' && typeof outcome.value === 'string' && outcome.value !== '') return outcome.value
     }
-    if (group.keys.kind === 'named') return key
+    if (group.keys.kind === 'named') return labelOf(undefined, key, scope)
     const number = String(position + 1)
-    return group.keys.prefix === '' ? number : `${group.keys.prefix} ${number}`
+    return group.keys.prefix === '' ? number : `${labelOf(undefined, group.keys.prefix, scope)} ${number}`
   }
 
   const group = (row: GroupSpec, path: string, scope: Scope): void => {
@@ -2030,7 +2035,7 @@ function elaboratePass(
         id: groupBoxKey(path),
         box: 'group',
         construct: path,
-        label: literalText(row.displayName) ?? row.id,
+        label: headingOf(row.displayName, row.id, scope),
         ...(row.grows === 'button' ? { byHand: true as const } : {}),
         ...(row.maxMembers !== undefined ? { maxMembers: row.maxMembers } : {}),
         ...(row.reorderable === true && typeof row.grows === 'string' ? { reorderable: true as const } : {}),
@@ -2180,7 +2185,7 @@ function elaboratePass(
             id: `member:${path}.${key}`,
             box: 'member',
             construct: path,
-            label,
+            label: label.charAt(0).toUpperCase() + label.slice(1),
             member: key,
             ordinal: position,
             ...(ghost ? { ghost: true as const } : {}),
@@ -2419,7 +2424,7 @@ function elaboratePass(
           id: `option:${path}`,
           box: 'option',
           construct: path,
-          label: option.label ?? option.key,
+          label: headingOf(option.label, option.key, scope),
           ...boxed(scope),
         }, fill)
       } else {

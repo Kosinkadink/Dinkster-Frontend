@@ -67,7 +67,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   await page.keyboard.press('Escape')
   fail = true
   await open()
-  await expect(page.getByTestId('asset-selection-editor')).toContainText('GET asset selections failed: 503')
+  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Try again')
   await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')

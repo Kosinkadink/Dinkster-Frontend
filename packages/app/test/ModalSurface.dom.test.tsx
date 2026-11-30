@@ -313,7 +313,10 @@ describe('ASSET widget modal integration', () => {
       const names = [...root.querySelectorAll('[data-testid="collection-entry"]')].map((entry) => entry.textContent)
       expect(names.some((name) => name?.includes('local.png'))).toBe(true)
       expect(names.some((name) => name?.includes('mounted.png'))).toBe(!offline)
-      if (offline) expect(root.textContent).toContain('Mount discovery offline')
+      if (offline) {
+        expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load folders')
+        expect(root.textContent).not.toContain('Mount discovery offline')
+      }
       const pick = [...root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((entry) => entry.textContent?.includes(offline ? 'local.png' : 'mounted.png'))!
       pick.click()
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))

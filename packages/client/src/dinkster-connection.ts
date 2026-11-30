@@ -54,6 +54,7 @@ import {
   mergeableTypesFromDinksterWire,
   typeOwnersFromDinksterWire,
   typeDisplayNamesForCatalog,
+  typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
@@ -4972,6 +4973,7 @@ export function buildDinksterRegistry(
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
   const packs = packsFromDinksterWire(raw)
   const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
+  const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.
   const epoch =
@@ -4979,6 +4981,7 @@ export function buildDinksterRegistry(
   const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
     typeDisplayNames,
+    ...(typeAcceptance === undefined ? {} : { typeAcceptance: () => typeAcceptance }),
   })
   return {
     connection,

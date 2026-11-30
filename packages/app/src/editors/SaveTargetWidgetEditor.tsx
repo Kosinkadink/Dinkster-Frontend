@@ -6,7 +6,8 @@ import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
 import { ProductSelect } from '../ProductSelect.js'
 import { useAppMessage } from '../locale.js'
-import { failureMessage } from '../request-failure.js'
+import { pageLoadFailure } from '../request-failure.js'
+import { ProductPanelMessage } from '@dinkster/ui'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import { InRowSaveTargetImplementation } from './InRowSaveTargetEditor.js'
 
@@ -33,7 +34,7 @@ const SaveTargetImplementation: Component<WidgetEditorImplementationProps> = (pr
       const output = value.activeOutputMount ?? value.outputMount
       if (mount() === '' && output !== undefined) setMount(output)
     }).catch((reason: unknown) => {
-      if (live) setError(failureMessage(reason, message('request.storageLoadFailed')))
+      if (live) setError(pageLoadFailure(reason, message('request.storageLoadFailed')).message)
     })
   } else setError(message('mountWidget.error'))
   const writable = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError) ?? []
@@ -49,7 +50,7 @@ const SaveTargetImplementation: Component<WidgetEditorImplementationProps> = (pr
   return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover" data-testid="save-target-editor" role="dialog" aria-label={message('saveTargetWidget.title')}>
     <props.header type="SAVE_TARGET" />
     <Show when={!settings() && !error()}><ProductNotice tone="status">{message('mountWidget.loading')}</ProductNotice></Show>
-    <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
+    <Show when={error()}>{(detail) => <ProductPanelMessage tone="error" message={detail()} />}</Show>
     <Show when={settings() && writable().length === 0}><ProductNotice tone="info">{message('saveTargetWidget.noMounts')}</ProductNotice></Show>
     <ProductField controlId="save-target-mount" label={message('saveTargetWidget.mount')} layout="compact">
       <ProductSelect id="save-target-mount" ariaLabel={message('saveTargetWidget.mount')} selectedId={mount()} options={options()} disabled={!settings() || props.commitPending()} onSelect={(option) => setMount(option.value)} />
