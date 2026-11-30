@@ -4563,13 +4563,13 @@ export class CanvasRenderer {
         })
       }
     } else if (l.preview?.compact === true && contentDetail) {
-      // A node that can show a preview always says so, before its first picture too.
+      // A node that can show a preview always says so, before its first result too.
       this.paintPreviewCaption(ctx, {
         x: node.x + l.preview.x,
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
