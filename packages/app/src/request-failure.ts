@@ -1,9 +1,9 @@
-import { PrincipalsError, RequestFailure, requestFailureReason } from '@dinkster/client'
+import { PrincipalsError, RequestFailure, RuntimeSettingsError, requestFailureReason } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
-  const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError) && (error.status === 401 || error.status === 403)
+  const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)
   const message = sentence.replace(/[.\u3002]$/, '')
   return new PageLoadError(accessDenied ? accessDeniedSentence.replace(/[.\u3002]$/, '') : message, !accessDenied)
 }
