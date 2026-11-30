@@ -271,7 +271,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   const uploadCount = uploads.length
   const videoInput = page.getByTestId('asset-editor').locator('input[type=file]')
   await videoInput.setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: bytesA })
-  await expect(page.getByTestId('asset-editor').locator('.asset-error')).toContainText('Unsupported file type: image/png')
+  await expect(page.getByTestId('asset-editor').getByTestId('asset-error')).toContainText('Unsupported file type: image/png')
   expect(uploads).toHaveLength(uploadCount)
   await page.screenshot({ path: `${PROOF}/validation-error-1600x950.png`, fullPage: true })
 

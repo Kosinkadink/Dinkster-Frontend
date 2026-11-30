@@ -8149,7 +8149,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return { commit, fetchMounts: fetchSaveTargetMounts(),
             owner: JSON.stringify([at.tab.id, at.target.graphId, viewInstancePath(at.tab)]),
-            help: [help, message('saveTargetWidget.naming', { suffix: typeof suffix === 'string' ? suffix : '' })].filter(Boolean).join('\n\n') }
+            help: [help, typeof suffix === 'string' && suffix.trim() !== ''
+              ? message('saveTargetWidget.namingWithSuffix', { suffix: suffix.trim() })
+              : message('saveTargetWidget.naming')].filter(Boolean).join('\n\n') }
         })
         const webcam = () => {
           const at = valueTarget()

@@ -888,7 +888,7 @@ describe('ASSET widget modal integration', () => {
             command: 'node.setValue', params: expect.objectContaining({ value: ref }),
           })))
         } else {
-          expect(root.querySelector('.asset-error')?.textContent)
+          expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
             .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
         }
@@ -1266,7 +1266,7 @@ describe('ASSET widget modal integration', () => {
     expect(folder.getAttribute('aria-invalid')).toBe('true')
     expect(trigger.disabled).toBe(true)
     expect(document.getElementById(folder.getAttribute('aria-describedby')!)?.textContent).toContain('Enter a folder inside this Mount.')
-    expect(root.querySelector('.asset-error')).toBeNull()
+    expect(root.querySelector('[data-testid="asset-error"]')).toBeNull()
     folder.value = 'scene/reference'; folder.dispatchEvent(new Event('input', { bubbles: true }))
     expect(folder.hasAttribute('aria-invalid')).toBe(false)
     expect(trigger.disabled).toBe(false)
@@ -1385,7 +1385,7 @@ describe('ASSET widget modal integration', () => {
     const incompatible = new File([new Uint8Array([1, 2, 3])], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [incompatible] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadLatentAsset).not.toHaveBeenCalled()
     expect(dispatchTo).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
@@ -1610,7 +1610,7 @@ describe('ASSET widget modal integration', () => {
     const image = new File(['image'], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [image] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
     if (maximum !== undefined && transport !== 'native') {
@@ -1619,7 +1619,7 @@ describe('ASSET widget modal integration', () => {
         Object.defineProperty(oversized, 'size', { configurable: true, value: size })
         Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
         input.dispatchEvent(new Event('change', { bubbles: true }))
-        await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain(`too-large.webm is ${sizeLabel}. This engine takes videos up to ${label!.replace(' per file', '')}. Its owner can turn on No upload size limit.`))
+        await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain(`too-large.webm is ${sizeLabel}. This engine takes videos up to ${label!.replace(' per file', '')}. Its owner can turn on No upload size limit.`))
         expect(uploadMediaAsset).not.toHaveBeenCalled()
       }
     }
@@ -1629,7 +1629,7 @@ describe('ASSET widget modal integration', () => {
     Object.defineProperty(input, 'files', { configurable: true, value: [file] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
     if (transport === 'error') {
-      await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Could not import the native file. No byte upload was attempted.'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Could not import the native file. No byte upload was attempted.'))
       expect(root.textContent).not.toContain('/private/source.webm')
       expect(uploadMediaAsset).not.toHaveBeenCalled()
       expect(dispatchTo).not.toHaveBeenCalled()

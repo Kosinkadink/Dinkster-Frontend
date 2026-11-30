@@ -148,7 +148,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   createEffect(() => {
     if (assetError() === undefined) return
     queueMicrotask(() => {
-      if (live) assetScroll?.querySelector('.asset-error')?.scrollIntoView({ block: 'nearest' })
+      if (live) assetScroll?.querySelector('[data-testid="asset-error"]')?.scrollIntoView({ block: 'nearest' })
     })
   })
   const [assetUploading, setAssetUploading] = createSolidSignal(false)
@@ -781,7 +781,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
               </section>
             </Show>
-            <Show when={assetError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+            <Show when={assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
             <div class="asset-editor-body" ref={(element) => {
               const observer = new ResizeObserver(() => {
                 const card = element.querySelector<HTMLElement>('.asset-selection-summary')!
@@ -822,7 +822,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
                 <Show when={usesLogicalModelSource()}>
-                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
                 </Show>
                 <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
                   <Show when={logicalModelsLoading()}>
