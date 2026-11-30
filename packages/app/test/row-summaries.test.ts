@@ -220,7 +220,7 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['ASSET with repeated names', specOf('ASSET'), [image('shot.png'), image('shot.png', 'b')], 'shot.png, shot.png'],
     ['AUDIO_RECORD empty', specOf('AUDIO_RECORD'), null, 'No clip'],
     ['WEBCAM empty', specOf('WEBCAM'), null, 'No frame'],
-    ['MOUNT default', specOf('MOUNT'), null, 'Default output mount'],
+    ['MOUNT default', specOf('MOUNT'), null, 'Default output folder'],
     ['MOUNT', specOf('MOUNT'), 'renders', 'renders'],
     ['LOAD_3D', specOf('LOAD_3D'), { camera: { fov: 35 } }, 'Open 3D viewport'],
     // x 0 and y 0 are a valid corner, not an empty value.
