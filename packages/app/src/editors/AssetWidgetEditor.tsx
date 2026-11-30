@@ -797,12 +797,45 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             </Show>
             <Show when={assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
             <div class="asset-editor-body" ref={(element) => {
-              const observer = new ResizeObserver(() => {
+              let frame = 0
+              const resize = () => {
                 const card = element.querySelector<HTMLElement>('.asset-selection-summary')!
                 const header = card.querySelector<HTMLElement>('.asset-section-heading')!
                 const content = card.querySelector<HTMLElement>('.asset-selection-content')!
                 const browse = element.querySelector<HTMLElement>('.asset-browser-section')!
                 observer.observe(header)
+                for (const child of content.children) observer.observe(child)
+                const list = browse.querySelector<HTMLElement>('.collection-items')
+                const picture = content.querySelector<HTMLImageElement>('img.asset-preview')
+                const rows = [...(list?.querySelectorAll<HTMLElement>('.collection-entry') ?? [])]
+                const narrowPicture = window.innerWidth < 560 && card.dataset.hasSelection === 'true' && picture !== null && rows.length > 0
+                element.dataset.pictureBudget = String(narrowPicture)
+                if (narrowPicture) {
+                  const first = rows[0]!.getBoundingClientRect()
+                  const visibleRows = list!.classList.contains('grid')
+                    ? rows.filter((row) => Math.abs(row.getBoundingClientRect().top - first.top) < 1)
+                    : rows.slice(0, 3)
+                  const rowHeight = Math.max(...visibleRows.map((row) => row.getBoundingClientRect().bottom)) - first.top
+                  const minimumBrowse = browse.offsetHeight - list!.clientHeight + Math.ceil(rowHeight) +
+                    parseFloat(getComputedStyle(list!).paddingBottom)
+                  const cardStyle = getComputedStyle(card)
+                  const contentStyle = getComputedStyle(content)
+                  const facts = [...content.children].filter((child) => child !== picture && getComputedStyle(child).display !== 'none') as HTMLElement[]
+                  const cardWithoutPicture = header.offsetHeight + facts.reduce((sum, child) => sum + child.offsetHeight, 0) +
+                    Math.max(0, facts.length - 1) * parseFloat(contentStyle.rowGap) +
+                    (['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth', 'rowGap'] as const)
+                      .reduce((sum, key) => sum + parseFloat(cardStyle[key]), 0)
+                  const scrollStyle = getComputedStyle(assetScroll!)
+                  const siblings = [...assetScroll!.children].filter((child) => child !== element && getComputedStyle(child).display !== 'none') as HTMLElement[]
+                  const available = assetScroll!.clientHeight - parseFloat(scrollStyle.paddingTop) - parseFloat(scrollStyle.paddingBottom) -
+                    siblings.reduce((sum, child) => sum + child.offsetHeight + parseFloat(scrollStyle.rowGap), 0)
+                  const pictureRoom = available - minimumBrowse - cardWithoutPicture - parseFloat(getComputedStyle(element).rowGap) - parseFloat(contentStyle.rowGap)
+                  element.style.setProperty('--asset-browse-minimum', `${minimumBrowse}px`)
+                  element.style.setProperty('--asset-preview-maximum', `${Math.max(96, Math.min(140, pictureRoom))}px`)
+                  element.dataset.hidePicture = String(pictureRoom < 96)
+                  element.dataset.scrollBody = String(available < minimumBrowse + cardWithoutPicture + parseFloat(getComputedStyle(element).rowGap))
+                  return
+                }
                 const style = getComputedStyle(card)
                 const minimumCard = header.offsetHeight + parseFloat(getComputedStyle(content).minHeight) +
                   (['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth', 'rowGap'] as const)
@@ -811,9 +844,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 const scrollStyle = getComputedStyle(assetScroll!)
                 const available = assetScroll!.clientHeight - parseFloat(scrollStyle.paddingTop) - parseFloat(scrollStyle.paddingBottom)
                 element.dataset.scrollBody = String(window.innerWidth < 560 && card.dataset.hasSelection === 'true' && available < minimumBody)
-              })
+              }
+              const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(resize) }
+              const observer = new ResizeObserver(schedule)
+              const mutations = new MutationObserver(schedule)
+              mutations.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-has-selection'] })
               observer.observe(assetScroll!)
-              onCleanup(() => observer.disconnect())
+              observer.observe(element)
+              onCleanup(() => { observer.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame) })
             }}>
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
