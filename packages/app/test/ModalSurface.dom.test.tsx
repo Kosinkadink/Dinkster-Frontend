@@ -433,6 +433,25 @@ describe('ASSET widget modal integration', () => {
     return { root, close, dispatchTo, connection, ed, digestA, digestB, unmount, app, retainPickerAssets }
   }
 
+  it('recovers mount discovery in the file picker without claiming an empty folder', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, false)
+    mounted.connection.listMounts.mockRejectedValueOnce(new RequestFailure('GET', '/api/mounts', 503, 'catalog unavailable'))
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load folders'))
+      expect(mounted.root.textContent).not.toContain('No browsable')
+      expect(mounted.root.textContent).not.toContain('No files found')
+      const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
+      expect(retry).toBeDefined()
+      retry.click()
+      await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      expect(mounted.root.textContent).not.toContain('Could not load folders')
+      expect(mounted.root.textContent).toContain('shared.safetensors')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    } finally { dispose() }
+  })
+
   it('picks a scalar file directly from the row and refuses a pick after its document changes', async () => {
     const mounted = catalogAssetEditor('file/binary', undefined, null, true, true)
     try {
