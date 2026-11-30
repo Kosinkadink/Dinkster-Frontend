@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
+import {
+  createReadStream,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+} from 'node:fs'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { chromium, expect } from '@playwright/test'
@@ -13,6 +18,50 @@ const mount = process.env.DINKSTER_TRANSFER_MOUNT
 const expectedPolicy = process.env.DINKSTER_TRANSFER_POLICY
 const surfaceFilter = process.env.DINKSTER_TRANSFER_SURFACE
 const narrowRefusal = process.env.DINKSTER_TRANSFER_NARROW_REFUSAL === '1'
+const enginePid = process.env.DINKSTER_TRANSFER_ENGINE_PID
+const engineRoot = process.env.DINKSTER_TRANSFER_ENGINE_ROOT
+assert.equal(Boolean(enginePid), Boolean(engineRoot))
+if (enginePid) {
+  assert.match(enginePid, /^[1-9]\d*$/)
+  const cwd = realpathSync(`/proc/${enginePid}/cwd`)
+  const root = realpathSync(engineRoot)
+  assert.ok(
+    cwd === root || cwd.startsWith(`${root}/`),
+    'Engine PID must belong to the assigned root',
+  )
+}
+
+const processMemory = (roots) => {
+  const resident = new Map()
+  const pending = [...roots]
+  const visited = new Set()
+  while (pending.length) {
+    const pid = pending.pop()
+    if (visited.has(pid)) continue
+    visited.add(pid)
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+      resident.set(
+        pid,
+        Number(status.match(/^VmRSS:\s+(\d+) kB$/m)?.[1] ?? 0) * 1024,
+      )
+      for (const task of readdirSync(`/proc/${pid}/task`)) {
+        const children = readFileSync(
+          `/proc/${pid}/task/${task}/children`,
+          'utf8',
+        ).trim()
+        if (children) pending.push(...children.split(/\s+/).map(Number))
+      }
+    } catch (error) {
+      if (!['ENOENT', 'ESRCH', 'EACCES'].includes(error.code)) throw error
+    }
+  }
+  return {
+    bytes: [...resident.values()].reduce((total, bytes) => total + bytes, 0),
+    processIds: [...resident.keys()].sort((a, b) => a - b),
+    missingRoots: roots.filter((pid) => !resident.has(pid)),
+  }
+}
 assert.ok(
   surfaceFilter === undefined || ['field', 'canvas'].includes(surfaceFilter),
   'DINKSTER_TRANSFER_SURFACE must be field or canvas when set',
@@ -186,18 +235,12 @@ try {
   const pids = (
     await session.send('SystemInfo.getProcessInfo')
   ).processInfo.map((entry) => entry.id)
-  const rss = () =>
-    pids.reduce((total, pid) => {
-      try {
-        return (
-          total +
-          Number(readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]) *
-            4096
-        )
-      } catch {
-        return total
-      }
-    }, 0)
+  const observedPids = new Set(pids)
+  const rss = () => {
+    const sample = processMemory(pids)
+    sample.processIds.forEach((pid) => observedPids.add(pid))
+    return sample.bytes
+  }
 
   for (const surface of surfaces) {
     await page.evaluate(
@@ -361,7 +404,19 @@ try {
     })
     const baseline = rss()
     const samples = [baseline]
-    const sampler = setInterval(() => samples.push(rss()), 25)
+    const engineSamples = []
+    const sampleEngine = () => {
+      if (enginePid)
+        engineSamples.push({
+          timestamp: Date.now(),
+          ...processMemory([Number(enginePid)]),
+        })
+    }
+    sampleEngine()
+    const sampler = setInterval(() => {
+      samples.push(rss())
+      sampleEngine()
+    }, 25)
     let response
     const uploads = []
     const attempt = { surface, requests: [], responses: [], failures: [] }
@@ -613,7 +668,8 @@ try {
           peak: Math.max(...samples),
           final: rss(),
           samples: samples.length,
-          processIds: pids,
+          processIds: [...observedPids],
+          ...(enginePid ? { engineSamples } : {}),
         },
         reads: await page.evaluate(() => window.__transferReads),
       })
@@ -637,6 +693,7 @@ try {
       }
     } finally {
       clearInterval(sampler)
+      sampleEngine()
       page.off('request', track)
       page.off('response', trackResponse)
       page.off('requestfailed', trackFailure)
@@ -645,7 +702,8 @@ try {
         peak: Math.max(...samples),
         final: rss(),
         samples: samples.length,
-        processIds: pids,
+        processIds: [...observedPids],
+        ...(enginePid ? { engineSamples } : {}),
       }
       try {
         attempt.browser = await page.evaluate(() => {
