@@ -21,7 +21,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     return formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })
   }
   return <time class="asset-modified-time" dateTime={new Date(props.value * 1000).toISOString()}
-    title={formatCollectionDate(props.value * 1000)}>{label()}</time>
+    data-tooltip-label={formatCollectionDate(props.value * 1000)} data-tooltip-visible-label>{label()}</time>
 }
 
 export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
@@ -34,7 +34,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
       }} />
     <div class="collection-text">
       <div class="asset-entry-heading">
-        <span class="collection-title" title={props.entry.title}>{props.entry.title}</span>
+        <span class="collection-title" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
         <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
           <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
         </Show>
@@ -61,7 +61,7 @@ export function DigestValue(props: { readonly digest: string }) {
   const message = useAppMessage()
   return (
     <span class="asset-digest-value">
-      <code title={props.digest}>{middleDigest(props.digest)}</code>
+      <code data-tooltip-label={props.digest} data-tooltip-visible-label>{middleDigest(props.digest)}</code>
       <button type="button" aria-label={message('assets.digest.copyLabel')} onClick={() => void navigator.clipboard?.writeText(props.digest)}>{message('assets.digest.copy')}</button>
     </span>
   )
