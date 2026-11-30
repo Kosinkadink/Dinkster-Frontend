@@ -4463,7 +4463,7 @@ export class CanvasRenderer {
         // from real imagery even without color.
         const stateLabel = preview.state === 'cached'
           ? 'last resolved'
-          : preview.state === 'estimate' ? '\u2248 estimated' : undefined
+          : preview.state === 'estimate' ? '\u2248 before running' : undefined
         const countLabel = (preview.count ?? 0) > 1
           ? `${(preview.index ?? 0) + 1}/${preview.count}`
           : undefined

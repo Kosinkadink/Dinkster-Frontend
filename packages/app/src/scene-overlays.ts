@@ -717,7 +717,6 @@ export function deriveSceneOverlays(args: {
   /**
    * Locally evaluate schema-declared expression mirrors and display the
    * results as companion estimates (execution.mirrorPreviews setting).
-   * A stored node.mirrorPreviews override wins over this for that node.
    * Frozen tabs never estimate: their document is the run's snapshot.
    */
   readonly mirrorPreviews?: boolean
@@ -956,13 +955,7 @@ export function deriveSceneOverlays(args: {
 
   // Mirror estimates: locally computed per-output scalars for nodes whose
   // schema declares a supported expression mirror (display only, fail-soft).
-  // The global setting is the default; a stored node.mirrorPreviews override
-  // wins for that node, so derivation runs when anything can estimate and
-  // each node's effective value gates its own estimate.
-  const nodeMirrorsOn = (nodeId: string): boolean =>
-    args.def?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
-  const anyMirrorsOn = args.mirrorPreviews === true ||
-    (args.def !== undefined && Object.values(args.def.nodes).some((n) => n.mirrorPreviews === true))
+  const mirrorsOn = args.mirrorPreviews === true
   const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
     ? analyzeSelectionExecution(args.def, args.draftNodes).downstream
     : new Set<string>()
@@ -981,9 +974,8 @@ export function deriveSceneOverlays(args: {
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
-    anyMirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
-          enabled: nodeMirrorsOn,
           producerValue: currentProducerValue,
         })
       : undefined
@@ -1073,7 +1065,7 @@ export function deriveSceneOverlays(args: {
   for (const n of scene.nodes) {
     const runtimeIds = occ ? runtimeIdsFor(occ, n.id) : []
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
-    const representedAsset = schema !== undefined && !args.frozen && nodeMirrorsOn(n.id)
+    const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
       : undefined
     const surface = deriveNodePreviewSurface({
@@ -1127,12 +1119,12 @@ export function deriveSceneOverlays(args: {
         const text = companionText(value)
         return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
       })
-      if (lines.length > 0 || !args.frozen && nodeMirrorsOn(n.id)) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       currentProducerValue(n.id, output.id) !== undefined)
-    const replacesText = !args.frozen && nodeMirrorsOn(n.id) && schema?.mirror?.kind === 'expression' &&
+    const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
       draftAffected.has(n.id)
     if (replacesText) delete outputTexts[n.id]
     if (
@@ -1147,7 +1139,7 @@ export function deriveSceneOverlays(args: {
           return value === undefined ? [] : [`${output.id}: ${companionText(value)}`]
         })
         if (lines.length > 0) {
-          outputTexts[n.id] = { text: ['Estimated locally', ...lines].join('\n'), estimate: true }
+          outputTexts[n.id] = { text: ['Before running', ...lines].join('\n'), estimate: true }
         }
       }
     }
@@ -1161,7 +1153,7 @@ export function deriveSceneOverlays(args: {
   // estimate applies only where no current-proof preview exists (absent or
   // retained-'cached' panels).
   if (
-    args.imageEstimator !== undefined && anyMirrorsOn && !args.frozen &&
+    args.imageEstimator !== undefined && mirrorsOn && !args.frozen &&
     args.def !== undefined && args.resolveSchema !== undefined
   ) {
     const bindings = deriveGlslMirrorBindings(args.def, args.resolveSchema)
@@ -1170,7 +1162,6 @@ export function deriveSceneOverlays(args: {
       const n = sceneNodes.get(nodeId)
       if (n === undefined) continue
       if (n.isSubgraph) continue
-      if (!nodeMirrorsOn(n.id)) continue
       const existing = previews[n.id]
       if (existing !== undefined && existing.state !== 'cached') continue
       const binding = bindings.get(n.id)

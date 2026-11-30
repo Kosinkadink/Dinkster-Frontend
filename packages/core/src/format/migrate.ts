@@ -149,6 +149,22 @@ export function canonicalizeJson(raw: JsonObject): CanonicalizeResult {
   // Clone lazily: untouched documents pass through unchanged.
   let doc = raw
 
+  // Results before a run follow one app setting, including older workflows.
+  const graphs = raw['graphs']
+  if (isJsonObj(graphs)) {
+    for (const [graphId, graph] of Object.entries(graphs)) {
+      const nodes = isJsonObj(graph) ? graph['nodes'] : undefined
+      if (!isJsonObj(nodes)) continue
+      for (const [nodeId, node] of Object.entries(nodes)) {
+        if (!isJsonObj(node) || !Object.hasOwn(node, 'mirrorPreviews')) continue
+        if (doc === raw) doc = structuredClone(raw)
+        const clonedGraph = (doc['graphs'] as JsonObject)[graphId] as JsonObject
+        const clonedNode = (clonedGraph['nodes'] as JsonObject)[nodeId] as Record<string, Json>
+        delete clonedNode['mirrorPreviews']
+      }
+    }
+  }
+
   // Occurrence topology is a prerelease v1-in-place addition. Its negative
   // overlay is set-like: suppressions sort/deduplicate by structural identity
   // and disappear when empty, while route hops remain ordered. An empty

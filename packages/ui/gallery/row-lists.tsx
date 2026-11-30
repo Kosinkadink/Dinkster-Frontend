@@ -100,7 +100,8 @@ const samplerNode = schema('Sampler settings', [
 const sourceNode = schema('Preset source', [
   { kind: 'output', id: 'preset', type: { kind: 'concrete', name: 'COMBO' } },
 ])
-const nodes = { preset: presetNode, sampler: samplerNode }
+const mountNode = schema('Mount', [widget('value', 'MOUNT', null)])
+const nodes = { preset: presetNode, sampler: samplerNode, mount: mountNode }
 type NodeKind = keyof typeof nodes
 
 function listScene(
@@ -257,6 +258,15 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         node: 'preset',
         values: { preset: 'landscape' },
         focus: 'preset',
+      },
+      {
+        id: 'mount-unavailable',
+        title: 'Unavailable saved folder',
+        caption: 'The saved folder stays first at full strength, with quiet text after its name. Only usable folders are offered below it.',
+        node: 'mount',
+        values: { value: 'offline-folder' },
+        open: 'value',
+        list: { options: [option('offline-folder', { saved: true, suffix: 'Not available' }), option('Default output folder'), option('output')], highlight: 0 },
       },
     ],
   },
