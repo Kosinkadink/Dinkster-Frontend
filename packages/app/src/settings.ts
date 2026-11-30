@@ -337,7 +337,8 @@ export class KeybindingRegistry {
     const override = this.overrides().get(command)
     if (override === null) return []
     if (typeof override === 'string') return [override]
-    return override === undefined ? this.defaultCombos(command) : [...override]
+    const defaults = this.defaultCombos(command)
+    return override === undefined ? defaults : [...defaults.filter((keys) => override.includes(keys)), ...override.filter((keys) => !defaults.includes(keys))]
   }
   defaultCombo(command: string): string | undefined { return this.defaults.get(command)?.combo }
   defaultCombos(command: string): readonly string[] {

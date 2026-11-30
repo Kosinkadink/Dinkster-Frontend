@@ -131,7 +131,7 @@ test('captured chord dispatches, conflicts are surfaced, and reset restores the 
   await page.getByRole('menuitem', { name: 'Remove shortcut', exact: true }).click()
   await expect(remove.locator('.dinkster-setting-none')).toHaveText('None')
   if (proofDir) await dialog.screenshot({ path: join(proofDir, 'settings-shortcuts-none.png') })
-  await remove.getByRole('button', { name: /^Add shortcut:/ }).click()
+  await remove.locator('[data-shortcut-capture]').click()
   await page.keyboard.press('Control+d')
   await expect(boxes).toHaveText(['Ctrl+D'])
   await remove.getByRole('button', { name: 'Reset', exact: true }).click()
@@ -277,7 +277,7 @@ test('settings search and controls remain reachable in a narrow viewport', async
   if (proofDir) await dialog.screenshot({ path: join(proofDir, 'settings-shortcuts-narrow-recording.png') })
   expect(await redo.evaluate((element) => {
     const row = element.getBoundingClientRect()
-    return [...element.querySelectorAll('button')].every((button) => {
+    return Array.from(element.querySelectorAll('button')).every((button) => {
       const box = button.getBoundingClientRect()
       return box.left >= row.left && box.right <= row.right
     })

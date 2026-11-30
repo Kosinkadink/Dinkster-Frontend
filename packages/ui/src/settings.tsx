@@ -1,5 +1,6 @@
 import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
-import { ProductButton, ProductTextButton } from './controls.js'
+import { Plus } from 'lucide-solid'
+import { ProductButton, ProductIconButton, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
@@ -35,6 +36,8 @@ export function ProductShortcutBindings(props: {
   cancelLabel: string
   addLabel: string
   removeLabel: string
+  copyIdLabel: string
+  onCopyId: () => void
   onRecord: (index: number) => void
   onRemove: (index: number) => void
 }) {
@@ -60,16 +63,18 @@ export function ProductShortcutBindings(props: {
     onClick={() => props.onRecord(index)} />
   return <div ref={root} class="dinkster-shortcut-bindings">
     <Index each={props.combos}>{(keys, index) => <ProductContextMenu label={props.shortcutLabel(keys())}
-      items={[{ label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) }]}>
+      items={[
+        { label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) },
+        { label: props.addLabel, onSelect: () => props.onRecord(props.combos.length) },
+        { label: props.copyIdLabel, onSelect: props.onCopyId },
+      ]}>
       {capture(index, keys)}
     </ProductContextMenu>}</Index>
-    <Show when={props.recordingIndex === props.combos.length} fallback={<Show when={props.combos.length === 0}><span class="dinkster-setting-none">{props.noneLabel}</span></Show>}>
+    <Show when={props.recordingIndex === props.combos.length} fallback={<Show when={props.combos.length === 0}>{capture(0)}</Show>}>
       {capture(props.combos.length)}
     </Show>
-    <ProductButton id={props.combos.length === 0 && props.recordingIndex === undefined ? props.id : undefined}
-      data-add-shortcut
-      aria-label={`${props.addLabel}: ${props.shortcutLabel(props.noneLabel)}`}
-      intent="add" disabled={props.recordingIndex === props.combos.length} onClick={() => props.onRecord(props.combos.length)}>{props.addLabel}</ProductButton>
+    <ProductIconButton data-add-shortcut label={props.addLabel} icon={Plus}
+      disabled={props.recordingIndex === props.combos.length} onClick={() => props.onRecord(props.combos.length)} />
   </div>
 }
 

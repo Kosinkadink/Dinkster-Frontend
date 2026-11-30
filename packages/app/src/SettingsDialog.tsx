@@ -18,7 +18,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
-import { ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -392,23 +392,31 @@ export function SettingsDialog(props: {
     const controlId = `keybinding-${command.id}`
     const commandLabel = () => { locale(); return command.label }
     const combos = () => { changed(); return props.keybindings.combos(command.id) }
-    const conflict = () => [...new Set(combos().flatMap((combo) => conflicts().get(combo) ?? []).filter((id) => id !== command.id))]
     const conflictMessage = () => {
-      const ids = conflict()
-      return ids.length === 0 ? undefined : message('settingsDialog.keybinding.conflict', { commands: ids.map((id) => props.commands.list().find((other) => other.id === id)?.label ?? id).join(', ') })
+      const warnings = combos().flatMap((combo) => {
+        const ids = (conflicts().get(combo) ?? []).filter((id) => id !== command.id)
+        return ids.length === 0 ? [] : [message(combos().length === 1 ? 'settingsDialog.keybinding.conflict' : 'settingsDialog.keybinding.comboConflict', {
+          shortcut: productShortcutKeys(combo).join('+'), commands: ids.map((id) => props.commands.get(id)?.label ?? id).join(', '),
+        })]
+      })
+      return warnings.length ? warnings.join(' ') : undefined
     }
     const modified = () => JSON.stringify(combos()) !== JSON.stringify(props.keybindings.defaultCombos(command.id))
     const control = () => <ProductShortcutBindings
         id={controlId}
         shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: commandLabel(), shortcut })}
-        describedBy={conflict().length > 0 ? `${controlId}-warning` : undefined}
+        describedBy={conflictMessage() ? `${controlId}-warning` : undefined}
         combos={combos()} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={capture()?.pending}
         noneLabel={message('settingsPage.noneShortcut')} recordingLabel={message('settingsPage.pressKeys')} cancelLabel={message('settingsPage.escapeCancels')}
         addLabel={message('settingsPage.addShortcut')} removeLabel={message('settingsPage.removeShortcut')}
+        copyIdLabel={message('settingsPage.copyCommandId')} onCopyId={() => { void copyId(command.id) }}
         onRecord={(index) => setCapture({ command: command.id, index, pending: '' })}
         onRemove={(index) => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) }}
       />
     const menuItems = () => [
+      { label: message('settingsPage.addShortcut'), onSelect: () => setCapture({ command: command.id, index: combos().length, pending: '' }) },
+      ...combos().map((combo, index) => ({ label: combos().length === 1 ? message('settingsPage.removeShortcut') : message('settingsPage.removeKeys', { shortcut: productShortcutKeys(combo).join('+') }), intent: 'remove' as const,
+        onSelect: () => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) } })),
       { label: message('settingsPage.copyCommandId'), description: command.id, onSelect: () => { void copyId(command.id) } },
     ]
     return <div data-command-id={command.id}>
@@ -455,9 +463,11 @@ export function SettingsDialog(props: {
         else if (result.kind === 'cancel') setCapture(undefined)
         else {
           const next = [...props.keybindings.combos(activeCapture.command)]
-          next[activeCapture.index] = result.combo
           setCapture(undefined)
-          props.keybindings.set(activeCapture.command, next)
+          if (!next.some((combo, index) => combo === result.combo && index !== activeCapture.index)) {
+            next[activeCapture.index] = result.combo
+            props.keybindings.set(activeCapture.command, next)
+          }
         }
         return
       }

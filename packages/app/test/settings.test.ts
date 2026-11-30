@@ -155,7 +155,7 @@ describe('keybindings', () => {
     ] as const) {
       for (const [overrides, expected] of [
         [{ [alternate]: 'alt+x' }, [primary, 'alt+x']],
-        [{ [command]: 'alt+p' }, ['alt+p', secondary]],
+        [{ [command]: 'alt+p' }, [secondary, 'alt+p']],
         [{ [command]: null, [alternate]: 'alt+x' }, ['alt+x']],
         [{ [command]: 'alt+p', [alternate]: null }, ['alt+p']],
         [{ [command]: null, [alternate]: null }, []],
@@ -201,6 +201,8 @@ describe('keybindings', () => {
     restored.reset('delete')
     expect(restored.combos('delete')).toEqual(['delete', 'backspace'])
     expect(restored.conflicts().size).toBe(0)
+    restored.set('delete', ['Alt+X', 'Backspace', 'Delete', 'Alt+Y', 'Alt+X'])
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace', 'alt+x', 'alt+y'])
     restored.set('previously-unbound', ['Ctrl+K', 'Alt+K'])
     expect(restored.match(event('k', { ctrlKey: true }))).toBe('previously-unbound')
     expect(restored.match(event('k', { altKey: true }))).toBe('previously-unbound')

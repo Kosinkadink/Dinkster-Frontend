@@ -48,6 +48,8 @@
   "settingsPage.copyCommandId": "复制命令 ID",
   "settingsPage.addShortcut": "添加快捷键",
   "settingsPage.removeShortcut": "移除快捷键",
+  "settingsPage.removeKeys": "移除 {shortcut}",
+  "settingsDialog.keybinding.comboConflict": "{commands} 也使用 {shortcut}。",
   "settingsPage.copiedId": "已复制 {id}",
   "settingsPage.copyFailed": "浏览器无法复制 ID。请使用安全的浏览器连接并重试。",
   "settingsPage.noneShortcut": "无",

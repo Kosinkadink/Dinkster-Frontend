@@ -48,6 +48,8 @@
   "settingsPage.copyCommandId": "Copy command ID",
   "settingsPage.addShortcut": "Add shortcut",
   "settingsPage.removeShortcut": "Remove shortcut",
+  "settingsPage.removeKeys": "Remove {shortcut}",
+  "settingsDialog.keybinding.comboConflict": "{shortcut} is also used by {commands}.",
   "settingsPage.copiedId": "Copied {id}",
   "settingsPage.copyFailed": "The browser could not copy the ID. Use a secure browser connection and try again.",
   "settingsPage.noneShortcut": "None",

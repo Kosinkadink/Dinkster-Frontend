@@ -9,7 +9,7 @@ import { useSignal } from '../../app/src/solid-adapter.js'
 import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
 import {
   ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow, ProductTextButton,
-  ProductSettingsPage, ProductSettingsSection, ProductShortcutBindings, ProductShortcutText, ProductSwitch,
+  ProductSettingsPage, ProductSettingsSection, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch,
   ProductTextArea, ProductTextInput, ProductToast, ProductErrorBanner, ProductSearchText, type ProductSearchGroup,
 } from '../src/index.js'
 
@@ -152,18 +152,27 @@ export function SettingsGallery() {
     </Show>
   }
   const shortcutError = (id: string) => {
-    const others = new Set(combos(id).flatMap((combo) => keybindings.conflicts().get(combo) ?? []).filter((other) => other !== id))
-    return others.size ? message('settingsDialog.keybinding.conflict', { commands: commands.filter((command) => others.has(command.id)).map((command) => command.label).join(', ') }) : undefined
+    const warnings = combos(id).flatMap((combo) => {
+      const others = (keybindings.conflicts().get(combo) ?? []).filter((other) => other !== id)
+      return others.length ? [message(combos(id).length === 1 ? 'settingsDialog.keybinding.conflict' : 'settingsDialog.keybinding.comboConflict', {
+        shortcut: productShortcutKeys(combo).join('+'), commands: commands.filter((command) => others.includes(command.id)).map((command) => command.label).join(', '),
+      })] : []
+    })
+    return warnings.length ? warnings.join(' ') : undefined
   }
   const shortcutControl = (command: typeof commands[number]) => <ProductShortcutBindings id={command.id}
     shortcutLabel={(shortcut) => message('settingsDialog.keybinding.shortcutAria', { name: command.label, shortcut })} describedBy={shortcutError(command.id) ? `${command.id}-warning` : undefined}
     combos={combos(command.id)} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={pendingKeys()}
     noneLabel="None" recordingLabel="Press the keys" cancelLabel="Esc cancels" addLabel="Add shortcut" removeLabel="Remove shortcut"
+    copyIdLabel="Copy command ID" onCopyId={() => { void copyId(command.id) }}
     onRecord={(index) => { setPendingKeys(''); setCapture({ command: command.id, index }) }}
     onRemove={(index) => { setCapture(undefined); keybindings.set(command.id, combos(command.id).filter((_, at) => at !== index)) }} />
   const shortcutMenu = (command: typeof commands[number]) => ({
     label: `Actions for ${command.label}`,
     get items() { return [
+      { label: 'Add shortcut', onSelect: () => { setPendingKeys(''); setCapture({ command: command.id, index: combos(command.id).length }) } },
+      ...combos(command.id).map((combo, index) => ({ label: combos(command.id).length === 1 ? 'Remove shortcut' : `Remove ${productShortcutKeys(combo).join('+')}`, intent: 'remove' as const,
+        onSelect: () => { setCapture(undefined); keybindings.set(command.id, combos(command.id).filter((_, at) => at !== index)) } })),
       { label: 'Copy command ID', description: command.id, onSelect: () => { void copyId(command.id) } },
     ] },
   })
@@ -240,9 +249,11 @@ export function SettingsGallery() {
     else if (result.kind === 'pending') setPendingKeys(result.combo)
     else if (result.kind === 'complete') {
       const next = [...combos(active.command)]
-      next[active.index] = result.combo
       setCapture(undefined)
-      keybindings.set(active.command, next)
+      if (!next.some((combo, index) => combo === result.combo && index !== active.index)) {
+        next[active.index] = result.combo
+        keybindings.set(active.command, next)
+      }
     }
   }
   return <ProductPage table title="Settings page" description="Shared page and controls with in-memory settings, shortcuts and service examples.">
