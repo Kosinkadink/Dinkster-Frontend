@@ -184,7 +184,8 @@ describe('app page tabs', () => {
       app.pages.close('page:settings')
       await vi.waitFor(() => expect(root.querySelector('.dinkster-settings-host')).toBeNull())
       expect(app.activeTab()).toBeDefined()
-      app.openSettings()
+      for (const tab of app.tabs.get()) app.closeTab(tab.id)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))
       await vi.waitFor(() => expect(root.querySelector('[data-modal="settings"]')).not.toBeNull())
     } finally {
       dispose()
