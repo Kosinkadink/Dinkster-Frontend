@@ -422,8 +422,9 @@ function Gallery() {
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
                 <ProductPanel fill="quiet">
-                  <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
+                  <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
                 </ProductPanel>
               </Section>
               <Section title="Choice descriptions" components="ProductMenu">

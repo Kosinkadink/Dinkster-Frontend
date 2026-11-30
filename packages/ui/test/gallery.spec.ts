@@ -476,7 +476,11 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
     await expect(unknown).not.toHaveAttribute('aria-valuenow')
     const notices = page.getByRole('heading', { name: 'Standing notices' }).locator('..')
     await expect(notices.getByRole('alert')).toHaveText('Setup failed. Check the connection, then try again.')
-    await expect(notices.getByRole('button')).toHaveCount(0)
+    await expect(notices.getByRole('note').getByRole('button')).toHaveCount(0)
+    const status = notices.getByRole('status').filter({ hasText: 'Checking the installation...' })
+    await expect(status.locator('svg')).toHaveCount(0)
+    await notices.getByRole('button', { name: 'Check again', exact: true }).click()
+    await expect(page.locator('p[role="status"]').last()).toHaveText('Checking the installation...')
     for (const motion of ['no-preference', 'reduce'] as const) {
       await page.emulateMedia({ reducedMotion: motion })
       await expect(unknown.locator('svg')).toHaveCSS('animation-name', motion === 'reduce' ? 'none' : 'dinkster-progress-sweep')
