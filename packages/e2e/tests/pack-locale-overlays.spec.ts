@@ -9,6 +9,7 @@ interface RegistryView {
   readonly hash: string
   readonly resolve: (type: string) => {
     readonly displayName: string
+    readonly validate?: readonly { readonly message: string; readonly fixLabel?: string }[]
     readonly body: readonly {
       readonly kind: string
       readonly displayName?: string
@@ -66,6 +67,7 @@ async function openPalette(page: Page): Promise<void> {
 
 test('wire 44 pack presentation updates live with exact fallback and no schema refetch', async ({ page }) => {
   let nodeRequests = 0
+  let englishCatalogAvailable = true
   const localeRequests: string[] = []
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated proof' }))
   await page.route('/api/nodes*', (route) => {
@@ -77,7 +79,7 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
       packs: {
         proof: {
           displayName: 'RAW proof pack',
-          locales: { en: EN_DIGEST, zh: ZH_DIGEST },
+          locales: { ...(englishCatalogAvailable ? { en: EN_DIGEST } : {}), zh: ZH_DIGEST },
           blueprints: [{ id: 'starter', name: 'RAW starter', digest: `sha256:${'c'.repeat(64)}` }],
         },
       },
@@ -171,13 +173,13 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   await page.screenshot({ path: evidencePath('issue-457', 'pack-locale-overlay-zh.png'), fullPage: true })
 
   await page.keyboard.press('Escape')
-  const language = async (locale: string) => {
+  const language = async (locale: string, englishName = 'Localized Paint') => {
     await page.evaluate((locale) => {
       const app = window.__dinksterTest!.app as unknown as { settings: { set(id: string, value: string): void } }
       app.settings.set('dinkster.locale', locale)
     }, locale)
     await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView)
-      .resolve('proof.localized')!.displayName)).toBe(locale === 'en' ? 'Localized Paint' : '\u672c\u5730\u5316\u7ed8\u753b')
+      .resolve('proof.localized')!.displayName)).toBe(locale === 'en' ? englishName : '\u672c\u5730\u5316\u7ed8\u753b')
   }
   await language('en')
   expect(await page.evaluate(async () => window.__dinksterTest!.app.openDocument({
@@ -231,4 +233,13 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   await expect(button).toHaveText('Use red')
   await button.click()
   await expect.poll(color).toBe('red')
+
+  // Without any matching catalog, switching away must remove the previous overlay.
+  await language('zh')
+  englishCatalogAvailable = false
+  await page.reload()
+  await language('zh')
+  await language('en', 'RAW untranslated node')
+  expect(await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView)
+    .resolve('proof.localized')!.validate![0])).toMatchObject({ message: 'Choose red, not blue.', fixLabel: 'Use red' })
 })
