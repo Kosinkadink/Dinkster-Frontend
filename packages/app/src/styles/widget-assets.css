@@ -526,12 +526,13 @@
   .asset-editor .collection-content { grid-row: 6; grid-column: 1 / -1; }
   .asset-editor .collection-toolbar input { width: 100%; min-width: 0; flex: 1; }
   .asset-editor .asset-source-select.product-select { flex: 1 0 50%; }
+  .asset-editor .collection-panel[data-layout='sparse'] .collection-items.grid { grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr)); }
   .asset-file-picker > .asset-editor-scroll { overflow-y: auto; }
   .asset-file-picker .asset-editor-body { display: flex; flex-direction: column; min-height: 0; }
   .asset-file-picker .asset-browser-section { flex: 1 0 0; min-height: calc(var(--dinkster-space-32) * 7 + var(--dinkster-space-12) * 2 + var(--dinkster-border-width) * 2); }
-  .asset-file-picker .collection-panel { min-height: 0; overflow-y: auto; }
-  .asset-file-picker .collection-content { flex: none; min-height: 0; overflow: visible; }
-  .asset-file-picker .collection-items { contain: none; max-height: none; overflow: visible; }
+  .asset-file-picker .collection-panel { min-height: 0; overflow: hidden; }
+  .asset-file-picker .collection-content { flex: 1; min-height: 0; overflow: hidden; }
+  .asset-file-picker .collection-items { contain: none; max-height: none; overflow-y: auto; }
   .asset-file-picker .asset-selection-summary { display: grid; grid-template-rows: auto minmax(calc(var(--dinkster-space-32) * 3), 1fr); flex: 0 1 auto; min-height: 0; max-height: min(410px, calc((100dvh - var(--dinkster-space-16)) / 2)); overflow: hidden; box-sizing: border-box; }
   .asset-file-picker .asset-selection-summary[data-has-selection='false'] { display: none; }
   .asset-file-picker .asset-selection-content { display: flex; flex-direction: column; gap: var(--dinkster-space-8); min-height: calc(var(--dinkster-space-32) * 3); overflow-y: auto; }

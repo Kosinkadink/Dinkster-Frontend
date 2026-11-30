@@ -1268,7 +1268,7 @@ describe('ASSET widget modal integration', () => {
     const trigger = root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')!
     expect(trigger).not.toBeNull()
     expect(trigger.type).toBe('button')
-    expect(trigger.textContent).toBe('Add a file from this computer')
+    expect(trigger.textContent).toBe('Upload a file')
     expect(trigger.disabled).toBe(false)
     expect(root.querySelector('[data-testid="upload-destination"]')).toBeNull()
     expect(input.hidden).toBe(true)
