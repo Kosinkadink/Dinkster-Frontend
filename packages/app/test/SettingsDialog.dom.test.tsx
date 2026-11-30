@@ -264,7 +264,10 @@ describe('SettingsDialog search', () => {
     let finishSettings!: (value: ModelSettingsState) => void
     let settingsRead = new Promise<ModelSettingsState>((resolve) => { finishSettings = resolve })
     let storageRead = Promise.resolve(status)
+    let finishWrite!: (value: ModelSettingsState) => void
+    const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
     const connection = { ...preferences, fetchModelSettings: () => settingsRead,
+      updateModelSettings: () => write,
       fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
     const root = document.createElement('div'); document.body.append(root)
@@ -301,6 +304,14 @@ describe('SettingsDialog search', () => {
       finishStorage({ ...status, temporaryBytes: 149 })
       await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('149 bytes'))
       expect(reading()?.getAttribute('aria-checked')).toBe('false')
+      storageRead = new Promise((resolve) => { finishStorage = resolve })
+      reading()!.click()
+      button('Refresh').click()
+      finishWrite(enabled)
+      await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
+      finishStorage({ ...status, temporaryBytes: 197 })
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes'))
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
     } finally { unmount() }
   })
 

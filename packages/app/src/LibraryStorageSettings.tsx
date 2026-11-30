@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
 import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -19,13 +19,14 @@ export function LibraryStorageSettings(props: {
   const load = createMemo(() => {
     principal()()
     const connection = props.connection
-    const page = createPageLoad<{ modelSettings: ModelSettingsState; status: LibraryStorage }>()
+    const page = createPageLoad<{ modelSettings: ModelSettingsState; status: LibraryStorage; readingRequest: number }>()
     const read = async () => {
+      const request = readingRequest
       try {
         const [modelSettings, status] = await Promise.all([
           connection.fetchModelSettings(), connection.fetchLibraryStorage(),
         ])
-        return { modelSettings, status }
+        return { modelSettings, status, readingRequest: request }
       } catch (cause) {
         throw new Error(failureMessage(cause, message('storageSettings.loadFailed')))
       }
@@ -50,7 +51,7 @@ export function LibraryStorageSettings(props: {
   createEffect(() => {
     const answer = load().page.value()
     if (!answer) return
-    setModelSettings(answer.modelSettings)
+    if (answer.readingRequest === readingRequest && !untrack(readingBusy)) setModelSettings(answer.modelSettings)
     setStatus(answer.status)
     setLimit(answer.status.limitBytes)
   })
@@ -77,7 +78,10 @@ export function LibraryStorageSettings(props: {
         if (current()) setModelSettings({ ...state, changesAllowed: false })
       }
     } finally {
-      if (current()) setReadingBusy(false)
+      if (current()) {
+        readingRequest++
+        setReadingBusy(false)
+      }
     }
   }
   const [status, setStatus] = createSignal<LibraryStorage>()
@@ -110,6 +114,7 @@ export function LibraryStorageSettings(props: {
       if (!active()) return
       setLimit(next)
       setStatus({ ...previous, limitBytes: next })
+      await load().page.load(load().read)
     } catch (cause) {
       if (active()) {
         setSaveError({ id, text: failureReason(cause) ?? message('request.failure') })
@@ -118,7 +123,6 @@ export function LibraryStorageSettings(props: {
     } finally {
       if (active()) setBusy(false)
     }
-    if (active()) await refresh()
   }
   const clear = async (): Promise<void> => {
     if (busy() || load().page.pending() || !canClear()) return
