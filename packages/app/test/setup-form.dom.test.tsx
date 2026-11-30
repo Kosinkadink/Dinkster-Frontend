@@ -84,6 +84,8 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   status = { ...status, available: true }
   button('Check again').click()
   await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('WSL2 is available. Dinkster will set up its own private Linux environment there.')
+  expect(document.body.textContent).not.toContain('WSL2 is ready.')
   button('Prepare Linux environment').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Downloading Linux environment')
@@ -234,6 +236,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
     expect(document.body.textContent).not.toContain('WSL2 is ready.')
+    expect(document.body.textContent).not.toContain('WSL2 is available.')
     button('Check again').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Set up')).toBeUndefined()
