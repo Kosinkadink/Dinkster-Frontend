@@ -253,12 +253,17 @@ export function processSource(connection: DinksterConnection = processConnection
           return response.json()
         }),
       ]) as [
-        { state?: EngineState; open?: { root: string; engine: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string }[] },
+        { state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
+        { installations?: readonly { root: string; name?: string; installationId?: string }[] },
       ]
-      const named = (root: string, engine = 'main'): PageInstallation => ({ root, engine, name: folderName(root) })
-      const all = (rows.installations ?? []).map((row) => named(row.root))
-      const open = status.open ? named(status.open.root, status.open.engine) : undefined
+      const named = (root: string, engine = 'main', name?: string): PageInstallation => ({
+        root, engine, name: name?.trim() || folderName(root),
+      })
+      const opened = status.open
+      const current = opened && rows.installations?.find((row) => row.root === opened.root
+        || (opened.installationId && row.installationId === opened.installationId))
+      const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name))
+      const open = opened ? named(current?.root ?? opened.root, opened.engine, current?.name ?? opened.name) : undefined
       if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
       return {
         all,
