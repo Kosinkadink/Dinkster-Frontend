@@ -155,7 +155,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   expect(document.body.textContent).toContain("Could not read the copy's progress.")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   lost = false
-  button('Check again').click()
+  button('Try again').click()
   await vi.advanceTimersByTimeAsync(750)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -226,7 +226,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
-    button('Check again').click()
+    button('Try again').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(button('Set up').disabled).toBe(true)
     expect(button(action)).toBeUndefined()
@@ -234,9 +234,9 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     expect(button(action).disabled).toBe(true)
     button(action).click()
   }
-  document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
   await vi.advanceTimersByTimeAsync(750)
-  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('[role="alert"]')).not.toBeNull()
+  expect(document.querySelector('[role="alert"] button[aria-label="Dismiss error"]')).toBeNull()
   expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
   if (operation === 'copy-models') {
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()

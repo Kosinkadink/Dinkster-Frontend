@@ -384,13 +384,11 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
-  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   usageUnavailable = false
   count = 1
-  ;[...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(summary().textContent).toContain('Used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
   expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
