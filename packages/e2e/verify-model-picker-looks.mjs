@@ -232,6 +232,8 @@ try {
         const error = editor.getByTestId("asset-error");
         await expect(error).toBeVisible();
         await expect(error).toHaveAttribute("role", "alert");
+        await expect(editor).not.toContainText("No models yet");
+        await expect(editor).not.toContainText("No matching models");
         for (const control of [error, editor.getByTestId("asset-apply")]) {
           const box = await control.boundingBox();
           assert.ok(box);

@@ -400,6 +400,8 @@ describe('ASSET widget modal integration', () => {
     const digestB = `blake3:${'b'.repeat(64)}`
     const connection = {
       ...assetLocationMethods,
+      listLocalAssets: vi.fn().mockResolvedValue({ assets: [] }),
+      checkAssetAvailability: vi.fn().mockResolvedValue([]),
       listMounts: vi.fn().mockResolvedValue([
         { id: 'left', mode: 'read', state: 'ready', kind },
         { id: 'right', mode: 'read', state: 'ready', kind },
@@ -994,16 +996,26 @@ describe('ASSET widget modal integration', () => {
     mounted.unmount()
   })
 
-  it('settles a failed grouped scan and lets Refresh retry successfully', async () => {
+  it('distinguishes failed model reads from empty results and lets Refresh recover', async () => {
     const mounted = catalogAssetEditor('model/checkpoint')
-    mounted.connection.listMountEntries.mockRejectedValueOnce(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
+    const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
+    mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
     await vi.waitFor(() => expect(mounted.root.textContent).toContain('catalog unavailable'))
 
     const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
-    expect(mounted.root.textContent).not.toContain('loading grouped models...')
     expect(refresh.disabled).toBe(false)
+    expect(mounted.root.textContent).not.toContain('No models yet')
+    const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!
+    search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    expect(mounted.root.textContent).not.toContain('No matching models')
+    search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    mounted.connection.listMountEntries.mockImplementation(readEntries)
     refresh.click()
     await modelChoices(mounted.root, 2)
+    expect(mounted.root.textContent).not.toContain('catalog unavailable')
+    mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
+    refresh.click()
+    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No models yet'))
     mounted.unmount()
   })
 

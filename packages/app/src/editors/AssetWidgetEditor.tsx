@@ -881,7 +881,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                         const detail = modelDetail(id, versionId)
                         if (detail?.variant.localRef !== undefined) pickLogicalModelRef(detail.variant.localRef, detail)
                       }} />
-                    <Show when={modelRows().length === 0 && !logicalModelsLoading()}>
+                    <Show when={modelRows().length === 0 && !logicalModelsLoading() && !logicalModelsError() && !mountDiscoveryError()}>
                       <SearchState kind="empty" title={modelQuery().trim() ? 'No matching models' : 'No models yet'}
                         detail={modelQuery().trim() ? 'Try another search.' : 'No mounted models are available.'} />
                     </Show>
