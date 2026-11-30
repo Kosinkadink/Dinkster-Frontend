@@ -5555,6 +5555,7 @@ export class AppState {
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
         this.releaseModelDownloads(nativeBackend)
+        this.schemaRequests.delete(nativeBackend)
         handleStatusChange('disconnected')
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()

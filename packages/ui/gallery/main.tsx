@@ -122,6 +122,7 @@ import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
 import { ModelsGallery } from './models.js'
+import { StorageGallery } from './storage.js'
 import { SecretsGallery } from './secrets.js'
 import { LogGallery } from './log.js'
 import { FolderBrowserGallery } from './folder-browser.js'
@@ -247,7 +248,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -274,6 +275,8 @@ function Gallery() {
             ? 'Toast stack'
             : route() === '#signed-out'
             ? 'Signed-out shell'
+            : route() === '#storage'
+            ? 'Storage'
             : (navigation.find((item) => item.href === route())?.label ??
               (route() === '#models' ? 'Models' : route() === '#project-loading' ? 'Project loading' : route() === '#menu-filter' ? 'Menu filter' : route() === '#menu-alignment' ? 'Menu alignment' : route() === '#segmented-states' ? 'Segmented choices' : route() === '#page-loading' ? 'Page loading' : route() === '#setup-components' ? 'Setup feedback' : route() === '#resource-usage' ? 'Resource usage' : route() === '#run-controls' ? 'Run controls' : 'Buttons and fields'))
         }
@@ -606,6 +609,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#settings'}>
               <SettingsGallery />
+            </Match>
+            <Match when={route() === '#storage'}>
+              <StorageGallery />
             </Match>
             <Match when={route() === '#models'}>
               <ModelsGallery />
@@ -1914,7 +1920,7 @@ function GalleryRoot() {
   createEffect(() => {
     document.documentElement.dataset.density = route().startsWith('#site-')
       ? 'site'
-      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#models', '#settings-section', '#setup-components', '#field-alignment', '#choose-folder'].includes(route()) &&
+      : !['#canvas', '#canvas-chrome', '#run-controls', '#engine-states', '#window-toolbar', '#editor-bar', '#projects', '#templates', '#model-downloads', '#page-tabs', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment', '#choose-folder'].includes(route()) &&
           narrow()
         ? 'site'
         : 'app'

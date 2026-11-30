@@ -30,6 +30,7 @@ import {
   elabOutputsOf,
   elaborateInterface,
   EMPTY_CONNECTIVITY,
+  formatReadOnlyValue,
   type ElaborateOptions,
   hasPreviewSurface,
   inputsOf,
@@ -290,6 +291,8 @@ export interface SceneNode {
   readonly previewSection?: false
   /** Declared final preview is sound rather than a picture. */
   readonly audioPreview?: true
+  /** Declared final preview is text rather than a picture. */
+  readonly textPreview?: true
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: true
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
@@ -1306,6 +1309,10 @@ export function buildScene(input: BuildSceneInput): Scene {
         outputsOf(schema).filter((output) => output.preview === true).every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
         ? { audioPreview: true as const }
         : {}),
+      ...(schema !== undefined && outputsOf(schema).some((output) =>
+        output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+        ? { textPreview: true as const }
+        : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
@@ -2148,9 +2155,9 @@ function missingConnections(
   return { inputs: [...ins.values()], outputs: [...outs.values()], taps: [...taps] }
 }
 
-/** Safe single-line preview of a stored JSON value for fallback rows. */
+/** Bounded read-only text for stored values whose schema is missing. */
 function fallbackValueText(value: Json | undefined): string {
-  const s = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
+  const s = value === undefined ? '' : formatReadOnlyValue(value)
   const limit = canvasPaintTokens.scene.fallbackValueMaxCharacters
   return s.length > limit ? `${s.slice(0, limit - 1)}...` : s
 }
@@ -2235,14 +2242,16 @@ function missingLayout(
   for (const [key, value] of Object.entries(node.values ?? {})) {
     const text = fallbackValueText(value)
     const label = labels[key]!
-    rows.push({ kind: 'fallback', y, height: tokens.rowHeight, valueKey: key, label, text })
+    const lines = text.split('\n')
+    const height = tokens.rowHeight * lines.length
+    rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
     contentWidth = Math.max(
       contentWidth,
       tokens.padX * 2 + canvasPaintTokens.widget.fallback.textInset * 2 +
         measure(label, 'label') + canvasPaintTokens.widget.labelWidthPadding +
-        measure(text, 'value') + canvasPaintTokens.widget.fallbackValueWidthPadding,
+        Math.max(...lines.map((line) => measure(line, 'value'))) + canvasPaintTokens.widget.fallbackValueWidthPadding,
     )
-    y += tokens.rowHeight
+    y += height
   }
 
   // Rows never compress: manual sizes clamp to the natural row stack.
