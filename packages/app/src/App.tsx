@@ -1412,7 +1412,7 @@ export function App(props: {
       } finally { setRetrying(false) }
     }
     return <Show when={disconnected() || error()} fallback={props.children}>
-      <ProductEmptyState class={props.inset ? 'rail-panel-body' : undefined} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
+      <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
     </Show>
