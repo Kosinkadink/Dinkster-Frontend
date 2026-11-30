@@ -1,4 +1,5 @@
 {
+  "settingsDialog.openAsTab": "作为标签页打开",
   "settingsPage.group.general": "常规",
   "settingsPage.group.canvas": "画布",
   "settingsPage.group.runs": "运行",
