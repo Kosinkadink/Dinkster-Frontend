@@ -52,11 +52,12 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   document.body.append(toolbar)
   const root = '\\\\wsl.localhost\\private-dinkster\\home\\dinkster\\projects\\unique-installation'
   let status = { available: false, ready: false, distribution: 'private-dinkster', detail: 'Run wsl --install, then restart Windows.' }
+  let statusReadFailed = true
   let nativeJob: WslJob = { id: 'native-preparation', operation: 'prepare', state: 'running', progress: { stage: 'downloading-distribution', completed: 1024, total: 4096 } }
   let releaseRoot: ((value: string) => void) | undefined
   const native = {
     locale: async () => 'en', info: async () => ({}),
-    wslStatus: async () => status,
+    wslStatus: async () => { if (statusReadFailed) throw new Error('private native diagnostic'); return status },
     wslProjectRoot: () => new Promise<string>((resolve) => { releaseRoot = resolve }),
     prepareWsl: async () => nativeJob,
     wslJob: async () => nativeJob,
@@ -77,6 +78,13 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   await vi.advanceTimersByTimeAsync(0)
   const choose = (value: string) => document.querySelector<HTMLInputElement>(`[role="radiogroup"] input[value="${value}"]`)!.click()
   choose('wsl')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read the WSL2 status')
+  expect(document.body.textContent).not.toContain('private native diagnostic')
+  expect(document.body.textContent).not.toContain('A WSL2 operation may have started.')
+  expect(button('Set up')).toBeUndefined()
+  statusReadFailed = false
+  button('Try again').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(status.detail)
   expect(button('Set up')).toBeUndefined()
@@ -233,20 +241,16 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
-    ? 'Could not read the WSL2 operation' : "Could not read the copy's progress.")
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Check again')).toBeUndefined()
+  expect(button('Try again')).toBeUndefined()
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
-    expect(document.body.textContent).not.toContain('WSL2 is ready.')
-    expect(document.body.textContent).not.toContain('WSL2 is available.')
-    button('Check again').click()
-    await vi.advanceTimersByTimeAsync(0)
     expect(document.body.textContent).not.toContain('WSL2 is ready.')
     expect(document.body.textContent).not.toContain('WSL2 is available.')
     expect(button('Set up')).toBeUndefined()
   }
   expect(button(action)).toBeUndefined()
-  document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
   await vi.advanceTimersByTimeAsync(750)
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button(operation === 'prepare' ? 'Set up' : action)).toBeUndefined()

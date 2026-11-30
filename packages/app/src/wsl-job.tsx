@@ -112,8 +112,6 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const message = useAppMessage()
   const [notification, setNotification] = createSignal<{ message: string }>()
   const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
-  const [startErrorDismissed, setStartErrorDismissed] = createSignal(false)
-  createEffect(() => { if (!control.failedRead()) setStartErrorDismissed(false) })
   return <div class="dinkster-stack">
     <Show when={control.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
     <Show when={!props.disabled && !control.busy()}><ProductTextButton label={message('wsl.copyModels')}
@@ -121,9 +119,6 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && control.job()}><ProductPanelMessage tone="error" message={message('wsl.copyProgressReadFailed')}
       action={<ProductTextButton label={message('common.tryAgain')} onClick={control.retry} />} /></Show>
-    <Show when={control.failedRead() && !control.job() && !startErrorDismissed()}>
-      <ProductErrorBanner onDismiss={() => setStartErrorDismissed(true)}>{message('wsl.copyReadFailed')}</ProductErrorBanner>
-    </Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }
