@@ -3170,6 +3170,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let controller!: InteractionController
+    let selectionIntentVersion = 0
+    let pruningSelection = false
     const lifecycleSelection = (): LifecycleSelectionSnapshot => ({
       nodeIds: [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
       rerouteIds: [...controller.getRerouteSelection()],
@@ -3646,6 +3648,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       onSelectionChange: (nodes, links, reroutes, groups) => {
+        if (!pruningSelection) selectionIntentVersion++
         setSelectedNodeIds(new Set(nodes))
         setSelectionSize(nodes.size)
         setLinkSelectionSize(links.size)
@@ -4780,13 +4783,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const target = captureLifecycleTarget(tab, graphId)
       const store = tab.store
+      const selectionVersion = selectionIntentVersion
       void Promise.resolve(props.app.dispatchEditTo(tab, invocation, logGestureRefusal)).then((outcome) => {
         if (!outcome.ok) {
           if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
           return
         }
         if (!target.isCurrent() || tab.store !== store || store.doc !== outcome.doc) return
-        target.selectNodes([nodeId])
+        if (selectionIntentVersion === selectionVersion) target.selectNodes([nodeId])
         const revision = store.revision
         if (plan.losses.length > 0) props.app.showTransientStatus(message('palette.replace.removed', { count: plan.losses.length }), {
           tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
@@ -5251,7 +5255,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // replacement can. An unchanged scene invalidates nothing, and pruning
       // republishes the whole interaction overlay, which would drop an
       // in-flight drag's ghost noodle.
-      if (replaced) controller.pruneSelection()
+      if (replaced) {
+        // Removing replaced nodes is not a new selection by the user.
+        pruningSelection = true
+        try { controller.pruneSelection() } finally { pruningSelection = false }
+      }
       // Keep an editor through a non-document rebuild or equivalent workspace
       // session swap while its input row still has the same write contract.
       // ASSET staging may also survive document changes. Untracked: the scene

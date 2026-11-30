@@ -268,6 +268,45 @@ for (const [lossCount, mode] of [
       await expect(page.getByTestId('node-palette')).not.toBeVisible()
       expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(changed)
       expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['old'])
+      for (const selection of [[], ['source']]) {
+        await open()
+        await page.getByTestId('palette-search').fill('Keep every wire')
+        await page.evaluate(() => {
+          const app = window.__dinksterTest!.app
+          const dispatch = app.dispatchEditTo.bind(app)
+          app.dispatchEditTo = (...args) => {
+            app.dispatchEditTo = dispatch
+            const completed = Promise.resolve(dispatch(...args)).then((outcome) => {
+              let release!: () => void
+              const held = new Promise<typeof outcome>((resolve) => {
+                release = () => resolve(outcome)
+              })
+              Object.assign(window, {
+                releaseReplacement: async () => {
+                  release()
+                  await completed
+                },
+              })
+              return held
+            })
+            return completed
+          }
+        })
+        await page.getByTestId('palette-search').press('Enter')
+        await expect
+          .poll(() => page.evaluate(() => typeof (window as Window & { releaseReplacement?: unknown }).releaseReplacement))
+          .toBe('function')
+        const selected = await page.evaluate(async (selection) => {
+          window.__dinksterTest!.controller!.setSelection(selection)
+          await (window as Window & { releaseReplacement?: () => Promise<void> }).releaseReplacement!()
+          return [...window.__dinksterTest!.controller!.getSelection()]
+        }, selection)
+        expect(selected).toEqual(selection)
+        await page.evaluate(() => {
+          delete (window as Window & { releaseReplacement?: unknown }).releaseReplacement
+          window.__dinksterTest!.app.activeTab()!.store.undo()
+        })
+      }
     }
     if (lossCount === 1) {
       await open()

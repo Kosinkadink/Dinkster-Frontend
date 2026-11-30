@@ -359,6 +359,9 @@ interface DinksterTestBridge {
     dispatchTo(tab: DinksterBridgeTab, invocation: { command: string; params: unknown }):
       | { ok: boolean; diagnostics?: readonly unknown[] }
       | Promise<{ ok: boolean; diagnostics?: readonly unknown[] }>
+    dispatchEditTo(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void):
+      import('@dinkster/core').CommandOutcome | Promise<import('@dinkster/core').CommandOutcome>
     /** Queue a tab against its target backend (same path as the queue button). */
     queue(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope): Promise<void>
     queueSelection(tab: DinksterBridgeTab, nodeIds: readonly string[]): Promise<void>
