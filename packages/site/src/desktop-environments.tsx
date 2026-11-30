@@ -499,6 +499,7 @@ function Environments() {
           props.multiline ? (
             <ProductTextArea
               {...attrs}
+              spellcheck={false}
               value={values()[props.field]}
               disabled={busy()}
               rows={3}
