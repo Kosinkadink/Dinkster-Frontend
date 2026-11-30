@@ -1321,7 +1321,7 @@ export function presentedType(
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
     tooltip: typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames),
-      (items) => new Intl.ListFormat(activeLocale.get().tag === 'en' ? 'en-GB' : activeLocale.get().tag, { type: 'disjunction' }).format(items)),
+      (items) => new Intl.ListFormat(activeLocale.get().tag.startsWith('zh') ? activeLocale.get().tag : 'en-GB', { type: 'disjunction' }).format(items)),
   }
 }
 

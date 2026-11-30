@@ -324,6 +324,9 @@ describe('canvas tooltip provider', () => {
       'Currently IMAGE. Can be IMAGE or MASK.',
       'Takes the same type as the inputs and outputs it is tied to on this node.',
     ])
+    expect(resolveCanvasTooltip({ ...unresolved, hit: { ...unresolved.hit, pin: {},
+      type: { kind: 'union', names: ['INT', 'FLOAT', 'STRING'] } } }, { detailed: false }, context)?.lines)
+      .toEqual(['INT, FLOAT or STRING'])
   })
 
   it('record wire hover lists declared field names and types without reading values', () => {
