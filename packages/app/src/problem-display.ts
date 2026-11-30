@@ -163,7 +163,8 @@ function diagnosticNodeTargets(
       instancePath: occurrence.instancePath,
       source: 'occurrence',
     })
-  } else if (diagnostic.anchor?.port !== undefined) {
+  } else if (diagnostic.anchor?.port !== undefined &&
+    !targets.some((target) => target.nodeId === diagnostic.anchor?.port?.node && target.graphId !== undefined)) {
     targets.push({ nodeId: diagnostic.anchor.port.node, source: 'port' })
   }
   return targets
@@ -378,9 +379,11 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   visit(document.root, [], new Set())
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
     const targets = diagnosticNodeTargets(diagnostic, document)
-    const places = targets.length === 0 ? [{ nodeId: undefined, graphId, instancePath: undefined }] : targets.flatMap((target) => {
+    const places = targets.length === 0 ? [{ nodeId: undefined,
+      graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,
+      instancePath: undefined }] : targets.flatMap((target) => {
       const into = target.graphId ?? graphId
-      const exact = target.instancePath ?? (into === graphId ? instancePath : undefined)
+      const exact = target.instancePath ?? (target.graphId === undefined && into === graphId ? instancePath : undefined)
       return (exact === undefined ? paths.get(into) ?? [[]] : [exact]).map((path) => ({
         nodeId: target.nodeId, graphId: into, instancePath: path,
       }))

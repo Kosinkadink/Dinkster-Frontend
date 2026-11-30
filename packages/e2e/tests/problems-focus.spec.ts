@@ -61,6 +61,69 @@ test('Show on canvas from a block menu centers and selects a warned node', async
   })).toBeLessThan(2)
 })
 
+test('Problems keeps root refs and workflow-wide notices out of the current subgraph', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'problem-graph-context', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: {
+          target: { id: 'target', type: 'ProblemSource', title: 'Root source', values: {} },
+          first: { id: 'first', type: '#inner', title: 'First detail', values: {} },
+          second: { id: 'second', type: '#inner', title: 'Second detail', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 4 },
+        inner: { id: 'inner', name: 'Detail pass', boundary: { body: [] }, nodes: {
+          target: { id: 'target', type: 'ProblemSource', title: 'Inner source', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+      },
+      view: { graphs: {} },
+    }, 'Diagnostic contexts')
+    app.reportProblems(app.activeTab()!.id, [
+      { severity: 'warning', origin: 'runtime', code: 'runtime.rootPort', message: 'Root output warning',
+        refs: [{ graphId: 'root', nodeId: 'target', portId: 'out', direction: 'output' }],
+        anchor: { port: { node: 'target', port: 'out' } } },
+      { severity: 'warning', origin: 'environment', code: 'environment.global', message: 'Workflow-wide notice' },
+      { severity: 'error', origin: 'compile', code: 'node.rule.failed', message: 'Definition rule failed',
+        refs: [{ graphId: 'inner', nodeId: 'target', portId: 'out', direction: 'output' }],
+        anchor: { port: { node: 'target', port: 'out' } }, data: { rule: 1, hasFix: false } },
+      ...['first', 'second'].map((instance) => ({
+        severity: 'error' as const, origin: 'compile' as const, code: 'node.rule.failed', message: `Inner rule failed in ${instance}`,
+        refs: [{ graphId: 'inner', nodeId: 'target' }],
+        anchor: { occurrence: { instancePath: [instance], node: 'target' } },
+        data: { rule: 0, hasFix: false },
+      })),
+    ])
+  })
+  const panel = page.getByTestId('problems-panel')
+  const warning = panel.getByTestId('problem-box-line').filter({ hasText: 'Root output warning' })
+  const global = panel.getByRole('group').filter({ hasText: 'Workflow-wide notice' })
+  const root = panel.getByRole('group', { name: 'Root source', exact: true })
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  for (const occurrence of [undefined, first, second]) {
+    if (occurrence !== undefined) {
+      await occurrence.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get()))
+        .toEqual([occurrence === first ? 'first' : 'second'])
+      await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+    }
+    await expect(warning).toHaveCount(1)
+    await expect(root).toContainText('Root output warning')
+    await expect(global).toHaveCount(1)
+    await expect(global.locator('.dinkster-problem-block-heading')).toHaveText('Workflow')
+    await expect(first).toContainText('Inner rule failed in first')
+    await expect(first).not.toContainText('Inner rule failed in second')
+    await expect(second).toContainText('Inner rule failed in second')
+    await expect(second).not.toContainText('Inner rule failed in first')
+    await expect(first).toContainText('Definition rule failed')
+    await expect(second).toContainText('Definition rule failed')
+  }
+  await root.click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
+  await expect(warning).toHaveCount(1)
+})
+
 test('a link-only problem selects and centers the anchored link', async ({ page }) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
