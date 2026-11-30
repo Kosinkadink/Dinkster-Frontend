@@ -594,7 +594,7 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await openPalette(page)
   await page.getByTestId('palette-search').fill('Palette')
   await palette.getByRole('button', { name: 'Takes', exact: true }).click()
-  const listType = palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE list (list<IMAGE>)', exact: true })
+  const listType = palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE list', exact: true })
   await expect(listType).toBeVisible()
   await expect(palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE', exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
   const filter = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
