@@ -1337,6 +1337,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-example-stage { position: relative; overflow: hidden; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-canvas); }
 .dinkster-canvas-example-stage canvas { display: block; }
 .dinkster-canvas-example-stage[data-fixed-surfaces='true'] { transform: translate(0); }
+.dinkster-canvas-example-stage textarea[data-single-line-text] { flex: 1; field-sizing: fixed; min-width: 0; min-height: 0; height: var(--dinkster-type-canvas-line); margin-left: auto; padding: 0 var(--dinkster-space-8); border: 0; border-radius: 0; background: transparent; font: inherit; text-align: right; white-space: pre; scrollbar-width: none; box-shadow: none; }
 /* A declared button's result, skip or reason box: under its line, its icon in the text. */
 .button-box {
   position: fixed;
