@@ -2267,6 +2267,7 @@
   "storageSettings.loading": "Loading storage sizes...",
   "storageSettings.loadFailed": "Could not load storage sizes",
   "machineSettings.title": "Trusted to use your secrets",
+  "machineSettings.accountComputers": "Computers signed in to your account",
   "machineSettings.description": "A node that uses a secret runs only on a trusted machine.",
   "machineSettings.loading": "Loading machines...",
   "machineSettings.loadFailed": "Could not load machines",

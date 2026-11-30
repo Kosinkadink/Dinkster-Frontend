@@ -441,6 +441,7 @@ catalogTest('a secret refused on a machine the person may not trust shows the re
 })
 
 catalogTest('a machine signed in to the person\'s account stops being trusted only after a confirmed press', async ({ page }, testInfo) => {
+  let signedIn = true
   const machines = [
     { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
     { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
@@ -454,6 +455,11 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'machine-stop-trust-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('/api/account', (route) => route.fulfill({ json: {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn,
+    profile: null, signIn: { state: 'idle' },
+    machinesUrl: 'https://account.example.test/account/machines',
   } }))
   await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
   await page.route('/api/machines/*/stop-trust', (route) => {
@@ -475,8 +481,18 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
   const confirmation = laptop.locator('.dinkster-confirmation')
+  const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
+  await expect(accountLink).toHaveAttribute('href', 'https://account.example.test/account/machines')
+  await expect(accountLink).toHaveAttribute('target', '_blank')
+  await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.screenshot({ path: testInfo.outputPath('account-computers-1280.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: testInfo.outputPath('account-computers-390.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
   await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
-  await expect(settings.locator('.dinkster-settings-note')).toHaveText('A node that uses a secret runs only on a trusted machine.')
+  await expect(settings.locator('.dinkster-settings-note').first()).toHaveText('A node that uses a secret runs only on a trusted machine.')
   await expect(settings.locator('[data-machine="local"] output')).toHaveText('Trusted')
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
   await expect(settings.locator('[data-machine="dinkster-cloud"] output')).toHaveText('Trusted, Dinkster service')
@@ -521,6 +537,13 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(laptop.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(0)
   expect(stopWrites).toEqual(Array(3).fill({ machineId: 'machine-laptop-41c9' }))
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-stopped.png'), animations: 'disabled' })
+  signedIn = false
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('settings-button').click()
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Machines', exact: true }).click()
+  await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
+  await expect(accountLink).toHaveCount(0)
 })
 
 catalogTest('optional numeric bounds preserve zero, clear independently and show only genuine defaults', async ({ page }, testInfo) => {

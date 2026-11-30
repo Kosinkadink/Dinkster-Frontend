@@ -2267,6 +2267,7 @@
   "storageSettings.loading": "正在加载存储大小...",
   "storageSettings.loadFailed": "无法加载存储大小。",
   "machineSettings.title": "受信任使用你的密钥",
+  "machineSettings.accountComputers": "已登录你账户的电脑",
   "machineSettings.description": "使用密钥的节点只会在受信任的机器上运行。",
   "machineSettings.loading": "正在加载机器...",
   "machineSettings.loadFailed": "无法加载机器",
