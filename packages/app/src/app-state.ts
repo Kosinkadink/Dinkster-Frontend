@@ -3166,13 +3166,14 @@ export class AppState {
   }
 
   private observeModelDownloads(backend: Backend, project: string, listener: () => void): () => void {
-    const observe = (): (() => void) => !this.disposed && this.backends.get().includes(backend)
+    let subscribed = true
+    const observe = (): (() => void) => subscribed && !this.disposed && this.backends.get().includes(backend)
       ? this.modelDownloadsFor(backend, project).observe() : () => {}
     const unsubscribe = this.modelDownloadsChanged.subscribe(listener)
     let stop = observe()
     const unsubscribePrincipal = backend.protocol === 'dinkster'
       ? backend.connection.principalGeneration.subscribe(() => { stop(); stop = observe() }) : () => {}
-    return () => { unsubscribe(); unsubscribePrincipal(); stop() }
+    return () => { subscribed = false; unsubscribe(); unsubscribePrincipal(); stop() }
   }
 
   private publishModelDownloadTasks(backend: Backend): void {
