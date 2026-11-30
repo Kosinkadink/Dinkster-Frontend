@@ -360,7 +360,7 @@ export function InstallationsView(props: {
           }} />
         }>
           <Show when={developing()} keyed fallback={<Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
-            {(installation) => <div class="projects-page-detail">
+            {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
                   actions={<>

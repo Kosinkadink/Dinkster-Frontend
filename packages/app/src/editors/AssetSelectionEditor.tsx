@@ -87,12 +87,14 @@ export function AssetSelectionEditor(props: {
     </Show>
     <ProductActionFooter>
       <Show when={!error()}><ProductButton onClick={() => { void refresh() }}>Refresh</ProductButton></Show>
-      <Show when={props.browseFiles}><ProductButton onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
+      <Show when={!error() && props.browseFiles}><ProductButton onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
       <ProductButton onClick={props.close}>Cancel</ProductButton>
+      <Show when={options() !== undefined}>
       <ProductButton variant="primary" disabled={current() === undefined} onClick={() => {
         const option = current()
         if (option !== undefined) props.commit(option.name)
       }}>Use selection</ProductButton>
+      </Show>
     </ProductActionFooter>
   </div>
 }
