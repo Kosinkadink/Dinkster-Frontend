@@ -989,7 +989,7 @@ export const compositorView: WidgetView<Json> = {
   },
 }
 /** What an empty asset row asks for, from the asset's declared kind or accepted media. */
-function emptyAssetText(spec: WidgetSpec): string {
+export function emptyAssetText(spec: WidgetSpec): string {
   const accept = Array.isArray(spec.options['accept']) ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
   const family = spec.kind?.startsWith('model/') === true ? 'model'
     : spec.kind?.startsWith('media/') === true ? spec.kind.slice('media/'.length)

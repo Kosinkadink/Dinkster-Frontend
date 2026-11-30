@@ -1104,7 +1104,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
     .filter((node) => node.type === 'visual.Pick').map((node) => ({ id: node.id, values: node.values })))
   await expect.poll(placed).toEqual([{ id: expect.any(String), values: { model: 'kept.safetensors' } }])
   const pickId = (await placed())[0]!.id
-  // A field whose choices come from the engine says why it has none and still offers the stored value.
+  // A field whose choices come from the engine explains why it has none without offering a synthetic choice.
   const field = await (await page.waitForFunction((id) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === id && candidate.schemaPending !== true)
@@ -1115,10 +1115,11 @@ test('A reopened workflow draws from the kept node definitions until the real on
     return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x, y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
   }, pickId)).jsonValue() as { x: number; y: number }
   await page.mouse.click(field.x, field.y)
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'unavailable')
-  await expect(dropdown.locator('.combo-status')).toHaveText('The engine is still starting')
-  await expect(dropdown.getByRole('option', { name: 'kept.safetensors' })).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
+  await expect(dropdown.getByText('The engine is still starting', { exact: true })).toBeVisible()
+  await expect(dropdown.getByRole('option')).toHaveCount(0)
+  await expect(dropdown.locator('.dinkster-canvas-side-facts')).toContainText('kept.safetensors')
   await page.keyboard.press('Escape')
   release()
   await expect.poll(drawn).toEqual({
@@ -1799,6 +1800,72 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   await control.getByTestId('queue-button').click()
   await expect(control.locator('..')).toHaveAttribute('data-queued', 'true')
   await page.evaluate(() => (window as unknown as { disposeQueueVisual(): void }).disposeQueueVisual())
+})
+
+test('Backend destinations stay reachable when the connection notice and actions need separate lines', async ({ page }, testInfo) => {
+  await boot(page)
+  await closeGallery(page)
+  await page.evaluate(async () => {
+    const componentPath = '/src/BackendsPanel.tsx'
+    const statePath = '/src/app-state.ts'
+    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const { BackendsPanel } = await import(componentPath)
+    const { AppState } = await import(statePath)
+    const { render } = await import(rendererPath)
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:0;max-width:720px;overflow:auto;z-index:100;background:var(--dinkster-surface-panel)'
+    host.setAttribute('aria-label', 'Backend destinations fixture')
+    document.body.append(host)
+    const app = new AppState()
+    const open = (destination: string) => { host.dataset['opened'] = destination }
+    const dispose = render(() => BackendsPanel({
+      app,
+      onOpenStorage: () => open('Storage'),
+      onOpenResources: () => open('Resources'),
+      onOpenSettings: () => open('Settings'),
+    }), host)
+    ;(window as unknown as { disposeDestinations(): void }).disposeDestinations = () => { dispose(); app.dispose(); host.remove() }
+  })
+  const fixture = page.getByRole('region', { name: 'Backend destinations fixture' })
+  const panel = fixture.getByTestId('backends-panel')
+  const row = panel.getByTestId('backend-row').first()
+  const notice = row.getByRole('status')
+  await expect(notice).toHaveText('Engine not connected Try again')
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.mouse.move(0, 0)
+    await panel.screenshot({ path: testInfo.outputPath(`backend-destinations-${width}.png`), animations: 'disabled' })
+  }
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = (await panel.boundingBox())!
+    const message = (await notice.boundingBox())!
+    const destinations = row.locator('.backend-row-destinations')
+    const actions = (await destinations.boundingBox())!
+    expect(await destinations.getByRole('button').allTextContents()).toEqual(['Storage', 'Resources', 'Settings'])
+    for (const name of ['Storage', 'Resources', 'Settings']) {
+      const action = destinations.getByRole('button', { name, exact: true })
+      const box = (await action.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await action.click()
+      await expect(fixture).toHaveAttribute('data-opened', name)
+    }
+    if (width < 1440) {
+      expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
+      const line = (await row.locator('.backend-row-actions').boundingBox())!
+      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+    } else {
+      expect(actions.y).toBeLessThan(message.y + message.height)
+      expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
+    }
+    if (width === 390) {
+      const copy = await notice.locator('.dinkster-panel-message-copy').boundingBox()
+      const retry = await notice.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+      expect(retry!.y + retry!.height).toBeLessThanOrEqual(copy!.y + await notice.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
+    }
+  }
+  await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())
 })
 
 test('Saved connection rows retain actions, credential editing and connection failure', async ({ page }) => {

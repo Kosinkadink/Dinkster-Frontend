@@ -102,3 +102,12 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
   }
   return new Map(body.installations.map((row) => [row.root, row.frontend]))
 }
+
+export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
+  const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
+  if (!response.ok) throw await requestFailure(response)
+  const { root } = await response.json() as { root: string | null }
+  if (root === null) return undefined
+  if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
+  return { root, engine: 'main' }
+}
