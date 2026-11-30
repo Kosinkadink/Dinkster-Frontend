@@ -25,7 +25,7 @@
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -869,10 +869,9 @@ export function CollectionPanel(props: {
         </Show>
         <Show when={props.navigation === undefined}><SourceControl /></Show>
         <Show when={(source()?.filters ?? []).length > 0}>
-          <details class="collection-filter-disclosure">
-            <summary>{message('collection.filter.title')}</summary>
+          <ProductDisclosure surface="collection-filters" title={message('collection.filter.title')}>
             <div class="collection-filter-controls"><FilterControls /></div>
-          </details>
+          </ProductDisclosure>
         </Show>
       </>
     : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>

@@ -86,11 +86,15 @@ export function ProductCopyValue(props: {
 export function ProductDisclosure(props: {
   title: string
   ariaLabel?: string
+  surface?: string
   open?: boolean
+  onClick?: JSX.EventHandler<HTMLDetailsElement, MouseEvent>
+  onToggle?: (open: boolean) => void
   children: JSX.Element
 }) {
   return (
-    <details class="dinkster-disclosure" open={props.open}>
+    <details class="dinkster-disclosure" data-surface={props.surface} open={props.open}
+      onClick={props.onClick} onToggle={(event) => props.onToggle?.(event.currentTarget.open)}>
       <summary aria-label={props.ariaLabel}>
         <ProductIcon icon={ChevronRight} />
         {props.title}

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from '@dinkster/client'
 import type { ValueDiagnostic } from '@dinkster/core'
+import { ProductDisclosure } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { mediaMetadataOf, type MediaMetadataField } from './media-metadata.js'
 import './media-value-inspector.css'
@@ -63,8 +64,8 @@ export function MediaValueInspector(props: {
     return field.value
   }
   return (
-    <details class="media-value-inspector" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>{message('mediaInspector.summary.inspect', { nodeId: props.query.nodeId, outputId: props.query.outputId })}</summary>
+    <ProductDisclosure surface="media-inspection" onToggle={setOpen}
+      title={message('mediaInspector.summary.inspect', { nodeId: props.query.nodeId, outputId: props.query.outputId })}>
       <Show when={open()}>
         <Show when={unavailable()}>{(message) => <p role="status">{message()}</p>}</Show>
         <Show when={descriptor()}>{(value) => (
@@ -78,6 +79,6 @@ export function MediaValueInspector(props: {
           </dl>
         )}</Show>
       </Show>
-    </details>
+    </ProductDisclosure>
   )
 }
