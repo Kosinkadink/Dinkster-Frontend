@@ -2,6 +2,7 @@ import {
   MAX_INTEGER_WIDGET_VALUE,
   MIN_INTEGER_WIDGET_VALUE,
   effectiveWidgetDefault,
+  formatReadOnlyValue,
   formatWidgetValue,
   isCanonicalUnsafeInteger,
   numericStepConstraints,
@@ -52,7 +53,7 @@ const declaredLimit = (value: unknown, integer: boolean, spec: WidgetSpec): { ex
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   // A type limit parsed from JSON arrives rounded to the nearest number.
   if (integer && TYPE_LIMITS.some((limit) => Number(limit) === value)) return undefined
-  return { exact: value, text: integer ? (Number.isInteger(value) ? BigInt(value).toString() : String(value)) : formatWidgetValue(value, spec) }
+  return { exact: value, text: integer ? formatReadOnlyValue(value) : formatWidgetValue(value, spec) }
 }
 
 /**

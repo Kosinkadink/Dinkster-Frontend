@@ -49,6 +49,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
+  formatReadOnlyValue,
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
@@ -209,8 +210,6 @@ function eachRecordedAutomaticRow(
   }
 }
 
-const shownValue = (value: Json): string => typeof value === 'string' ? value : JSON.stringify(value)
-
 /**
  * The fields the viewed graph's last run filled with their default because
  * it could not work out their automatic value, while the editor works one
@@ -229,7 +228,7 @@ export function lastRunAutomaticDiagnostics(args: {
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => !record.workedOut, (node, row, record) => {
     if (row.automatic?.state !== 'worked-out') return
     out.push(diag('warning', 'runtime', 'automatic.lastRunDefault',
-      `The last run could not work out ${row.label} and used the default, ${shownValue(record.value)}.`, {
+      `The last run could not work out ${row.label} and used the default, ${formatReadOnlyValue(record.value)}.`, {
         anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
         data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
       }))
@@ -253,7 +252,7 @@ export function lastRunAutomaticDiagnostics(args: {
       const names = [...receivers.values()]
       const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} nodes`
       out.push(diag('warning', 'runtime', 'automatic.lastRunTapDiffers',
-        `The last run used ${shownValue(record.value)} for ${row.label}, but ${who} got ${shownValue(JSON.parse(key) as Json)}.`, {
+        `The last run used ${formatReadOnlyValue(record.value)} for ${row.label}, but ${who} got ${formatReadOnlyValue(JSON.parse(key) as Json)}.`, {
           anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
           data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
         }))
@@ -298,7 +297,7 @@ export function withRecordedAutomaticValues(
           if (record === undefined || row.kind !== 'widget') return row
           if (!record.workedOut) {
             diagnostics.push(diag('warning', 'runtime', 'automatic.default',
-              `Could not work out ${row.label}. Using the default, ${shownValue(record.value)}.`, {
+              `Could not work out ${row.label}. Using the default, ${formatReadOnlyValue(record.value)}.`, {
                 anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
                 data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
               }))
@@ -1097,6 +1096,13 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
+    const textOutputs = schema === undefined ? [] : outputsOf(schema).filter((output) =>
+      output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+    if (textOutputs.length > 0) {
+      const text = textOutputs.length === 1 ? estimate?.outputs[textOutputs[0]!.id] : undefined
+      if (surface.text === undefined && typeof text === 'string') outputTexts[n.id] = { text }
+      continue
+    }
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
       const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
@@ -1133,14 +1139,6 @@ export function deriveSceneOverlays(args: {
     ) {
       if (estimate.error !== undefined) {
         outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
-      } else {
-        const lines = (schema === undefined ? [] : outputsOf(schema)).flatMap((output) => {
-          const value = estimate.outputs[output.id]
-          return value === undefined ? [] : [`${output.id}: ${companionText(value)}`]
-        })
-        if (lines.length > 0) {
-          outputTexts[n.id] = { text: ['Before running', ...lines].join('\n'), estimate: true }
-        }
       }
     }
   }

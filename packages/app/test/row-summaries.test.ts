@@ -207,8 +207,8 @@ describe('a closed row shows its stored value for each retained kind', () => {
     // Labels in stored order; a value no longer offered keeps its own text in place.
     ['MULTI_COMBO', specOf('MULTI_COMBO', { options: samplers }), ['dpmpp_2m', 'lms_old', 'euler'], 'DPM++ 2M, lms_old, Euler'],
     ['LIST empty', floatList, [], 'Empty'],
-    // Written as stored, never rounded to the 0.1 step.
-    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.30000000000000004'],
+    // Read-only formatting is independent of the 0.1 editor step.
+    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.3'],
     ['LIST of one empty string', stringList, [''], '""'],
     ['MARKDOWN blank', specOf('MARKDOWN'), ' \n\t', 'Empty'],
     ['MARKDOWN one line', specOf('MARKDOWN'), '# Heading', '# Heading'],
@@ -335,14 +335,14 @@ describe('a value arriving down a wire uses the same summary', () => {
     expect(node.node.values).not.toHaveProperty('target')
   })
 
-  it('shows the known incoming list, not the stored one, and keeps the estimate mark', () => {
+  it('shows the known incoming list, not the stored one, without an estimate mark', () => {
     const stored = ['dpmpp_2m', 'euler', 'dpmpp_2m_sde']
     const spec = specOf('MULTI_COMBO', { options: samplers })
     const known = paintRow(spec, stored, 600, { value: ['euler'], state: 'expected' })
     expect(known.text).toBe('Euler')
     expect(known.italic).toBe(true)
     expect(paintRow(spec, stored, 600, { value: ['euler', 'dpmpp_2m'], state: 'estimate' }).text)
-      .toBe('\u2248 Euler, DPM++ 2M')
+      .toBe('Euler, DPM++ 2M')
   })
 })
 
@@ -366,7 +366,7 @@ describe('pointing at a row reads out its whole value without changing it', () =
     expect(readout(specOf('ASSET'), [image('shot.png'), image('shot.png', 'b')]))
       .toEqual(['Value: 2 assets', '1. shot.png', '2. shot.png'])
     expect(readout(stringList, ['', 'a, b'])).toEqual(['Value: 2 items', '1. ""', '2. a, b'])
-    expect(readout(floatList, [0.30000000000000004])).toEqual(['Value: 1 item', '1. 0.30000000000000004'])
+    expect(readout(floatList, [0.30000000000000004])).toEqual(['Value: 1 item', '1. 0.3'])
     expect(readout(specOf('MULTI_COMBO', { options: samplers }), ['euler', 'gone']))
       .toEqual(['Value: 2 selected', '1. Euler', '2. gone'])
   })
