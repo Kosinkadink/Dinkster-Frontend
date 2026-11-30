@@ -329,7 +329,7 @@ describe('SettingsDialog search', () => {
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 403))
       button('Refresh').click()
-      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load storage sizes. You do not have access.'))
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access to storage sizes'))
       expect(button('Try again')).toBeUndefined()
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes')
     } finally { unmount() }
@@ -418,7 +418,7 @@ describe('SettingsDialog search', () => {
     limited.click()
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Operator permission denied'))
     expect(limited.getAttribute('aria-checked')).toBe('true')
-    expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Unknown')
+    expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Not known')
     const input = root.querySelector<HTMLInputElement>('#library-storage-limit')!
     input.value = '4097 B'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))

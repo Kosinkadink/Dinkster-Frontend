@@ -1,12 +1,11 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
-import { ProductModelList, ProductTextButton, ProductTextInput, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
+import { ProductModelList, ProductPanelMessage, ProductTextButton, ProductTextInput, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import { Check, RotateCw, X } from 'lucide-solid'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
-import { ProductPanelMessage } from '@dinkster/ui'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
@@ -184,7 +183,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [recursive, setRecursive] = createSolidSignal(true)
   const [sort, setSort] = createSolidSignal<NonNullable<CollectionPageRequest['sort']>>('newest')
   const [assetSourcesError, setAssetSourcesError] = createSolidSignal<string | undefined>(undefined)
-  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<string | undefined>(undefined)
+  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<PageLoadError>()
+  const [mountDiscoveryLoading, setMountDiscoveryLoading] = createSolidSignal(false)
   const [logicalModels, setLogicalModels] = createSolidSignal<readonly LogicalModel[] | undefined>(undefined)
   const [logicalModelsError, setLogicalModelsError] = createSolidSignal<string | undefined>(undefined)
   const [logicalModelsLoading, setLogicalModelsLoading] = createSolidSignal(false)
@@ -381,6 +381,30 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
   }
 
+  const loadAssetSources = async (): Promise<void> => {
+    if (mountDiscoveryLoading()) return
+    const backend = props.backend()
+    if (backend.protocol !== 'dinkster') return
+    const local = usesLogicalModelSource() ? [localAssetSource(backend.connection)] : []
+    setMountDiscoveryLoading(true)
+    try {
+      const sources = await mountAssetSources(backend.connection, assetBrowseKind())
+      if (!live || props.backend() !== backend || !props.current()) return
+      const combined = [...local, ...sources]
+      setAssetSources(combined)
+      setMountDiscoveryError(undefined)
+      void loadLogicalModels(combined)
+    } catch (reason) {
+      if (live && props.backend() === backend && props.current()) {
+        setAssetSources(local)
+        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders'))
+        void loadLogicalModels(local)
+      }
+    } finally {
+      if (live) setMountDiscoveryLoading(false)
+    }
+  }
+
   if (ed.spec?.widgetType === 'ASSET') {
     const backend = props.backend()
     const asset = isAssetRef(ed.initial) ? ed.initial : isAssetRefArray(ed.initial) ? ed.initial[0] : undefined
@@ -394,17 +418,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     } else {
       const local = usesLogicalModelSource() ? [localAssetSource(backend.connection)] : []
       if (local.length > 0) setAssetSources(local)
-      void mountAssetSources(backend.connection, assetBrowseKind()).then((sources) => {
-        if (!live) return
-        const combined = [...local, ...sources]
-        setAssetSources(combined)
-        void loadLogicalModels(combined)
-      }).catch((reason: unknown) => {
-        if (!live) return
-        setAssetSources(local)
-        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders').message)
-        void loadLogicalModels(local)
-      })
+      void loadAssetSources()
     }
   }
 
@@ -795,11 +809,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 </ProductButton>
               </Show>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+              <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
+                action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
+              <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
                 <SearchState
                   kind="empty"
                   title={`No browsable ${assetVocabulary().singular} sources`}
@@ -843,7 +858,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     searchPriority="primary"
                     searchLabel={`Search ${assetVocabulary().plural}`}
                     searchPlaceholder={`Search ${assetVocabulary().plural}`}
-                    renderState={(state) => assetPickerState(state, assetVocabulary(), assetPickerNoun(assetBrowseKind()))}
+                    renderState={(state) => mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')
+                      ? <></> : assetPickerState(state, assetVocabulary(), assetPickerNoun(assetBrowseKind()))}
                     entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
                   />}>
                     <ProductTextInput type="search" aria-label={message('assets.models.search')} placeholder={message('assets.models.search')} value={modelQuery()}
