@@ -100,7 +100,8 @@ describe('AgentPermissionsPanel', () => {
         connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(status))
         connection.principalGeneration.set(status)
         await flush()
-        await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+        await vi.waitFor(() => expect(root.textContent).toContain(status === 503
+          ? 'Could not load agent permissions' : 'You do not have access to agent permissions.'))
         expect(button('Try again') !== undefined).toBe(status === 503)
         expect(root.querySelector('[data-testid="agent-permissions"]')).toBeNull()
       }

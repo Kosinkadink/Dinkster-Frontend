@@ -51,7 +51,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
         return { principals, delegations, permissionRevision: revision }
       } catch (cause) {
-        throw pageLoadFailure(cause, message('agentPermissions.loadFailed'))
+        throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
     }
     return { connection, page, read }

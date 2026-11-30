@@ -2,10 +2,10 @@ import { PrincipalsError, RequestFailure, requestFailureReason } from '@dinkster
 import { t } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
 
-export function pageLoadFailure(error: unknown, sentence: string): PageLoadError {
+export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence?: string): PageLoadError {
   const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError) && (error.status === 401 || error.status === 403)
   const message = sentence.replace(/[.\u3002]$/, '')
-  return new PageLoadError(accessDenied ? `${message}. ${t('request.reason.access')}` : message, !accessDenied)
+  return new PageLoadError(accessDenied ? accessDeniedSentence ?? `${message}. ${t('request.reason.access')}` : message, !accessDenied)
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
