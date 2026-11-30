@@ -476,7 +476,7 @@ describe('recorded text output overlay', () => {
     expect(model.outputTexts.n1).toBeUndefined()
   })
 
-  it('projects valid scalar expression mirrors and producer preview errors', () => {
+  it('projects producer preview errors', () => {
     const parsed = scalarExpressionRegistry()
     expect(parsed.diagnostics).toEqual([])
     const derive = (expression: string) => {
@@ -501,10 +501,6 @@ describe('recorded text output overlay', () => {
       })
     }
 
-    expect(derive('a + b if c else 0').outputTexts.math).toEqual({
-      text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true',
-      estimate: true,
-    })
     expect(derive('a +').outputTexts.math).toEqual({
       text: 'Preview error\nInvalid expression: unexpected token',
       error: true,
@@ -571,9 +567,6 @@ describe('scalar mirror propagation overlays', () => {
   it('renders an unordered three-deep chain and its downstream companions', () => {
     const model = derive(chain())
     expect(model.companions.first?.['values.a']).toEqual({ value: 2 })
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
-    expect(model.outputTexts.second?.text).toContain('float: 3.5')
-    expect(model.outputTexts.third?.text).toContain('boolean: false')
     expect(model.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
     expect(model.companions.third?.['values.a']).toEqual({ value: true, state: 'estimate' })
   })
@@ -591,7 +584,6 @@ describe('scalar mirror propagation overlays', () => {
       },
     } as GraphDef
     const model = derive(def)
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
     expect(model.outputTexts.second).toEqual({
       text: 'Preview error\nDivision by zero',
       error: true,
@@ -613,7 +605,6 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(exact.companions.second?.['values.a']).toEqual({ value: 9 })
     expect(exact.outputTexts.first).toBeUndefined()
-    expect(exact.outputTexts.second?.text).toContain('float: 10')
 
     const cached = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'cached', outputs: firstOutputs } } }),
@@ -621,15 +612,12 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(cached.companions.second?.['values.a']).toEqual({ value: 9, state: 'cached' })
     expect(cached.outputTexts.first).toBeUndefined()
-    expect(cached.outputTexts.second?.text).toContain('float: 10')
 
     const stale = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'done', outputs: firstOutputs } } }),
       exactProducer: () => false,
     })
     expect(stale.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
-    expect(stale.outputTexts.first?.text).toContain('float: 2.5')
-    expect(stale.outputTexts.second?.text).toContain('float: 3.5')
   })
 })
 

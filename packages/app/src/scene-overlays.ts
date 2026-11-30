@@ -1141,14 +1141,6 @@ export function deriveSceneOverlays(args: {
     ) {
       if (estimate.error !== undefined) {
         outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
-      } else {
-        const lines = (schema === undefined ? [] : outputsOf(schema)).flatMap((output) => {
-          const value = estimate.outputs[output.id]
-          return value === undefined ? [] : [`${output.id}: ${companionText(value)}`]
-        })
-        if (lines.length > 0) {
-          outputTexts[n.id] = { text: ['Estimated locally', ...lines].join('\n'), estimate: true }
-        }
       }
     }
   }

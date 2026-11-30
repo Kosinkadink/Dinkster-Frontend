@@ -2221,6 +2221,17 @@ describe('node chrome paint on the live renderer', () => {
       c.method === 'stroke' && c.strokeStyle === defaultTokens.colors.value && c.lineWidth === 1.5,
     )).toBe(false)
 
+    const localCalls = paintWith(scene, (renderer) => {
+      renderer.setCompanions({ fs: { f: { value: 2.5, state: 'estimate' } } })
+    })
+    const localText = localCalls.find((c) => c.method === 'fillText' && c.args[0] === '2.5')
+    expect(localText).toMatchObject({
+      fillStyle: companionText.fillStyle,
+      font: companionText.font,
+      globalAlpha: companionText.globalAlpha,
+    })
+    expect(localCalls.some((c) => c.method === 'fillText' && String(c.args[0]).includes('\u2248'))).toBe(false)
+
     const unprovenCalls = paintWith(scene, (renderer) => {
       renderer.setCompanions({ fs: { f: { value: 2.5, state: 'stale' } } })
     })
@@ -4023,11 +4034,11 @@ describe('an editor row fed a value known before a run', () => {
     expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Monotone cubic')).toBe(key === 'curve')
   })
 
-  it('keeps the shared italic style and its cue for an estimated value', () => {
+  it('draws a locally computed editor value as it does after a run', () => {
     const calls = paintFed('curve-folded-wired-before', 'curve', { value: curve, state: 'estimate' }, {})
     const text = calls.find((call) => call.method === 'fillText' && String(call.args[0]).endsWith('3 points'))
-    expect(text?.font.startsWith('italic')).toBe(true)
-    expect(text?.fillStyle).toBe(defaultTokens.colors.companionEstimate)
-    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Monotone cubic')).toBe(false)
+    expect(text?.font.startsWith('italic')).toBe(false)
+    expect(text?.fillStyle).toBe(defaultTokens.colors.value)
+    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'Monotone cubic')).toBe(true)
   })
 })
