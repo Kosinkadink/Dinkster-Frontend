@@ -178,8 +178,8 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
       const app = window.__dinksterTest!.app as unknown as { settings: { set(id: string, value: string): void } }
       app.settings.set('dinkster.locale', locale)
     }, locale)
-    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView)
-      .resolve('proof.localized')!.displayName)).toBe(locale === 'en' ? englishName : '\u672c\u5730\u5316\u7ed8\u753b')
+    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.registry.get() as unknown as RegistryView | undefined)
+      ?.resolve('proof.localized')?.displayName)).toBe(locale === 'en' ? englishName : '\u672c\u5730\u5316\u7ed8\u753b')
   }
   await language('en')
   expect(await page.evaluate(async () => window.__dinksterTest!.app.openDocument({
