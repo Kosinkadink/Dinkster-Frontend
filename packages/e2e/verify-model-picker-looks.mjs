@@ -48,6 +48,7 @@ const result = {
   assetPosts: [],
   clipboard: [],
   searchBounds: [],
+  libraryBounds: [],
 };
 const browser = await chromium.launch({ headless: true });
 try {
@@ -150,6 +151,7 @@ try {
     );
     const capture = async (name) => {
       await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))));
       await page.mouse.move(0, 0);
       await page.screenshot({
         path: join(artifacts, `${name}-${viewport.width}.png`),
@@ -225,7 +227,8 @@ try {
       });
       if (await needs.isVisible())
         await needs.getByRole("button", { name: "Close", exact: true }).click();
-      const point = await page.waitForFunction(() => {
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))));
+      await page.waitForFunction(() => {
         const renderer = window.__dinksterTest.renderer;
         const node = renderer
           ?.getScene()
@@ -247,8 +250,16 @@ try {
           y: bounds.top + bounds.height / 2,
         };
       });
-      const { x, y } = await point.jsonValue();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const { x, y } = await page.evaluate(() => {
+        const renderer = window.__dinksterTest.renderer;
+        const node = renderer.getScene().nodes.find((item) => item.id === 'model');
+        const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'model');
+        const viewport = renderer.getViewport();
+        const bounds = document.querySelector('[data-testid="graph-canvas"]').getBoundingClientRect();
+        return { x: bounds.left + viewport.x + (node.x + node.layout.width / 2) * viewport.scale,
+          y: bounds.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale };
+      });
       const graphs = await page.evaluate(
         () => window.__dinksterTest.app.activeTab().store.doc.graphs,
       );
@@ -456,6 +467,7 @@ try {
       result.searchBounds.push({ width: viewport.width, atRest, focused });
       assert.deepEqual(focused, atRest);
       await capture("library-search-refresh");
+      result.libraryBounds.push(await list.evaluate((root) => [root, root.parentElement, root.querySelector('.library-model-filters'), root.querySelector('.model-search-row'), root.querySelector('.library-model-items')].map((element) => ({className: element.className, box: element.getBoundingClientRect().toJSON(), scrollWidth: element.scrollWidth, clientWidth: element.clientWidth}))));
       await librarySearch.fill("no-such-model");
       await expect(list.getByRole("status")).toHaveText("No matching models");
       await expect(list.locator(".library-model-footer")).toHaveCount(0);
