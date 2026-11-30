@@ -24,7 +24,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     title={formatCollectionDate(props.value * 1000)}>{label()}</time>
 }
 
-export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string }) {
+export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
   const [dimensions, setDimensions] = createSignal<string>()
   return <>
     <CollectionImage entry={props.entry} class="collection-thumb" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
