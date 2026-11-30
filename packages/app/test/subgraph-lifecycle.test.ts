@@ -1681,8 +1681,10 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       expect(session.dispatch({ command: 'node.setValue', params: {
         graphId: privateGraph, nodeId: depth === 1 ? 'inner' : 'detail', inputId: depth === 1 ? 'amount' : 'gain', value: 19,
       } }).ok).toBe(true)
+      const privateEdit = session.doc
       expect(prompt(session.doc)).toEqual(initial)
       expect(session.dispatch({ command: 'node.setValues', params: { graphId: 'root', nodeId: 'first', values: {}, unset: [field] } }).ok).toBe(true)
+      const beforeDisconnect = session.doc
       expect(prompt(session.doc)).toEqual(initial)
       expect(session.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId: 'feed' } }).ok).toBe(true)
       const privateDocument = session.doc
@@ -1692,7 +1694,20 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       expect(privateDocument.graphs.portrait).toEqual(doc.graphs.portrait)
       expect(privateDocument.graphs.root!.nodes.second).toEqual(doc.graphs.root!.nodes.second)
       expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(beforeDisconnect)
       expect(prompt(session.doc)).toEqual(initial)
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(privateEdit)
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(localized)
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(doc)
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(localized)
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(privateEdit)
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(beforeDisconnect)
       expect(session.redo()).toBe(true)
       expect(session.doc).toEqual(privateDocument)
       expect(loadDocument(JSON.parse(JSON.stringify(privateDocument))).document).toEqual(privateDocument)
