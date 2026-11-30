@@ -10,7 +10,7 @@ import { useAppMessage, useModelKindLabel } from './locale.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { localMountScanAdapter } from './asset-browser/local-mount-logical-model.js'
 import { ingestLogicalModels } from './asset-browser/logical-model-merge.js'
-import { logicalModelVariantName } from './asset-browser/logical-model-collection-source.js'
+import { logicalModelVariantName, modelOtherNames, modelVersionName } from './asset-browser/logical-model-collection-source.js'
 import { committableAssetRef, type CanonicalAssetRef } from './asset-browser/helpers.js'
 import type { LogicalModel, LogicalModelVariant } from './asset-browser/logical-model.js'
 import type { AssetBrowserItem } from './asset-browser/types.js'
@@ -28,6 +28,7 @@ export function LibraryModels(props: {
 }) {
   const message = useAppMessage()
   const kindLabel = useModelKindLabel()
+  const rowKindLabel = useModelKindLabel('singular')
   const [settings, setSettings] = createSignal<ModelSettingsState>()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
   const [models, setModels] = createSignal<readonly LogicalModel[]>([])
@@ -221,25 +222,16 @@ export function LibraryModels(props: {
     return variants.length ? [{ ...model, variants }] : []
   }).sort((left, right) => left.displayName.localeCompare(right.displayName)))
   const versionKey = (variant: LogicalModelVariant) => JSON.stringify([variant.variantId, variant.digest ?? null])
-  const versionName = (model: LogicalModel, variant: LogicalModelVariant) => {
-    const distinct = (name: (candidate: LogicalModelVariant) => string | undefined) => {
-      const value = name(variant)
-      return value && model.variants.every((other) => other === variant || name(other) !== value) ? value : undefined
-    }
-    return distinct((candidate) => candidate.precision)
-      || distinct((candidate) => providersFor(candidate).map((location) => location.id).join(', '))
-      || localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '')
-      || jobFor(model, variant)?.file || logicalModelVariantName(variant)
-  }
+  const versionFile = (model: LogicalModel, variant: LogicalModelVariant) =>
+    localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
   const rows = createMemo<readonly ProductModel[]>(() => visible().map((model) => ({
-    id: JSON.stringify([model.kind, model.logicalId]), name: model.displayName, kind: kind() === '' ? kindLabel(model.kind) : '',
+    id: JSON.stringify([model.kind, model.logicalId]), name: model.displayName, kind: rowKindLabel(model.kind),
     versions: model.variants.map((variant) => {
       const job = jobFor(model, variant)
       const installed = localRef(model, variant) !== undefined
-      const name = versionName(model, variant)
-      const file = localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || job?.file || logicalModelVariantName(variant)
-      const aliases = [...new Set(model.aliases)].filter((alias) =>
-        !/^(?:mounts|model-files)\//.test(alias) && alias !== name && alias !== file && alias !== localRef(model, variant)?.name)
+      const file = versionFile(model, variant)
+      const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), file)
+      const aliases = modelOtherNames(model.aliases, variant, name, file)
       return {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),
@@ -251,7 +243,8 @@ export function LibraryModels(props: {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          { label: message('library.models.file'), value: <FolderPath value={file} /> },
+          ...(installed ? [{ label: message('library.models.file'), value: <FolderPath value={file} /> }]
+            : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), value: <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> }] : []),
         ],
@@ -375,7 +368,7 @@ export function LibraryModels(props: {
               }} />
           </Show>
         </div>
-        <Show when={!partialError()}><footer class="library-model-footer">{message('library.models.count', {
+        <Show when={!partialError() && visible().length > 0}><footer class="library-model-footer">{message('library.models.count', {
           models: message(visible().length === 1 ? 'library.models.oneModel' : 'library.models.manyModels', { count: visible().length }),
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
         })}</footer></Show>

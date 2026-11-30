@@ -46,6 +46,8 @@ const result = {
   requests: [],
   pageErrors: [],
   assetPosts: [],
+  clipboard: [],
+  searchBounds: [],
 };
 const browser = await chromium.launch({ headless: true });
 try {
@@ -53,9 +55,10 @@ try {
     { width: 1440, height: 950 },
     { width: 390, height: 844 },
   ]) {
-    const page = await browser.newPage({ viewport });
+    const page = await browser.newPage({ viewport, permissions: ["clipboard-read", "clipboard-write"] });
     page.setDefaultTimeout(30_000);
     let refuseEntries = errorsOnly;
+    let singleVersion = false;
     page.on("pageerror", (error) => result.pageErrors.push(error.message));
     page.on("request", (request) => {
       if (
@@ -126,7 +129,7 @@ try {
       if (match)
         return route.fulfill({
           json: {
-            entries: match[1] === "left" ? [first, second, alias] : [right],
+            entries: singleVersion ? (match[1] === "left" ? [first] : []) : match[1] === "left" ? [first, second, alias] : [right],
           },
         });
       if (url.pathname === "/api/mounts/locations")
@@ -245,6 +248,7 @@ try {
         };
       });
       const { x, y } = await point.jsonValue();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const graphs = await page.evaluate(
         () => window.__dinksterTest.app.activeTab().store.doc.graphs,
       );
@@ -326,7 +330,7 @@ try {
       await expect(choices).toHaveAttribute("aria-pressed", "true");
       await expect(
         editor.getByTestId("logical-model-variant-details"),
-      ).toContainText(right.virtualPath);
+      ).toContainText("z/shared.safetensors");
       await capture("model-right-selected");
       const details = editor.getByTestId("logical-model-variant-details");
       await expect(details.locator("details")).not.toHaveAttribute("open");
@@ -341,6 +345,21 @@ try {
       await details.locator("summary").click();
       await expect(details.locator("details")).toHaveAttribute("open");
       await capture("model-details-open");
+      await expect(details).not.toContainText("Checksum");
+      await expect(details).not.toContainText("Availability");
+      await expect(details).not.toContainText("mounts/");
+      const menu = editor.getByRole("button", { name: "Item actions", exact: true });
+      await menu.click();
+      await expect(page.getByRole("menuitem", { name: "Copy details", exact: true })).toBeVisible();
+      await capture("model-copy-menu");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await menu.click();
+      await page.getByRole("menuitem", { name: "Copy details", exact: true }).click();
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      assert.equal(copied, `Name: shared.safetensors\nFile: z/shared.safetensors\nModel folder: right\nChecksum: ${first.digest}`);
+      result.clipboard.push({ width: viewport.width, text: copied });
       await details.locator("summary").click();
       await folder.click();
       await page.locator('[data-option-id="mount:left"]').click();
@@ -386,6 +405,13 @@ try {
         "none",
       );
       await capture("model-search-refresh");
+      await search.fill("");
+      singleVersion = true;
+      await editor.getByTestId("logical-model-refresh").click();
+      await expect(editor.locator(".dinkster-models button[aria-pressed]")).toHaveCount(1);
+      await expect(editor.locator(".dinkster-models")).not.toContainText("versions");
+      await capture("model-one-version");
+      singleVersion = false;
       await editor.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editor).toBeHidden();
       assert.deepEqual(
@@ -414,10 +440,25 @@ try {
       await expect(
         list.locator(".dinkster-models button[aria-expanded]"),
       ).toHaveCount(1);
+      await librarySearch.blur();
+      const emptyRest = await librarySearch.locator("..").boundingBox();
+      await librarySearch.focus();
+      const emptyFocus = await librarySearch.locator("..").boundingBox();
+      result.searchBounds.push({ width: viewport.width, emptyRest, emptyFocus });
+      assert.deepEqual(emptyFocus, emptyRest);
       await librarySearch.fill("shared");
+      await librarySearch.blur();
+      const atRest = await librarySearch.locator("..").boundingBox();
+      assert.deepEqual(atRest, emptyRest);
+      await capture("library-search-rest");
+      await librarySearch.focus();
+      const focused = await librarySearch.locator("..").boundingBox();
+      result.searchBounds.push({ width: viewport.width, atRest, focused });
+      assert.deepEqual(focused, atRest);
       await capture("library-search-refresh");
       await librarySearch.fill("no-such-model");
       await expect(list.getByRole("status")).toHaveText("No matching models");
+      await expect(list.locator(".library-model-footer")).toHaveCount(0);
       await capture("library-no-match");
       await librarySearch.fill("");
       await list.locator(".dinkster-models button[aria-expanded]").click();
@@ -452,6 +493,11 @@ try {
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await expect(list.getByRole("alert")).toHaveCount(0);
+      singleVersion = true;
+      await list.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(list.locator(".dinkster-models .dinkster-row-main")).toHaveCount(1);
+      await expect(list.locator(".dinkster-models")).not.toContainText("versions");
+      await capture("library-one-version");
     } catch (error) {
       await capture("model-failure").catch(() => {});
       throw error;

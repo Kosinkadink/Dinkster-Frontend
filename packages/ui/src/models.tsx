@@ -336,11 +336,6 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
-    const missing = () =>
-      model().versions.filter(
-        (version) =>
-          version.state !== 'installed' && version.state !== 'unavailable',
-      ).length
     return (
       <Show
         when={model().versions.length > 1}
@@ -358,11 +353,12 @@ export function ProductModelList(props: ProductModelListProps) {
           title={<span class="dinkster-model-name">{model().name}</span>}
           description={[
             model().kind,
-            installed() > 0 ? strings.modelHere.replace('{count}', String(installed())) : '',
-            missing() > 0 ? strings.modelToDownload.replace('{count}', String(missing())) : '',
+            installed() < model().versions.length ? strings.modelInstalled
+              .replace('{installed}', String(installed()))
+              .replace('{total}', String(model().versions.length)) : '',
           ]
             .filter(Boolean)
-            .join(', ')}
+            .join(' - ')}
           trailing={
             <span class="dinkster-model-size">
               {strings.modelVersions.replace(

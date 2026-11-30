@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
-import { ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
+import { ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
-import { Check, RotateCw, X } from 'lucide-solid'
+import { Check, Ellipsis, RotateCw, X } from 'lucide-solid'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
@@ -14,7 +14,7 @@ import { localAssetSource } from '../asset-browser/localAssetSource.js'
 import { localMountScanAdapter } from '../asset-browser/local-mount-logical-model.js'
 import { ingestLogicalModels } from '../asset-browser/logical-model-merge.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
-import { logicalModelVariantName, type LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
+import { logicalModelVariantName, modelVersionFile, modelVersionName, type LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
 import { AssetEntryContent, AssetEntryFallback } from '../asset-browser/presentation.js'
 import { isModel3dMime, model3dMimeFor } from '../model3d-mime.js'
 import { Model3dPosterImage } from '../Model3dPosterImage.js'
@@ -39,7 +39,7 @@ import { readUploadDestination, saveUploadDestination } from '../upload-destinat
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { FileName } from '../FileName.js'
 import { ModalSurface } from '../ModalSurface.js'
-import { useAppMessage } from '../locale.js'
+import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
 import { AssetQuickList, assetQuickListAllowed, type AssetQuickListProps } from './AssetQuickList.js'
 import type { Backend } from '../app-state.js'
@@ -642,15 +642,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }))
   })
   const modelId = (model: LogicalModel): string => JSON.stringify([model.kind, model.logicalId])
+  const modelKindLabel = useModelKindLabel('singular')
   const modelVersionId = (variant: LogicalModelVariant): string => JSON.stringify([variant.variantId, variant.digest ?? null])
   const modelRows = createMemo<readonly ProductModel[]>(() => rankSearch(modelQuery(), logicalModels() ?? [], (model) => [
     { text: model.displayName, weight: 3 },
     ...model.aliases.map((text) => ({ text, weight: 2 })),
     ...model.variants.map((variant) => ({ text: logicalModelVariantName(variant), weight: 3 })),
   ]).filter((model) => model.variants.length > 0).map((model) => ({
-    id: modelId(model), name: model.displayName, kind: model.kind,
+    id: modelId(model), name: model.displayName, kind: modelKindLabel(model.kind),
     versions: model.variants.map((variant): ProductModelVersion => ({
-      id: modelVersionId(variant), name: logicalModelVariantName(variant),
+      id: modelVersionId(variant), name: modelVersionName(model, variant),
       state: variant.localRef !== undefined ? 'installed'
         : variant.availability === 'downloadable' ? 'not-downloaded'
           : variant.availability === 'resolving' ? 'checking' : 'unavailable',
@@ -909,11 +910,26 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <div>
                   <h3>{assetMulti && assetSelection().length > 0
                     ? `${assetSelection().length} selected`
-                    : <Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <FileName value={ref().name} />}</Show>}</h3>
+                    : <Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <Show when={usesLogicalModelSource()} fallback={<FileName value={ref().name} />}>{ref().name}</Show>}</Show>}</h3>
+                  <Show when={usesLogicalModelSource() && !assetMulti ? assetSelection()[0]?.size : undefined}>
+                    {(size) => <span class="dinkster-metadata">{formatByteSize(size())}</span>}
+                  </Show>
                 </div>
-                <Show when={!assetMulti ? assetSelection()[0]?.size : undefined}>
+                <Show when={!usesLogicalModelSource() && !assetMulti ? assetSelection()[0]?.size : undefined}>
                   {(size) => <span>{formatByteSize(size())}</span>}
                 </Show>
+                <Show when={inspectedModelDetail() ?? selectionDetailModel()}>{(detail) => <ProductMenu
+                  icon={Ellipsis} iconOnly fill="quiet" label={message('library.detail.actions')}
+                  items={[{ label: message('library.detail.copy'), onSelect: () => {
+                    const current = detail()
+                    void navigator.clipboard.writeText([
+                      `${message('assets.fact.name')}: ${current.modelName}`,
+                      `${message('library.models.file')}: ${modelVersionFile(current.variant) || message('assets.logicalModel.notDownloaded')}`,
+                      `${message('library.models.folder')}: ${[...new Set(current.variant.providers.map((provider) => provider.label))].join(', ')}`,
+                      `${message('assets.fact.digest')}: ${current.variant.digest ?? ''}`,
+                    ].join('\n'))
+                  } }]}
+                />}</Show>
               </header>
               <div class="asset-selection-content">
               <Show when={assetPreview()}>
