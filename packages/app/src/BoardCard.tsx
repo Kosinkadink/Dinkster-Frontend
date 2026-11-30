@@ -5,6 +5,7 @@ import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, 
 import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
+import { ExposedAssetField } from './ExposedAssetField.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
 import { buildParamRows, comboOptions, fetchRemoteComboOptions, type ParamRow } from './app-view-rows.js'
@@ -108,6 +109,12 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
+    asset={<ExposedAssetField row={props.row} backend={props.backend} labelId={labelId}
+      captureCurrent={() => {
+        const backend = props.backend
+        const row = props.row
+        return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
+      }} onCommit={commit} />}
     combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : String(selected())}
       options={[
         ...(selected() < 0 ? [{ id: 'stored', label: String(props.row.value ?? ''), value: props.row.value ?? null, disabled: true }] : []),
@@ -241,7 +248,7 @@ export function BoardCard(props: {
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const editable = (row: LiveRow) => !row.linked && !row.derived && row.spec !== undefined &&
-    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO'].includes(row.spec.widgetType)
+    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'ASSET'].includes(row.spec.widgetType)
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||
@@ -280,8 +287,13 @@ export function BoardCard(props: {
       const row = () => rows().get(key)!
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
+          <Show when={(row() as LiveRow).spec?.widgetType === 'ASSET'}>
+            <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
+              captureCurrent={() => () => false} onCommit={async () => false} />
+          </Show>
           <p class="app-view-readonly" data-tooltip-label={t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported')}>
-            {typeof (row() as LiveRow).value === 'string' ? (row() as LiveRow).value as string : JSON.stringify((row() as LiveRow).value) ?? t('appView.value.unset')}
+            {(row() as LiveRow).spec?.widgetType === 'ASSET' ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
+              : typeof (row() as LiveRow).value === 'string' ? (row() as LiveRow).value as string : JSON.stringify((row() as LiveRow).value) ?? t('appView.value.unset')}
           </p>
         </ExposedParameterRow>}>
           <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} onMode={chooseMode} />

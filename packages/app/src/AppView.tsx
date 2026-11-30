@@ -15,7 +15,7 @@
  * commit/reorder/rename dispatches.
  *
  * Inline control coverage: INT/FLOAT, STRING (single/multiline), BOOLEAN,
- * COLOR, and static/remote COMBO. ASSET and selector-derived rows remain
+ * COLOR, ASSET, and static/remote COMBO. Selector-derived rows remain
  * read-only with an "edit on canvas" hint.
  */
 
@@ -77,6 +77,7 @@ import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
+import { ExposedAssetField } from './ExposedAssetField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -357,6 +358,7 @@ export function ExposedParameterInput(props: {
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
   readonly video?: JSX.Element
+  readonly asset?: JSX.Element
 }) {
   const message = useAppMessage()
   const spec = () => props.row.spec!
@@ -405,6 +407,7 @@ export function ExposedParameterInput(props: {
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={isVideoParameter(props.row)}>{props.video}</Match>
+    <Match when={spec().widgetType === 'ASSET'}>{props.asset}</Match>
   </Switch>
 }
 
@@ -856,7 +859,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   /** All controls converge on the same undoable document command. */
   const commit = async (row: Extract<ParamRow, { kind: 'live' }>, value: Json, stillWanted: () => boolean = () => true): Promise<boolean> => {
     const tab = activeTab()
-    if (!tab || frozen()) return false
+    if (!tab || frozen() || !stillWanted()) return false
     if (row.spec !== undefined) {
       const error = widgetCommitError(widgetRegistry().kind(row.spec.widgetType), value, row.spec)
       if (error !== undefined) {
@@ -1363,7 +1366,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })
   }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
     !row.linked &&
@@ -1844,11 +1847,21 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         if (tab) props.app.dispatchTo(tab, moveExposedInvocation(row().entry, controlProps.flow.registryIndex + delta))
       }
     }
+    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+      disabled={!editable(liveRow())}
+      captureCurrent={() => {
+        const tab = activeTab()!
+        const store = tab.store
+        const registry = props.app.registryForTab(tab)
+        const owner = commitOwner
+        return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
+      }} onCommit={(value, current) => commit(liveRow(), value, current)} />
     const InlineControl = () => {
       return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
         onCommit={(value, current) => commit(liveRow(), value, current)}
         onError={(error) => setError(liveRow().entry, error)} onDraftActive={inlineDraftActive}
         combo={<ComboControl row={liveRow()} />}
+        asset={<AssetControl />}
         video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
           onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
     }
@@ -1973,10 +1986,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show
               when={editable(liveRow())}
               fallback={
-                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
-                  <Show when={productControl() && !booleanControl()}>{readOnlyValue()}</Show>
+                <><Show when={liveRow().spec?.widgetType === 'ASSET'}><AssetControl /></Show>
+                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && liveRow().spec?.widgetType !== 'ASSET' ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                  <Show when={productControl() && !booleanControl() && liveRow().spec?.widgetType !== 'ASSET'}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
-                </p>
+                </p></>
               }
             >
               <Show when={!booleanControl() && !videoControl()}><InlineControl /></Show>
