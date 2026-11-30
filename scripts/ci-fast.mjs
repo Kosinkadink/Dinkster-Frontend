@@ -26,6 +26,7 @@ for (const args of [
     'scripts/check-canvas-literals.test.mjs',
     'scripts/check-uuid-calls.mjs',
   ],
+  ['exec', 'node', 'scripts/lucide-class-inventory.mjs'],
   ['check:uuid-calls'],
   ['check:extension-literals'],
   ['check:raw-controls'],

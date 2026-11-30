@@ -3,18 +3,29 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import postcss from 'postcss'
 
+const directory = dirname(fileURLToPath(import.meta.url))
 const css = postcss.parse(
-  readFileSync(
-    resolve(dirname(fileURLToPath(import.meta.url)), '../ui/dist/dinkster.css'),
-    'utf8',
-  ),
+  readFileSync(resolve(directory, '../ui/dist/dinkster.css'), 'utf8'),
 )
 const classes = new Set<string>()
 css.walkRules((rule) => {
   for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
     classes.add(match[1]!)
 })
-export const sharedClasses = [...classes]
+const lucide = JSON.parse(
+  readFileSync(resolve(directory, 'lucide-classes.json'), 'utf8'),
+) as { version: string; classes: string[] }
+const dependency = JSON.parse(
+  readFileSync(
+    resolve(directory, '../ui/node_modules/lucide-solid/package.json'),
+    'utf8',
+  ),
+) as { version: string }
+if (lucide.version !== dependency.version)
+  throw new Error(
+    'Lucide class inventory is stale; run node scripts/lucide-class-inventory.mjs --write',
+  )
+export const sharedClasses = [...classes, ...lucide.classes]
 
 export function watchSharedClasses(
   allowed: readonly string[],
