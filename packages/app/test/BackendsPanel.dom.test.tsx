@@ -34,7 +34,7 @@ describe('BackendsPanel', () => {
     if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     let queue = { running: ['another-browser-job'], queued: 0 }
-    vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
+    const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
       devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     }))
     const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(undefined)
@@ -65,6 +65,18 @@ describe('BackendsPanel', () => {
     pressRestart()
     await flush()
     expect(restart).toHaveBeenCalledTimes(2)
+    expect(confirmation()).toBeNull()
+
+    await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.disabled).toBe(false))
+    workState.mockRejectedValueOnce(new Error('Work state could not be read'))
+    pressRestart()
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Work state could not be read'))
+    expect(restart).toHaveBeenCalledTimes(2)
+
+    backend.supervisor.set({ protocol: 1, state: 'stopped' })
+    pressRestart()
+    await flush()
+    expect(restart).toHaveBeenCalledTimes(3)
     expect(confirmation()).toBeNull()
   })
 
