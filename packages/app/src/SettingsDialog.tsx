@@ -18,6 +18,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
+import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { ProductButton, ProductTextButton, ProductShortcutCapture, ProductShortcutText, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
@@ -267,6 +268,10 @@ export function SettingsDialog(props: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
+  readonly machines?: {
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust'>
+    readonly onTrusted: (machine: string) => void
+  } | undefined
 }) {
   const message = useAppMessage()
   let root!: HTMLDivElement
@@ -281,7 +286,7 @@ export function SettingsDialog(props: {
   const shortcutGroups = createMemo(() => settingsCommandGroups(shortcutCommands()))
   const layoutIds = new Set(['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height', 'shell.dock.layout', 'editor.splitLayout'])
   const groupLabel = (id: string) => id === 'automaticFixes' ? message('settingsDialog.category.automaticFixes') : message(`settingsPage.group.${id}`)
-  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'experimental', 'advanced'].map((id) => ({ id, label: groupLabel(id) }))
+  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'machines', 'experimental', 'advanced'].map((id) => ({ id, label: groupLabel(id) }))
   const location = (definition: SettingDefinition): { group: string; section: string } => {
     const id = definition.id
     const kind = automaticFixKinds.find((kind) => kind.setting === id)
@@ -308,6 +313,7 @@ export function SettingsDialog(props: {
   const [group, setGroup] = createSignal(props.initialView?.group ?? 'general')
   createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
+  const [focusMachine, setFocusMachine] = createSignal<string>()
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
@@ -330,7 +336,8 @@ export function SettingsDialog(props: {
     setCapture(undefined)
     const definition = definitions().find((entry) => entry.id === request.id)
     setGroup(definition ? location(definition).group : request.category === 'keybindings' ? 'shortcuts' : request.category.startsWith('backend:') ? 'engine' : request.category.startsWith('pack:') ? 'packs' : request.category)
-    focus(request.id)
+    if (request.category === 'machines') setFocusMachine(request.id)
+    else focus(request.id)
     queueMicrotask(() => {
       if (props.request !== request) return
       props.onRequestConsumed?.()
@@ -482,6 +489,9 @@ export function SettingsDialog(props: {
           <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
           <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
         </>}</For></Show>
+        <Show when={group() === 'machines' && props.machines}>{(machines) => <MachineTrustSettings connection={machines().connection}
+          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={machines().onTrusted}
+          onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>

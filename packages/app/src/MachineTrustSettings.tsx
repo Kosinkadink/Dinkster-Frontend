@@ -1,0 +1,97 @@
+import { createEffect, createSignal, Index, Show } from 'solid-js'
+import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
+import { createPageLoad, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch } from '@dinkster/ui'
+import { useAppMessage } from './locale.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
+
+/**
+ * Settings / Machines: which machines this account trusts with its secrets.
+ * A node that uses a secret runs only on a trusted machine; this engine is
+ * always trusted, and a machine without a verified identity never is.
+ */
+export function MachineTrustSettings(props: {
+  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust'>
+  /** The machine whose trust control takes the keyboard once the list arrives. */
+  readonly focusMachine?: string | undefined
+  readonly onFocused?: () => void
+  readonly onTrusted: (machine: string) => void
+  readonly onCopyId?: (id: string) => void
+}) {
+  const message = useAppMessage()
+  let root!: HTMLElement
+  const page = createPageLoad<readonly MachineInfo[]>()
+  const read = async (): Promise<readonly MachineInfo[]> => {
+    try {
+      return await props.connection.fetchMachines()
+    } catch (cause) {
+      throw pageLoadFailure(cause, message('machineSettings.loadFailed'))
+    }
+  }
+  const [machines, setMachines] = createSignal<readonly MachineInfo[]>([])
+  const [saving, setSaving] = createSignal<string>()
+  const [error, setError] = createSignal<{ readonly name: string; readonly text: string }>()
+  createEffect(() => { const value = page.value(); if (value !== undefined) setMachines(value) })
+  void page.load(read)
+
+  const change = async (machine: MachineInfo, trusted: boolean): Promise<void> => {
+    if (machine.machineId === null || saving() !== undefined) return
+    setSaving(machine.name)
+    setError(undefined)
+    try {
+      const next = await props.connection.setMachineTrust(machine.name, machine.machineId, trusted)
+      setMachines((list) => list.map((entry) => entry.name === next.name ? next : entry))
+      if (next.trusted) props.onTrusted(next.name)
+    } catch (cause) {
+      const changed = cause instanceof RequestFailure && cause.status === 409
+      setError({ name: machine.name, text: changed ? message('machineSettings.changed') : failureMessage(cause, message('machineSettings.saveFailed')) })
+      if (changed) await page.load(read)
+    } finally {
+      setSaving(undefined)
+    }
+  }
+
+  createEffect(() => {
+    const name = props.focusMachine
+    if (name === undefined || !machines().some((machine) => machine.name === name)) return
+    queueMicrotask(() => {
+      const row = root.querySelector<HTMLElement>(`[data-machine="${CSS.escape(name)}"]`)
+      const control = row?.querySelector<HTMLElement>('[role="switch"]') ?? row?.querySelector<HTMLElement>('output')
+      if (control === null || control === undefined) return
+      control.scrollIntoView?.({ block: 'nearest' })
+      // Shown even when a pointer opened Settings, so the person sees where the keyboard landed.
+      control.focus({ focusVisible: true } as FocusOptions)
+      props.onFocused?.()
+    })
+  })
+
+  const label = (machine: MachineInfo) => machine.machineId === 'local' ? message('machineSettings.thisMachine') : machine.name
+  const status = (machine: MachineInfo) => machine.status === 'connected' ? message('machineSettings.connected')
+    : machine.status === 'disconnected' ? message('machineSettings.disconnected') : machine.status
+  const state = (machine: MachineInfo) => machine.machineId === null ? message('machineSettings.cannotTrust')
+    : message(machine.trusted ? 'machineSettings.trusted' : 'machineSettings.notTrusted')
+  return <section ref={root} class="dinkster-stack" data-testid="machine-trust-settings">
+    <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
+      <ProductSettingsSection title={message('machineSettings.title')}>
+        <p class="dinkster-settings-note">{message('machineSettings.description')}</p>
+        <Index each={machines()}>{(machine) => {
+          const id = () => `machine-trust-${machine().name}`
+          const rowError = () => error()?.name === machine().name ? error()!.text : undefined
+          return <div data-machine={machine().name}>
+            <ProductSettingRow id={id()} label={label(machine())} description={status(machine())} error={rowError()}
+              modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
+              copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
+              menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
+              <Show when={machine().canChangeTrust && machine().machineId !== null} fallback={
+                <output id={id()} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
+              }>
+                <ProductSwitch id={id()} label={message('machineSettings.trust', { name: machine().name })}
+                  aria-describedby={`${id()}-description${rowError() === undefined ? '' : ` ${id()}-error`}`}
+                  checked={machine().trusted} onChange={(trusted) => { void change(machine(), trusted) }} />
+              </Show>
+            </ProductSettingRow>
+          </div>
+        }}</Index>
+      </ProductSettingsSection>
+    </ProductPageLoad>
+  </section>
+}

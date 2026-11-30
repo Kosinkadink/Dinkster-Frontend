@@ -803,6 +803,28 @@ const responsePayload = async (response: Response): Promise<Record<string, unkno
     : undefined
 }
 
+/**
+ * One machine reported by GET /api/machines and whether this account trusts
+ * it with secrets. `machineId` is null for a machine without an authenticated
+ * identity, which cannot be trusted.
+ */
+export interface MachineInfo {
+  readonly name: string
+  readonly status: string
+  readonly machineId: string | null
+  readonly trusted: boolean
+  readonly canChangeTrust: boolean
+}
+
+const decodeMachine = (value: unknown): MachineInfo | undefined => {
+  if (!record(value)) return undefined
+  const { name, status, machineId, trusted, canChangeTrust } = value
+  return typeof name === 'string' && typeof status === 'string' &&
+    (machineId === null || typeof machineId === 'string') &&
+    typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
+    ? { name, status, machineId, trusted, canChangeTrust } : undefined
+}
+
 /** One execution location reported by GET /api/workers. */
 export interface WorkerInfo {
   readonly name: string
@@ -2414,6 +2436,35 @@ export class DinksterConnection {
     const workers = decodeWorkers(await res.json())
     if (workers === undefined) throw new Error('GET /api/workers: malformed response')
     return workers
+  }
+
+  /** The machines this engine can run on, this engine first, with this account's trust in each. */
+  async fetchMachines(): Promise<readonly MachineInfo[]> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const raw: unknown = await res.json()
+    const machines = record(raw) && Array.isArray(raw['machines']) ? raw['machines'].map(decodeMachine) : undefined
+    if (machines === undefined || machines.some((machine) => machine === undefined)) {
+      throw new Error('GET /api/machines: malformed response')
+    }
+    return machines as MachineInfo[]
+  }
+
+  /**
+   * Trust or stop trusting a machine for this account's secrets. `machineId`
+   * is the identity the person was shown; the engine answers 409 when the
+   * machine under that name has changed since.
+   */
+  async setMachineTrust(name: string, machineId: string, trusted: boolean): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/trust`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId, trusted }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('PUT /api/machines trust: malformed response')
+    return machine
   }
 
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
@@ -4944,8 +4995,11 @@ async function rejectionDetails(
         }]
       })
     : []
+  // A refusal over secrets names the node and input of each secret it refused.
+  const secretRefusals = res.status === 409 && payload?.['error'] === 'secrets-not-ready' && Array.isArray(payload['problems'])
+    ? payload['problems'] : []
   // Structured diagnostics (validation-shaped errors), anchored via provenance.
-  const rawDiags = nameRefusals.length > 0 ? nameRefusals : payload?.['diagnostics']
+  const rawDiags = nameRefusals.length > 0 ? nameRefusals : secretRefusals.length > 0 ? secretRefusals : payload?.['diagnostics']
   if (Array.isArray(rawDiags) && rawDiags.length > 0) {
     return { ...(assetsMissing === undefined ? {} : { assetsMissing }), diagnostics: rawDiags.map((d) => {
       const entry = (typeof d === 'object' && d !== null ? d : {}) as Record<string, unknown>
@@ -4977,6 +5031,8 @@ async function rejectionDetails(
         ...(typeof entry['title'] === 'string' ? { title: entry['title'] } : {}),
         ...(typeof entry['capability'] === 'string' ? { capability: entry['capability'] } : {}),
         ...(typeof entry['remedy'] === 'string' ? { remedy: entry['remedy'] } : {}),
+        ...(typeof entry['machine'] === 'string' ? { machine: entry['machine'] } : {}),
+        ...(typeof entry['action'] === 'string' ? { action: entry['action'] } : {}),
       }
       return diag(
         entry['severity'] === 'warning' ? 'warning' : 'error',

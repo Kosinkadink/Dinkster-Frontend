@@ -13,6 +13,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
     ? message('problems.action.setSecret')
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
+    : action === 'trust-machine' ? message('problems.action.trustMachine')
     : action === 'edit-field' ? message('problemBox.editField')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')

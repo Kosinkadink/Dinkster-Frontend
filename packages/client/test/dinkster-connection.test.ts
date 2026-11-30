@@ -2878,6 +2878,38 @@ describe('submit', () => {
       models: [{ name: 'wan_2.1_vae.safetensors', kind: 'model/vae' }] })
   })
 
+  it('anchors each secret refusal to its node and input with the machine it names', async () => {
+    const { conn } = submitHarness(
+      (url, init) => nodesRoute(url) ??
+        (url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? jsonResponse(409, {
+              error: 'secrets-not-ready',
+              problems: [
+                { code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+                  machine: 'RipperPC', action: 'Trust this machine', nodeId: 'n1', inputId: 'a' },
+                { code: 'machine-not-trusted', message: 'Studio is not trusted to use the secret "image-host".',
+                  machine: 'Studio', nodeId: 'n0', inputId: 'a' },
+              ],
+            })
+          : undefined),
+    )
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok) throw new Error('unreachable')
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'error', code: 'validation.machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        anchor: { occurrence: { instancePath: [], node: 'n1' }, port: { node: 'n1', port: 'a' } },
+        data: { runtimeId: 'n1', inputId: 'a', machine: 'RipperPC', action: 'Trust this machine' },
+      }),
+      expect.objectContaining({
+        code: 'validation.machine-not-trusted',
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'a' } },
+        data: { runtimeId: 'n0', inputId: 'a', machine: 'Studio' },
+      }),
+    ])
+  })
+
 })
 
 // ---------------------------------------------------------------------------
