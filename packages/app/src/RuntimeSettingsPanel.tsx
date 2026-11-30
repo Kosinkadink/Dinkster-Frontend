@@ -45,7 +45,7 @@ function EngineSettingRows(props: {
   readonly section: RuntimeSettingSection
   readonly editable: boolean
   readonly connection: SettingsConnection
-  readonly onSaveStart: () => void
+  readonly onSaveStart: () => () => void
   readonly onSaved: (section: RuntimeSettingSection) => void
   readonly onCopyId: (id: string) => void
 }) {
@@ -70,7 +70,7 @@ function EngineSettingRows(props: {
     setError(undefined)
     if (!clear && !saving() && sameValue(next, value())) return true
     const submitted = ++revision
-    props.onSaveStart()
+    const finishSave = props.onSaveStart()
     setSaving(true)
     setValue(() => next)
     let saved = false
@@ -94,6 +94,7 @@ function EngineSettingRows(props: {
       }
     })
     await writes
+    finishSave()
     return saved
   }
   const beginList = (): void => {
@@ -171,7 +172,7 @@ function CategoryEditor(props: {
   readonly category: string
   readonly section: RuntimeSettingSection
   readonly connection: SettingsConnection
-  readonly onSaveStart: () => void
+  readonly onSaveStart: () => () => void
   readonly onSaved: (section: RuntimeSettingSection) => void
 }) {
   const message = useAppMessage()
@@ -203,7 +204,7 @@ function CategoryEditor(props: {
   const save = async (event: SubmitEvent): Promise<void> => {
     event.preventDefault()
     if (!dirty() || saving()) return
-    props.onSaveStart()
+    const finishSave = props.onSaveStart()
     setSaving(true)
     try {
       const saved = await props.connection.updateRuntimeSetting(props.category, submittedValue())
@@ -218,6 +219,7 @@ function CategoryEditor(props: {
         ? { offendingFlag: cause.offendingFlag, owner: cause.owner }
         : undefined)
     } finally {
+      finishSave()
       if (live) setSaving(false)
     }
   }
@@ -343,7 +345,7 @@ function CategoryEditor(props: {
   )
 }
 
-export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void }) {
+export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void; readonly initialRead?: () => Promise<RuntimeSettings> }) {
   const principal = createMemo(() => {
     const signal = props.connection.principalGeneration
     return signal ? useSignal(signal) : () => 0
@@ -359,24 +361,30 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   const loading = page.pending
   const [data, setData] = createSignal<RuntimeSettings>()
   let requestSequence = 0
+  let activeSaves = 0
+  let initialRead = props.initialRead
   onCleanup(() => { requestSequence++ })
-  const invalidateLoad = (): void => {
+  const invalidateLoad = (): (() => void) => {
     requestSequence += 1
+    activeSaves++
+    return () => { activeSaves--; requestSequence++ }
   }
   const read = async () => {
     const request = ++requestSequence
     try {
-      return { settings: await props.connection.fetchRuntimeSettings(), request }
+      const initial = initialRead
+      initialRead = undefined
+      return { settings: await (initial ? initial() : props.connection.fetchRuntimeSettings()), request }
     } catch (cause) {
       const current = data()
-      if (request !== requestSequence && current) return { settings: current, request: requestSequence }
+      if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
       throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
     }
   }
   const load = () => page.load(read)
   createEffect(() => {
     const answer = page.value()
-    if (answer?.request === requestSequence) setData(answer.settings)
+    if (answer?.request === requestSequence && activeSaves === 0) setData(answer.settings)
   })
   const toggle = (): void => {
     const next = !open()
