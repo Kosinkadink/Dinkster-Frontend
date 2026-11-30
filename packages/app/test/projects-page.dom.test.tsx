@@ -1002,6 +1002,7 @@ it('keeps search absent on project pages and shows live opening status even with
     const facts = installationFactsReply(url)
     if (facts) return facts
     const path = new URL(url, 'http://localhost').pathname
+    if (path.endsWith('/sandbox/readiness')) return Response.json({ sandboxPacks: false, available: true, detail: '' })
     const body = path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/api/projects' ? { items: [], cursor: null }
