@@ -2351,5 +2351,7 @@
   "shell.opening.unavailable": "This installation has no editor this Dinkster can open. Update it to open its projects.",
   "canvas.record.wholeRecord": "Whole record",
   "canvas.record.noFields": "No fields",
-  "canvas.record.fieldOf": "Field of {record}"
+  "canvas.record.fieldOf": "Field of {record}",
+  "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
+  "canvas.editRefused": "Cannot make that change: it is not supported here."
 }
