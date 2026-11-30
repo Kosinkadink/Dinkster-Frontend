@@ -12,8 +12,27 @@ export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
 /** A known wired image can be shown before the comparison node itself runs. */
 export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
   let source = editorInputSource(app, tab, at, signal)
+  if (source?.kind === 'producer') {
+    const { values, query, current } = source
+    const peek = await values.peek(query, { signal })
+    if (!current()) return []
+    if (peek.available && peek.descriptor.typeId === 'IMAGE') {
+      const info = peek.renditions.find((entry) => entry.mime === 'image/png')
+      if (info !== undefined) {
+        const result = await values.read(query, peek.descriptor, () => values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
+          ...(info.parameters?.includes('batch') ? { batch: 0 } : {}),
+          ...(info.version === undefined ? {} : { rendererVersion: info.version }) }))
+        if (!current()) return []
+        if (result.available && result.mime === info.mime && result.fingerprint === peek.descriptor.fingerprint
+          && result.bytes.byteLength <= 64 * 1024 * 1024) {
+          return [{ channel: at.inputId, payload: new Blob([result.bytes], { type: result.mime }), timestamp: 0 }]
+        }
+      }
+    }
+    source = undefined
+  }
   let opaque = false
-  if (source?.kind !== 'literal') {
+  if (source === undefined) {
     const graph = tab.store.doc.graphs[at.graphId]
     const resolve = app.registryForTab(tab)?.resolve
     const node = graph?.nodes[at.nodeId]
@@ -30,7 +49,7 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
       const schema = producer === undefined ? undefined : resolve(producer.type)
       const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
       if (producer !== undefined && represents !== undefined
-        && (supportsOutputRepresentation(represents) || represents.rendition === 'decoded-image-rgb')
+        && (represents.rendition === 'decoded-image-rgb' || supportsOutputRepresentation(represents))
         && (represents.applies === undefined || Object.entries(represents.applies).every(([id, choices]) =>
           choices.includes(producer.dynamic?.[id]?.selected ?? '')))) {
         literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
@@ -39,54 +58,38 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     }
     if (literal?.kind === 'literal') source = literal
   }
-  if (source === undefined) return []
-  let payload: Blob
-  if (source.kind === 'literal') {
-    const value = parseTypedLiteralWire(source.value)?.value ?? source.value
-    if (Array.isArray(value)) {
-      const image = numericImageData(value)
-      return image === undefined || signal.aborted ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
-    }
-    if (!isAssetRefValue(value)) return []
-    const asset = value as unknown as AssetRef
-    const backend = app.backendForTab(tab)
-    if (!asset.mediaType.startsWith('image/') || backend.protocol !== 'dinkster') return []
-    const revision = tab.store.revision
-    const bytes = await backend.connection.fetchAssetBytes(asset.digest, signal)
-    if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
-      || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
-    payload = new Blob([bytes], { type: asset.mediaType })
-    if (opaque) {
-      const bitmap = await createImageBitmap(payload, { premultiplyAlpha: 'none' }).catch(() => undefined)
-      if (bitmap === undefined) return []
-      const runner = createGlslMirrorRunner()
-      try {
-        if (signal.aborted || tab.store.revision !== revision || bitmap.width > 4096 || bitmap.height > 4096) return []
-        // Dropping alpha before compositing preserves the RGB carried separately from MASK.
-        const image = runner.renderDisplay({
-          source: '#version 300 es\nprecision highp float;\nuniform sampler2D u_image;\nout vec4 color;\nvoid main() { color = vec4(texelFetch(u_image, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
-          images: [{ name: 'u_image', image: bitmap }], scalars: [], width: bitmap.width, height: bitmap.height,
-        })
-        return image === undefined ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
-      } finally {
-        bitmap.close()
-        runner.dispose()
-      }
-    }
-  } else {
-    const { values, query, current } = source
-    const peek = await values.peek(query, { signal })
-    if (!current() || !peek.available || peek.descriptor.typeId !== 'IMAGE') return []
-    const info = peek.renditions.find((entry) => entry.mime === 'image/png')
-    if (!info) return []
-    const result = await values.read(query, peek.descriptor, () => values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
-      ...(info.parameters?.includes('batch') ? { batch: 0 } : {}),
-      ...(info.version === undefined ? {} : { rendererVersion: info.version }) }))
-    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint
-      || result.bytes.byteLength > 64 * 1024 * 1024) return []
-    payload = new Blob([result.bytes], { type: result.mime })
+  if (source?.kind !== 'literal') return []
+  const value = parseTypedLiteralWire(source.value)?.value ?? source.value
+  if (Array.isArray(value)) {
+    const image = numericImageData(value)
+    return image === undefined || signal.aborted ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
   }
-  return [{ channel: at.inputId, payload, timestamp: 0 }]
+  if (!isAssetRefValue(value)) return []
+  const asset = value as unknown as AssetRef
+  const backend = app.backendForTab(tab)
+  if (!asset.mediaType.startsWith('image/') || backend.protocol !== 'dinkster') return []
+  const revision = tab.store.revision
+  const bytes = await backend.connection.fetchAssetBytes(asset.digest, signal)
+  if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
+    || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
+  const payload = new Blob([bytes], { type: asset.mediaType })
+  if (!opaque) return [{ channel: at.inputId, payload, timestamp: 0 }]
+  const bitmap = await createImageBitmap(payload, { premultiplyAlpha: 'none' }).catch(() => undefined)
+  if (bitmap === undefined) return []
+  const runner = createGlslMirrorRunner()
+  try {
+    if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
+      || bitmap.width > 4096 || bitmap.height > 4096) return []
+    // Dropping alpha before compositing preserves the RGB carried separately from MASK.
+    const image = runner.renderDisplay({
+      source: '#version 300 es\nprecision highp float;\nuniform sampler2D u_image;\nout vec4 color;\nvoid main() { color = vec4(texelFetch(u_image, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
+      images: [{ name: 'u_image', image: bitmap }], scalars: [], width: bitmap.width, height: bitmap.height,
+    })
+    return image === undefined ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
+  } finally {
+    bitmap.close()
+    runner.dispose()
+  }
 }
 
 /**
