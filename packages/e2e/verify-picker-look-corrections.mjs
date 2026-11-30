@@ -297,6 +297,7 @@ try {
       await reopened
         .getByRole('button', { name: 'Browse folders', exact: true })
         .click()
+      await expect(editor.getByTestId('collection-entry')).toHaveCount(3)
       await editor.getByTestId('asset-selection-remove').click()
       await expect(editor.getByTestId('asset-apply')).toHaveText('Use none')
       await expect(editor.getByTestId('asset-apply')).toBeEnabled()

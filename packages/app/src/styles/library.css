@@ -745,7 +745,8 @@
 .collection-items.grid .asset-file-name.collection-title { display: block; min-height: 0; white-space: nowrap; }
 .collection-entry:has(.asset-file-name) { text-align: left; }
 .collection-items.grid .collection-text:has(.asset-file-name) { flex: none; width: 100%; }
-.collection-items.grid .asset-entry-metadata .collection-badges { justify-content: flex-start; min-width: 0; flex-shrink: 1; }
+.collection-items.grid .asset-entry-metadata { flex-wrap: wrap; row-gap: 2px; }
+.collection-items.grid .asset-entry-metadata .collection-badges { justify-content: flex-start; min-width: 0; }
 
 .collection-items.grid .collection-title {
   display: -webkit-box;
