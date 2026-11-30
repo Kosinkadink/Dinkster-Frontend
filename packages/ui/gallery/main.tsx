@@ -421,6 +421,10 @@ function Gallery() {
                 <ProductNotice>Choose a folder for the installation.</ProductNotice>
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
+                <ProductNotice tone="status">Checking the installation...</ProductNotice>
+                <ProductPanel fill="quiet">
+                  <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
+                </ProductPanel>
               </Section>
               <Section title="Choice descriptions" components="ProductMenu">
                 <ProductMenu
