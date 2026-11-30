@@ -453,6 +453,19 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
 
     if (viewport.width === 360) {
       await expect(page.getByTestId('search-preview')).toBeHidden()
+      const tabs = await palette.getByRole('tab').all()
+      const tabBoxes = await Promise.all(tabs.map((tab) => tab.boundingBox()))
+      expect(new Set(tabBoxes.map((box) => box!.y)).size).toBe(1)
+      expect((await outputFilter.boundingBox())!.y).toBeGreaterThanOrEqual(tabBoxes[0]!.y + tabBoxes[0]!.height)
+      const titleBox = (await title.boundingBox())!
+      const categoryBox = (await active.locator('.dinkster-search-row-end').boundingBox())!
+      expect(titleBox.width).toBeGreaterThan(categoryBox.width)
+      await page.setViewportSize({ width: 240, height: viewport.height })
+      const narrowTabBoxes = await Promise.all(tabs.map((tab) => tab.boundingBox()))
+      expect(new Set(narrowTabBoxes.map((box) => box!.y)).size).toBe(1)
+      await tabs.at(-1)!.scrollIntoViewIfNeeded()
+      await expect(tabs.at(-1)!).toBeInViewport()
+      await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await outputFilter.focus()
       await page.keyboard.press('Tab')
       await expect(input).toBeFocused()
