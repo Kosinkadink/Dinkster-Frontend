@@ -76,6 +76,8 @@ try {
       expect(frame).toEqual(frames.at(-1))
     }
     if (state === 'failure') {
+      // Leave the answered failure readable in the demonstration before retrying.
+      await page.waitForTimeout(600)
       failed = false
       await page.getByTestId('agent-permissions').evaluate((node) => { window.agentBeforeRetry = node })
       const before = await page.getByTestId('agent-permissions').boundingBox()
@@ -91,6 +93,7 @@ try {
       expect(await page.getByTestId('agent-permissions').evaluate((node) => node === window.agentBeforeRetry)).toBe(true)
       await panel.evaluate(async (node) => { await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished)) })
       await page.screenshot({ path: `${out}/${state}-retry.png` })
+      await page.waitForTimeout(600)
     }
     results.push({ state, delay, frames, video: await page.video().path() })
     await context.close()
