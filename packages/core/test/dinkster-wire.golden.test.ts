@@ -14,6 +14,33 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 
 describe('Dinkster schema wire', () => {
 
+  it('keeps presentation aliases out of ordinary formulas, including derived reads', () => {
+    const decode = (output: Record<string, unknown>, extra: Record<string, unknown> = {}) => parseDinksterSchema('Preview', {
+      body: [
+        { kind: 'input', id: 'value', type: concrete('INT') },
+        { kind: 'output', id: 'result', type: concrete('INT'), ...output },
+      ],
+      mirrorBindings: { held: { input: 'value' } },
+      derived: { preview: 'held' },
+      ...extra,
+    } as never)
+    const accepted = decode({ mirror: { formula: 'preview' } })
+    expect(accepted.diagnostics).toEqual([])
+    expect(accepted.schema!.mirrorBindings).toEqual({ held: { input: 'value', shape: 'scalar', members: false } })
+    expect(decode({ mirror: { formula: 'held' }, visible: { formula: 'held > 0' } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' }, visible: { formula: 'preview > 0' } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { value: { input: 'value' } } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'missing' } } }).schema).toBeUndefined()
+    expect(decode({ mirror: { formula: 'held' } }, { mirrorBindings: { held: { input: 'value', members: true } } }).schema).toBeUndefined()
+    const pin = decode({}, { body: [
+      { kind: 'typeChoice', id: 'value', required: true, variants: [{ key: 'number', type: concrete('INT'), rows: [] }] },
+      { kind: 'output', id: 'result', type: concrete('INT'), mirror: { formula: 'preview' } },
+    ] })
+    expect(pin.diagnostics).toEqual([])
+    const pinInputs = elabInputsOf(elaborateInterface(pin.schema!, { values: { value: 7 }, dynamic: { value: { selected: 'number' } } }))
+    expect(pinInputs.map((input) => input.address.port)).toEqual(['value'])
+  })
+
   it('requires a declared action label for a rule fix and preserves its exact words', () => {
     const fix = [{ step: 'set', field: 'width', value: { value: 512 } }]
     const decode = (rule: Record<string, unknown>) => parseDinksterSchema('Resize', {

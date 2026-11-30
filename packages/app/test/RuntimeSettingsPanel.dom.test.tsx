@@ -32,6 +32,16 @@ afterEach(() => {
 
 describe('RuntimeSettingsPanel', () => {
 
+  it.each([false, true])('says nothing when no engine settings are available (settings page: %s)', async (settingsPage) => {
+    const { root, unmount } = mount({ categories: { granted: [], available: [] }, settings: {} }, undefined, settingsPage)
+    if (!settingsPage) root.querySelector<HTMLButtonElement>('.runtime-settings-toggle')!.click()
+    await flush()
+    expect(root.querySelector('[role="note"]')).toBeNull()
+    expect(root.textContent).not.toContain('This backend did not report any runtime setting categories.')
+    if (settingsPage) expect(root.textContent).toBe('')
+    unmount()
+  })
+
   it('keeps controls usable while saves finish and stores the last choice with sibling edits', async () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })

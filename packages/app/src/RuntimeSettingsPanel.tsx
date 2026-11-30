@@ -409,7 +409,6 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
             action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
           <Show when={data()}>{(settings) => (
             <>
-            <Show when={categories().length === 0}><ProductNotice tone="info">{message('runtimeSettings.state.empty')}</ProductNotice></Show>
             <For each={categories()}>{(category) => {
               const section = () => settings().settings[category]
               return <Show when={section()}>{(item) => (
@@ -443,7 +442,6 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
         <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
           action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
         <Show when={data()}>
-          <Show when={categories().length === 0}><p class="dinkster-settings-note">{message('runtimeSettings.state.empty')}</p></Show>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
           <Show when={workers === null}><p class="dinkster-settings-note">{message('runtimeSettings.page.locked')}</p></Show>
