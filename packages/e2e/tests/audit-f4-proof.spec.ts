@@ -71,6 +71,10 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has('digest')
     ? { locations: [] } : { mounts: [], activeMounts: [], importMount: null } }))
   await page.route('/api/assets/*', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: '' }))
+  await page.route('/api/assets/*/metadata?scope=local', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 404 })
+  })
 
   let posts = 0
   let mode: 'success' | 'held' | 'failure' = 'success'
