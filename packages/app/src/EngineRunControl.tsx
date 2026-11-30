@@ -104,7 +104,12 @@ export function EngineRunControl(props: {
       </Switch>
       <Show when={reasonOpen()}>
         <section ref={reason} id={reasonId} class="engine-run-reason" role="dialog" aria-label={message('shell.engine.failed')}>
-          <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
+          <Show when={props.status.reason?.code === 'sandbox-unavailable'} fallback={
+            <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
+          }>
+            <strong>{message('shell.engine.sandboxUnavailable')}</strong>
+            <p>{message('shell.engine.sandboxPrerequisite', { detail: props.status.reason?.detail ?? '' })}</p>
+          </Show>
           <div class="engine-run-reason-actions">
             <ProductButton pending={restarting()} onClick={() => void restart()}>
               <ProductIcon icon={RotateCw} />{message('shell.engine.restart')}

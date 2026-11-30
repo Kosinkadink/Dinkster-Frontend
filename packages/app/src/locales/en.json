@@ -1923,6 +1923,8 @@
   "shell.engine.notRunning": "No engine is running",
   "shell.engine.restart": "Restart engine",
   "shell.engine.restartShort": "Restart",
+  "shell.engine.sandboxPrerequisite": "Sandboxing is enabled for this installation. {detail}",
+  "shell.engine.sandboxUnavailable": "This installation could not start because sandbox support is unavailable.",
   "shell.engine.showLog": "Show log",
   "shell.engine.start": "Start engine",
   "shell.engine.starting": "Dinkster is starting...",

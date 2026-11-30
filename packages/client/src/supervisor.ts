@@ -33,6 +33,7 @@ export interface SupervisorStatus {
   readonly protocol: number
   readonly state: SupervisorState
   readonly detail?: string
+  readonly reason?: { readonly code: 'sandbox-unavailable'; readonly detail: string }
   readonly engine?: { readonly pid?: number; readonly exitCode?: number }
   /**
    * Composition narration. Present DURING state 'ready' while packs still
@@ -88,6 +89,7 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     protocol?: unknown
     state?: unknown
     detail?: unknown
+    reason?: unknown
     engine?: unknown
     progress?: unknown
     role?: unknown
@@ -107,11 +109,16 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
         })()
       : undefined
   const progress = parseProgress(s.progress)
+  const reason = s.reason as { code?: unknown; detail?: unknown } | null | undefined
   const open = s.open as { root?: unknown; engine?: unknown } | null | undefined
   return {
     protocol: s.protocol,
     state: s.state as SupervisorState,
     ...(typeof s.detail === 'string' ? { detail: s.detail } : {}),
+    ...(s.state === 'failed' && typeof reason === 'object' && reason !== null
+      && reason.code === 'sandbox-unavailable' && typeof reason.detail === 'string' && reason.detail.trim()
+      ? { reason: { code: 'sandbox-unavailable' as const, detail: reason.detail } }
+      : {}),
     ...(engine !== undefined ? { engine } : {}),
     ...(progress !== undefined ? { progress } : {}),
     ...(s.role === 'home' ? { role: 'home' as const } : {}),
