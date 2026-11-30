@@ -2116,6 +2116,10 @@ export class DinksterConnection {
   private registry: SchemaRegistry | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
+  private localUploadSupported = false
+  private localUploadSession: string | undefined
+  private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
+  private localUploadAttempt: Promise<void> | undefined
   /** Lazy: the peek client shares this connection's identity + fetch, and
    * its immutable rendition cache lives as long as the connection does. */
   private valuesClient: DinksterValuesClient | undefined
@@ -2293,6 +2297,57 @@ export class DinksterConnection {
 
   // -- Schemas ----------------------------------------------------------------
 
+  private localUploadHeaders(): Record<string, string> {
+    const capability = this.localUploadCapability
+    return capability !== undefined && capability.expires > Date.now() && this.localUploadSession !== undefined
+      ? { 'X-Dinkster-Upload-Session': this.localUploadSession, 'X-Dinkster-Local-Upload': capability.value }
+      : {}
+  }
+
+  private async proveLocalUpload(): Promise<void> {
+    if (!this.localUploadSupported || typeof window === 'undefined' ||
+        (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
+    if (this.localUploadAttempt) return this.localUploadAttempt
+    const principal = this.principalRequests.signal
+    this.localUploadAttempt = (async () => {
+      try {
+        this.localUploadSession ??= Array.from(crypto.getRandomValues(new Uint8Array(32)),
+          (byte) => byte.toString(16).padStart(2, '0')).join('')
+        const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession }
+        const signal = AbortSignal.any([principal, AbortSignal.timeout(3000)])
+        const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
+          method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+        })
+        if (!response.ok) return
+        const challenge = await response.json() as { challenge?: unknown; port?: unknown }
+        if (typeof challenge.challenge !== 'string' || typeof challenge.port !== 'number' ||
+            !Number.isInteger(challenge.port) || challenge.port < 1 || challenge.port > 65535) return
+        // This request must bypass every engine/frontend proxy and credential wrapper.
+        const proofResponse = await fetch(`http://127.0.0.1:${challenge.port}/prove`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challenge: challenge.challenge }),
+          credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors', signal,
+        })
+        if (!proofResponse.ok) return
+        const proof = await proofResponse.json() as { proof?: unknown }
+        if (typeof proof.proof !== 'string') return
+        const redemption = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-redeem`, {
+          method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, proof: proof.proof }), signal,
+        })
+        if (!redemption.ok) return
+        const lease = await redemption.json() as { capability?: unknown; expiresIn?: unknown }
+        if (typeof lease.capability !== 'string' || typeof lease.expiresIn !== 'number' ||
+            !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
+        principal.throwIfAborted()
+        this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
+      } catch {
+        // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
+        this.localUploadCapability = undefined
+      }
+    })().finally(() => { this.localUploadAttempt = undefined })
+    return this.localUploadAttempt
+  }
+
   async fetchSchemas(): Promise<SchemaRegistry> {
     const generation = ++this.schemaRequestGeneration
     const promise = requestWithDeadline((signal) => this.fetchSchemasPass(generation, signal))
@@ -2324,9 +2379,10 @@ export class DinksterConnection {
     generation: number,
     signal: AbortSignal,
     pairingAttempts = 3,
+    localityAttempted = false,
   ): Promise<SchemaRegistry> {
     const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
-    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal })
+    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal, headers: this.localUploadHeaders() })
     if (res.status === 503) {
       // A supervisor gates every proxied route with 503 engine-not-ready
       // until the engine answers healthy. Surface that as its own error so
@@ -2340,6 +2396,13 @@ export class DinksterConnection {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
     const payload = raw as DinksterNodesPayload
+    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown } | undefined
+    this.localUploadSupported = header?.localUploadProof === true
+    if (header?.uploadLimitsPartial !== true) this.localUploadCapability = undefined
+    if (!localityAttempted && this.localUploadSupported) {
+      await this.proveLocalUpload()
+      if (this.localUploadCapability !== undefined) return this.fetchSchemasPass(generation, signal, pairingAttempts, true)
+    }
     // Wire version rides the dinkster header (schemaWire) on current backends;
     // top-level schemaVersion is the API surface version there. Older shapes
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
@@ -2365,7 +2428,7 @@ export class DinksterConnection {
       const actualDigest = await sha256Digest(snapshotBuffer)
       if (actualDigest !== extensionSnapshotDigest) {
         if (pairingAttempts > 1) {
-          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1)
+          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
         }
         throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
       }
@@ -3352,13 +3415,19 @@ export class DinksterConnection {
     readonly onProgress?: (progress: AssetUploadProgress) => void
   }): Promise<Response> {
     options.signal?.throwIfAborted()
+    const principal = this.principalRequests.signal
+    if (this.localUploadSupported) await this.proveLocalUpload()
+    principal.throwIfAborted()
+    options.signal?.throwIfAborted()
+    const uploadHeaders = new Headers(headers)
+    for (const [name, value] of Object.entries(this.localUploadHeaders())) uploadHeaders.set(name, value)
+    headers = uploadHeaders
     if (!options.onProgress || !this.browserUploadProgress || typeof XMLHttpRequest === 'undefined') {
       return this.fetchFn(url, {
         method: 'POST', headers, body: file,
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
       })
     }
-    const principal = this.principalRequests.signal
     const signal = options.signal ? AbortSignal.any([principal, options.signal]) : principal
     return new Promise<Response>((resolve, reject) => {
       const request = new XMLHttpRequest()
@@ -4590,6 +4659,8 @@ export class DinksterConnection {
       const previousRequests = this.principalRequests
       this.principalRequests = new AbortController()
       previousRequests.abort(new DOMException('Account changed', 'AbortError'))
+      this.localUploadCapability = undefined
+      this.localUploadSession = undefined
       this.valuesClient = undefined
       this.mountErrors.set(undefined)
       this.invalidateExtensionSnapshotPair()
