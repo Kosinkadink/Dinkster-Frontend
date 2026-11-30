@@ -76,7 +76,7 @@ test('a choice opens one list in its row; a pick stores the option value once an
   expect(await canUndo(page)).toBe(false)
   await expect(options(page)).toHaveCount(4)
   await expect(active(page)).toContainText('Portrait')
-  await expect(active(page).locator('[aria-label=saved]')).toHaveCount(1)
+  await expect(active(page).getByRole('img', { name: 'Saved', exact: true })).toHaveCount(1)
   // The two Portraits are told apart by their information.
   await expect(options(page).nth(3)).toContainText('sdxl')
   await page.keyboard.type('LINE')
@@ -130,7 +130,7 @@ test('a saved value missing from the options is kept and marked, never offered a
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
   await expect(options(page)).toHaveCount(4)
-  await expect(page.locator('[data-editor-surface="in-row-list"] [aria-label=saved]')).toHaveCount(0)
+  await expect(page.locator('[data-editor-surface="in-row-list"]').getByRole('img', { name: 'Saved', exact: true })).toHaveCount(0)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts')).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
