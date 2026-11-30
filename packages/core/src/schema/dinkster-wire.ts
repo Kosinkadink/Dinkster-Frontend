@@ -621,8 +621,13 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         const pair = (item: unknown): boolean => Array.isArray(item) && item.length === 2 &&
           ((typeof item[0] === 'number' && Number.isFinite(item[0])) || isCanonicalUnsafeInteger(item[0])) &&
           typeof item[1] === 'string' && item[1] !== ''
-        if (!Array.isArray(special) || !special.every(pair)) {
-          throw new Error(`${where}.special must be a list of [number, label] pairs`)
+        if (!Array.isArray(special) || special.length === 0 || !special.every(pair)) {
+          throw new Error(`${where}.special must be a non-empty list of [number, label] pairs`)
+        }
+        const values = special.map(([value]: [number | string, string]) =>
+          typeof value === 'string' || Number.isInteger(value) ? BigInt(value) : value)
+        if (new Set(values).size !== special.length) {
+          throw new Error(`${where}.special must have unique values`)
         }
       }
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
