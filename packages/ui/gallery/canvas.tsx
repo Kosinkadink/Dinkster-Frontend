@@ -248,7 +248,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'widget-offered':
     'Rows a node offers but does not have yet are dimmed until they are added.',
   'widget-companions':
-    'A value passed down a wire shows in italics: grey when known, teal when unproven, green when estimated.',
+    'A value passed down a wire has the same look before and after a run. Teal marks a recorded value that is no longer proven current.',
   'widget-taps':
     'A field feeds another node through a pin at the right end of its row: at rest, pointed at, with a wire dragged toward it and wired, beside each kind of row, and a row kept dimmed for its wire when it is no longer part of the node.',
   'widget-states':
