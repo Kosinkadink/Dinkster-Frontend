@@ -108,12 +108,18 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
 })
 
 function source(projects: readonly LibraryProject[]): ProjectsSource {
+  const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
     deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
     restoreProject: async (entry) => ({ ...entry, deleted: false, revision: entry.revision + 1 }),
+    projectInstallation: async (id) => bindings.get(id) ?? stable.root,
+    selectInstallation: async (entry, root) => {
+      bindings.set(entry.id, root)
+      return { ...entry, revision: entry.revision + 1 }
+    },
     listWorkflows: async () => [],
     needs: async () => ({ packs: [], extra: [], unknown: [] }),
     listOutputs: async (id) =>
@@ -1019,6 +1025,7 @@ it('loads Default details without retry when the initial account status arrives 
       : path === '/api/library' ? { records: [] }
       : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
+      : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
   }))
   const navigation = shell()
@@ -1083,8 +1090,9 @@ it('explains a failed open with the project name and tries again on the installa
     failed: 'Nightly did not start',
     reason: 'port 3639 is taken',
   })
-  localStorage.setItem('dinkster.p.p-valley.projectsPage.runsOn', nightly.root)
-  render(() => <ProjectsView shell={navigation} source={source(projects)} />, document.body)
+  const data = source(projects)
+  data.projectInstallation = async () => nightly.root
+  render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
@@ -1252,7 +1260,8 @@ it('keeps the chosen installation, starting contents and one project identity ac
   ])
   expect([...stored.values()][0]?.name).toBe('My revised film')
   expect(rows().filter((row) => row?.startsWith('My revised film'))).toHaveLength(1)
-  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBe(nightly.root)
+  expect(await data.projectInstallation(saved!.id)).toBe(nightly.root)
+  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBeNull()
   installationsUnavailable = false
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
