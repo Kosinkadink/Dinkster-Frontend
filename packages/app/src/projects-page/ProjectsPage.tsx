@@ -7,7 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { AudioLines, BookOpen, Database, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
+import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Search, Server, Workflow } from 'lucide-solid'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -274,13 +274,11 @@ export function processSource(connection: DinksterConnection = processConnection
   }
 }
 
-type Place = 'projects' | 'installations' | 'models' | 'docs'
+type Place = 'projects' | 'installations'
 
 const PLACES = [
   ['projects', LayoutGrid],
   ['installations', Server],
-  ['models', Database],
-  ['docs', BookOpen],
 ] as const
 
 /**
@@ -380,12 +378,6 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             </Match>
             <Match when={place() === 'installations'}>
               <InstallationsView source={source} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
-            </Match>
-            <Match when={true}>
-              <ProductProjectsView>
-                <ProductProjectHeader title={message(`projects.place.${place()}`)} />
-                <ProductEmptyState message={message('projects.place.later')} />
-              </ProductProjectsView>
             </Match>
           </Switch>
         </div>
