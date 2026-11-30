@@ -3848,7 +3848,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tooltip = {
             summary: badgeId === 'core.error.lastRun'
               ? message('problems.lastRun.changedSince')
-              : message('canvas.hover.badge.executionErrors', { count: errors.length }),
+              : message('canvas.hover.badge.executionErrors', { count: errors.length, amount: String(errors.length) }),
             detail: errors.map((d) => `${d.runtime ? `${d.runtime.exceptionType}: ` : `${d.code}: `}${d.message}`),
           }
         } else if (badgeId === 'core.subgraph') {
@@ -3868,8 +3868,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const details = problemMessages(nodeId, kind)
           tooltip = {
             summary: kind === 'error'
-              ? message('canvas.hover.badge.errors', { count: details.length })
-              : message('canvas.hover.badge.warnings', { count: details.length }),
+              ? message('canvas.hover.badge.errors', { count: details.length, amount: String(details.length) })
+              : message('canvas.hover.badge.warnings', { count: details.length, amount: String(details.length) }),
             detail: details,
           }
         }
