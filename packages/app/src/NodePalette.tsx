@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, on, Show, type JSX } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
 import {
   defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
@@ -139,7 +140,7 @@ export function NodePalette(props: {
   widgetRegistry: WidgetRegistry
   typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
-  bounds: () => { width: number; height: number }
+  bounds: () => { left: number; top: number; width: number; height: number }
   onCommit: (entry: PaletteEntry) => void
   onHelp?: (entry: PaletteEntry) => void
   onRemoveLinkDrop: () => void
@@ -309,20 +310,20 @@ export function NodePalette(props: {
     const bounds = props.bounds()
     panel.style.maxWidth = ''
     const placement = placeFloatingSurface({
-      // Reserve the full available height so changing results cannot move the field.
-      surface: { width: panel.offsetWidth, height: bounds.height },
+      // Reserve a stable opening height so typing cannot move the field.
+      surface: { width: panel.offsetWidth, height: Math.min(bounds.height, semanticDesignTokens.space[32] * 12) },
       anchor: { left: props.anchor.x, right: props.anchor.x, top: props.anchor.y, bottom: props.anchor.y },
       bounds: { left: 0, top: 0, right: bounds.width, bottom: bounds.height },
       direction: 'point', align: 'center', margin: semanticDesignTokens.space[4], gap: 0,
     })
-    panel.style.left = `${placement.left}px`
-    panel.style.top = `${placement.top}px`
+    panel.style.left = `${bounds.left + placement.left}px`
+    panel.style.top = `${bounds.top + placement.top}px`
     panel.style.maxWidth = `${placement.maxWidth}px`
-    panel.style.maxHeight = `${placement.maxHeight}px`
+    panel.style.maxHeight = `${bounds.height - placement.top - semanticDesignTokens.space[4]}px`
   }
   createEffect(() => { props.bounds(); queueMicrotask(place) })
-  return <div class="palette-layer node-palette-layer" data-testid="palette-backdrop">
-    <div class="node-palette" data-testid="node-palette" role="dialog" aria-modal="true"
+  return <Portal><div class="dinkster-root palette-layer node-palette-layer" data-testid="palette-backdrop">
+    <div class="node-palette search-dialog" data-testid="node-palette" role="dialog" aria-modal="true"
       aria-label={message(props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
       data-link-drop={props.anchor.linkDrop?.seeking}
       onKeyDown={(event) => {
@@ -371,7 +372,7 @@ export function NodePalette(props: {
           ...(props.catalogRecovery === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
           { keys: ['Esc'], label: message('search.hint.close') },
         ]}
-        preview={<Show when={selected()}>{(entry) => <>
+        preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
             {...(entry().description === undefined ? {} : { description: entry().description! })}
             place={[searchPlace(entry().category), entry().pack].filter(Boolean).join(' - ')}
@@ -387,7 +388,7 @@ export function NodePalette(props: {
             <ProductButton onClick={() => props.onHelp?.(entry())}>{message('nodeHelp.action.help')}</ProductButton>
           </Show>
         </>}</Show>}
-        previewPlace="beside" />
+        previewPlace="floating" />
     </div>
-  </div>
+  </div></Portal>
 }

@@ -124,13 +124,47 @@ async function openPalette(page: Page, edge = false): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('canvas search opens at the pointer with the global search surface and an app-wide backdrop', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.getByTestId('topbar-search').click()
+  await page.getByTestId('universal-search-input').fill('Palette image')
+  const globalWidth = (await page.getByTestId('universal-search').boundingBox())!.width
+  await capture(page, 'global-search-reference')
+  await page.keyboard.press('Escape')
+
+  const canvas = page.getByTestId('graph-canvas')
+  const box = (await canvas.boundingBox())!
+  const point = { x: box.x + 400, y: box.y + 160 }
+  await page.mouse.dblclick(point.x, point.y)
+  const palette = page.getByTestId('node-palette')
+  const input = page.getByTestId('palette-search')
+  await expect(input).toBeFocused()
+  const opening = (await palette.boundingBox())!
+  expect(opening.width).toBe(globalWidth)
+  expect(opening.y).toBe(point.y)
+  expect(opening.x + opening.width / 2).toBe(point.x)
+  await capture(page, 'canvas-search-double-click')
+  await input.fill('Palette image consumer')
+  await expect(palette.getByRole('option').first()).toContainText('Palette image consumer')
+  expect((await palette.boundingBox())!.y).toBe(opening.y)
+  await capture(page, 'canvas-search-typed')
+
+  const backdrop = page.getByTestId('palette-backdrop')
+  expect(await backdrop.boundingBox()).toEqual({ x: 0, y: 0, width: 1600, height: 950 })
+  // The first click outside the canvas dismisses search, not the control behind it.
+  await page.getByTestId('topbar-search').click({ force: true })
+  await expect(palette).toHaveCount(0)
+  await expect(page.getByTestId('universal-search')).toHaveCount(0)
+  await expect(canvas).toBeFocused()
+})
+
 test('palette insertion awaits acceptance without stealing newer selection or navigation', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
-    const dispatch = app.dispatchTo.bind(app)
-    app.dispatchTo = (tab: any, invocation: any) => {
+    const dispatch = app.dispatchEditTo.bind(app)
+    app.dispatchEditTo = (tab: any, invocation: any) => {
       if (invocation.command !== 'node.add') return dispatch(tab, invocation)
       return new Promise((resolve) => {
         ;(window as any).__completePalette = (accepted: boolean) => resolve(accepted
@@ -576,7 +610,7 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await expect(either).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteWrongListConsumer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE list', exact: true })).toHaveText('IMAGE list')
+  await expect(palette.getByRole('group', { name: 'Takes IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
   await expect(palette.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
   await capture(page, 'app-list-wire')
   await either.click()
@@ -654,7 +688,7 @@ test('Insert node opens both port constraints and splices a compatible choice in
   expect(Object.keys((await graph()).links)).toEqual(['original'])
 })
 
-test('type menus open into their field without scrolling their host, reveal keyboard choices and dismiss on outside scroll', async ({ page }) => {
+test('type menus reveal keyboard choices without scrolling their host and keep a stationary anchor open', async ({ page }) => {
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
     type: 'PaletteTypeChoices', displayName: 'Palette type choices', category: 'Types', source: 'v3', isOutputNode: false,
     body: Array.from({ length: 24 }, (_, index) => ({
@@ -713,7 +747,9 @@ test('type menus open into their field without scrolling their host, reveal keyb
     }
     await trigger.press('ArrowDown')
     await expect(menu).toBeVisible()
-    await palette.getByRole('listbox').evaluate((element) => { element.scrollTop += 40 })
+    await palette.getByRole('listbox').evaluate((element) => { element.scrollTop = element.scrollTop > 0 ? 0 : 40 })
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
     await search.press('Escape')
     await expect(palette).toHaveCount(0)
