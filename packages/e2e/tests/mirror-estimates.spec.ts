@@ -1,4 +1,4 @@
-import { formatReadOnlyValue } from '@dinkster/core'
+import { formatReadOnlyValue, formatReadOnlyWidgetValue } from '@dinkster/core'
 import { expect, nativeTest as test, type Page } from './fixtures.js'
 
 const concrete = (type: string) => ({ kind: 'concrete', types: [type] })
@@ -352,6 +352,9 @@ test('read-only Formula values round without changing exact editable or stored v
     '1180591620717411303424', '18446744073709551615', '-18446744073709551239',
     '18446744073709551615', '-18446744073709551239',
   ])
+  expect(formatReadOnlyWidgetValue([0.5019607843137255, -0.000010203, 12.5], {
+    widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { step: 0.1 } },
+  })).toBe('0.502, -0.0000102, 12.5')
   const fields = [
     { id: 'decimal', type: 'FLOAT', value: 0.5019607843137255 },
     { id: 'tiny', type: 'FLOAT', value: -0.000010203 },
