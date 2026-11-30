@@ -86,6 +86,8 @@
   "board.import.busy": "正在导入媒体",
   "settingsDialog.category.features_board": "看板功能",
   "storagePanel.title": "存储",
+  "storagePanel.restartTitle": "重启引擎？",
+  "storagePanel.restartConsequence": "正在运行的工作流将停止，且不会恢复。",
   "storagePanel.description": "设置模型文件夹和此项目使用的文件夹。",
   "backendsPanel.resources": "资源",
   "backendsPanel.count": "{count, plural, one {# 个后端} other {# 个后端}}",

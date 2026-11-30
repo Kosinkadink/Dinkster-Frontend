@@ -123,10 +123,6 @@ const nodeOutputStatus = (output: NodeOutputText | undefined): string | undefine
     if (text[0]?.toLowerCase() === 'preview error') text.shift()
     return `preview error: ${text.join(', ')}`
   }
-  if (output.estimate === true) {
-    if (text[0]?.toLowerCase() === 'before running') text.shift()
-    return `result before running: ${text.join(', ')}`
-  }
   return `${output.stale === true ? 'stale ' : ''}recorded result: ${text.join(', ')}`
 }
 

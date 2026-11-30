@@ -326,7 +326,7 @@ export const companionWords = (companion: CompanionDisplay): string | undefined 
  * what a run brought, rather than in the shared read-only style of a field.
  * In the raised look an editor shown in the node does when the value is
  * known exactly, so its look does not depend on how the value became known;
- * an estimated, unproven or cached value keeps the shared style and its cue.
+ * an unproven or cached value keeps the shared style and its cue.
  */
 export function drawsPassedValueAsEditor(
   row: Extract<LayoutRow, { kind: 'widget' }>,
@@ -334,7 +334,7 @@ export function drawsPassedValueAsEditor(
   tokens: DesignTokens,
 ): boolean {
   return tokens.widgetRowLook === 'raised-editors' && IN_NODE_EDITORS[row.viewId] !== undefined &&
-    companion.stale !== true && (companion.state === undefined || companion.state === 'expected')
+    companion.stale !== true && (companion.state === undefined || companion.state === 'expected' || companion.state === 'estimate')
 }
 
 /** node id -> widget row valueKey -> companion. Derived, never stored. */
@@ -4505,9 +4505,7 @@ export class CanvasRenderer {
         ? t.colors.companionUnproven
         : outputText.error === true
           ? t.colors.error
-          : outputText.estimate === true
-            ? t.colors.companionEstimate
-            : t.colors.companionValue
+          : t.colors.companionValue
       const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
@@ -5861,12 +5859,8 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
-  const estimate = companion.state === 'estimate'
   const words = companionWords(companion)
-  // The approx prefix keeps a mirror-computed estimate distinguishable from
-  // an execution-recorded value even without color.
-  const prefix = estimate ? '\u2248 ' : ''
-  const text = words ?? prefix + (summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
+  const text = words ?? (summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
@@ -5887,13 +5881,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
     ? tokens.colors.label
     : unproven
       ? tokens.colors.companionUnproven
-      : estimate ? tokens.colors.companionEstimate : tokens.colors.companionValue
+      : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right
   const parts = summary === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
-    : [{ text: prefix }, ...fitSummaryParts(ctx, summary, Math.max(0, availableWidth - measureWidth(ctx, prefix)))]
+    : fitSummaryParts(ctx, summary, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
   paintSummaryParts(ctx, parts, textRight, textY, tokens)
