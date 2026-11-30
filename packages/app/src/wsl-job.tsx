@@ -102,8 +102,8 @@ export function WslJobProgress(props: { readonly control: ReturnType<typeof crea
       <ProductProgress label={label()} value={job()!.progress.total && job()!.progress.total! > 0
         ? Math.min(1, Math.max(0, job()!.progress.completed / job()!.progress.total!)) : undefined} />
       <Show when={bytes()}>{(value) => <span class="dinkster-description">{value()}</span>}</Show>
-      <div class="dinkster-actions"><ProductButton disabled={props.control.changing() || job()?.state === 'cancelling'}
-        onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div>
+      <Show when={!props.control.changing() && job()?.state !== 'cancelling'}><div class="dinkster-actions"><ProductButton
+        onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div></Show>
     </Show>
   </div></Show>
 }

@@ -127,8 +127,9 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(button('Set up')).toBeUndefined()
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
-  button('Set up').click()
-  button('Set up').click()
+  const startButton = button('Set up')
+  startButton.click()
+  startButton.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(started).toEqual([{ planId: 'wsl-plan' }])
   expect(roots).toContain(plan.root)
@@ -175,7 +176,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   await vi.advanceTimersByTimeAsync(750)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
-  expect(button('Cancel').disabled).toBe(true)
+  expect(button('Cancel')).toBeUndefined()
   copy = { ...copy, state: 'cancelled' }
   await vi.advanceTimersByTimeAsync(750)
   expect(document.body.textContent).toContain('Cancelled')
@@ -448,10 +449,12 @@ it.each(['projects', 'editor'] as const)('starts the same process-owned job from
   expect(fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{"planId":"plan-1"}')
   expect(document.body.textContent).toContain('Setting up Dinkster')
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Choose another folder')).toBe(false)
+  expect(document.querySelector('input[aria-label="Install to"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(job.root)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelling and cleaning up')
-  expect(button('Cancel').disabled).toBe(true)
+  expect(button('Cancel')).toBeUndefined()
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Set up')).toBe(false)
   current = { ...job, state: 'cancelled' }
   await vi.advanceTimersByTimeAsync(750)
@@ -651,7 +654,8 @@ it.each(['running', 'cancelling'] as const)('rediscovers a %s job after its inst
   dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(state === 'running' ? 'Setting up Dinkster' : 'Cancelling and cleaning up')
-  expect(button('Cancel').disabled).toBe(state === 'cancelling')
+  if (state === 'cancelling') expect(button('Cancel')).toBeUndefined()
+  else expect(button('Cancel').disabled).toBe(false)
   const installations = await processSource().installations()
   expect(installations.all.map((row) => row.root)).toEqual([job.root])
   expect(installations.settingUp).toBe(true)
@@ -713,10 +717,10 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
     input.value = '/home/user/selected'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
     input.dispatchEvent(new Event('change', { bubbles: true }))
   }
   await vi.advanceTimersByTimeAsync(0)

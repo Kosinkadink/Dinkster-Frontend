@@ -216,9 +216,9 @@ export function SetupForm(props: {
               <Show when={wslStatus()!.available} fallback={<>
                 <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
                 <p class="dinkster-description">{wslStatus()!.detail}</p>
-                <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div>
+                <Show when={!busy()}><div class="dinkster-actions"><ProductButton onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div></Show>
               </>}>
-                <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
+                <Show when={!busy()}><div class="dinkster-actions"><ProductButton onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
               </Show>
             </Show>
             <WslJobProgress control={preparation} />
@@ -233,11 +233,11 @@ export function SetupForm(props: {
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
-            description={isWsl() ? message('wsl.folderDescription') : canChange() && folderChooser.available()
-              ? <ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
-            <Show when={isWsl()} fallback={
-            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} disabled={busy()}
-              readOnly={folderChooser.available() || !canChange()}
+            description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && folderChooser.available()
+              ? <ProductTextButton label={message('setup.chooseFolder')} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
+            <Show when={isWsl() || busy() || !canChange()} fallback={
+            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
+              readOnly={folderChooser.available()}
               onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
@@ -246,7 +246,7 @@ export function SetupForm(props: {
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : plan().root} /></div></Show>
+            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} /></div></Show>
           }</ProductField>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
@@ -261,11 +261,10 @@ export function SetupForm(props: {
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
               <Show when={graphicsSelected()}><For each={cardLines(true)}>{(line) => <p class="dinkster-description">{line}</p>}</For></Show>
             </div>
-              <Show when={canChange() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
+              <Show when={canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
                 checked: choice.variant === plan().variant,
-                disabled: busy(),
                 onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
               }))} /></Show>
             </dd></Show>
@@ -305,11 +304,11 @@ export function SetupForm(props: {
           <div class="dinkster-actions setup-actions">
             <Show when={setupJobActive(setup.job())} fallback={
               <>
-                <Show when={hostReady() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton disabled={busy()} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
-                <Show when={hostReady() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton disabled={busy()} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={hostReady() && !preparation.busy() && plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || busy() || typedRoot() !== plan().root} onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={hostReady() && !busy() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
+                <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
+                <Show when={hostReady() && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
-            }><ProductButton disabled={setup.changing() || setup.job()?.state === 'cancelling'} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show>
+            }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
           </div>
           <Show when={props.surface === 'editor' && setup.job()?.state !== 'completed'}><p class="dinkster-description">{message('setup.editorNote')}</p></Show>
         </section>}
