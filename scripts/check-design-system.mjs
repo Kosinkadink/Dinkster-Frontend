@@ -1,6 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parse } from 'parse5'
 import postcss from 'postcss'
 import ts from 'typescript'
 
@@ -259,8 +260,19 @@ export async function checkDesignSystem(args = []) {
     if (path.endsWith('.html')) {
       if (!shortcutsOnly && /<style\b|\bstyle\s*=/iu.test(text))
         report(path, 1, 'Inline styles are outside the shared stylesheet')
-      for (const match of text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/gu))
-        checkClasses(match[1], path, 1)
+      const nodes = [parse(text, { sourceCodeLocationInfo: true })]
+      while (nodes.length) {
+        const node = nodes.pop()
+        for (const attribute of node.attrs ?? [])
+          if (attribute.name === 'class')
+            checkClasses(
+              attribute.value,
+              path,
+              node.sourceCodeLocation?.attrs?.class?.startLine ?? 1,
+            )
+        nodes.push(...(node.childNodes ?? []))
+        if (node.content) nodes.push(node.content)
+      }
       if (
         !shortcutsOnly &&
         /<(?:button|input|textarea|select|dialog)\b/iu.test(text)
@@ -652,8 +664,15 @@ export async function checkDesignSystem(args = []) {
         }
         if (ts.isCallExpression(node)) {
           const [first, second] = node.arguments
-          if (hasMember(node.expression, 'setAttribute') && first && second) {
-            const attributes = values(first)
+          const namespaced = hasMember(node.expression, 'setAttributeNS')
+          const attribute = namespaced ? second : first
+          const value = namespaced ? node.arguments[2] : second
+          if (
+            (namespaced || hasMember(node.expression, 'setAttribute')) &&
+            attribute &&
+            value
+          ) {
+            const attributes = values(attribute)
             if (!attributes)
               report(
                 path,
@@ -665,7 +684,7 @@ export async function checkDesignSystem(args = []) {
                 (attribute) => String(attribute).toLowerCase() === 'class',
               )
             )
-              check(second, true)
+              check(value, true)
           }
           if (
             node.expression.expression &&
@@ -847,18 +866,21 @@ export async function checkDesignSystem(args = []) {
             line(node),
             `Raw ${first.text}; use a shared Product component`,
           )
+        const attribute = method === 'setAttributeNS' ? second : first
+        const value = method === 'setAttributeNS' ? node.arguments[2] : second
         if (
-          method === 'setAttribute' &&
-          first &&
-          ts.isStringLiteralLike(first)
+          ['setAttribute', 'setAttributeNS'].includes(method) &&
+          attribute &&
+          ts.isStringLiteralLike(attribute)
         ) {
-          if (first.text === 'style')
+          const name = attribute.text.toLowerCase()
+          if (name === 'style')
             report(
               path,
               line(node),
               'Inline styles are outside the shared stylesheet',
             )
-          if (first.text === 'class' && second) classExpression(second)
+          if (name === 'class' && value) classExpression(value)
         }
       }
       if (ts.isStringLiteralLike(node) && colorLiteral.test(node.text))
