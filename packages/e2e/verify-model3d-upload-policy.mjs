@@ -173,7 +173,9 @@ try {
       });
       const { x, y } = await point.jsonValue();
       await page.mouse.click(x, y);
-      const quick = page.locator('[data-editor-surface="asset-quick-list"]');
+      const quick = page.locator(
+        '[data-editor-surface="asset-quick-list"] .asset-quick-list',
+      );
       await expect(quick).toBeVisible();
       const editor = page.getByTestId("asset-editor");
       for (const surface of ["quick-list", "folders"]) {
