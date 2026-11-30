@@ -18,7 +18,7 @@ import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -680,6 +680,7 @@ export function DockZoneHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   const placementMenuGroups = (panel: PanelDescriptor): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = []
     if (props.onFloat !== undefined && panel.allowedPlacements.includes('floating')) {
@@ -768,9 +769,10 @@ export function DockZoneHost(props: {
           />
         </Show>
       )}</Index>
-      <Show when={placementMenu()} keyed>{(menu) => (
+      <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu
           menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups(menu.panel) } }}
+          closing={menuPresence.closing()}
           onInvoke={(item) => invokePlacementMenu(menu.panel, item)}
           onClose={(reason) => {
             setPlacementMenu(undefined)
@@ -824,6 +826,7 @@ export function FloatingPanelHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   let dockButton: HTMLButtonElement | undefined
   const placementMenuGroups = (): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = [
@@ -872,9 +875,10 @@ export function FloatingPanelHost(props: {
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
       </div>
-      <Show when={placementMenu()} keyed>{(menu) => (
+      <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu
           menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}
+          closing={menuPresence.closing()}
           onInvoke={invokePlacementMenu}
           onClose={(reason) => {
             setPlacementMenu(undefined)

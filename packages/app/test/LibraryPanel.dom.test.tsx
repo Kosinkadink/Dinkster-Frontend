@@ -266,7 +266,7 @@ describe('LibraryPanel', () => {
       jobs.set([{ ...downloading, status: 'completed' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
-      expect(failure.textContent).toBe('Could not load models Try again')
+      expect(failure.textContent).toBe('Could not load models from archive Try again')
       expect(root.textContent).not.toContain('Private folder diagnostic')
       expect(row('alpha.safetensors').textContent).toContain('1 KB')
       expect(row('alpha.safetensors').textContent).not.toContain('2 here')

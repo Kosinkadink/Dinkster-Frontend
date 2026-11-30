@@ -17,6 +17,7 @@ import { useFieldFocus } from './field-focus.js'
 import { ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
+import { createProductMenuPresence } from './motion.js'
 
 export interface ProductSelectOption {
   readonly value: string
@@ -144,6 +145,7 @@ export function ProductSelect(
       ? ''
       : (local.options.find((option) => !option.disabled)?.value ?? ''))
   const [open, setOpen] = createSignal(false)
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [active, setActive] = createSignal(-1)
   const pointer = createListPointer(setActive)
   let trigger!: HTMLButtonElement | HTMLInputElement
@@ -427,13 +429,16 @@ export function ProductSelect(
           <ChevronDown class="dinkster-icon" aria-hidden="true" />
         </div>
       </Show>
-      <Show when={open()}>
+      <Show when={presence.value()}>
         <Portal mount={trigger.closest('dialog') ?? document.body}>
           <div
             ref={list}
             id={listId}
             role="listbox"
             class="floating-surface dinkster-select-list"
+            data-closing={presence.closing() ? '' : undefined}
+            inert={presence.closing()}
+            aria-hidden={presence.closing() || undefined}
             onWheel={pointer.wheel}
             onPointerLeave={pointer.leave}
             onPointerDown={pointer.wheel}
