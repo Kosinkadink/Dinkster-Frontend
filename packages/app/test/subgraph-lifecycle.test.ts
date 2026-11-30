@@ -1633,17 +1633,18 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     }
   })
 
-  it('keeps an enclosing button executable and instance-local after extracting and flattening its target', async () => {
-    const buttonSchema = node('Counter', [floatField('amount', 3), floatField('delta', 7), {
+  it.each([1, 2])('keeps a button executable and instance-local through %i levels after extract, flatten and detach', async (depth) => {
+    const field = depth === 1 ? 'gain' : 'boost'
+    const buttonSchema = { ...node('Counter', [floatField('amount', 3), floatField('delta', 7), {
       kind: 'button', id: 'increase', label: 'Increase',
       steps: [{ step: 'set', field: 'amount', value: { formula: 'amount + delta' } }],
-    }])
+    }]), isOutputNode: true }
     const resolve = (type: string) => type === 'Counter' ? buttonSchema : undefined
     const doc: WorkflowDocument = {
       ...fixture(), graphs: {
         root: { id: 'root' as never, name: 'Root', ...empty, nodes: {
-          first: { id: 'first' as never, type: '#detail', values: { gain: 10 } },
-          second: { id: 'second' as never, type: '#detail', values: { gain: 80 } },
+          first: { id: 'first' as never, type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 10 } },
+          second: { id: 'second' as never, type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 80 } },
         } },
         detail: { id: 'detail' as never, name: 'Detail', ...empty, nodes: {
           n: { id: 'n' as never, type: 'Counter', values: { amount: 3, delta: 7 } },
@@ -1651,6 +1652,12 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
           { kind: 'input', id: 'gain' as never, promoted: true, binds: { kind: 'port', node: 'n' as never, port: 'amount' as never } },
           { kind: 'section', id: 'actions', rows: [{ kind: 'button', id: 'increase', node: 'n' as never, button: 'increase' }] },
         ] } },
+        ...(depth === 2 ? { portrait: { id: 'portrait' as never, name: 'Portrait', ...empty, nodes: {
+          detail: { id: 'detail' as never, type: '#detail', values: { gain: 31 } },
+        }, boundary: { body: [
+          { kind: 'input' as const, id: 'boost' as never, promoted: true, binds: { kind: 'port' as const, node: 'detail' as never, port: 'gain' as never } },
+          { kind: 'button' as const, id: 'increase', node: 'detail' as never, button: 'increase' },
+        ] } } } : {}),
       }, view: { graphs: { root: { nodes: {} }, detail: { nodes: { n: { position: { x: 0, y: 0 } } } } } },
     }
     const unavailable = async (): Promise<never> => { throw new Error('This button needs no host service.') }
@@ -1661,8 +1668,63 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       editorFor: () => undefined, pasteImage: unavailable, copy: unavailable, download: unavailable,
       queue: unavailable, interrupt: unavailable, openLink: unavailable, random: () => 0.5,
     }
+    const prompt = (current: WorkflowDocument) => {
+      const result = compile({ document: current, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('buttons'), schemaHash: 'buttons' })
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+      if (!result.ok) throw new Error('button lifecycle did not compile')
+      return result.artifact.prompt
+    }
+    const siblingId = depth === 1 ? 'second.n' : 'second.detail.n'
+    const receiver = (amount: number) => ({ class_type: 'Counter', inputs: { amount, delta: 7 }, outputIds: [] })
+    for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
+      const original = doc.graphs.root!.nodes.first!
+      const beforeOuter: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
+        ...doc.graphs.root!.nodes, first: mode === 'loop'
+          ? { ...original, region: { kind: 'map', elementPorts: [field as never] } } : { ...original, mode },
+      } } } }
+      const outer = await flatten(beforeOuter, 'root', [], 'first', resolve)
+      if (mode === 'bypassed' || mode === 'loop') {
+        expect(outer.ok).toBe(false)
+        expect(outer.reports.map((entry) => entry.code)).toContain(mode === 'loop'
+          ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+        expect(outer.session.doc).toEqual(beforeOuter)
+        expect(outer.session.canUndo).toBe(false)
+        continue
+      }
+      expect(outer.ok, JSON.stringify(outer.reports)).toBe(true)
+      const flattenedDocument = outer.session.doc
+      const replacement = Object.values(flattenedDocument.graphs.root!.nodes).find((entry) => entry.id !== 'second')!
+      expect(replacement.type).toBe(depth === 1 ? 'Counter' : '#detail')
+      expect(replacement.mode ?? 'active').toBe(mode)
+      expect(replacement.values).toEqual(depth === 1 ? { amount: 10, delta: 7 } : { gain: 10 })
+      const firstId = depth === 1 ? replacement.id : `${replacement.id}.n`
+      const expected = { ...(mode === 'active' ? { [firstId]: receiver(10) } : {}), [siblingId]: receiver(80) }
+      expect(prompt(flattenedDocument)).toEqual(expected)
+      expect(flattenedDocument.graphs.detail).toEqual(doc.graphs.detail)
+      expect(flattenedDocument.graphs.portrait).toEqual(doc.graphs.portrait)
+      const loaded = loadDocument(JSON.parse(JSON.stringify(flattenedDocument)))
+      expect(loaded.document, JSON.stringify(loaded.diagnostics)).toBeDefined()
+      expect(prompt(loaded.document!)).toEqual(expected)
+      expect(outer.session.undo()).toBe(true)
+      expect(outer.session.doc).toEqual({ ...beforeOuter, graphs: { ...beforeOuter.graphs,
+        root: { ...beforeOuter.graphs.root!, nextOrdinal: flattenedDocument.graphs.root!.nextOrdinal },
+      } })
+      expect(outer.session.redo()).toBe(true)
+      expect(outer.session.doc).toEqual(flattenedDocument)
+      if (mode === 'active') {
+        const pressed = createLocalSession(loaded.document!, host.commands, { schemaResolverFor: host.schemaResolverFor! })
+        expect(await runPress(pressed, { graphId: 'root', nodeId: replacement.id, button: 'increase' }, host)).toMatchObject({ kind: 'done' })
+        expect(prompt(pressed.doc)).toEqual({ [firstId]: receiver(17), [siblingId]: receiver(80) })
+        expect(pressed.doc.graphs.detail).toEqual(doc.graphs.detail)
+        expect(pressed.doc.graphs.portrait).toEqual(doc.graphs.portrait)
+        expect(pressed.undo()).toBe(true)
+        expect(pressed.doc).toEqual(loaded.document)
+      }
+    }
     const session = createLocalSession(doc, host.commands, { schemaResolverFor: host.schemaResolverFor! })
-    const invocation = extractInvocation(doc, 'detail', ['first'], {
+    const enteredPath = depth === 1 ? ['first'] : ['first', 'detail']
+    const invocation = extractInvocation(doc, 'detail', enteredPath, {
       nodeIds: ['n'], geometry: [{ id: 'n', kind: 'node', x: 0, y: 0, width: 140, height: 120 }],
     }, 'Counter body', resolve)!
     const extracted = session.dispatch(invocation)
@@ -1670,30 +1732,34 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     const shell = Object.values(session.doc.graphs.detail!.nodes)[0]!
     const target = { graphId: 'root', nodeId: 'first', button: 'increase' }
     const beforePress = session.doc
+    const receivingInputs = [10, 80].map((amount) => JSON.stringify({ class_type: 'Counter', inputs: { amount, delta: 7 }, outputIds: [] })).sort()
+    expect(runOf(beforePress, resolve)).toEqual(receivingInputs)
     expect(await runPress(session, target, host)).toMatchObject({ kind: 'done' })
-    expect(session.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
-    expect(session.doc.graphs.root!.nodes.second!.values.gain).toBe(80)
+    expect(session.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
+    expect(session.doc.graphs.root!.nodes.second!.values[field]).toBe(80)
     expect(session.doc.graphs.detail).toEqual(beforePress.graphs.detail)
+    expect(session.doc.graphs.portrait).toEqual(beforePress.graphs.portrait)
     expect(session.doc.graphs[shell.type.slice(1)]).toEqual(beforePress.graphs[shell.type.slice(1)])
     expect(session.undo()).toBe(true)
     expect(session.doc).toEqual(beforePress)
-    const flattened = await flatten(session.doc, 'detail', ['first'], shell.id, resolve)
+    const flattened = await flatten(session.doc, 'detail', enteredPath, shell.id, resolve)
     expect(flattened.ok, JSON.stringify(flattened.reports)).toBe(true)
+    expect(runOf(flattened.session.doc, resolve)).toEqual(receivingInputs)
     const reopened = createLocalSession(JSON.parse(JSON.stringify(flattened.session.doc)), host.commands, { schemaResolverFor: host.schemaResolverFor! })
     const beforeReopenedPress = reopened.doc
     expect(await runPress(reopened, target, host)).toMatchObject({ kind: 'done' })
-    expect(reopened.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
-    expect(reopened.doc.graphs.root!.nodes.second!.values.gain).toBe(80)
+    expect(reopened.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
+    expect(reopened.doc.graphs.root!.nodes.second!.values[field]).toBe(80)
     expect(reopened.doc.graphs.detail).toEqual(beforeReopenedPress.graphs.detail)
     expect(reopened.undo()).toBe(true)
     expect(reopened.doc).toEqual(beforeReopenedPress)
     expect(flattened.session.undo()).toBe(true)
     expect(await runPress(flattened.session, target, host)).toMatchObject({ kind: 'done' })
-    expect(flattened.session.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
+    expect(flattened.session.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
     const hidden = createLocalSession(beforePress, host.commands, { schemaResolverFor: host.schemaResolverFor! })
     expect(hidden.dispatch({ command: 'boundary.hideButton', params: { graphId: shell.type.slice(1), itemId: 'increase' } }).ok).toBe(true)
     const beforeInertFlatten = runOf(hidden.doc, resolve)
-    const inert = await flatten(hidden.doc, 'detail', ['first'], shell.id, resolve)
+    const inert = await flatten(hidden.doc, 'detail', enteredPath, shell.id, resolve)
     expect(inert.ok, JSON.stringify(inert.reports)).toBe(true)
     expect(runOf(inert.session.doc, resolve)).toEqual(beforeInertFlatten)
     const inertDocument = inert.session.doc
@@ -1703,12 +1769,12 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(runOf(inert.session.doc, resolve)).toEqual(beforeInertFlatten)
     expect(hidden.undo()).toBe(true)
     expect(await runPress(hidden, target, host)).toMatchObject({ kind: 'done' })
-    expect(hidden.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
+    expect(hidden.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
     const detached = createLocalSession(beforePress, host.commands, { schemaResolverFor: host.schemaResolverFor! })
     expect(detached.dispatch({ command: 'occurrence.localize', params: { graphId: 'root', nodeId: 'first' } }).ok).toBe(true)
     const beforeDetachedPress = detached.doc
     expect(await runPress(detached, target, host)).toMatchObject({ kind: 'done' })
-    expect(detached.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
+    expect(detached.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
     expect(detached.doc.graphs.root!.nodes.second).toEqual(beforePress.graphs.root!.nodes.second)
     expect(detached.doc.graphs.detail).toEqual(beforePress.graphs.detail)
     expect(detached.undo()).toBe(true)
@@ -1716,15 +1782,20 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(detached.redo()).toBe(true)
     const detachedReload = createLocalSession(JSON.parse(JSON.stringify(detached.doc)), host.commands, { schemaResolverFor: host.schemaResolverFor! })
     expect(await runPress(detachedReload, target, host)).toMatchObject({ kind: 'done' })
-    expect(detachedReload.doc.graphs.root!.nodes.first!.values.gain).toBe(24)
-    expect(detachedReload.doc.graphs.root!.nodes.second!.values.gain).toBe(80)
-    for (const mode of ['muted', 'bypassed'] as const) {
+    expect(detachedReload.doc.graphs.root!.nodes.first!.values[field]).toBe(24)
+    expect(detachedReload.doc.graphs.root!.nodes.second!.values[field]).toBe(80)
+    for (const mode of ['muted', 'bypassed', 'loop'] as const) {
       const changed = createLocalSession(beforePress, host.commands, { schemaResolverFor: host.schemaResolverFor! })
-      expect(changed.dispatch({ command: 'node.setMode', params: { graphId: 'detail', nodeIds: [shell.id], mode } }).ok).toBe(true)
-      const beforeModeFlatten = changed.doc
-      const result = await flatten(changed.doc, 'detail', ['first'], shell.id, resolve)
-      if (mode === 'bypassed') {
+      if (mode !== 'loop') expect(changed.dispatch({ command: 'node.setMode', params: { graphId: 'detail', nodeIds: [shell.id], mode } }).ok).toBe(true)
+      const beforeModeFlatten: WorkflowDocument = mode === 'loop' ? { ...changed.doc, graphs: { ...changed.doc.graphs,
+        detail: { ...changed.doc.graphs.detail!, nodes: { ...changed.doc.graphs.detail!.nodes,
+          [shell.id]: { ...shell, region: { kind: 'map', elementPorts: ['amount' as never] } },
+        } },
+      } } : changed.doc
+      const result = await flatten(beforeModeFlatten, 'detail', enteredPath, shell.id, resolve)
+      if (mode === 'bypassed' || mode === 'loop') {
         expect(result.ok).toBe(false)
+        expect(result.reports.map((entry) => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
         expect(result.session.doc).toEqual(beforeModeFlatten)
         expect(result.session.canUndo).toBe(false)
         continue
@@ -1735,8 +1806,8 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       const mutedReload = createLocalSession(JSON.parse(JSON.stringify(result.session.doc)), host.commands, { schemaResolverFor: host.schemaResolverFor! })
       const beforeMutedPress = mutedReload.doc
       expect(await runPress(mutedReload, target, host)).toMatchObject({ kind: 'done' })
-      expect(mutedReload.doc.graphs.root!.nodes.first!.values.gain).toBe(17)
-      expect(mutedReload.doc.graphs.root!.nodes.second!.values.gain).toBe(80)
+      expect(mutedReload.doc.graphs.root!.nodes.first!.values[field]).toBe(17)
+      expect(mutedReload.doc.graphs.root!.nodes.second!.values[field]).toBe(80)
       expect(mutedReload.doc.graphs.detail).toEqual(beforeMutedPress.graphs.detail)
       expect(mutedReload.undo()).toBe(true)
       expect(mutedReload.doc).toEqual(beforeMutedPress)

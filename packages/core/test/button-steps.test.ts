@@ -1878,6 +1878,9 @@ describe('steps inside a subgraph occurrence', () => {
         ...before.graphs.g0!.nodes, source: { id: asNodeId('source'), type: 'test.button_source', values: { value: 90 } },
       }, links: link('feed', ['source', 'out'], ['first', field]) } } })
       const wiredBefore = wired.doc
+      expect(compiledInputs(wiredBefore, true).map((entry) => entry!.inputs)).toEqual([
+        { amount: literal ? 90 : ['source', 0], delta: 7 }, { amount: 80, delta: 7 },
+      ])
       expect(buttonAvailability(wired.doc, target, host).enabled).toBe(false)
       expect(await runPress(wired, target, host)).toMatchObject({ kind: 'failed' })
       expect(wired.doc).toEqual(wiredBefore)
