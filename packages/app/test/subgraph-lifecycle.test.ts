@@ -1633,6 +1633,105 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     }
   })
 
+  it.each([1, 2])('preserves explicit absence through %i renamed levels after detach and flatten', async (depth) => {
+    for (const policy of ['skip', 'omit', 'accept', 'fail'] as const) {
+      const receiver = { ...node('Receiver', [{ ...floatField('amount', 4), optional: policy === 'omit', onAbsent: policy }]), isOutputNode: true }
+      const source = node('Source', [{ kind: 'output', id: 'out', type: FLOAT }])
+      const resolve = (type: string) => type === 'Receiver' ? receiver : type === 'Source' ? source : undefined
+      const field = depth === 1 ? 'gain' : 'boost'
+      const doc: WorkflowDocument = {
+        ...fixture(), graphs: {
+          root: { id: 'root' as never, name: 'Root', ...empty, nodes: {
+            first: { id: 'first' as never, type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 10 } },
+            second: { id: 'second' as never, type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 80 } },
+            source: { id: 'source' as never, type: 'Source', mode: 'muted', values: {} },
+          }, links: { feed: { id: 'feed', from: { node: 'source', port: 'out' }, to: { node: 'first', port: field } } } as never },
+          detail: { id: 'detail' as never, name: 'Detail', ...empty, nodes: {
+            inner: { id: 'inner' as never, type: 'Receiver', values: { amount: 3 } },
+            extra: { id: 'extra' as never, type: 'Receiver', values: { amount: 13 } },
+          }, boundary: { body: [{ kind: 'input', id: 'gain' as never, promoted: true,
+            binds: { kind: 'port', node: 'inner' as never, port: 'amount' as never },
+            alsoBinds: [{ kind: 'port', node: 'extra' as never, port: 'amount' as never }],
+          }] } },
+          ...(depth === 2 ? { portrait: { id: 'portrait' as never, name: 'Portrait', ...empty, nodes: {
+            detail: { id: 'detail' as never, type: '#detail', values: { gain: 31 } },
+          }, boundary: { body: [{ kind: 'input' as const, id: 'boost' as never, promoted: true,
+            binds: { kind: 'port' as const, node: 'detail' as never, port: 'gain' as never },
+          }] } } } : {}),
+        }, view: { graphs: { root: { nodes: {} }, detail: { nodes: {} } } },
+      }
+      const prompt = (current: WorkflowDocument) => {
+        const result = compile({ document: current, revision: 1, resolve, scope: { kind: 'full' },
+          connection: asConnectionId('absence'), schemaHash: 'absence', graphFeatures: ['absentInput'] })
+        expect(result.ok, JSON.stringify(result)).toBe(true)
+        if (!result.ok) throw new Error('Absence lifecycle did not compile')
+        return result.artifact.prompt
+      }
+      const suffix = depth === 1 ? '' : '.detail'
+      const receiving = (amount: Json) => ({ class_type: 'Receiver', inputs: { amount }, outputIds: [] })
+      const siblings = { [`second${suffix}.inner`]: receiving(80), [`second${suffix}.extra`]: receiving(80) }
+      const absent = receiving({ $absent: { reason: "'Source' is muted" } })
+      const initial = { [`first${suffix}.inner`]: absent, [`first${suffix}.extra`]: absent, ...siblings }
+      expect(prompt(doc)).toEqual(initial)
+      const session = createLocalSession(doc, coreCommandRegistry([], resolve), { schemaResolverFor: current => documentResolver(current, resolve) })
+      expect(session.dispatch({ command: 'occurrence.localize', params: { graphId: 'root', nodeId: 'first' } }).ok).toBe(true)
+      const localized = session.doc
+      expect(prompt(localized)).toEqual(initial)
+      const privateGraph = localized.graphs.root!.nodes.first!.type.slice(1)
+      expect(session.dispatch({ command: 'node.setValue', params: {
+        graphId: privateGraph, nodeId: depth === 1 ? 'inner' : 'detail', inputId: depth === 1 ? 'amount' : 'gain', value: 19,
+      } }).ok).toBe(true)
+      expect(prompt(session.doc)).toEqual(initial)
+      expect(session.dispatch({ command: 'node.setValues', params: { graphId: 'root', nodeId: 'first', values: {}, unset: [field] } }).ok).toBe(true)
+      expect(prompt(session.doc)).toEqual(initial)
+      expect(session.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId: 'feed' } }).ok).toBe(true)
+      const privateDocument = session.doc
+      const privatePrompt = { [`first${suffix}.inner`]: receiving(19), [`first${suffix}.extra`]: receiving(depth === 1 ? 13 : 19), ...siblings }
+      expect(prompt(privateDocument)).toEqual(privatePrompt)
+      expect(privateDocument.graphs.detail).toEqual(doc.graphs.detail)
+      expect(privateDocument.graphs.portrait).toEqual(doc.graphs.portrait)
+      expect(privateDocument.graphs.root!.nodes.second).toEqual(doc.graphs.root!.nodes.second)
+      expect(session.undo()).toBe(true)
+      expect(prompt(session.doc)).toEqual(initial)
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(privateDocument)
+      expect(loadDocument(JSON.parse(JSON.stringify(privateDocument))).document).toEqual(privateDocument)
+      expect(prompt(loadDocument(JSON.parse(JSON.stringify(privateDocument))).document!)).toEqual(privatePrompt)
+      for (const mode of ['active', 'muted', 'bypassed', 'loop'] as const) {
+        const before: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
+          ...doc.graphs.root!.nodes, first: mode === 'loop'
+            ? { ...doc.graphs.root!.nodes.first!, region: { kind: 'map', elementPorts: [field as never] } }
+            : { ...doc.graphs.root!.nodes.first!, mode },
+        } } } }
+        const result = await flatten(before, 'root', [], 'first', resolve)
+        if (mode === 'bypassed' || mode === 'loop') {
+          expect(result.ok).toBe(false)
+          expect(result.reports.map(entry => entry.code)).toContain(mode === 'loop' ? 'subgraph.flatten.regionUnsupported' : 'subgraph.flatten.modeUnsupported')
+          expect(result.session.doc).toEqual(before)
+          expect(result.session.canUndo).toBe(false)
+          continue
+        }
+        expect(result.ok, JSON.stringify(result.reports)).toBe(true)
+        const flattened = result.session.doc
+        const replacements = Object.values(flattened.graphs.root!.nodes).filter(entry => before.graphs.root!.nodes[entry.id] === undefined)
+        expect(replacements).toHaveLength(depth === 1 ? 2 : 1)
+        const expected = { ...siblings, ...(mode === 'active' ? Object.fromEntries(replacements.flatMap(entry =>
+          depth === 1 ? [[entry.id, absent]] : [[`${entry.id}.inner`, absent], [`${entry.id}.extra`, absent]])) : {}) }
+        expect(prompt(flattened)).toEqual(expected)
+        expect(flattened.graphs.detail).toEqual(before.graphs.detail)
+        expect(flattened.graphs.portrait).toEqual(before.graphs.portrait)
+        expect(flattened.graphs.root!.nodes.second).toEqual(before.graphs.root!.nodes.second)
+        expect(prompt(loadDocument(JSON.parse(JSON.stringify(flattened))).document!)).toEqual(expected)
+        expect(result.session.undo()).toBe(true)
+        expect(result.session.doc).toEqual({ ...before, graphs: { ...before.graphs,
+          root: { ...before.graphs.root!, nextOrdinal: flattened.graphs.root!.nextOrdinal },
+        } })
+        expect(result.session.redo()).toBe(true)
+        expect(result.session.doc).toEqual(flattened)
+      }
+    }
+  })
+
   it.each([1, 2])('keeps a button executable and instance-local through %i levels after extract, flatten and detach', async (depth) => {
     const field = depth === 1 ? 'gain' : 'boost'
     const buttonSchema = { ...node('Counter', [floatField('amount', 3), floatField('delta', 7), {
