@@ -73,6 +73,8 @@
   "catalog.loading": "Reading installed packs",
   "catalog.factsUnavailable": "The engine did not supply node catalog recovery facts. Update the engine.",
   "storagePanel.title": "Storage",
+  "storagePanel.restartTitle": "Restart the engine?",
+  "storagePanel.restartConsequence": "The running workflow stops and is not resumed.",
   "storagePanel.description": "Set up model folders and the folders this project uses.",
   "backendsPanel.resources": "Resources",
   "backendsPanel.count": "{count, plural, one {# backend} other {# backends}}",
