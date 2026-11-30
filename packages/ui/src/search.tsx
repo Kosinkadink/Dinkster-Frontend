@@ -726,7 +726,11 @@ export function ProductSearchNodePreview(props: {
   flags?: readonly string[]
   losses?: {
     readonly label: string
-    readonly wires: readonly string[]
+    readonly wires: readonly {
+      readonly label: string
+      readonly color?: string
+      readonly shape?: 'circle' | 'diamond'
+    }[]
     readonly moreLabel: (count: number) => string
   }
 }) {
@@ -736,17 +740,6 @@ export function ProductSearchNodePreview(props: {
         <div class="dinkster-search-node-drawing">{props.drawing}</div>
       </Show>
       <h2 class="dinkster-search-node-title">{props.title}</h2>
-      <Show when={props.losses !== undefined && props.losses.wires.length > 0 ? props.losses : undefined}>
-        {(losses) => <div class="dinkster-search-node-losses">
-          <p>{losses().label}</p>
-          <For each={losses().wires.length > 4 ? losses().wires.slice(0, 3) : losses().wires}>
-            {(wire) => <p>{wire}</p>}
-          </For>
-          <Show when={losses().wires.length > 4}>
-            <p>{losses().moreLabel(losses().wires.length - 3)}</p>
-          </Show>
-        </div>}
-      </Show>
       <Show when={props.description}>
         {(description) => <p class="dinkster-search-node-description">{description()}</p>}
       </Show>
@@ -757,6 +750,18 @@ export function ProductSearchNodePreview(props: {
             {(flag) => <span class="dinkster-search-node-flag">{flag}</span>}
           </For>
         </p>
+      </Show>
+      <Show when={props.losses !== undefined && props.losses.wires.length > 0 ? props.losses : undefined}>
+        {(losses) => <div class="dinkster-search-node-losses">
+          <p class="dinkster-search-node-loss-heading">{losses().label}</p>
+          <For each={losses().wires.length > 4 ? losses().wires.slice(0, 3) : losses().wires}>
+            {(wire) => <p class="dinkster-search-node-loss-wire"><ProductSearchTypeLabel
+              label={wire.label} direction="takes" color={wire.color} shape={wire.shape} /></p>}
+          </For>
+          <Show when={losses().wires.length > 4}>
+            <p class="dinkster-search-node-loss-more">{losses().moreLabel(losses().wires.length - 3)}</p>
+          </Show>
+        </div>}
       </Show>
     </div>
   )

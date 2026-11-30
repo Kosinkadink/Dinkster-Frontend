@@ -188,9 +188,12 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
 function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
   const candidates = [
     { schema: node('Blend Masked Images', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes two pictures through a mask.'), losses: [] },
-    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), losses: ['detail from Load Detail'] },
-    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), losses: ['detail from Load Detail', 'mask from Load Image'] },
-    { schema: node('Image File', [['image', 'asset<IMAGE>']], [['image', 'asset<IMAGE>']], 'Passes an image file without decoding it.'), losses: ['image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'image to Save Image', 'image to Preview Image'] },
+    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }] },
+    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }, { label: 'mask from Load Image', type: 'MASK' }] },
+    { schema: node('Latent Passthrough', [['latent', 'LATENT']], [['latent', 'LATENT']], 'Passes a latent without decoding it.'), losses: [
+      { label: 'image from Load Image', type: 'IMAGE' }, { label: 'detail from Load Detail', type: 'IMAGE' },
+      { label: 'mask from Load Image', type: 'MASK' }, { label: 'image to Save Image', type: 'IMAGE' }, { label: 'image to Preview Image', type: 'IMAGE' },
+    ] },
   ]
   const [query, setQuery] = createSignal('')
   const [requirements, setRequirements] = createSignal([
@@ -202,6 +205,25 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
   const [open, setOpen] = createSignal(true)
   const [chosen, setChosen] = createSignal('Original selection is unchanged')
   const [notification, setNotification] = createSignal<ProductToastNotification>()
+  let searchInput!: HTMLInputElement
+  const typeMenu = (direction: 'takes' | 'gives') => {
+    const label = direction === 'takes' ? 'Takes' : 'Gives'
+    const selected = (type: string) => requirements().some((item) => item.direction === direction && item.type === type)
+    return <ProductMenu fill="quiet" align="end" label={label} title={label}
+      filter={{ label: direction === 'takes' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
+      items={['IMAGE', 'MASK', 'LATENT'].map((type) => ({
+        label: `${label} ${type.toLowerCase()}`,
+        labelContent: <ProductSearchTypeLabel label={type.toLowerCase()} direction={direction} color={typeColor(defaultTokens, type)} pinAtEnd />,
+        checked: selected(type),
+        onSelect: () => {
+          setRequirements((items) => selected(type)
+            ? items.filter((item) => item.direction !== direction || item.type !== type)
+            : [...items, { direction, type }])
+          setCurrent(undefined)
+          searchInput.focus({ preventScroll: true })
+        },
+      }))} />
+  }
   const found = () => candidates.filter((item) =>
     item.schema.displayName.toLowerCase().includes(query().toLowerCase()) && schemaMatchesPortFilters(item.schema, {
       inputs: requirements().filter((item) => item.direction === 'takes').map((item) => item.type),
@@ -224,6 +246,8 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
     <Show when={open()} fallback={<ProductButton onClick={reopen}>Replace selection</ProductButton>}>
       <ProductSearch testId="node-search-replace" label="Search replacement nodes" placeholder="Search nodes"
         query={query()} onQuery={setQuery}
+        inputRef={(input) => { searchInput = input }}
+        filters={<>{typeMenu('takes')}{typeMenu('gives')}</>}
         chips={requirements().map((item) => {
           const label = productSearchTypeName(item.type.toLowerCase())
           const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
@@ -240,7 +264,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         hints={[{ keys: ['Up', 'Down'], label: 'move' }, { keys: ['Enter'], label: 'replace' }, { keys: ['Esc'], label: 'close' }]}
         preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
           title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
-          losses={{ label: 'Loses', wires: item().losses, moreLabel: (count) => `and ${count} more` }}
+          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), moreLabel: (count) => `and ${count} more` }}
           drawing={<NodeDrawing schema={item().schema} registry={props.registry} />} />}</Show>}
         previewPlace="beside" />
     </Show>

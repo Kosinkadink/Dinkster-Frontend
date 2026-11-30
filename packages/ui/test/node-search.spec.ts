@@ -10,14 +10,22 @@ test('replacement search names lost wires and shortens long loss lists', async (
   await input.press('ArrowDown')
   await expect(search.getByRole('option', { selected: true })).toHaveText('Mask Imageloses 1 wiredev / image')
   await expect(search.locator('.dinkster-search-node-losses')).toHaveText('Losesdetail from Load Detail')
+  await expect(search.locator('.dinkster-search-node-loss-wire circle')).toHaveAttribute('fill', '#64B5F6')
+  await search.getByRole('button', { name: 'Remove Takes mask', exact: true }).click()
+  await search.getByRole('button', { name: 'Takes', exact: true }).click()
+  await search.getByRole('menuitemcheckbox', { name: 'Takes mask', exact: true }).click()
+  await expect(search.getByRole('group', { name: 'Takes mask', exact: true })).toBeVisible()
+  await expect(search.getByRole('option')).toHaveCount(2)
   for (const name of ['Remove Takes image', 'Remove Takes mask', 'Remove Gives image']) {
     await search.getByRole('button', { name, exact: true }).click()
   }
-  await input.fill('Image File')
-  await expect(search.getByRole('option')).toHaveText('Image Fileloses 5 wiresdev / image')
+  await input.fill('Latent Passthrough')
+  await expect(search.getByRole('option')).toHaveText('Latent Passthroughloses 5 wiresdev / image')
   await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
     'Loses', 'image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'and 2 more',
   ])
+  await expect(search.locator('.dinkster-search-node-loss-wire circle')).toHaveCount(3)
+  await expect(search.locator('.dinkster-search-node-loss-more svg')).toHaveCount(0)
 })
 
 test('catalog recovery replaces empty-search announcements until nodes return', async ({ page }) => {
