@@ -574,6 +574,12 @@ export function checkBody(
       switch (row.kind) {
         case 'output':
           claim(ids.output, row.id, where, 'output')
+          if (isFormulaSpec(row.listCount)) {
+            Formula.parse(row.listCount.formula, {
+              ...formulas, names: names.names, inputs: names.inputs, assets: names.assets,
+              inMember: memberFrames.has(frames),
+            })
+          }
           break
         case 'input':
         case 'state':

@@ -353,6 +353,8 @@ export interface ElaboratedOutput {
   readonly spec: OutputSpec
   /** The declared scope of this output's presentation formula. */
   readonly mirrorContext?: FormulaContext
+  /** The declared scope of this output's item-count formula. */
+  readonly countContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -1836,6 +1838,7 @@ function elaboratePass(
       },
       ...common(scope),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),

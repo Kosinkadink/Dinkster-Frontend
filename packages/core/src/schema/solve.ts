@@ -56,6 +56,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import type { GraphDef, LinkData, NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
+import { Formula, FormulaRefused, UNKNOWN } from '../mirror/formula.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
 import { typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
@@ -67,9 +68,11 @@ import {
   type Connectivity,
   type ElaborateOptions,
   type ElaboratedInput,
+  type ElaboratedOutput,
+  type FormulaContext,
 } from './elaborate.js'
 import { effectiveWidgetDefault } from './widget-defaults.js'
-import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, scopeRowsOf, typeExprFromTypeId, type NodeSchema, type NodeSelectorSpec, type OutputSpec, type TypeExpr } from './model.js'
+import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, scopeRowsOf, typeExprFromTypeId, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
 
 /** Type words used by solver problems on every surface; never a type variable's storage name. */
 export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
@@ -403,7 +406,7 @@ export function solveGraphTypes(
   const outputLabels = new Map<NodeId, Map<string, string>>()
   const schemas = new Map<NodeId, NodeSchema>()
   const countInputs = new Map<NodeId, ReadonlyMap<string, ElaboratedInput>>()
-  const countOutputs = new Map<NodeId, ReadonlyMap<string, OutputSpec>>()
+  const countOutputs = new Map<NodeId, ReadonlyMap<string, ElaboratedOutput>>()
   const nodeTitles = new Map<NodeId, string>()
   const knownOutputs = new Map<NodeId, Set<string>>()
   const selectors = new Map<NodeId, NodeSelectorSpec>()
@@ -417,7 +420,7 @@ export function solveGraphTypes(
     nodeTitles.set(node.id, node.title ?? schema.displayName)
     const e = elaborateInterface(schema, node, connectivityOf(node.id), options)
     countInputs.set(node.id, new Map([...elabInputsOf(e)].filter((item) => item.apiName !== undefined && item.kept === undefined).map((item) => [item.address.port, item])))
-    countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter((item) => item.wireable !== false && item.kept === undefined).map((item) => [item.address.port, item.spec])))
+    countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter((item) => item.wireable !== false && item.kept === undefined).map((item) => [item.address.port, item])))
     const inputs = new Map<string, TypeExpr>()
     const outputs = new Map<string, TypeExpr>()
     const slotBindings: {
@@ -1208,6 +1211,57 @@ export function solveGraphTypes(
     return declared === undefined ? undefined : substitute(declared, node)
   }
   const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
+  const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
+    let asset = false
+    let unresolved = false
+    const reading = new Set<string>()
+    const evaluate = (text: string, context: FormulaContext): ReturnType<Formula['evaluate']> =>
+      Formula.parse(text, context.scope).evaluate({
+        ...context.values,
+        onRead: (name, fact) => {
+          if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
+          asset = true
+          if (context.values.facts?.get(`${fact}(${name})`) === undefined) unresolved = true
+        },
+        read: (name, availability) => {
+          const path = context.paths.get(name)
+          const input = path === undefined ? undefined : countInputs.get(node)?.get(path)
+          const inputs = context.fixed?.has(name) ? [] : input !== undefined ? [input] : context.scope.names.get(name)?.endsWith('[]')
+            ? [...countInputs.get(node)?.values() ?? []].filter((candidate) => candidate.ancestry?.some((ancestor) =>
+              path?.startsWith(`${ancestor.construct}.`) &&
+              candidate.address.port === `${ancestor.construct}.${ancestor.member}${path.slice(ancestor.construct.length)}`)) : []
+          for (const input of inputs) {
+            if (input.automatic === undefined) continue
+            // Defaults and held lookup answers cannot establish a workflow count.
+            const automatic = input.spec.automatic
+            const address = input.address.port
+            if (reading.has(address) || input.automatic.state !== 'worked-out' ||
+                automatic === undefined || !('formula' in automatic) || input.automaticContext === undefined) {
+              unresolved = true
+              return UNKNOWN
+            }
+            reading.add(address)
+            const result = evaluate(automatic.formula, input.automaticContext)
+            reading.delete(address)
+            if (result.kind !== 'value') {
+              unresolved = true
+              return UNKNOWN
+            }
+          }
+          return context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
+        },
+      })
+    try {
+      const result = evaluate(text, context)
+      if (unresolved || result.kind !== 'value' || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined
+      const count = Number(result.value)
+      if (!Number.isSafeInteger(count) || count < 0) return undefined
+      return asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
+    } catch (error) {
+      if (error instanceof FormulaRefused) return undefined
+      throw error
+    }
+  }
   const counts = new Map<string, ListCountFact | undefined>()
   const projectedCounts = new Map<string, (ListCountFact | undefined)[]>()
   for (const input of options.projectedInputs ?? []) {
@@ -1251,7 +1305,8 @@ export function solveGraphTypes(
       })]
       return combineListCountFacts(results)
     }
-    const output = countOutputs.get(node)?.get(port)
+    const item = countOutputs.get(node)?.get(port)
+    const output = item?.spec
     if (output === undefined || output.optional) return undefined
     const type = portTypeOf(node, side, port)
     if (type === undefined) return undefined
@@ -1263,6 +1318,11 @@ export function solveGraphTypes(
     if (source === undefined) {
       const exact = options.outputListCountOf?.(node, port)
       return exact === undefined ? options.outputListCountEstimateOf?.(node, port) : knownCount(exact)
+    }
+    if ('formula' in source) {
+      const formula = item?.countContext === undefined ? undefined : formulaCount(node, source.formula, item.countContext)
+      const held = options.outputListCountEstimateOf?.(node, port)
+      return formula === undefined ? held : held === undefined ? formula : combineListCountFacts([formula, held])
     }
     if (source.group === undefined) return countOf(node, 'input', source.input)
     const group = [...scopeRowsOf(schemas.get(node)!.body)].find((row) => row.kind === 'group' && row.id === source.group)

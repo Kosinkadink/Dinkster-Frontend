@@ -15,6 +15,10 @@ type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[numb
 /** Held metadata is owned by a concrete producer, not its shared definition. */
 export type OccurrenceListCountEstimate = (instancePath: readonly NodeId[], node: NodeId, port: string) => Extract<ListCountFact, { kind: 'estimate' }> | undefined
 
+export interface OccurrenceSolveOptions extends Pick<SolveOptions, 'fileFacts'> {
+  readonly estimateOf?: OccurrenceListCountEstimate
+}
+
 function projectTypeThroughRegionInputs(document: WorkflowDocument, link: EffectiveLink, type: TypeExpr): TypeExpr {
   if (link.identity.kind !== 'parentLeg') return type
   let graph = document.graphs[document.root]
@@ -35,7 +39,7 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, link: Effect
   return projected
 }
 
-function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver, estimateOf?: OccurrenceListCountEstimate) {
+function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver, options: OccurrenceSolveOptions) {
   const resolveDocumentNode = documentNodeResolver(document, resolve)
   const types = new Map<EffectiveLinkIdentity, TypeExpr>()
   type ProjectionSolve = {
@@ -106,7 +110,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     return fact?.kind === 'known' ? fact.count : undefined
   }
   const outputListCountEstimateOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountEstimateOf']> => (node, port) => {
-    if (subgraphDefIdOf(graph.nodes[node]?.type ?? '') === undefined) return estimateOf?.(path, node, port)
+    if (subgraphDefIdOf(graph.nodes[node]?.type ?? '') === undefined) return options.estimateOf?.(path, node, port)
     const fact = outputListCountFactOf(graph, path, node, port)
     return fact?.kind === 'estimate' ? fact : undefined
   }
@@ -162,6 +166,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       }
     }
     const result = solveGraphTypes(solveGraph, resolve, {
+      ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
       projectedInputs: constraintsOf(effective, solveGraph),
@@ -177,8 +182,8 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
-export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology | undefined, graph: GraphDef, instancePath: readonly NodeId[] | undefined, estimateOf?: OccurrenceListCountEstimate) {
-  const solver = occurrenceTypeSolver(document, resolve, estimateOf)
+export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology | undefined, graph: GraphDef, instancePath: readonly NodeId[] | undefined, options: OccurrenceSolveOptions = {}) {
+  const solver = occurrenceTypeSolver(document, resolve, options)
   return {
     constraints: solver.constraintsOf(topology, graph),
     types: solver.types,
@@ -190,6 +195,6 @@ export function projectedParentTypes(document: WorkflowDocument, resolve: Schema
 }
 
 /** Solve one occurrence without sharing its incoming constraints with sibling instances. */
-export function solveOccurrenceTypes(document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly NodeId[], estimateOf?: OccurrenceListCountEstimate): SolveResult | undefined {
-  return occurrenceTypeSolver(document, resolve, estimateOf).solve(graphId, instancePath)?.result
+export function solveOccurrenceTypes(document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly NodeId[], options: OccurrenceSolveOptions = {}): SolveResult | undefined {
+  return occurrenceTypeSolver(document, resolve, options).solve(graphId, instancePath)?.result
 }
