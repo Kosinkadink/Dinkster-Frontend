@@ -115,6 +115,12 @@ export class ProblemFixes {
     return live.map(({ key, offered }) => {
       const previous = offers.get(key)
       if (previous !== undefined) {
+        if (offered.kind === 'rule' && previous.offered.kind === 'rule' &&
+          (offered.label !== previous.offered.label || offered.message !== previous.offered.message)) {
+          const updated = { ...previous, offered: { ...previous.offered, label: offered.label, message: offered.message } }
+          offers.set(key, updated)
+          return updated
+        }
         if (offered.kind !== 'save-targets' || previous.offered.kind !== 'save-targets' || previous.state === 'storing' ||
           offered.defaultMount === previous.offered.defaultMount && offered.defaultReady === previous.offered.defaultReady &&
           saveTargetStamp(offered.fixes) === saveTargetStamp(previous.offered.fixes)) return previous
@@ -128,6 +134,23 @@ export class ProblemFixes {
       offers.set(key, fix)
       return fix
     })
+  }
+
+  /** Only a presentation overlay may rebase a still-current offer, never a workflow edit. */
+  refreshRulePresentation(tab: Tab, before: readonly StoredProblemFix[]): void {
+    const offers = this.offers.get(tab.store)
+    if (offers === undefined) return
+    const previousLive = new Map(before.map((fix) => [problemFixKey(fix), fix]))
+    for (const offered of this.app.scanTabProblemFixes(tab)) {
+      if (offered.kind !== 'rule') continue
+      const key = problemFixKey(offered)
+      const previous = offers.get(key)
+      if (previous?.offered.kind !== 'rule' || previous.state === 'storing') continue
+      const stillCurrent = previous.state === 'offered' && previous.offered.stamp === previousLive.get(key)?.stamp
+      offers.set(key, { ...previous, offered: stillCurrent ? offered
+        : { ...previous.offered, label: offered.label, message: offered.message } })
+    }
+    this.changed.update((value) => value + 1)
   }
 
   forProblem(tab: Tab, diagnostic: Diagnostic): ProblemFix | undefined {
