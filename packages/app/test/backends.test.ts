@@ -141,6 +141,42 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('retires a catalog read when account discovery changes its principal and still reports current failures', async () => {
+    let finishCatalog!: (response: Response) => void
+    let failCatalog = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://test').pathname
+      if (path === '/api/account') return Response.json({ available: true, canStartSignIn: true,
+        signInUnavailableReason: null, signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local-account' })
+      if (path === '/api/nodes') {
+        if (failCatalog) return new Response(null, { status: 500 })
+        return new Promise<Response>((resolve) => { finishCatalog = resolve })
+      }
+      return Response.json({})
+    })
+    const backend = app.backends.get()[0]!
+    if (backend.protocol !== 'dinkster') throw new Error('native backend expected')
+    const initial = app.refreshBackendSchemas(backend)
+    await vi.waitFor(() => expect(finishCatalog).toBeTypeOf('function'))
+    await backend.connection.accountStatus()
+    finishCatalog(Response.json(nodesPayload))
+    await initial
+    expect(backend.registry.get()).toBeUndefined()
+    expect(app.problems.get().filter(problem => problem.code === 'schema.fetchFailed')).toEqual([])
+
+    const current = app.refreshBackendSchemas(backend)
+    await Promise.resolve()
+    finishCatalog(Response.json(nodesPayload))
+    await current
+    expect(backend.registry.get()?.schemas.has('comfy.EmptyImage')).toBe(true)
+    expect(backend.schemaState.get()).toEqual({ status: 'ready' })
+
+    failCatalog = true
+    await app.refreshBackendSchemas(backend)
+    expect(backend.schemaState.get().status).toBe('error')
+    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed' }))
+  })
+
   it('drops lookup, choice and scoped answers when the engine reports another account', async () => {
     let principal = 'account-a'
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
