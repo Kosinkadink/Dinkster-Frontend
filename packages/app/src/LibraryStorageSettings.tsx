@@ -239,10 +239,9 @@ export function LibraryStorageSettings(props: {
     </Show>
     <Show when={status() && !status()?.policyAvailable}><ProductTextButton label={message('storageSettings.refresh')} onClick={() => { void refresh() }} /></Show>
     <Show when={confirmClear()}><ProductDialog title={message('storageSettings.confirmTitle')} onDismiss={() => setConfirmClear(false)}>
-      <Show when={!clearing()} fallback={<p class="dinkster-settings-note" role="status">{message('storageSettings.clearing')}</p>}>
       <ProductConfirmation consequence={message('storageSettings.confirmDescription', { size: bytes(status()?.reclaimableBytes ?? null) })} actionLabel={message('storageSettings.clear')} intent="remove"
+        pending={clearing()} pendingMessage={message('storageSettings.clearing')}
         onCancel={() => setConfirmClear(false)} onConfirm={() => { void clear() }} />
-      </Show>
     </ProductDialog></Show>
     </div>
     </ProductPageLoad>

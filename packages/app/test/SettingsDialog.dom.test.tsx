@@ -365,6 +365,7 @@ describe('SettingsDialog search', () => {
     clear().click()
     confirm().click()
     expect(confirm()).toBeUndefined()
+    expect(root.querySelector('dialog')?.textContent).toContain('Removes 113 bytes of files that no run or project is using. This cannot be undone.')
     expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
