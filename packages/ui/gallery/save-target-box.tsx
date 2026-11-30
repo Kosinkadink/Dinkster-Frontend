@@ -209,8 +209,8 @@ function SaveTargetExampleCard(props: {
         mountWired={example().wiredParts?.includes('mount') === true}
         prefixWired={example().wiredParts?.includes('name') === true}
         words={{
-          mount: example().foldout ? 'Mount' : t('saveTargetWidget.mount'),
-          prefix: example().foldout ? 'Name' : t('saveTargetWidget.prefix'),
+          mount: 'Mount',
+          prefix: 'Name',
           loading: t('saveTargetWidget.loading'),
           none: t('saveTargetWidget.none'),
           failed: t('saveTargetWidget.couldNotLoad'),
