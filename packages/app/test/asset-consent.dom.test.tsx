@@ -28,6 +28,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
   ]
   const requirements = answers.map((_, index) => ({ name: `model-${index}.safetensors`, kind: 'model/vae' }))
   let space: ModelDownloadSpace = { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 }
+  let linked = false
   const jobs = new Map<string, ModelDownloadJob>()
   jobs.set('0', { ...requirements[0]!, jobId: '0', status: 'completed', received: 2048, size: 2048,
     project: 'studio', provider: 'huggingface', source: 'https://huggingface.co/example/model', repo: 'example/model',
@@ -58,7 +59,9 @@ it('renders plan answers, selected filesystem capacity, and independent download
           provider: 'huggingface', source: 'https://huggingface.co/example/model/resolve/main/' + requirement.name,
           repo: 'example/model', revision: 'a'.repeat(40), file: requirement.name, sha256: 'b'.repeat(64),
           size: index === 1 ? 600 : 500, license: 'Apache-2.0', destination: (moved ? '/portable/vae/' : `/models/root-${index}/`) + requirement.name,
-          mount: moved ? 'portable-vae' : `root-${index}`, destinationSpace: moved ? { status: 'available', filesystem: 'portable', freeBytes: 100 } : space,
+          mount: moved ? 'portable-vae' : `root-${index}`, destinationSpace: moved
+            ? { status: 'available', filesystem: 'portable', freeBytes: 100 }
+            : linked && index === 2 ? { status: 'available', filesystem: 'linked-volume', freeBytes: 100 } : space,
         })
       }
       if (path.endsWith('/start')) {
@@ -117,7 +120,15 @@ it('renders plan answers, selected filesystem capacity, and independent download
       expect(root.textContent).toContain(reason)
     expect(button('Download 2 models').disabled).toBe(true)
     expect(root.textContent).toContain('1000 B free')
-    expect(root.textContent).toContain('Save somewhere else or untick some models.')
+    expect(root.querySelector('.dinkster-model-download-footer [role="status"]')?.textContent).toBe('1.1 KB to download, 1000 B free. Save somewhere else or untick some models.')
+    linked = true
+    await slot.get()!.reviewModel!(2)
+    expect(root.querySelector('.dinkster-model-download-destination')?.textContent).toContain('1000 B free')
+    expect(root.querySelector('.dinkster-model-download-destination')?.textContent).not.toContain('1.1 KB free')
+    expect(root.querySelector('.dinkster-model-download-footer [role="status"]')?.textContent).toBe('root-2 needs 500 B, 100 B free. Save somewhere else or untick some models.')
+    expect(button('Download 2 models').disabled).toBe(true)
+    linked = false
+    await slot.get()!.reviewModel!(2)
     button('Select none').click()
     expect(button('Download 0 models').disabled).toBe(true)
     expect(rows().filter((row) => row.querySelector<HTMLInputElement>('input')?.checked)).toHaveLength(0)

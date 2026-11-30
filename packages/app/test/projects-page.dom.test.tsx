@@ -832,7 +832,7 @@ it('explains a failed open with the project name and tries again on the installa
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
-  expect(row.querySelector('[title="port 3639 is taken"]')).not.toBeNull()
+  expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
   const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
   again.click()
   expect(navigation.openProject).toHaveBeenCalledWith('p-valley', nightly, 'Valley matte paintings')
@@ -1083,12 +1083,41 @@ it('does not open a project when the process cannot say which installation it ru
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
-  const open = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
-  expect(open.getAttribute('aria-disabled')).toBe('true')
-  expect(open.getAttribute('data-tooltip-label')).toBe('Could not read installations')
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   expect(document.body.textContent).not.toContain('No installation')
-  open.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
+})
+
+it('offers setup for each selected project and offers Open only after setup completes', async () => {
+  let found: readonly PageInstallation[] = []
+  let settingUp = false
+  const navigation = shell()
+  const data = {
+    ...source(projects.slice(0, 2)),
+    installations: async () => ({ all: found, settingUp }),
+  }
+  render(() => <ProjectsView shell={navigation} source={data} />, document.body)
+  await settle()
+  for (const row of document.querySelectorAll<HTMLElement>('[data-project-selection]')) {
+    row.click()
+    await settle()
+    expect(document.querySelector('h2')?.textContent).toBe(row.textContent?.split(/Opened|Never opened/)[0])
+    expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('Set up Dinkster')
+    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+    expect(document.querySelector('[aria-label="Project actions"]')).not.toBeNull()
+  }
+  found = [stable]
+  settingUp = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  settingUp = false
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+  expect(navigation.openProject).toHaveBeenCalledWith('p-bookshop', stable, 'Bookshop diorama')
 })
 
 it.each([
@@ -1168,7 +1197,7 @@ it('keeps projects readable and restorable without an installation, but cannot o
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
-  expect(document.querySelector('[data-testid="projects-open"]')?.getAttribute('aria-disabled')).toBe('true')
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   const tile = document.querySelector<HTMLButtonElement>('.dinkster-tile')!
   expect(tile.disabled).toBe(true)
   expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
