@@ -113,12 +113,7 @@ async function openPalette(page: Page, edge = false): Promise<void> {
   const point = edge
     ? { x: box.x + Math.max(1, box.width - 12), y: box.y + Math.max(1, box.height - 12) }
     : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await canvas.dispatchEvent('dblclick', {
-    bubbles: true,
-    button: 0,
-    clientX: point.x,
-    clientY: point.y,
-  })
+  await page.mouse.dblclick(point.x, point.y)
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
