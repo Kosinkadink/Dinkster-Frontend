@@ -29,6 +29,7 @@ import {
   asNodeId,
   asPortId,
   asPromptId,
+  uuidv4,
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
@@ -784,7 +785,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
 }
 
 const randomWorkspaceId = (prefix: string): string =>
-  `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`
+  `${prefix}-${uuidv4()}`
 
 const sharedBackendClientId = (): string => {
   // Scoped per project: backend jobs and event sockets are keyed by this id,
@@ -3889,7 +3890,7 @@ export class AppState {
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
@@ -4137,7 +4138,7 @@ export class AppState {
       order.length === oldOrder.length && order.every((id, index) => oldOrder[index] === id) &&
       beforeActive === afterActive) return undefined
     return {
-      opId: `${this.workspaceActorId}-tabs-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+      opId: `${this.workspaceActorId}-tabs-${uuidv4()}`,
       actorId: this.workspaceActorId,
       sequence: this.workspaceMutationSequence++,
       baseRevision: this.workspaceCausalRevision,
@@ -7978,7 +7979,7 @@ export class AppState {
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
-      this.setSavedWorkflow(tab.id, { token: globalThis.crypto.randomUUID() })
+      this.setSavedWorkflow(tab.id, { token: uuidv4() })
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -8587,9 +8588,9 @@ export class AppState {
   private async acknowledgeSavedWorkflow(tab: Tab, record: LibraryRecord, baseUrl: string, sourceDigest: string, sourceTitle: string): Promise<void> {
     const previous = this.savedWorkflows.get(tab.id)
     const saved: WorkspaceSavedWorkflow = {
-      token: globalThis.crypto.randomUUID(), recordId: record.id, revision: record.revision, baseUrl,
+      token: uuidv4(), recordId: record.id, revision: record.revision, baseUrl,
       ownershipToken: previous?.recordId === record.id && previous.baseUrl === baseUrl
-        ? previous.ownershipToken! : globalThis.crypto.randomUUID(),
+        ? previous.ownershipToken! : uuidv4(),
       title: sourceTitle, sourceDigest,
     }
     this.setSavedWorkflow(tab.id, saved)
@@ -8650,7 +8651,7 @@ export class AppState {
       if (!available && ownsCached()) {
         // A removed or moved record must not be overwritten by a recovered draft.
         this.libraryLinks.delete(cached.id)
-        this.setSavedWorkflow(cached.id, { token: globalThis.crypto.randomUUID() })
+        this.setSavedWorkflow(cached.id, { token: uuidv4() })
         this.syncWorkspaceTabs()
         if (!dirty) {
           this.closeTab(cached.id)
@@ -8662,7 +8663,7 @@ export class AppState {
     if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
       this.markTabClean(tab.id)
       this.syncWorkspaceTabs()
