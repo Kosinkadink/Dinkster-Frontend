@@ -294,6 +294,55 @@ it('carries independent counts through nested occurrence wires without using an 
   expect(counts('second')).toEqual([5, 5, 5])
 })
 
+it('keeps held count estimates and their provenance on wires through independent occurrences', () => {
+  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+  const other = { ...asset, digest: `blake3:${'b'.repeat(64)}` }
+  const frames = parseDinksterSchema('Frames', { body: [
+    { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
+    { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true,
+      default: 0, widget: { type: 'INT' }, automatic: { formula: 'frames(file)' } },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } }, listCount: { formula: 'count' } },
+  ] } as never).schema!
+  const document = docOf({
+    g0: { nodes: { a: { type: '#body', values: { file: asset } }, b: { type: '#body', values: { file: other } },
+      sinkA: { type: 'Sink' }, sinkB: { type: 'Sink' } },
+    links: [[['a', 'result'], ['sinkA', 'in']], [['b', 'result'], ['sinkB', 'in']]] },
+    body: { nodes: { frames: { type: 'Frames' }, sink: { type: 'Sink' } },
+      reroutes: ['route'], links: [[['frames', 'out'], { reroute: 'route' }], [{ reroute: 'route' }, ['sink', 'in']]],
+      boundary: { inputs: [{ id: 'file', binds: { kind: 'port', node: 'frames', port: 'file' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'frames', port: 'out' } }] } },
+  })
+  const before = JSON.stringify(document)
+  const resolve = documentResolver(document, (type) => type === 'Frames' ? frames : schemas[type])
+  const scene = (node?: string, runCount?: number, held = true) => buildScene({ document, resolve,
+    graphId: node === undefined ? 'g0' : 'body', tokens: defaultTokens, measure, widgetMeasure,
+    ...(node === undefined ? {} : {
+      occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId(node)]),
+    }),
+    fileFacts: (digest) => held ? { frames: digest === asset.digest ? 7 : 0 } : undefined,
+    ...(runCount === undefined ? {} : { listCountEstimateOf: () => ({ kind: 'estimate', count: runCount, sources: ['last-run'] }) }),
+  })
+  expect(scene().links.map((link) => link.listCountFact)).toEqual([
+    { kind: 'estimate', count: 7, sources: ['asset'] }, { kind: 'estimate', count: 0, sources: ['asset'] },
+  ])
+  for (const [node, count] of [['a', 7], ['b', 0]] as const) {
+    const wires = scene(node).links.filter((link) => link.fromType?.kind === 'list')
+    expect(wires.length).toBeGreaterThan(1)
+    for (const wire of wires) {
+      expect(wire.listCountFact).toEqual({ kind: 'estimate', count, sources: ['asset'] })
+      expect(wire.listCount).toBeUndefined()
+    }
+  }
+  expect(scene('a', 7).links.find((link) => link.fromType?.kind === 'list')?.listCountFact)
+    .toEqual({ kind: 'estimate', count: 7, sources: ['asset', 'last-run'] })
+  expect(scene('a', 3).links.every((link) => link.listCountFact === undefined)).toBe(true)
+  expect(scene('a', 3, false).links.find((link) => link.fromType?.kind === 'list')?.listCountFact)
+    .toEqual({ kind: 'estimate', count: 3, sources: ['last-run'] })
+  expect(scene('a', undefined, false).links.every((link) => link.listCountFact === undefined)).toBe(true)
+  expect(JSON.stringify(document)).toBe(before)
+})
+
 it('counts scalar arrivals into joined lists without treating region iterations as inner list items', () => {
   const text: TypeExpr = { kind: 'concrete', name: 'STRING' }
   const texts: TypeExpr = { kind: 'list', element: text }
