@@ -95,6 +95,12 @@ export interface NodeProgress {
   /** 0..1 when determinate. */
   readonly value?: number
   readonly max?: number
+  /** The actual report, including indeterminate progress and phase text. */
+  readonly report?: {
+    readonly step?: number
+    readonly total?: number
+    readonly text?: string
+  }
   /**
    * For 'skipped': 'node_id/output_id' of the ROOT producer that decided no
    * value exists. Render skip explanations against THAT producer, not this
@@ -316,6 +322,9 @@ export type NormalizedEvent =
       readonly runtimeNodeId?: string
       readonly level: 'info' | 'warning'
       readonly message: string
+      readonly code?: string
+      /** Opaque identity of one captured console line, scoped to node and stream. */
+      readonly rewriteId?: string
       /** Backend emit time, epoch milliseconds (wire ts is float seconds). */
       readonly emittedAt?: number
       /** How the record was captured; absent for explicit report_log calls. */

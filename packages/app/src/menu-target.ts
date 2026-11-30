@@ -7,7 +7,7 @@
  */
 
 import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
-import { boundaryItems, constructsOf, coreCommandRegistry, createTransactionBuilder, effectiveOccurrenceTopology, executeCommand, isPortEndpoint, outputsOf, supportsExpressionMirror, supportsGlslMirror, supportsOutputRepresentation, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, constructsOf, coreCommandRegistry, createTransactionBuilder, effectiveOccurrenceTopology, executeCommand, isPortEndpoint, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -292,26 +292,6 @@ export function previewCapabilityOf(
   return (nodeType) => resolve(nodeType)?.emitsPreviews === true
 }
 
-/**
- * Mirror-estimate capability callback for menu gating: whether a node
- * type's schema declares a mirror this frontend can evaluate locally. No
- * wire gating: mirror declarations carry their own support checks, and a
- * catalog without them simply yields no capable nodes.
- */
-export function mirrorCapabilityOf(
-  resolve: ((nodeType: string) => NodeSchema | undefined) | undefined,
-): ((nodeType: string) => boolean) | undefined {
-  if (resolve === undefined) return undefined
-  return (nodeType) => {
-    const schema = resolve(nodeType)
-    return schema !== undefined && (
-      supportsExpressionMirror(schema) ||
-      supportsGlslMirror(schema) ||
-      outputsOf(schema).some((output) => supportsOutputRepresentation(output.represents))
-    )
-  }
-}
-
 /** Build the one menu context consumed by both canvas right-click and More. */
 export function canvasMenuContext(input: {
   readonly doc: WorkflowDocument
@@ -327,8 +307,6 @@ export function canvasMenuContext(input: {
   readonly nodeHasDocs?: boolean
   /** Live-preview capability by node type; omitted = unknown (menu everywhere). */
   readonly previewCapable?: (nodeType: string) => boolean
-  /** Mirror-estimate capability by node type; omitted = unknown (menu hidden). */
-  readonly mirrorCapable?: (nodeType: string) => boolean
   /** Node schemas by type, for items that read a node's rows. */
   readonly resolve?: (nodeType: string) => NodeSchema | undefined
   readonly shortcuts?: Readonly<Record<string, string>>
@@ -339,7 +317,6 @@ export function canvasMenuContext(input: {
     ...(input.nodeDisplayName !== undefined ? { nodeDisplayName: input.nodeDisplayName } : {}),
     ...(input.nodeHasDocs !== undefined ? { nodeHasDocs: input.nodeHasDocs } : {}),
     ...(input.previewCapable !== undefined ? { previewCapable: input.previewCapable } : {}),
-    ...(input.mirrorCapable !== undefined ? { mirrorCapable: input.mirrorCapable } : {}),
     ...(input.resolve !== undefined ? { resolve: input.resolve } : {}),
     ...(input.shortcuts !== undefined ? { shortcuts: input.shortcuts } : {}),
     graphId: input.graphId,
@@ -380,8 +357,6 @@ export function widgetMenuTarget(
 /** Canvas hit -> plain menu target. */
 export function menuTargetOf(hit: Hit): MenuTarget {
   switch (hit.kind) {
-    case 'button':
-      return { kind: 'button', nodeId: hit.node.id, buttonId: hit.row.buttonId }
     case 'empty':
       return { kind: 'canvas' }
     case 'link':
@@ -426,12 +401,29 @@ export function menuTargetOf(hit: Hit): MenuTarget {
           ? { synthetic: true as const }
           : {}),
       }
-    case 'widget':
+    case 'widget': {
       // A field on a subgraph's Inputs panel belongs to the panel, which has
-      // no menu of its own. An editor row stores nothing of its own: it opens
-      // the node's menu.
+      // no menu of its own. Save targets reset their parts together; other
+      // editor rows open the node's menu.
       if (hit.bnode !== undefined) return { kind: 'canvas' }
-      return hit.row.editor === true ? { kind: 'node', nodeId: hit.node.id } : widgetMenuTarget(hit.node.id, hit.row)
+      if (hit.row.viewId === 'core.saveTarget')
+        return { kind: 'saveTarget', nodeId: hit.node.id, inputId: hit.row.inputId }
+      if (hit.row.editor === true) return { kind: 'node', nodeId: hit.node.id }
+      const index = hit.node.layout.rows.indexOf(hit.row)
+      const line = hit.node.layout.lines?.find((line) => index >= line.first && index <= line.last)
+      return {
+        ...widgetMenuTarget(hit.node.id, hit.row),
+        ...(line === undefined ? {} : { line: { key: line.key, folded: line.folded } }),
+      }
+    }
+    case 'line':
+      return { kind: 'line', nodeId: hit.node.id, key: hit.line.key, folded: hit.line.folded }
+    case 'button': {
+      const index = hit.node.layout.rows.indexOf(hit.row)
+      const line = hit.node.layout.lines?.find((line) => index >= line.first && index <= line.last)
+      return line === undefined ? { kind: 'button', nodeId: hit.node.id, buttonId: hit.row.buttonId }
+        : { kind: 'line', nodeId: hit.node.id, key: line.key, folded: line.folded }
+    }
     case 'growth':
       return { kind: 'growth', nodeId: hit.node.id, construct: hit.row.construct }
     case 'section':

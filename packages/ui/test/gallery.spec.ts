@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
+import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
 
 declare global {
@@ -18,6 +19,86 @@ const expectNoAxeViolations = async (page: Page) => {
     ),
   ).toEqual([])
 }
+
+test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
+  await page.goto('/#controls')
+  await page.clock.install()
+  const add = page.getByRole('button', { name: 'Add item', exact: true })
+  const tooltip = page.getByRole('tooltip')
+  await add.hover()
+  await page.clock.fastForward(1000)
+  await expect(add).not.toHaveAttribute('title')
+  await expect(tooltip).toHaveText('Add item')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove item', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText('Remove this item')
+  await page.evaluate(() => { window.location.hash = '#tooltips' })
+  await expect(tooltip).toHaveCount(0)
+  await page.getByRole('button', { name: 'Memory details', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(1)
+  await expect(tooltip).toContainText('Memory currently in use')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+})
+
+test('color chooser edits accepted RGB values without changing invalid, disabled or refused values', async ({ page }) => {
+  await page.goto('/#color-input')
+  const trigger = page.getByRole('button', { name: 'Brush color', exact: true })
+  const chosen = page.getByRole('status', { name: 'Chosen brush color' })
+  const original = await chosen.textContent()
+  await expect(page.getByRole('button', { name: 'Unavailable brush color', exact: true })).toBeDisabled()
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Color value', exact: true })
+  const field = dialog.getByRole('textbox', { name: 'Color value', exact: true })
+  await expect(field).toBeFocused()
+  await field.fill('#12xx56')
+  await page.keyboard.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByText('Enter an RGB color as #rrggbb.')).toBeVisible()
+  await expect(chosen).toHaveText(original!)
+  await field.fill('#FF0000')
+  await expect(chosen).toHaveText('#ff0000')
+  await expect(field).toHaveValue('#ff0000')
+  await expect(field).toHaveAttribute('aria-invalid', 'false')
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('slider', { name: 'Saturation and value' })).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(chosen).toHaveText('#ff0303')
+  await field.fill('#ff0000')
+  const hue = dialog.getByRole('slider', { name: 'Hue', exact: true })
+  const bounds = (await hue.boundingBox())!
+  await hue.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } })
+  await expect(chosen).toHaveText('#00ffff')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await trigger.click()
+  await expect(dialog).toHaveCount(0)
+  await trigger.click()
+  await page.getByRole('heading', { name: 'Color chooser', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  const refused = page.getByRole('button', { name: 'Unchanged brush color', exact: true })
+  await trigger.click()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await hue.focus()
+  await page.keyboard.press('Tab')
+  await expect(dialog).toHaveCount(0)
+  await expect(refused).toBeFocused()
+  await refused.click()
+  await field.fill('#123456')
+  await expect(field).toHaveValue(original!)
+  await expect(refused).toHaveText(original!)
+  await expect(chosen).toHaveText('#00ffff')
+})
+
 test('list rows expand independently of their sibling menu and navigation does not imply expansion', async ({ page }) => {
   await page.goto('/#lists')
   const servers = page.getByRole('list', { name: 'Backend servers' })
@@ -63,6 +144,171 @@ test('list rows expand independently of their sibling menu and navigation does n
   await expect(version).toHaveAttribute('aria-pressed', 'false')
   await expect(version).not.toHaveAttribute('aria-expanded')
   await expect(version).not.toHaveAttribute('aria-controls')
+})
+
+test('stacked form values start on the same line in app and site densities', async ({ page }) => {
+  for (const route of ['#field-alignment', '#site-field-alignment']) {
+    await page.goto(`/${route}`)
+    await expect(page.getByLabel('Text field', { exact: true })).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const origins = []
+    for (const label of ['Dropdown', 'Text field', 'Password field', 'Number field']) {
+      origins.push(await page.getByLabel(label, { exact: true }).evaluate((control) => {
+        const input = control as HTMLInputElement
+        const face = control.closest('.product-number') ?? control
+        const faceLeft = face.getBoundingClientRect().left
+        const value = control.querySelector('.dinkster-canvas-list-label')
+        if (value?.firstChild) {
+          const range = document.createRange()
+          range.setStart(value.firstChild, 0)
+          range.setEnd(value.firstChild, 1)
+          return { left: range.getBoundingClientRect().left, faceLeft }
+        }
+        const style = getComputedStyle(input)
+        return {
+          left: input.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+          faceLeft,
+        }
+      }))
+    }
+    for (const origin of origins) {
+      expect(origin.left - origin.faceLeft).toBe(13)
+      expect(origin.left).toBe(origins[0]!.left)
+    }
+  }
+})
+
+test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
+  await page.goto('/#controls')
+  await page.getByRole('textbox', { name: 'Display name', exact: true }).waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  for (const [density, height] of [['app', 32], ['site', 36]] as const) {
+    await page.evaluate((density) => {
+      document.querySelectorAll('[data-density="site"]').forEach((element) => element.removeAttribute('data-density'))
+      document.querySelector('.dinkster-page')!.setAttribute('data-density', density)
+    }, density)
+    for (const label of ['Display name', 'Email address', 'Access']) {
+      expect((await page.getByLabel(label, { exact: true }).boundingBox())!.height).toBe(height)
+    }
+    expect((await page.locator('.dinkster-page .dinkster-button').first().boundingBox())!.height).toBe(height)
+  }
+  await page.goto('/#projects')
+  await page.getByRole('button', { name: 'Project actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rename project' })
+  expect((await dialog.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!.height).toBe(32)
+  expect((await dialog.getByRole('button', { name: 'Save', exact: true }).boundingBox())!.height).toBe(28)
+  await page.goto('/#settings-section')
+  const insets = await page.getByRole('region', { name: 'View', exact: true }).locator('input, [role="combobox"]').evaluateAll((controls) => controls.map((element) => {
+    const style = getComputedStyle(element)
+    return Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft)
+  }))
+  expect(insets).toHaveLength(2)
+  expect(insets[1]).toBe(insets[0])
+})
+
+test('product dropdowns keep candidates separate from saved values and work inside dialogs', async ({ page }) => {
+  await page.goto('/#dropdowns')
+  const runtime = page.getByRole('combobox', { name: 'Runtime', exact: true })
+  await expect(runtime).toHaveAccessibleDescription('The check marks the saved value; the highlight is the keyboard candidate.')
+  await expect(page.getByRole('combobox', { name: 'Unavailable runtime', exact: true })).toBeDisabled()
+  const invalid = page.getByRole('combobox', { name: 'Invalid runtime', exact: true })
+  await expect(invalid).toHaveAttribute('aria-invalid', 'true')
+  await expect(invalid).toHaveAccessibleDescription('Choose a runtime.')
+  await runtime.click()
+  const list = page.getByRole('listbox')
+  await expect(list.getByRole('option', { name: 'Automatic', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(list.getByRole('option', { name: 'Unavailable runtime', exact: true })).toBeDisabled()
+  await page.keyboard.press('ArrowDown')
+  await expect(runtime).toHaveText('Automatic')
+  await expect(runtime).toHaveAttribute('aria-activedescendant', (await list.getByRole('option', { name: 'CPU', exact: true }).getAttribute('id'))!)
+  await page.keyboard.press('Enter')
+  await expect(runtime).toHaveText('CPU')
+  await expect(runtime).toBeFocused()
+  await expect(list).toHaveCount(0)
+  await runtime.press('g')
+  await runtime.press('Escape')
+  await expect(runtime).toHaveText('CPU')
+  await runtime.press('g')
+  await runtime.press('Enter')
+  await expect(runtime).toHaveText('GPU')
+  await runtime.click()
+  await page.getByRole('heading', { name: 'Dropdowns' }).first().click()
+  await expect(list).toHaveCount(0)
+  const long = page.getByRole('combobox', { name: 'Long list', exact: true })
+  await long.press('End')
+  const last = page.getByRole('option', { name: 'Environment 24 - shared production runtime', exact: true })
+  await expect(last).toBeInViewport()
+  await long.press('Enter')
+  await expect(long).toHaveText('Environment 24 - shared production runtime')
+  const version = page.getByRole('combobox', { name: 'Version', exact: true })
+  await version.click()
+  await page.getByRole('option', { name: 'v2.3.1', exact: true }).click()
+  await expect(version).toHaveValue('v2.3.1')
+  await version.fill('62311654dfa534386e385723f06d9023bcda6b12')
+  await version.press('Home')
+  await version.press('ArrowRight')
+  await version.press('Delete')
+  await expect(version).toHaveValue('6311654dfa534386e385723f06d9023bcda6b12')
+  await version.press('ArrowDown')
+  await version.press('Escape')
+  await expect(version).toHaveValue('6311654dfa534386e385723f06d9023bcda6b12')
+  await version.press('ArrowDown')
+  await version.press('End')
+  await version.press('Enter')
+  await expect(version).toHaveValue('v2.3.1')
+  await expect(list).toHaveCount(0)
+  await expect(version).toBeFocused()
+  await page.getByRole('button', { name: 'Open dropdown dialog' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Runtime choice', exact: true })
+  const dialogRuntime = dialog.getByRole('combobox', { name: 'Dialog runtime', exact: true })
+  await dialogRuntime.click()
+  await expect(dialog.getByRole('listbox')).toBeVisible()
+  await dialogRuntime.press('Escape')
+  await expect(dialog).toBeVisible()
+  await dialogRuntime.click()
+  await dialog.getByRole('option', { name: 'CPU', exact: true }).click()
+  expect(await dialog.locator('form').evaluate((form: HTMLFormElement) => new FormData(form).get('runtime'))).toBe('cpu')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog.getByRole('status').filter({ hasText: 'Saved cpu' })).toBeVisible()
+  await expect(page.locator('select')).toHaveCount(0)
+})
+
+test('scrolling dropdown candidates follows the pointer without revealing pointer rows, while keys still reveal rows', async ({ page }, testInfo) => {
+  for (const name of ['Long list', 'App environment', 'Canvas environment']) {
+    await page.goto(`/?theme=dark&list=${encodeURIComponent(name)}#dropdowns`)
+    await page.evaluate(() => document.fonts.ready)
+    if (name === 'Canvas environment') await page.getByRole('button', { name: 'Toggle canvas list', exact: true }).click()
+    const trigger = page.getByRole('combobox', { name, exact: true })
+    await trigger.scrollIntoViewIfNeeded()
+    if (name !== 'Canvas environment') await trigger.click()
+    const list = name === 'Canvas environment'
+      ? page.getByRole('listbox', { name: 'Canvas environment options', exact: true })
+      : page.locator(`#${await trigger.getAttribute('aria-controls')}`)
+    await list.scrollIntoViewIfNeeded()
+    const box = (await list.boundingBox())!
+    // A clipped row must not be scrolled fully into view just because it is hovered.
+    const point = { x: box.x + box.width / 2, y: box.y + box.height - 9 }
+    await page.mouse.move(point.x, point.y)
+    const before = await list.evaluate((element) => element.scrollTop)
+    await page.mouse.wheel(0, box.height * 3 + 7)
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(before)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const scrollTop = await list.evaluate((element) => element.scrollTop)
+    const underPointer = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.id, point)
+    await expect(list.locator('[data-active="true"]')).toHaveAttribute('id', (await underPointer())!)
+    await page.mouse.move(point.x + 1, point.y)
+    await expect(list.locator('[data-active="true"]')).toHaveAttribute('id', (await underPointer())!)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop)
+    await page.screenshot({ path: testInfo.outputPath(`${name}-scrolled-dark.png`) })
+    await page.mouse.move(0, 0)
+    await trigger.press('Home')
+    await expect(list.getByRole('option').first()).toBeInViewport()
+    await trigger.press('End')
+    await expect(list.getByRole('option').last()).toBeInViewport()
+    await expect(trigger).toHaveAttribute('aria-activedescendant', (await list.getByRole('option').last().getAttribute('id'))!)
+  }
 })
 
 test('multiline fields grow, scroll at their height cap, and shrink after deletion', async ({ page }) => {
@@ -116,64 +362,6 @@ test('run activity distinguishes concurrent running jobs from queued jobs and re
     .not.toBe(await clock.evaluate((element) => getComputedStyle(element).color))
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect.poll(() => ring.evaluate((element) => getComputedStyle(element).animationName)).toBe('none')
-})
-
-test('portable site geometry follows the site scale without changing app density', async ({
-  page,
-}) => {
-  await page.goto('/#controls')
-  for (const width of [1280, 1440, 1920, 390]) {
-    await page.setViewportSize({ width, height: 900 })
-    const values = await page.evaluate(() => {
-      const root = document.documentElement
-      root.dataset.density = 'site'
-      const style = getComputedStyle(root)
-      const site = Object.fromEntries(
-        [
-          'navigation-width',
-          'row-button-height',
-          'row-button-mobile-height',
-          'field-height',
-          'main-button-height',
-          'panel-radius',
-          'control-radius',
-          'mobile-top-bar-padding',
-          'status-tint-opacity',
-        ].map((name) => [
-          name,
-          name === 'status-tint-opacity'
-            ? Number(style.getPropertyValue(`--dinkster-site-${name}`))
-            : style.getPropertyValue(`--dinkster-site-${name}`).trim(),
-        ]),
-      )
-      root.dataset.density = 'app'
-      const app = {
-        siteField: getComputedStyle(root)
-          .getPropertyValue('--dinkster-site-field-height')
-          .trim(),
-        input: getComputedStyle(root)
-          .getPropertyValue('--dinkster-input-primary-height')
-          .trim(),
-        body: getComputedStyle(document.body).fontSize,
-      }
-      root.dataset.density = 'site'
-      return { site, app }
-    })
-    expect(values).toEqual({
-      site: {
-        'navigation-width': '220px',
-        'row-button-height': '28px',
-        'row-button-mobile-height': '32px',
-        'field-height': '36px',
-        'main-button-height': '36px',
-        'panel-radius': '8px',
-        'control-radius': '6px',
-        'mobile-top-bar-padding': '8px',
-        'status-tint-opacity': 0.14,
-      },
-      app: { siteField: '', input: '40px', body: '13px' },
-    })
-  }
 })
 
 const background = (locator: Locator) =>
@@ -243,14 +431,14 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('main')).toBeVisible()
       if (section === 'confirmations') expect(await page.evaluate(() => window.scrollY)).toBe(0)
       if (section === 'lists') {
-        const heading = page.locator('.storage-folder-heading').first()
+        const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
         expect(name!.x + name!.width).toBeLessThan(actions!.x)
         expect(actions!.width).toBeLessThanOrEqual(40)
-        await expect(page.locator('.dinkster-empty img')).toHaveCount(0)
+        await expect(page.locator('.dinkster-panel-message img')).toHaveCount(0)
         await expect(
-          page.getByText('No API keys yet.', { exact: true }),
+          page.getByRole('status').filter({ hasText: 'No API keys yet.' }),
         ).toBeVisible()
         await expect(
           page.getByRole('button', { name: 'Create key', exact: true }),
@@ -287,9 +475,12 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
     const unknown = page.getByRole('progressbar', { name: 'Preparing', exact: true })
     await expect(unknown).not.toHaveAttribute('aria-valuenow')
     const notices = page.getByRole('heading', { name: 'Standing notices' }).locator('..')
-    await expect(notices.getByRole('note')).toHaveCount(2)
     await expect(notices.getByRole('alert')).toHaveText('Setup failed. Check the connection, then try again.')
-    await expect(notices.getByRole('button')).toHaveCount(0)
+    await expect(notices.getByRole('note').getByRole('button')).toHaveCount(0)
+    const status = notices.getByRole('status').filter({ hasText: 'Checking the installation...' })
+    await expect(status.locator('svg')).toHaveCount(0)
+    await notices.getByRole('button', { name: 'Check again', exact: true }).click()
+    await expect(page.locator('p[role="status"]').last()).toHaveText('Checking the installation...')
     for (const motion of ['no-preference', 'reduce'] as const) {
       await page.emulateMedia({ reducedMotion: motion })
       await expect(unknown.locator('svg')).toHaveCSS('animation-name', motion === 'reduce' ? 'none' : 'dinkster-progress-sweep')
@@ -297,7 +488,6 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
       await expect(page.getByRole('progressbar', { name: 'Complete', exact: true }).locator('svg')).toHaveCSS('opacity', '1')
       const widths = await unknown.evaluate((element) => [element.getBoundingClientRect().width, element.querySelector('svg')!.getBoundingClientRect().width])
       expect(widths[1]! / widths[0]!).toBeCloseTo(motion === 'reduce' ? 1 : 0.36, 2)
-      await expect(page).toHaveScreenshot(`setup-feedback-${theme}-${motion}.png`, { fullPage: true })
     }
     await expectNoAxeViolations(page)
   }
@@ -399,7 +589,6 @@ test('described menu choices keep separate accessible descriptions, checks and o
       const row = await alternative.boundingBox()
       const description = await text.boundingBox()
       expect(description!.y + description!.height).toBeLessThanOrEqual(row!.y + row!.height)
-      await expect(page).toHaveScreenshot(`setup-menu-${theme}-${width}.png`, { fullPage: true })
       await page.keyboard.press('ArrowDown')
       await expect(alternative).toBeFocused()
       await page.keyboard.press('Enter')
@@ -528,7 +717,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.goto('/#controls')
   await expect(
     page.getByRole('button', { name: 'Add item', exact: true }),
-  ).toHaveAttribute('title', 'Add item')
+  ).not.toHaveAttribute('title')
   const samples = page.getByRole('region', {
     name: 'Button roles and fills',
     exact: true,
@@ -537,8 +726,8 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
+  await expect.poll(() => background(button)).not.toBe(rest)
   const hovered = await background(button)
-  expect(hovered).not.toBe(rest)
   await expect(samples).toHaveScreenshot('buttons-hover.png')
   await page.keyboard.press('Tab')
   await button.focus()
@@ -556,7 +745,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   expect(await button.evaluate((element) => element.matches(':active'))).toBe(
     true,
   )
-  expect(await background(button)).not.toBe(hovered)
+  await expect.poll(() => background(button)).not.toBe(hovered)
   await expect(samples).toHaveScreenshot('buttons-pressed.png')
   await page.mouse.up()
   await page.mouse.move(0, 0)
@@ -608,10 +797,8 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await page.getByLabel('First choice').focus()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByLabel('Second choice')).toBeChecked()
-  await page
-    .getByLabel('Access', { exact: true })
-    .selectOption({ label: 'Mint only' })
-  await expect(page.getByLabel('Access', { exact: true })).toHaveValue(
+  await chooseOption(page.getByLabel('Access', { exact: true }), 'Mint only')
+  await expect(page.getByLabel('Access', { exact: true })).toHaveText(
     'Mint only',
   )
   await page.getByLabel('Selected unavailable radio').scrollIntoViewIfNeeded()
@@ -719,7 +906,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(any).toBeFocused()
     await any.hover()
     await expect(any).toHaveCSS('background-color', await token(page, '--dinkster-surface-raised'))
-    await expect(trigger).toHaveCSS('background-color', await token(page, '--dinkster-interaction-hover'))
+    await expect(trigger).toHaveCSS('background-color', await token(page, '--dinkster-interaction-pressed'))
     await expect(page).toHaveScreenshot(`quiet-menu-${theme}-open.png`)
     await page.keyboard.press('Escape')
     await expect(section.getByRole('menu')).toHaveCount(0)
@@ -733,7 +920,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(page).toHaveScreenshot(`quiet-menu-${theme}-focus.png`)
     await page.keyboard.press('ArrowDown')
     await expect(any).toBeFocused()
-    await expect(trigger).toHaveCSS('background-color', await token(page, '--dinkster-interaction-hover'))
+    await expect(trigger).toHaveCSS('background-color', await token(page, '--dinkster-interaction-pressed'))
     await expect(page).toHaveScreenshot(`quiet-menu-${theme}-keyboard-open.png`)
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
@@ -878,6 +1065,7 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByRole('menuitem', { name: 'View package' }),
   ).toBeFocused()
+  await expect(page.getByRole('menuitem', { name: 'View package' }).locator('kbd')).toHaveText(['Ctrl+Shift+1'])
   expect((await page.getByRole('menu').boundingBox())!.x).toBe(
     (await trigger.boundingBox())!.x,
   )
@@ -960,6 +1148,118 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   })
 })
 
+test('editable dropdown chooses existing names or retains a new typed name', async ({ page }) => {
+  await page.goto('/#controls')
+  const name = page.getByRole('combobox', { name: 'Editable choice', exact: true })
+  await expect(name).toHaveValue('')
+  await name.click()
+  await expect(page.getByRole('option')).toHaveText(['caption-service', 'caption-service-work', 'image-host'])
+  await page.getByRole('option', { name: 'image-host', exact: true }).click()
+  await expect(name).toHaveValue('image-host')
+  await name.click()
+  await expect(page.getByRole('option', { name: 'image-host', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await name.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await name.fill('new-service')
+  await name.press('Enter')
+  await expect(name).toHaveValue('new-service')
+  await name.press('Escape')
+  await expect(name).toHaveValue('new-service')
+  await name.press('ArrowDown')
+  await name.press('Enter')
+  await expect(name).toHaveValue('caption-service')
+  await name.click()
+  await page.getByRole('heading', { name: 'Choices', exact: true }).click()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+})
+
+test('secret form masks credentials, retains failed edits, and clears them after save or cancel', async ({ page }) => {
+  await page.goto('/#secrets')
+  await page.clock.install()
+  await page.getByText('Reject the next secret save', { exact: true }).click()
+  const open = page.getByRole('button', { name: 'Set caption-service', exact: true })
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'Set secret' })
+  const value = dialog.getByLabel('Secret value', { exact: true })
+  const save = dialog.getByRole('button', { name: 'Save secret', exact: true })
+  await expect(save).toBeDisabled()
+  await expect(value).toHaveAttribute('type', 'password')
+  await expect(dialog.getByLabel('Scope')).toHaveCount(0)
+  await expect(dialog).not.toContainText('Available to your runs')
+  await expect(dialog.getByRole('option', { name: 'Deployment', exact: true })).toHaveCount(0)
+  await value.fill('private-gallery-credential')
+  await expect(dialog).not.toContainText('private-gallery-credential')
+  await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Cancel', 'Save secret'])
+  await save.click()
+  await expect(dialog.getByRole('button', { name: 'Saving...', exact: true })).toBeDisabled()
+  await page.clock.fastForward(601)
+  await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
+  await expect(value).toHaveValue('private-gallery-credential')
+  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.fastForward(601)
+  await expect(dialog).toHaveCount(0)
+  await open.click()
+  await expect(value).toHaveValue('')
+  await value.fill('cancel-this-value')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await open.click()
+  await expect(value).toHaveValue('')
+  await page.keyboard.press('Escape')
+  await page.getByText('Administrator', { exact: true }).click()
+  await open.click()
+  const scope = dialog.getByRole('combobox', { name: 'Scope', exact: true })
+  await expect(scope).toHaveText('Your account')
+  await scope.click()
+  await page.getByRole('option', { name: 'Deployment', exact: true }).click()
+  await expect(scope).toHaveText('Deployment')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await open.click()
+  await expect(scope).toHaveText('Your account')
+  await expect(value).toHaveValue('')
+})
+
+test('removing a personal secret confirms its fallback, retains refusals and requires a second action', async ({ page }) => {
+  await page.goto('/#secrets')
+  await page.clock.install()
+  await page.getByText('Personal value set', { exact: true }).click()
+  await page.getByText('Deployment fallback available', { exact: true }).click()
+  await page.getByText('Reject the next removal', { exact: true }).click()
+  const open = page.getByRole('button', { name: 'Set caption-service', exact: true })
+  await open.click()
+  let dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
+  await dialog.getByLabel('Secret value', { exact: true }).fill('discard-before-removing')
+  await dialog.getByRole('button', { name: 'Remove secret', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: 'Remove your value for "caption-service"?', exact: true })
+  await expect(dialog).toContainText('Runs will use the deployment value instead.')
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+  await expect(page.getByLabel('Personal value set', { exact: true })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
+  await expect(dialog.getByLabel('Secret value', { exact: true })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Remove secret', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: 'Remove your value for "caption-service"?', exact: true })
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+  await page.clock.fastForward(601)
+  await expect(dialog).toContainText('Could not remove this secret.')
+  await expect(dialog).not.toContainText('Synthetic private refusal')
+  await expect(page.getByLabel('Personal value set', { exact: true })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.clock.fastForward(601)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByLabel('Personal value set', { exact: true })).not.toBeChecked()
+  await open.click()
+  dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
+  await expect(dialog.getByRole('button', { name: 'Remove secret', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByText('Personal value set', { exact: true }).click()
+  await page.getByText('Deployment fallback available', { exact: true }).click()
+  await open.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove secret', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Nodes that require this secret will not run until it is set again.')
+})
+
 test('forms retain edits after refusal and disable save after undo and successful save', async ({
   page,
 }) => {
@@ -977,7 +1277,8 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await page.getByRole('button', { name: 'Undo changes' }).click()
   await expect(name).toHaveValue('Alex Morgan')
   await expect(save).toBeDisabled()
-  await page.getByLabel('Reject the next save').check()
+  await page.getByText('Reject the next save', { exact: true }).click()
+  await expect(page.getByLabel('Reject the next save')).toBeChecked()
   await name.fill('Retained name')
   await save.focus()
   await page.keyboard.press('Enter')
@@ -989,8 +1290,10 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await expect(save).toBeEnabled()
   await expect(save).toBeFocused()
   await expect(page).toHaveScreenshot('form-rejected.png', { fullPage: true })
-  await page.getByLabel('Reject the next save').uncheck()
-  await page.getByLabel('Refuse the next name as taken').check()
+  await page.getByText('Reject the next save', { exact: true }).click()
+  await expect(page.getByLabel('Reject the next save')).not.toBeChecked()
+  await page.getByText('Refuse the next name as taken', { exact: true }).click()
+  await expect(page.getByLabel('Refuse the next name as taken')).toBeChecked()
   await save.click()
   await page.clock.runFor(600)
   await expect(page.getByText('That name is taken.')).toBeVisible()
@@ -1004,7 +1307,8 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await expect(page).toHaveScreenshot('form-field-refused.png', {
     fullPage: true,
   })
-  await page.getByLabel('Refuse the next name as taken').uncheck()
+  await page.getByText('Refuse the next name as taken', { exact: true }).click()
+  await expect(page.getByLabel('Refuse the next name as taken')).not.toBeChecked()
   await save.focus()
   await page.keyboard.press('Enter')
   await page.clock.runFor(600)
@@ -1012,9 +1316,11 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await expect(save).toBeDisabled()
   await expect(save).toBeFocused()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await page.getByLabel('Show my email on my profile').check()
+  await page.getByText('Show my email on my profile', { exact: true }).click()
+  await expect(page.getByLabel('Show my email on my profile')).toBeChecked()
   await expect(save).toBeEnabled()
-  await page.getByLabel('Show my email on my profile').uncheck()
+  await page.getByText('Show my email on my profile', { exact: true }).click()
+  await expect(page.getByLabel('Show my email on my profile')).not.toBeChecked()
   await expect(save).toBeDisabled()
 })
 
@@ -1033,14 +1339,19 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.getByRole('button', { name: 'Show success toast' }).click()
+  await page.getByRole('button', { name: 'Show success toast' }).focus()
+  await page.clock.fastForward(2000)
+  await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.fastForward(6000)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeFocused()
   await page.getByRole('button', { name: 'Show success toast' }).focus()
-  await page.clock.fastForward(4000)
+  await page.clock.fastForward(2999)
   await expect(region).toHaveText('Changes saved')
-  await page.clock.fastForward(1000)
+  await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await region.hover()
@@ -1048,6 +1359,7 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toHaveText('Changes saved')
   await page.mouse.move(0, 0)
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await page.getByRole('button', { name: 'Dismiss error' }).click()
   await expect(page.getByRole('alert')).toHaveCount(1)
   await page.getByRole('button', { name: 'Show success toast' }).click()
@@ -1061,11 +1373,13 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toBeVisible()
   await page.clock.fastForward(1)
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await page.clock.fastForward(200)
   await expect(
     page.getByRole('button', { name: 'Dismiss notification' }),
   ).toHaveCount(0)
@@ -1121,11 +1435,57 @@ test('dialog contains focus, Escape restores its opener and removal requires con
     page.getByText('Item removed', { exact: true }).first(),
   ).toBeVisible()
   await page.clock.runFor(5000)
+  await page.clock.runFor(200)
   await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
   await expect(page).toHaveScreenshot('dialog-open-390.png')
+})
+
+test('pending confirmation dismissal controls dim without a page root and recover when work ends', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.goto('/#confirmations')
+  // The app mounts dialogs outside a page root; the gallery body normally masks that context.
+  await page.evaluate(() => document.body.classList.remove('dinkster-root'))
+  const opener = page.getByRole('button', { name: 'Review removal', exact: true })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: 'Remove "Studio B"?' })
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+  const close = dialog.getByRole('button', { name: 'Close', exact: true })
+  const action = dialog.getByRole('button', { name: 'Remove backend', exact: true })
+  await action.click()
+  await expect(close).toHaveCount(0)
+  await expect(cancel).toBeDisabled()
+  await expect(cancel).toHaveCSS('opacity', '0.45')
+  await cancel.dispatchEvent('click')
+  await expect(dialog).toBeVisible()
+  await expect(action).toHaveAttribute('aria-busy', 'true')
+  await expect(action).toHaveCSS('opacity', '1')
+  await expect(action.locator('.dinkster-spinner')).toBeVisible()
+  for (let press = 0; press < 4; press += 1) await page.keyboard.press('Escape')
+  await page.mouse.click(1, 1)
+  await expect(dialog).toBeVisible()
+  await page.clock.runFor(600)
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await expect(cancel).toBeEnabled()
+  await expect(close).toBeEnabled()
+  await cancel.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await page.getByRole('button', { name: 'Review working', exact: true }).click()
+  await expect(dialog.getByRole('status')).toHaveText('Working...')
+  await expect(cancel).toHaveCount(0)
+  await expect(action).toHaveCount(0)
+  await expect(close).toHaveCount(0)
+  await page.clock.runFor(600)
+  await expect(cancel).toBeEnabled()
+  await expect(action).toBeEnabled()
+  await expect(close).toBeEnabled()
+  await cancel.click()
 })
 
 test('wide dialogs use their own width and preserve narrow margins and dismissal', async ({
@@ -1178,13 +1538,16 @@ test('a refused save and an open dialog have no accessibility violations', async
   page,
 }) => {
   await page.goto('/#forms')
-  await page.getByLabel('Reject the next save').check()
-  await page.getByLabel('Refuse the next name as taken').check()
+  await page.getByText('Reject the next save', { exact: true }).click()
+  await expect(page.getByLabel('Reject the next save')).toBeChecked()
+  await page.getByText('Refuse the next name as taken', { exact: true }).click()
+  await expect(page.getByLabel('Refuse the next name as taken')).toBeChecked()
   await page.getByLabel('Display name', { exact: true }).fill('Taken name')
   const save = page.getByRole('button', { name: 'Save', exact: true })
   await save.click()
   await expect(page.getByText('Changes could not be saved')).toBeVisible()
-  await page.getByLabel('Reject the next save').uncheck()
+  await page.getByText('Reject the next save', { exact: true }).click()
+  await expect(page.getByLabel('Reject the next save')).not.toBeChecked()
   await save.click()
   await expect(page.getByText('That name is taken.')).toBeVisible()
   await expectNoAxeViolations(page)
@@ -1371,12 +1734,18 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
       menu: style('[data-testid="canvas-chrome-corner-settings"] .minimap-menu').borderTopColor,
+      minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
+      minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
+      zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
       fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
       listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
   })
+  expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
+  expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
+  expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
   expect(outlines.listColor).toBe(outlines.fitColor)

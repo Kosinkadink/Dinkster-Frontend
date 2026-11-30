@@ -149,7 +149,7 @@ describe('subgraph lifecycle app plans', () => {
     expect(refusal).toMatchObject({
       owner: tab.id,
       code: 'subgraph.flatten.regionUnsupported',
-      message: 'subgraph.flatten: occurrence shell mode or region contract cannot be flattened',
+      message: 'A subgraph with a region cannot be flattened.',
       refs: [{ graphId: 'root', nodeId: occurrenceId }],
       anchor: { occurrence: { instancePath: [], node: occurrenceId } },
     })

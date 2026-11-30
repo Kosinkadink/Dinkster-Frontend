@@ -255,6 +255,7 @@ export const WORKFLOW_SCHEMA = {
             properties: {
               pack: { type: 'string', minLength: 1 },
               signature: { type: 'string', minLength: 1 },
+              inputLabels: { type: 'object', additionalProperties: { type: 'string', minLength: 1 } },
             },
           },
         },
@@ -436,6 +437,8 @@ export const WORKFLOW_SCHEMA = {
         { type: 'object', required: ['kind', 'templateId'], properties: { kind: { const: 'variable' }, templateId: { type: 'string', minLength: 1 }, allowedTypes: { type: 'array', items: { $ref: '#/$defs/typeExpr' } } } },
         { type: 'object', required: ['kind', 'element'], properties: { kind: { enum: ['list', 'asset', 'stream'] }, element: { $ref: '#/$defs/typeExpr' } } },
         { type: 'object', required: ['kind', 'elements'], properties: { kind: { const: 'tuple' }, elements: { type: 'array', items: { $ref: '#/$defs/typeExpr' } } } },
+        { type: 'object', required: ['kind', 'name', 'fields'], properties: { kind: { const: 'record' }, name: { type: 'string', minLength: 1 }, fields: { type: 'array', items: { type: 'object', required: ['id', 'name', 'type', 'optional'], properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string', minLength: 1 }, type: { $ref: '#/$defs/typeExpr' }, optional: { type: 'boolean' } } } } } },
+        { type: 'object', required: ['kind', 'input', 'index'], properties: { kind: { const: 'record_field' }, input: { type: 'string', minLength: 1 }, index: { type: 'string', minLength: 1 } } },
         { type: 'object', required: ['kind', 'index'], properties: { kind: { const: 'tuple_element' }, input: { type: 'string' }, element: { $ref: '#/$defs/typeExpr' }, index: { type: ['string', 'number'] } } },
       ],
     },
@@ -735,6 +738,13 @@ export const WORKFLOW_SCHEMA = {
       properties: {
         nodes: { type: 'object', additionalProperties: { $ref: '#/$defs/nodeViewState' } },
         groups: { type: 'object', additionalProperties: { $ref: '#/$defs/groupViewState' } },
+        groupMembership: {
+          type: 'object',
+          required: ['nodes', 'reroutes', 'groups', 'boundary'],
+          properties: Object.fromEntries(['nodes', 'reroutes', 'groups', 'boundary'].map((kind) => [kind, {
+            type: 'object', additionalProperties: { type: 'string', minLength: 1 },
+          }])),
+        },
         groupSeq: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
         reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' } },
         collapsedNets: { type: 'array', items: { type: 'string' } },

@@ -1,0 +1,57 @@
+import { Show, createMemo } from 'solid-js'
+import { ProductToastStack, type ProductToastItem } from '@dinkster/ui'
+import type { AppState, Tab } from './app-state.js'
+import { FixesNotice } from './FixesNotice.js'
+import { useAppMessage } from './locale.js'
+import type { PanelIndicator } from './panels.js'
+import { useSignal } from './solid-adapter.js'
+
+export function AppToasts(props: {
+  app: AppState
+  tab: () => Tab | undefined
+  problems: () => PanelIndicator | undefined
+  openProblems: () => void
+}) {
+  const message = useAppMessage()
+  const notifications = useSignal(props.app.toastNotifications)
+  const queueRefusal = useSignal(props.app.queueRefusal)
+  const projectPack = useSignal(props.app.projectPackNotification)
+  let sequence = 0
+  const project = createMemo(() => {
+    const notification = projectPack()
+    return notification === undefined ? undefined : { ...notification, id: `project:${++sequence}` }
+  })
+  const refusal = createMemo((): ProductToastItem | undefined => {
+    const tab = props.tab()
+    const summary = props.problems()
+    return tab === undefined || queueRefusal() !== tab || summary === undefined ? undefined : {
+      id: `refusal:${tab.id}`,
+      message: message('problems.queueRefused'),
+      detail: message('shell.status.problemCount', { count: summary.count }),
+      tone: 'error',
+      persistent: true,
+      action: { label: message('problems.action.open'), onSelect: () => {
+        props.openProblems()
+        props.app.queueRefusal.set(undefined)
+      } },
+    }
+  })
+  const items = createMemo<readonly ProductToastItem[]>((previous) => {
+    const incoming = [...notifications(), ...(project() === undefined ? [] : [project()!]),
+      ...(refusal() === undefined ? [] : [refusal()!])]
+    const byId = new Map(incoming.map((item) => [item.id, item]))
+    const kept = new Set(previous.map((item) => item.id))
+    return [...previous.flatMap((item) => byId.has(item.id) ? [byId.get(item.id)!] : []),
+      ...incoming.filter((item) => !kept.has(item.id))]
+  }, [])
+  const dismissAdjusted = createMemo(() => {
+    const tab = props.tab()
+    return () => { if (tab !== undefined) props.app.dismissAdjustmentNotice(tab.id) }
+  })
+  return <ProductToastStack placement="canvas" notifications={items()} onDismiss={(id) => {
+    props.app.toastNotifications.update((current) => current.filter((item) => item.id !== id))
+    if (id === project()?.id) props.app.projectPackNotification.set(undefined)
+    if (id === `refusal:${queueRefusal()?.id}`) props.app.queueRefusal.set(undefined)
+  }} adjusted={<Show when={props.tab()?.id} keyed>{(_id) => <FixesNotice app={props.app} tab={props.tab()!} />}</Show>}
+  onDismissAdjusted={dismissAdjusted()} />
+}

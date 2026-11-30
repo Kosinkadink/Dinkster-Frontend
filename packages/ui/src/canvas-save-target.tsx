@@ -1,6 +1,7 @@
-import { For, Show, createEffect, createSignal, createUniqueId, type JSX } from 'solid-js'
-import { Check, ChevronDown } from 'lucide-solid'
-import { CanvasEditorButtons, CanvasEditorChoiceList } from './canvas-editor.js'
+import { For, Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js'
+import { Check, ChevronDown, CircleAlert } from 'lucide-solid'
+import { CanvasEditorChoiceList } from './canvas-editor.js'
+import { ProductIcon } from './controls.js'
 import {
   CanvasSideLink,
   CanvasSidePart,
@@ -109,7 +110,6 @@ export function CanvasTargetBox(props: {
   /** Why the prefix cannot be used, under the field. */
   prefixProblem?: string
   mountProblem?: JSX.Element
-  reset?: { readonly label: string; readonly onClick: () => void }
   /** The part the keyboard is on, drawn focused even without the browser's focus. */
   focused?: CanvasTargetStop
   onFocusStop?: (stop: CanvasTargetStop) => void
@@ -131,7 +131,7 @@ export function CanvasTargetBox(props: {
   const mountBlocked = () => props.frozen === true || props.mountWired === true || props.mountReadOnly === true || props.mountDisabled === true
   const prefixBlocked = () => props.frozen === true || props.prefixWired === true || props.prefixReadOnly === true || props.prefixDisabled === true
   let mountButton: HTMLButtonElement | undefined
-  createEffect(() => { if (props.listOpen) setQuery('') })
+  createEffect(on(() => props.listOpen, (open, wasOpen) => { if (open && !wasOpen) setQuery('') }))
   createEffect(() => {
     if (!mountButton || props.inNode) return
     const index = props.highlight
@@ -164,7 +164,7 @@ export function CanvasTargetBox(props: {
   }
   return (
     <div class="dinkster-canvas-target-box" data-in-node={props.inNode === true} data-frozen={props.frozen === true}>
-      <div class="dinkster-canvas-target-mount" data-wired={props.mountWired === true} data-disabled={props.mountDisabled === true} inert={props.mountWired === true || props.mountDisabled === true}>
+      <div class="dinkster-canvas-target-mount" data-save-target-part="mount" data-wired={props.mountWired === true} data-disabled={props.mountDisabled === true}>
         <button
           ref={(element) => {
             mountButton = element
@@ -238,7 +238,7 @@ export function CanvasTargetBox(props: {
       <Show when={props.mountProblem}>
         {props.mountProblem}
       </Show>
-      <div class="dinkster-canvas-target-name" data-wired={props.prefixWired === true} data-disabled={props.prefixDisabled === true} inert={props.prefixWired === true || props.prefixDisabled === true} title={props.help}>
+      <div class="dinkster-canvas-target-name" data-save-target-part="name" data-wired={props.prefixWired === true} data-disabled={props.prefixDisabled === true} data-tooltip-label={props.help}>
         <label class="dinkster-canvas-target-caption" for={prefixId}>
           {props.words.prefix}
         </label>
@@ -260,15 +260,11 @@ export function CanvasTargetBox(props: {
         />
       </div>
       <Show when={props.prefixProblem}>
-        <p id={problemId} class="dinkster-canvas-target-note">
+        <p id={problemId} class="dinkster-field-error dinkster-canvas-target-note" role="alert">
+          <ProductIcon icon={CircleAlert} />
           {props.prefixProblem}
         </p>
       </Show>
-      <Show when={props.reset}>{(reset) =>
-        <div class="dinkster-canvas-target-reset">
-          <CanvasEditorButtons buttons={[{ label: reset().label, disabled: props.frozen === true, onClick: () => reset().onClick() }]} />
-        </div>
-      }</Show>
     </div>
   )
 }

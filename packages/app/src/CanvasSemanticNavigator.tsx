@@ -1,9 +1,11 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { formatWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
 import { ProductShortcutText } from '@dinkster/ui'
 import {
   boundarySceneId,
   nodesInGroup,
+  typeExprCanonicalLabel,
+  type DataPanelMap,
   type NodeBadge,
   type NodeOutputText,
   type OutputTextMap,
@@ -41,11 +43,13 @@ export interface CanvasSemanticItem {
 }
 
 export interface CanvasSemanticSource {
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly scene: Scene
   readonly states: Readonly<Record<string, NodeProgress>>
   readonly badges: Readonly<Record<string, readonly NodeBadge[]>>
   readonly rowProblems: RowProblemMap
   readonly outputTexts: OutputTextMap
+  readonly dataPanels?: DataPanelMap | undefined
 }
 
 const pinConnectionKey = (
@@ -119,10 +123,6 @@ const nodeOutputStatus = (output: NodeOutputText | undefined): string | undefine
     if (text[0]?.toLowerCase() === 'preview error') text.shift()
     return `preview error: ${text.join(', ')}`
   }
-  if (output.estimate === true) {
-    if (text[0]?.toLowerCase() === 'estimated locally') text.shift()
-    return `live result estimated locally: ${text.join(', ')}`
-  }
   return `${output.stale === true ? 'stale ' : ''}recorded result: ${text.join(', ')}`
 }
 
@@ -158,15 +158,19 @@ const endpointConnectionKey = (end: SceneLinkEnd, direction: 'in' | 'out'): stri
 const WIDGET_VALUE_TEXT_LIMIT = 80
 
 /** A row's value on one line, cut short when long. */
-const widgetValueText = (value: unknown, spec: Parameters<typeof formatWidgetValue>[1]): string => {
+const widgetValueText = (value: unknown, spec: Parameters<typeof formatReadOnlyWidgetValue>[1]): string => {
   if (value === undefined || value === null) return 'no value'
-  const text = formatWidgetValue(value, spec).replace(/\s+/g, ' ').trim()
+  const text = formatReadOnlyWidgetValue(value, spec).replace(/\s+/g, ' ').trim()
   if (text === '') return 'empty'
   return text.length > WIDGET_VALUE_TEXT_LIMIT ? `${text.slice(0, WIDGET_VALUE_TEXT_LIMIT)}...` : text
 }
 
 export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly CanvasSemanticItem[] {
   const { scene } = source
+  const typeDescription = (type: TypeExpr): string => {
+    const label = typeProblemWords(type, 'name', source.typeDisplayNames)
+    return label !== typeProblemWords(type, 'name') ? `${label} (${typeExprCanonicalLabel(type)})` : label
+  }
   const items: CanvasSemanticItem[] = []
   const nodes = new Map(scene.nodes.map((node) => [node.id, node]))
   const reroutes = new Map(scene.reroutes.map((reroute) => [reroute.id, `reroute ${reroute.id}`]))
@@ -210,8 +214,9 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
   }
 
   for (const node of scene.nodes) {
-    const inputs = node.layout.pins.filter((pin) => pin.direction === 'in').length
-    const outputs = node.layout.pins.length - inputs
+    const visiblePins = node.layout.pins.filter((pin) => !pin.lineHidden)
+    const inputs = visiblePins.filter((pin) => pin.direction === 'in').length
+    const outputs = visiblePins.length - inputs
     const status = nodeStatus(node, source.states[node.id], source.badges[node.id] ?? [])
     const outputStatus = nodeOutputStatus(source.outputTexts[node.id])
     const memberships = groupsForNode.get(node.id)
@@ -236,6 +241,8 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
       ...(memberships === undefined ? [] : [`in ${memberships.join(', ')}`]),
       ...(status === '' ? [] : [status]),
       ...(outputStatus === undefined ? [] : [outputStatus]),
+      ...(source.dataPanels?.[node.id] ?? []).map((row) =>
+        `${row.label}: ${row.text}${row.accessibleDescription === undefined ? '' : ` (${row.accessibleDescription})`}`),
     ]
     items.push({
       key: `node:${node.id}`,
@@ -257,11 +264,12 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
     })
     if (node.layout.minimized) continue
     for (const pin of node.layout.pins) {
+      if (pin.lineHidden) continue
       const name = pinName(node, pin)
       const count = connections.get(pinConnectionKeyOf(node.id, pin)) ?? 0
       const problem = source.rowProblems[node.id]?.[pin.direction === 'in' ? pin.portId : outputRowKey(pin.portId)]
       const traits = [
-        typeProblemWords(pin.type, 'name').toLowerCase(),
+        typeDescription(pin.type),
         ...(pin.matchVariable !== undefined ? [`match ${pin.matchVariable}`] : []),
         ...(pin.inferred === true ? ['inferred'] : []),
         ...(pin.optional === true ? ['optional'] : []),
@@ -312,7 +320,7 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
     for (const pin of boundary.layout.pins) {
       const name = pinNames.get(pinConnectionKeyOf(id, pin, true)) ?? pin.address.port
       const count = connections.get(pinConnectionKeyOf(id, pin, true)) ?? 0
-      const detail = `${boundary.side} boundary, ${typeProblemWords(pin.type, 'name').toLowerCase()}, ${count === 0 ? 'not connected' : `${count} connection${count === 1 ? '' : 's'}`}`
+      const detail = `${boundary.side} boundary, ${typeDescription(pin.type)}, ${count === 0 ? 'not connected' : `${count} connection${count === 1 ? '' : 's'}`}`
       items.push({
         key: `boundary-port:${boundary.side}:${pin.portId}`,
         category: 'port',
@@ -345,7 +353,7 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
     const from = endpointName(link.from, 'out', nodes, reroutes, pinNames)
     const to = endpointName(link.to, 'in', nodes, reroutes, pinNames)
     const traits = [
-      ...(link.typeName === undefined ? [] : [typeProblemWords(typeExprFromTypeId(link.typeName), 'name').toLowerCase()]),
+      ...(link.typeName === undefined ? [] : [typeDescription(typeExprFromTypeId(link.typeName))]),
       ...(link.maybeAbsent === true ? ['may be absent'] : []),
       ...(link.mismatch === true ? ['type mismatch'] : []),
     ]
@@ -362,19 +370,19 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
   for (const reroute of scene.reroutes) items.push({
     key: `reroute:${reroute.id}`,
     category: 'reroute',
-    label: `Reroute: ${reroute.id}${reroute.typeName === undefined ? '' : `, ${typeProblemWords(typeExprFromTypeId(reroute.typeName), 'name').toLowerCase()}`}`,
+    label: `Reroute: ${reroute.id}${reroute.typeName === undefined ? '' : `, ${typeDescription(typeExprFromTypeId(reroute.typeName))}`}`,
     kindLabel: 'Reroute',
     name: reroute.id,
-    ...(reroute.typeName === undefined ? {} : { detail: typeProblemWords(typeExprFromTypeId(reroute.typeName), 'name').toLowerCase() }),
+    ...(reroute.typeName === undefined ? {} : { detail: typeDescription(typeExprFromTypeId(reroute.typeName)) }),
     target: { kind: 'reroute', id: reroute.id },
   })
   for (const stub of scene.netStubs) items.push({
     key: `net:${stub.id}`,
     category: 'net',
-    label: `Named net ${stub.role}: ${stub.name}${stub.typeName === undefined ? '' : `, ${typeProblemWords(typeExprFromTypeId(stub.typeName), 'name').toLowerCase()}`}`,
+    label: `Named net ${stub.role}: ${stub.name}${stub.typeName === undefined ? '' : `, ${typeDescription(typeExprFromTypeId(stub.typeName))}`}`,
     kindLabel: 'Named net',
     name: stub.name,
-    detail: `${stub.role}${stub.typeName === undefined ? '' : `, ${typeProblemWords(typeExprFromTypeId(stub.typeName), 'name').toLowerCase()}`}`,
+    detail: `${stub.role}${stub.typeName === undefined ? '' : `, ${typeDescription(typeExprFromTypeId(stub.typeName))}`}`,
     target: { kind: 'net', id: stub.id },
   })
   for (const group of scene.groups) {

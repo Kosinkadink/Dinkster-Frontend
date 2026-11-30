@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { outputRowKey, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, type BadgePlacement, type SceneNode } from '@dinkster/canvas'
 import { diag } from '@dinkster/core'
 import { problemBoxPlacement } from '@dinkster/canvas'
-import { problemBoxLines, problemBoxRows } from '../src/problem-box.js'
+import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../src/problem-box.js'
 import type { NodeProblemLine } from '../src/problem-display.js'
 
 const widget = (key: string, y: number) => ({ kind: 'widget', y, height: 20, inset: 8, inputId: key, valueKey: key, label: key })
@@ -30,6 +30,30 @@ const line = (kind: 'error' | 'warning', code: string, row?: string): NodeProble
 })
 
 describe('problemBoxLines', () => {
+  it('offers replacement only for the declared secret the service rejected', () => {
+    const rows = [
+      { key: 'credential', name: 'Service', field: true, secret: true },
+      { key: 'width', name: 'Width', field: true },
+    ]
+    const failure = (inputId: string) => diag('error', 'runtime', 'runtime.execution', 'The service refused this secret.', {
+      runtime: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+        hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId }] },
+    })
+    const [secret, ordinary, unknown] = runtimeProblemBoxLines([
+      failure('credential'), failure('width'), failure('missing'),
+    ], [], 'error', rows)
+    expect(secret).toMatchObject({ row: 'credential', actions: ['replace-secret', 'show-log', 'dismiss-run'] })
+    expect(ordinary?.actions).toEqual(['show-log', 'dismiss-run'])
+    expect(unknown?.actions).toEqual(['show-log', 'dismiss-run'])
+    const panel = problemBoxLines(['credential', 'width', 'missing'].map((inputId) => ({
+      kind: 'error', diagnostic: failure(inputId),
+    })), rows, (row) => row)
+    expect(panel.find((entry) => entry.actions.includes('replace-secret'))).toMatchObject({
+      row: 'credential', rowName: 'Service', actions: ['replace-secret'],
+    })
+    expect(panel.filter((entry) => entry.actions.includes('replace-secret'))).toHaveLength(1)
+  })
+
   it('names a solver row once while retaining its identity and field action', () => {
     const problem: NodeProblemLine = {
       kind: 'warning', row: 'width',
@@ -43,6 +67,20 @@ describe('problemBoxLines', () => {
       kind: 'warning', actions: ['edit-field'], problem,
     })
     expect(shown?.rowName).toBeUndefined()
+  })
+
+  it('names the field of a declared fix even when its message does not name it', () => {
+    for (const message of ['Width must be at most 4.', 'Could not apply this fix. The workflow changed.']) {
+      const problem: NodeProblemLine = {
+        kind: 'warning', row: 'width',
+        diagnostic: diag('warning', 'compile', 'node.rule.failed', `Generate image: ${message}`, {
+          data: { nodeMessage: message, rule: 0, fields: ['width'], hasFix: true },
+        }),
+      }
+      expect(problemBoxLines([problem], problemBoxRows(node), (row) => row)[0]).toMatchObject({
+        row: 'width', rowName: 'width', message,
+      })
+    }
   })
 
   it('lists the whole node first, then rows top to bottom, strongest first on a row', () => {
@@ -119,7 +157,9 @@ describe('problemBoxPlacement', () => {
     expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 3 }, 1200)?.maxWidth).toBe(400)
     // A pane narrower than 400 + 2 * 16 keeps 16 px at each side.
     expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 1 }, 300)?.maxWidth).toBe(268)
-    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.5 }, 1200)).toBeDefined()
-    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.49 }, 1200)).toBeUndefined()
+    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.3 }, 1200)).toBeDefined()
+    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.29 }, 1200)).toBeUndefined()
+    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.6 }, 1200, 0.6)).toBeDefined()
+    expect(problemBoxPlacement(node, [], { x: 0, y: 0, scale: 0.5 }, 1200, 0.6)).toBeUndefined()
   })
 })

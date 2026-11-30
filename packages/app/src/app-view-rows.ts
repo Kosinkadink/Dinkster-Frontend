@@ -94,6 +94,7 @@ function resolveRow(
   resolve: DocumentNodeResolver | undefined,
   connectivityFor: (graphId: string) => (node: NodeId) => Connectivity,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
+  fileFacts: ElaborateOptions['fileFacts'],
 ): ParamRow {
   const def = doc.graphs[entry.graphId]
   if (!def) return { kind: 'stale', entry, reason: 'graph no longer exists' }
@@ -102,7 +103,9 @@ function resolveRow(
   const schema = resolve?.(entry.graphId, node, entry.graphId === doc.root ? [] : undefined)
   if (!schema) return { kind: 'stale', entry, reason: `no schema for '${node.type}'` }
   const connectivity = connectivityFor(entry.graphId)(node.id)
-  const elaborated = elaborateInterface(schema, node, connectivity, lookupAnswers === undefined ? {} : { lookupAnswers })
+  const elaborated = elaborateInterface(schema, node, connectivity, {
+    ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
+  })
   const item = elabInputsOf(elaborated).find((i) => i.spec.id === entry.inputId)
   if (!item) return { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
   const valueKey = valueKeyOf(item)
@@ -136,6 +139,7 @@ export function buildParamRows(
   doc: WorkflowDocument,
   resolve: ((type: string) => NodeSchema | undefined) | undefined,
   lookupAnswers?: ElaborateOptions['lookupAnswers'],
+  fileFacts?: ElaborateOptions['fileFacts'],
   includeHidden = false,
 ): readonly ParamRow[] {
   const resolveSchema = resolve === undefined ? undefined : documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
@@ -146,7 +150,7 @@ export function buildParamRows(
     return c
   }
   return exposedParameters(doc).flatMap((entry) => {
-    const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers)
+    const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers, fileFacts)
     return !includeHidden && row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
   })
 }

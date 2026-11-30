@@ -10,10 +10,13 @@
  * never a declared range.
  */
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
+import { requestFetch, requestFailure } from '@dinkster/client'
 import { PROJECT_URL_PARAM, validProjectId } from './projects.js'
 
+const fetchRequest = requestFetch((url, init) => fetch(url, init))
+
 export type ShellView =
-  | { readonly kind: 'projects'; readonly newProject: boolean }
+  | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
   | { readonly kind: 'editor'; readonly projectId: string }
 
 export interface InstallationFrontend {
@@ -45,11 +48,13 @@ export type OpenPath =
   | { readonly kind: 'unavailable' }
 
 const NEW_PROJECT_PARAM = 'newProject'
+const INSTALLATION_PARAM = 'installation'
 
 export function viewFromUrl(url: URL): ShellView {
   const project = url.searchParams.get(PROJECT_URL_PARAM)
   if (project !== null && validProjectId(project)) return { kind: 'editor', projectId: project }
-  return { kind: 'projects', newProject: url.searchParams.has(NEW_PROJECT_PARAM) }
+  const installationRoot = url.searchParams.get(INSTALLATION_PARAM)
+  return { kind: 'projects', newProject: url.searchParams.has(NEW_PROJECT_PARAM), ...(installationRoot ? { installationRoot } : {}) }
 }
 
 /** The address of a view, keeping the current address's other parameters. */
@@ -57,7 +62,9 @@ export function urlForView(current: URL, view: ShellView): URL {
   const url = new URL(current.href)
   url.searchParams.delete(PROJECT_URL_PARAM)
   url.searchParams.delete(NEW_PROJECT_PARAM)
+  url.searchParams.delete(INSTALLATION_PARAM)
   if (view.kind === 'editor') url.searchParams.set(PROJECT_URL_PARAM, view.projectId)
+  else if (view.installationRoot) url.searchParams.set(INSTALLATION_PARAM, view.installationRoot)
   else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, '')
   return url
 }
@@ -77,7 +84,7 @@ export function openPath(
 /** The status of the always-on process serving this page, or undefined when none does. */
 export async function readHomeStatus(): Promise<HomeStatus | undefined> {
   try {
-    const response = await fetch('/supervisor/status', { cache: 'no-store' })
+    const response = await fetchRequest('/supervisor/status', { cache: 'no-store' })
     if (!response.ok) return undefined
     const status = (await response.json()) as { role?: unknown }
     return status.role === 'home' ? (status as HomeStatus) : undefined
@@ -87,8 +94,8 @@ export async function readHomeStatus(): Promise<HomeStatus | undefined> {
 }
 
 export async function readInstallationFrontends(): Promise<ReadonlyMap<string, InstallationFrontend>> {
-  const response = await fetch('/supervisor/installations', { cache: 'no-store' })
-  if (!response.ok) throw new Error(`installations: HTTP ${response.status}`)
+  const response = await fetchRequest('/supervisor/installations', { cache: 'no-store' })
+  if (!response.ok) throw await requestFailure(response)
   const body = (await response.json()) as {
     installations: readonly { root: string; frontend: InstallationFrontend }[]
   }

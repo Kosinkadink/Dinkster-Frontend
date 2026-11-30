@@ -85,6 +85,8 @@ export interface NodePreview {
   readonly count?: number
   /** Zero-based page for a pageable execution output. */
   readonly index?: number
+  /** Space below the picture for the host's saved-file caption strip. */
+  readonly savedCaptionHeight?: number
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'
@@ -98,8 +100,6 @@ export interface NodeOutputText {
   readonly text: string
   /** Existing execution value is no longer proven current for this document. */
   readonly stale?: true
-  /** Value computed locally from a schema-declared mirror, not executed. */
-  readonly estimate?: true
   /** A schema-declared mirror could not render the current value. */
   readonly error?: true
 }
@@ -142,14 +142,15 @@ export interface PreviewRect {
   readonly height: number
 }
 
-/** Split a preview region into its caption row on top and the media below. */
+/** Split a preview into its top caption and media, reserving any bottom strip. */
 export function splitPreviewRect(
   rect: PreviewRect,
   captionHeight: number,
+  footerHeight = 0,
 ): { readonly media: PreviewRect; readonly caption: PreviewRect } {
   const height = Math.max(0, Math.min(rect.height, captionHeight))
   return {
-    media: { x: rect.x, y: rect.y + height, width: rect.width, height: rect.height - height },
+    media: { x: rect.x, y: rect.y + height, width: rect.width, height: Math.max(0, rect.height - height - footerHeight) },
     caption: { x: rect.x, y: rect.y, width: rect.width, height },
   }
 }

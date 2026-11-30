@@ -1,7 +1,8 @@
 /** Shared numeric stepping keeps canvas controls and queue-time advancement identical. */
 import { formatNumber } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
-import type { WidgetSpec } from './model.js'
+import { isNumberWidget, type WidgetSpec } from './model.js'
 
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER)
@@ -173,6 +174,44 @@ function nextIntegerValue(current: bigint, direction: -1 | 1, constraints: Integ
   return direction === 1 ? (special < onStep ? special : onStep) : (special > onStep ? special : onStep)
 }
 
+/**
+ * Correct a stored number to its limits and, for INT, the nearest step from
+ * the declared offset. Ties use the lower value; declared specials stay.
+ * Undefined means no valid correction can be determined, including when
+ * no whole number fits both the step and the limits.
+ * Callers must exclude values arriving by wire.
+ */
+export function correctNumericValue(
+  current: IntegerWidgetValue,
+  constraints: NumericStepConstraints,
+): IntegerWidgetValue | undefined {
+  if (!constraints.integer) {
+    if (typeof current !== 'number' || !Number.isFinite(current)) return undefined
+    if (constraints.special.includes(current)) return current
+    return Math.min(constraints.max, Math.max(constraints.min, current))
+  }
+  if (!isIntegerWidgetValue(current)) return undefined
+  const exact = exactInteger(current)
+  if (exact !== undefined && constraints.special.includes(exact)) return current
+  const min = constraints.min ?? MIN_INTEGER_WIDGET_VALUE
+  const max = constraints.max ?? MAX_INTEGER_WIDGET_VALUE
+  if (constraints.offset === undefined) {
+    if (exact !== undefined) return integerWidgetValue(exact < min ? min : exact > max ? max : exact)
+    return undefined
+  }
+  const { offset, step } = constraints
+  const first = offset - floorDiv(offset - min, step) * step
+  const last = offset + floorDiv(max - offset, step) * step
+  if (first > last) return undefined
+  const floor = exact ?? BigInt(Math.floor(current as number))
+  const lower = offset + floorDiv(floor - offset, step) * step
+  const upper = lower + step
+  const nearer = exact !== undefined
+    ? exact - lower <= upper - exact ? lower : upper
+    : (current as number) - Number(lower) <= Number(upper) - (current as number) ? lower : upper
+  return integerWidgetValue(nearer < first ? first : nearer > last ? last : nearer)
+}
+
 export function numericStepPrecision(step: number): number {
   if (!Number.isFinite(step) || step <= 0) return 0
   const [coefficient, exponentText] = Math.abs(step).toString().toLowerCase().split('e')
@@ -280,6 +319,14 @@ export function randomNumericValue(
   return Math.min(max, Math.max(min, value))
 }
 
+/** Read-only numeric rows do not inherit an editor's step precision. */
+export function formatReadOnlyWidgetValue(value: unknown, spec: WidgetSpec): string {
+  if (spec.element !== undefined && Array.isArray(value)) return formatReadOnlyValue(value).replace(/\n/g, ', ')
+  return specialValueLabel(value, spec)
+    ?? (typeof value === 'number' && isNumberWidget(spec)
+      ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
+}
+
 export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
   const special = specialValueLabel(value, spec)
   if (special !== undefined) return special
@@ -290,6 +337,9 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
     const precision = spec.options['precision']
     const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
       ? precision : Math.max(1, numericStepPrecision(constraints.step))
+    const shown = formatReadOnlyValue(value)
+    if ((digits <= 4 || Number(value.toFixed(digits)) === 0)
+      && (shown.split('.')[1]?.length ?? 0) >= digits) return shown
     return formatNumber(value === 0 ? 0 : value, {
       useGrouping: false,
       minimumFractionDigits: digits,

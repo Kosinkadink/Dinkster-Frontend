@@ -179,6 +179,12 @@ export class DinksterNormalizer implements EventNormalizer {
     private readonly extensionSnapshot?: (digest: string) => EffectiveExtensionSnapshot | undefined,
   ) {}
 
+  /** Account changes retire correlations learned under the previous principal. */
+  reset(): void {
+    this.jobOfRun.clear()
+    this.terminalJobs.clear()
+  }
+
   private exec(jobId: string): ExecutionRef {
     return { connection: this.connection, prompt: asPromptId(jobId) }
   }
@@ -471,6 +477,7 @@ export class DinksterNormalizer implements EventNormalizer {
       if (nodeId === undefined) return this.malformed('node_event progress without a nodeId')
       const step = num(data['step'])
       const total = num(data['total'])
+      const text = str(data['text'])
       const executionArm = msg['executionArm'] === 'native' || msg['executionArm'] === 'comfyui'
         ? msg['executionArm']
         : undefined
@@ -479,6 +486,11 @@ export class DinksterNormalizer implements EventNormalizer {
       const worker = str(msg['worker'])
       const progress: NodeProgress = {
         state: 'running',
+        report: {
+          ...(step !== undefined ? { step } : {}),
+          ...(total !== undefined ? { total } : {}),
+          ...(text !== undefined ? { text } : {}),
+        },
         ...(executionArm !== undefined ? { executionArm } : {}),
         ...(provider !== undefined ? { provider } : {}),
         ...(pack !== undefined ? { pack } : {}),
@@ -632,12 +644,18 @@ export class DinksterNormalizer implements EventNormalizer {
       : undefined
     const logger = activityString(data['logger'])
     const pythonLevel = activityString(data['pythonLevel'])
+    const code = activityString(data['code'])
+    const rawRewriteId = str(data['rewriteId'])
+    const rewriteId = nodeId !== undefined && (origin === 'stdout' || origin === 'stderr') &&
+      rawRewriteId !== undefined && rawRewriteId.length <= ACTIVITY_STRING_CAP ? rawRewriteId : undefined
     return [{
       kind: 'log',
       execution,
       timestamp,
       level,
       message: message.slice(0, LOG_MESSAGE_CAP),
+      ...(code === undefined ? {} : { code }),
+      ...(rewriteId === undefined ? {} : { rewriteId }),
       seq,
       ...(nodeId !== undefined ? { runtimeNodeId: nodeId } : {}),
       ...(ts !== undefined ? { emittedAt: ts * 1000 } : {}),
@@ -803,6 +821,7 @@ function errorHints(value: unknown): readonly RuntimeErrorHint[] {
       code,
       message,
       ...(typeof suggestion === 'string' ? { suggestion } : {}),
+      ...(typeof hint['inputId'] === 'string' ? { inputId: hint['inputId'] } : {}),
     })
   }
   return hints

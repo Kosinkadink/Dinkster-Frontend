@@ -11,6 +11,7 @@ import type { GraphDef } from '../src/format/document.js'
 import { asNodeId } from '../src/ids.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
+import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 
@@ -132,6 +133,43 @@ describe('static schemas', () => {
     expect(collision.diagnostics.filter((diag) => diag.code === 'elab.additionalInput.reserved')).toHaveLength(3)
   })
 
+  it('formats raw row names without changing identity or authored labels', () => {
+    const values = { noise_seed: 19 }
+    const schema = schemaOf([
+      intInput('noise_seed'),
+      intInput('pack_label', { displayName: 'Pack_Label' }),
+      output('FLOAT'),
+      output('custom_output', 'IMAGE', { displayName: 'Image A' }),
+      { kind: 'section', id: 'advanced_options', rows: [intInput('sampler_name')] },
+      imageGroup('values', { names: ['a', 'image_b'], min: 2 }),
+    ])
+    const before = JSON.stringify({ schema, values })
+    const e = elaborateInterface(schema, { values, dynamic: { values: { members: ['a', 'image_b'] } } })
+    expect(elabInputsOf(e).map((i) => [i.spec.displayName, i.address.port, i.apiName])).toEqual([
+      ['noise seed', 'noise_seed', 'noise_seed'],
+      ['Pack_Label', 'pack_label', 'pack_label'],
+      ['sampler name', 'sampler_name', 'sampler_name'],
+      ['a', 'values.a', 'values.a'],
+      ['image b', 'values.image_b', 'values.image_b'],
+    ])
+    expect(elabOutputsOf(e).map((o) => [o.spec.displayName, o.address.port])).toEqual([
+      ['float', 'FLOAT'], ['Image A', 'custom_output'],
+    ])
+    expect(e.items.find((i) => i.kind === 'section')).toMatchObject({ spec: { id: 'advanced_options', displayName: 'Advanced options' } })
+    expect(e.items.find((i) => i.kind === 'box')).toMatchObject({ label: 'Values' })
+    expect(JSON.stringify({ schema, values })).toBe(before)
+    const records = elaborateInterface(schemaOf([recordGroup('layers')]), noState)
+    expect(records.items.find((i) => i.kind === 'box' && i.box === 'member')).toMatchObject({ label: 'Item 1' })
+    expect(elabInputsOf(records)[0]).toMatchObject({ ownLabel: 'image', spec: { displayName: 'item 1 image' } })
+    const choice = elaborateInterface(schemaOf([choiceOf('output_mode', [
+      { key: 'body_mesh', rows: [intInput('noise_seed')] },
+    ])]), noState)
+    expect(choice.items.find((i) => i.kind === 'box' && i.box === 'option')).toMatchObject({ label: 'Body mesh' })
+    expect(elabInputsOf(choice)[0]).toMatchObject({ spec: { displayName: 'output mode', widget: { options: { options: ['body_mesh'] } } } })
+    const unnamed = parseDinksterSchema('example.raw_node', { body: [] } as never)
+    expect(unnamed.schema).toMatchObject({ type: 'example.raw_node', displayName: 'Example.raw_node' })
+  })
+
   it('elaborates a static schema unchanged, in declared order', () => {
     const schema = schemaOf([
       output('out0'),
@@ -196,11 +234,11 @@ describe('static schemas', () => {
     // option and goes to its own start key.
     const removed = (format: string, codec: string) => census(format, codec).diagnostics
       .map((diagnostic) => [diagnostic.code, diagnostic.severity, diagnostic.data])
-    expect(removed('webm', 'h264')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'auto' }]])
+    expect(removed('webm', 'h264')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'auto', removed: 'h264', row: 'codec' }]])
     // A key no option declares is reported once, not once per place, with
     // the chosen place's start key whichever place is read first.
-    expect(removed('mp4', 'vp9')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'h264' }]])
-    expect(removed('webm', 'vp9')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'auto' }]])
+    expect(removed('mp4', 'vp9')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'h264', removed: 'vp9', row: 'codec' }]])
+    expect(removed('webm', 'vp9')).toEqual([['elab.combo.removedOption', 'warning', { construct: 'format.codec', selected: 'auto', removed: 'vp9', row: 'codec' }]])
   })
 })
 
@@ -228,7 +266,7 @@ describe('groups', () => {
     expect(e.diagnostics).toEqual([])
     const stored = elabInputsOf(e).filter((input) => !ghostOf(input))
     expect(stored.map((input) => [input.address.port, input.apiName, input.spec.optional])).toEqual(
-      [...first, ...tails].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
+      [...first, ...(named ? ['b', 'c'] : tails)].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
     )
   })
 
@@ -542,13 +580,13 @@ describe('choices', () => {
   it('a stored option the pack no longer has is no pick: a required choice shows its start option', () => {
     const e = elaborateInterface(schemaOf([modes]), { values: { 'mode.mask': 4 }, dynamic: { mode: { selected: 'gone' } } })
     expect(e.diagnostics.map((d) => [d.code, d.severity, d.data])).toEqual([
-      ['elab.combo.removedOption', 'warning', { construct: 'mode', selected: 'simple' }],
+      ['elab.combo.removedOption', 'warning', { construct: 'mode', selected: 'simple', removed: 'gone', row: 'mode' }],
     ])
     expect(elabInputsOf(e).map((input) => input.address.port)).toEqual(['mode', 'mode.strength'])
     expect(e.choices).toEqual({ mode: 'simple' })
     const optional = choiceOf('mode', [{ key: 'on', rows: [intInput('value')] }], { required: false })
     const none = elaborateInterface(schemaOf([optional]), { values: {}, dynamic: { mode: { selected: 'gone' } } })
-    expect(none.diagnostics.map((d) => [d.code, d.data])).toEqual([['elab.combo.removedOption', { construct: 'mode', selected: null }]])
+    expect(none.diagnostics.map((d) => [d.code, d.data])).toEqual([['elab.combo.removedOption', { construct: 'mode', selected: null, removed: 'gone', row: 'mode' }]])
     expect(none.diagnostics[0]!.message).toContain("option 'gone' of 'mode' is no longer in the pack. It is now none.")
     expect(elabInputsOf(none).map((input) => input.address.port)).toEqual(['mode'])
   })
@@ -745,7 +783,7 @@ describe('type choices', () => {
   it('a stored variant the pack no longer has is no pick', () => {
     const e = elaborateInterface(schemaOf([specialized()]), { values: {}, dynamic: { model: { selected: 'gone' } } }, connectedInputs('model'))
     expect(e.diagnostics.map((d) => [d.code, d.severity, d.data])).toEqual([
-      ['elab.slot.removedVariant', 'warning', { construct: 'model', selected: null }],
+      ['elab.slot.removedVariant', 'warning', { construct: 'model', selected: null, removed: 'gone', row: 'model' }],
     ])
     expect(e.choices?.model).toBeUndefined()
     expect(elabInputsOf(e).map((input) => input.address.port)).not.toContain('model.weight')
@@ -1028,6 +1066,9 @@ describe('formulas', () => {
     expect(refusal([n, g, { kind: 'note', id: 'x', text: { lookup: 'pack.mod.fn', args: ['g'] } }]))
       .toContain("pack.mod.fn: argument 'g' reads the members of a group whose count is a formula, which is not built yet")
     expect(refusal([n, g], { titleSuffix: { formula: 'str(len(g))' } })).toContain('is not built yet')
+    const ask = { step: 'ask', title: 'Count', rows: [{ id: 'answer', type: int }] }
+    expect(refusal([n, g, { kind: 'button', id: 'set', label: 'Set', steps: [ask,
+      { step: 'set', field: 'n', value: { formula: 'answer + len(g)' } }] }])).toContain("reads 'g'")
     // A member reads its own sibling and its position, and a group that grows by hand is read as before.
     expect(refusal([n, { ...g, memberLabel: { formula: 'str(s)' } }])).toBeUndefined()
     expect(refusal([n, { ...g, member: [{ ...g.member[0], label: { formula: '"s " + str(index() + 1)' } }] }])).toBeUndefined()
@@ -1244,6 +1285,77 @@ describe('automatic values', () => {
     })
   })
 
+  it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {
+    const video = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+    const image = { ...video, digest: `blake3:${'b'.repeat(64)}`, name: 'image.png', mediaType: 'image/png' }
+    const audio = { ...video, digest: `blake3:${'c'.repeat(64)}`, name: 'audio.wav', mediaType: 'audio/wav' }
+    const fileFacts = new Map([
+      [video.digest, { width: 16, frames: 7, fps: 25 }],
+      [image.digest, { width: 13, frames: 1 }],
+      [audio.digest, { duration: 0.3 }],
+    ])
+    const file = socketInput('file', 'ASSET')
+    const rows: BodyRow[] = [
+      file,
+      intInput('w', { automatic: { formula: 'width(file)' } }),
+      intInput('count', { automatic: { formula: 'frames(file)' } }),
+      intInput('rate', { automatic: { lookup: 'video.rate_of', args: [{ formula: 'fps(file)' }] } }),
+      intInput('seconds', {
+        type: { kind: 'concrete', name: 'FLOAT' },
+        widget: { widgetType: 'FLOAT', options: {}, default: -1 },
+        automatic: { formula: 'duration(file)' },
+      }),
+    ]
+    const options = {
+      fileFacts: (digest: string) => fileFacts.get(digest),
+      lookupAnswers: (_name: string, args: readonly unknown[]) => ({ state: 'ready' as const, answer: args[0] as number }),
+    }
+    const automatic = (picked: typeof video | null, connectivity = EMPTY_CONNECTIVITY) =>
+      elabInputsOf(elaborateInterface(schemaOf(rows), { values: { file: picked } }, connectivity, options))
+        .filter((input) => input.automatic !== undefined).map((input) => input.automatic!)
+    const answers = (picked: typeof video | null, connectivity = EMPTY_CONNECTIVITY) =>
+      automatic(picked, connectivity).map((outcome) => outcome.value)
+    expect(answers(video)).toEqual([16, 7, 25, -1])
+    expect(answers({ ...video, name: 'renamed.png', mediaType: 'image/png' })).toEqual([16, 7, 25, -1])
+    expect(answers(image)).toEqual([13, 1, 0, -1])
+    expect(answers(audio)).toEqual([0, 0, 0, 0.3])
+    expect(answers({ ...video, digest: `blake3:${'d'.repeat(64)}` })).toEqual([0, 0, 0, -1])
+    expect(answers(null)).toEqual([0, 0, 0, -1])
+    expect(answers(video, connectedInputs('file'))).toEqual([0, 0, 0, -1])
+    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+      expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    }
+    expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    expect(automatic(audio)[3]).toMatchObject({ value: 0.3, state: 'worked-out' })
+
+    for (const width of [13.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalid = elaborateInterface(schemaOf(rows), { values: { file: image } }, EMPTY_CONNECTIVITY, {
+        fileFacts: () => ({ width }),
+      })
+      expect(elabInputsOf(invalid).find((input) => input.spec.id === 'w')!.automatic)
+        .toEqual({ value: 0, state: 'default', reason: 'unknown' })
+    }
+
+    const defaultFile = { ...file, widget: { widgetType: 'ASSET', options: {}, default: image } }
+    const defaulted = elaborateInterface(schemaOf([defaultFile, rows[1]!]), { values: {} }, EMPTY_CONNECTIVITY, options)
+    expect(elabInputsOf(defaulted).find((input) => input.spec.id === 'w')!.automatic)
+      .toEqual({ value: 13, state: 'worked-out' })
+
+    const grouped = schemaOf([
+      file,
+      { ...recordGroup('clips', { min: 1 }), member: rows },
+      choiceOf('pick', [{ key: 'yes', rows: [file] }, { key: 'no', rows: [] }]),
+      intInput('chosenWidth', { automatic: { formula: 'width(pick.file)' } }),
+    ])
+    const nested = elaborateInterface(grouped, {
+      values: { file: video, 'clips.item0.file': image, 'pick.file': video },
+      dynamic: { clips: { members: ['item0'] }, pick: { selected: 'no' } },
+    }, EMPTY_CONNECTIVITY, { ...options, promoteGhosts: false })
+    expect(elabInputsOf(nested).find((input) => input.spec.id === 'clips.item0.w')!.automatic?.value).toBe(13)
+    expect(elabInputsOf(nested).find((input) => input.spec.id === 'chosenWidth')!.automatic)
+      .toMatchObject({ state: 'default', reason: 'unknown' })
+  })
+
   it('works out a fixed field only for its open field, without a warning, while the fixed value stays in use', () => {
     const doubled = intInput('doubled', {
       automatic: { formula: 'rate * 2' },
@@ -1301,6 +1413,114 @@ describe('formula properties', () => {
     expect(options(run([], 'off'))).toEqual([])
     expect(run(['gold'], 'on').items.find((item) => item.kind === 'note')).toMatchObject({ text: 'blue,gold' })
     expect(run(['gold'], 'off').items.find((item) => item.kind === 'note')).toMatchObject({ text: 'unknown', unknown: true })
+  })
+  it('uses text formula fallbacks without turning missing hints into row names', () => {
+    const text = { kind: 'concrete', types: ['STRING'] }
+    const run = (formula: string, fallback?: string, connected = false) => {
+      const declared = { formula, ...(fallback === undefined ? {} : { fallback }) }
+      const decoded = parseDinksterSchema('Hints', { titleSuffix: declared, menu: [{ kind: 'button', id: 'menu', label: declared, steps: [] }], body: [
+        { kind: 'input', id: 'subject', type: text, widget: { type: 'STRING', multiline: false } },
+        { kind: 'input', id: 'prompt', type: text, label: declared, widget: { type: 'STRING', placeholder: declared } },
+        { kind: 'note', id: 'hint', text: declared },
+        { kind: 'button', id: 'act', label: declared, steps: [] },
+      ] } as never)
+      expect(decoded.diagnostics).toEqual([])
+      const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
+      expect(result.diagnostics).toEqual([])
+      const prompt = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!
+      return { result, prompt }
+    }
+    const known = run("'Describe the ' + subject", 'Describe the picture')
+    expect(known.prompt.spec.widget!.options['placeholder']).toBe('Describe the cat')
+    expect(known.prompt.spec.displayName).toBe('Describe the cat')
+    expect(known.result.titleSuffix).toBe('Describe the cat')
+    expect(known.result.menu).toEqual([{ id: 'menu', label: 'Describe the cat' }])
+    for (const [formula, connected] of [["'Describe the ' + subject", true], ['str(1 // 0)', false], ['7', false]] as const) {
+      const { result, prompt } = run(formula, 'Describe the picture', connected)
+      expect(prompt.spec.widget!.options['placeholder']).toBe('Describe the picture')
+      expect(prompt.spec.displayName).toBe('Describe the picture')
+      expect(result.titleSuffix).toBe('Describe the picture')
+      expect(result.menu).toEqual([{ id: 'menu', label: 'Describe the picture' }])
+      expect(result.items.find((item) => item.kind === 'note')).toMatchObject({ text: 'Describe the picture' })
+      expect(result.items.find((item) => item.kind === 'button')).toMatchObject({ label: 'Describe the picture' })
+    }
+    const absent = run("'Describe the ' + subject", undefined, true)
+    expect(absent.prompt.spec.widget!.options['placeholder']).toBe('')
+    expect(absent.prompt.spec.displayName).toBe('prompt')
+    expect(absent.result.titleSuffix).toBeUndefined()
+    expect(run('str(1 // 0)', '').prompt.spec.widget!.options['placeholder']).toBe('')
+    for (const [formula, fallback, connected, expected] of [
+      ["'Describe the ' + subject", 'Backup', false, 'Describe the cat'],
+      ['str(1 // 0)', 'Backup', false, 'Backup'],
+      ['str(1 // 0)', '', false, ''],
+      ['subject', undefined, true, ''],
+    ] as const) {
+      const placeholder = { formula, ...(fallback === undefined ? {} : { fallback }) }
+      const decoded = parseDinksterSchema('Represented', { body: [
+        { kind: 'input', id: 'subject', type: text },
+        { kind: 'input', id: 'lines', type: { kind: 'list', element: text }, widget: { type: 'STRING', placeholder } },
+        { kind: 'input', id: 'prompt', type: text, widget: {
+          type: 'REPRESENTATIONS', default: 'plain', userSwitchable: true, representations: [
+            { id: 'plain', widget: { type: 'STRING', placeholder: 'Plain hint' } },
+            { id: 'computed', widget: { type: 'STRING', placeholder } },
+          ],
+        } },
+      ] } as never)
+      expect(decoded.diagnostics).toEqual([])
+      const result = elaborateInterface(decoded.schema!, { values: { subject: 'cat', prompt: '' } }, connected ? wired(['subject']) : EMPTY_CONNECTIVITY)
+      const widget = elabInputsOf(result).find((item) => item.spec.id === 'prompt')!.spec.widget!
+      expect(resolveWidgetRepresentation(widget, 'plain').spec.options['placeholder']).toBe('Plain hint')
+      expect(resolveWidgetRepresentation(widget, 'computed').spec.options['placeholder']).toBe(expected)
+      expect(elabInputsOf(result).find((item) => item.spec.id === 'lines')!.spec.widget!.element!.options['placeholder']).toBe(expected)
+    }
+    const fallback = { formula: '1', fallback: '' }
+    for (const row of [
+      field('n', { visible: fallback }),
+      field('n', { widget: { type: 'NUMBER', min: fallback } }),
+      field('n', { widget: { type: 'NUMBER', offset: fallback } }),
+      field('n', { widget: { type: 'COMBO', options: fallback } }),
+      field('n', { automatic: fallback }),
+      { kind: 'output', id: 'n', type: int, mirror: fallback },
+      { kind: 'note', id: 'n', text: { lookup: 'pack.hint', args: [fallback] } },
+      { kind: 'button', id: 'n', label: 'Run', steps: [{ step: 'set', field: 'subject', value: fallback }] },
+      { kind: 'button', id: 'n', label: 'Run', steps: [{ step: 'call', function: 'pack.run', args: [{ label: fallback }], writes: [] }] },
+      { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: 7 } } },
+      { kind: 'input', id: 'n', type: text, widget: { type: 'STRING', placeholder: { formula: 'subject', fallback: '', extra: true } } },
+    ]) expect(parseDinksterSchema('Refused', { body: [{ kind: 'input', id: 'subject', type: text }, row] } as never).schema).toBeUndefined()
+    for (const values of [
+      { value: fallback },
+      { type: { value: 'STRING' }, label: fallback },
+      { kind: { value: 'input' }, placeholder: fallback },
+      { widgetType: { value: 'STRING' }, tooltip: fallback },
+    ]) {
+      for (const step of ['addNode', 'addMember']) {
+        const decoded = parseDinksterSchema('Refused', { body: [
+          { kind: 'button', id: 'run', label: 'Run', steps: [{ step, nodeType: 'Target', to: 'added', group: 'items', values }] },
+        ] } as never)
+        expect(decoded.schema).toBeUndefined()
+        expect(decoded.diagnostics[0]?.message).toContain('fallback')
+      }
+    }
+    for (const key of ['kind', 'type', 'widgetType', 'value']) {
+      for (const argument of [{ [key]: 'STRING', label: fallback }, { [key]: { label: fallback } }]) {
+        const decoded = parseDinksterSchema('Refused', { body: [
+          { kind: 'button', id: 'run', label: 'Run', steps: [{ step: 'call', function: 'pack.run', args: [argument], writes: ['subject'] }] },
+        ] } as never)
+        expect(decoded.schema).toBeUndefined()
+        expect(decoded.diagnostics[0]?.message).toContain('fallback')
+      }
+    }
+    const literal = parseDinksterSchema('Literal', { body: [
+      { kind: 'input', id: 'prompt', type: text, widget: { type: 'STRING', placeholder: 'Plain hint' } },
+      { kind: 'button', id: 'set', label: 'Set', steps: [
+        { step: 'set', field: 'prompt', value: { value: { formula: 'data', fallback: '' } } },
+        { step: 'addNode', nodeType: 'Target', to: 'added', values: { value: { value: fallback } } },
+        { step: 'addMember', group: 'items', values: { type: { value: 'STRING' }, label: { value: fallback } } },
+        { step: 'ask', title: 'Prompt', rows: [{ id: 'answer', type: text, widget: { type: 'STRING', placeholder: fallback } }] },
+      ] },
+    ] } as never)
+    expect(literal.diagnostics).toEqual([])
+    expect(elabInputsOf(elaborateInterface(literal.schema!, { values: {} }))[0]!.spec.widget!.options['placeholder']).toBe('Plain hint')
   })
 
   it('hides a row whose visible is false, still sends it to the run, and shows it while unknown, failed or wired', () => {
@@ -1458,7 +1678,7 @@ describe('formula properties', () => {
     const sizes = { kind: 'group', id: 'g', member: [field('s')], keys: { numbered: { prefix: 'item', start: 0 } }, grows: 'link', minMembers: 2 }
     const rules = (check: string, fix: unknown[] = []) => {
       const { schema, diagnostics } = parseDinksterSchema('Formulas', { body: [field('w'), field('h'), pick, sizes], validate: [
-        { check: { formula: check }, message: 'Too big', fix },
+        { check: { formula: check }, message: 'Too big', fix, ...(fix.length > 0 ? { fixLabel: 'Use 4' } : {}) },
       ] } as never)
       expect(diagnostics).toEqual([])
       return (values: Record<string, unknown>, dynamic: Record<string, unknown> = { pick: { selected: 'a' } }) =>

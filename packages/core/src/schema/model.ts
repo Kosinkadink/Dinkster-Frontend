@@ -55,6 +55,16 @@ export type TypeExpr =
   | { readonly kind: 'stream'; readonly element: TypeExpr }
   | { readonly kind: 'tuple'; readonly elements: readonly TypeExpr[] }
   | { readonly kind: 'tuple_element'; readonly input?: string; readonly element?: TypeExpr; readonly index: string | number }
+  | { readonly kind: 'record'; readonly name: string; readonly fields: readonly RecordField[]; readonly templateId?: string }
+  | { readonly kind: 'record_field'; readonly input: string; readonly index: string }
+
+export type RecordField = {
+  readonly id: string
+  readonly name: string
+  readonly type: TypeExpr
+  readonly optional: boolean
+  readonly default?: Json
+}
 
 /** COMBO is a concrete type carrying a string, boolean, or finite number. */
 export const COMBO_TYPE = 'COMBO'
@@ -135,7 +145,7 @@ export const parseTupleTypeId = (typeId: string): readonly string[] | undefined 
  * structured-type identity.
  */
 export const canonicalTypeIdOf = (t: TypeExpr): string | undefined => {
-  if (t.kind === 'concrete') return t.name
+  if (t.kind === 'concrete' || t.kind === 'record') return t.name
   if (t.kind === 'tuple') {
     const elements = t.elements.map(canonicalTypeIdOf)
     return elements.some((element) => element === undefined) ? undefined : `tuple<${elements.join(',')}>`
@@ -253,6 +263,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
     case 'list':
       return 'list'
     case 'tuple':
+    case 'record':
     case 'stream':
       return 'scalar'
     case 'asset':
@@ -284,6 +295,7 @@ export const cardinalityOf = (t: TypeExpr): Cardinality => {
  */
 export interface WidgetDescriptorSpec {
   readonly widgetType: string
+  /** Editors: unfolded opens initially, preview replaces the preview area, fromInputs permits input-backed display. */
   readonly options: Readonly<Record<string, unknown>>
   /** Scalar presentation retained by a one-level primitive LIST widget. */
   readonly element?: WidgetDescriptorSpec
@@ -311,6 +323,8 @@ export interface WidgetDescriptorSpec {
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
+  /** A text hint worked out in the field's scope, never a stored value. */
+  readonly placeholder?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of
@@ -482,6 +496,7 @@ export interface RemoteSourceSpec {
 /** A formula over the node's own rows (mirror/formula.ts evaluates it). */
 export interface FormulaSpec {
   readonly formula: string
+  readonly fallback?: string
 }
 
 /**
@@ -507,7 +522,9 @@ export type Looked<T> = T | FormulaSpec | LookupSpec
 
 export const isFormulaSpec = (value: unknown): value is FormulaSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
-  typeof (value as { formula?: unknown }).formula === 'string' && Object.keys(value).length === 1
+  typeof (value as { formula?: unknown }).formula === 'string' &&
+  Object.keys(value).every((key) => key === 'formula' || key === 'fallback') &&
+  (!Object.hasOwn(value, 'fallback') || typeof (value as { fallback?: unknown }).fallback === 'string')
 
 export const isLookupSpec = (value: unknown): value is LookupSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
@@ -527,6 +544,7 @@ export interface RuleSpec {
   readonly check: FormulaSpec
   readonly message: string
   readonly fix: readonly StepSpec[]
+  readonly fixLabel?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -586,6 +604,8 @@ export interface InputSpec extends PortSpecBase {
   readonly optional: boolean
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
+  /** Declared record behind a promoted field selector, independent of its saved choice. */
+  readonly recordSelectionSource?: TypeExpr
   /** Declared absence policy; undefined = the required-ness default. */
   readonly onAbsent?: AbsentPolicy
   /** The execution accepts storage-backed values directly (wire 39); true or omitted. */
@@ -599,6 +619,8 @@ export interface InputSpec extends PortSpecBase {
   readonly forceInput?: boolean
   /** A field with no input pin (declared `pin=False`); values and output taps are unchanged. */
   readonly socketless?: boolean
+  /** The stored string names a host credential; it never contains its value. */
+  readonly secret?: true
   /**
    * Declared `sent=False`: stored and edited like any field, but never sent
    * to the run and outside both signatures. Always socketless.
@@ -704,7 +726,10 @@ export interface OutputSpec extends PortSpecBase {
   /** Presentation-only pre-execution estimate sourced from a selected asset. */
   readonly represents?: OutputRepresents
   /** Exact pre-execution value sourced from a typed primitive identity input. */
-  readonly knownValue?: OutputKnownValue  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  readonly knownValue?: OutputKnownValue
+  /** Display-only estimate over held inputs, never an exact known value. */
+  readonly mirror?: FormulaSpec
+  /** Layout only: on a subgraph node, never share the line of the input pin above. */
   readonly ownRow?: true
 }
 
@@ -765,7 +790,7 @@ export interface NoteSpec {
 export interface ButtonSpec {
   readonly kind: 'button'
   readonly id: string
-  readonly label: string
+  readonly label: Formulated<string>
   /** The inner declaration and occurrence a forwarded press runs on. */
   readonly promotedFrom?: { readonly node: string; readonly button: string; readonly writes: readonly string[] }
   readonly outer?: OuterScope
@@ -1063,6 +1088,10 @@ export interface PackInfo {
   readonly artifactDigest?: string
   readonly source?: string
   readonly publisher?: string
+  /** Borrowed type ids mapped to the packs selected to store their values. */
+  readonly typeStorage?: Readonly<Record<string, string>>
+  /** Types with competing installed storage providers and no installed owner. */
+  readonly typeStorageChoices?: readonly string[]
   /** Pack asset declarations, descriptors only; absent means none declared. */
   readonly assets?: readonly PackAssetDescriptor[]
   /**
@@ -1171,6 +1200,14 @@ export interface MirrorTolerance {
   readonly perChannel?: number
 }
 
+/** A declared input path visible only to a presentation Formula. */
+export interface MirrorBinding {
+  readonly input: string
+  readonly shape: 'scalar' | 'list'
+  /** Collect a group's scalar input row in instantiated member order. */
+  readonly members: boolean
+}
+
 /**
  * Backend-declared recipe for locally recomputing a node's output for
  * display (wire 29). Presentation only: never part of interface signatures,
@@ -1261,6 +1298,8 @@ export interface NodeSchema {
    * affordances available rather than hide them all).
    */
   readonly emitsPreviews?: boolean
+  /** False suppresses the separate canvas Preview section, not output data. Absent means true. */
+  readonly previewSection?: boolean
   /** Execution may request unsupported runtime graph expansion (wire 46). */
   readonly mayExpandGraph?: boolean
   /** Full help content is available from the paged docs catalog (wire 42). */
@@ -1271,6 +1310,8 @@ export interface NodeSchema {
    * by the backend, and absent on nodes without a declared mirror.
    */
   readonly mirror?: MirrorSpec
+  /** Aliases visible only to output mirrors and their reachable derived formulas. */
+  readonly mirrorBindings?: Readonly<Record<string, MirrorBinding>>
   readonly chunkSafe?: {
     readonly inputs: readonly string[]
     readonly outputs: readonly string[]
@@ -1375,7 +1416,7 @@ export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
 }
 
 /** An input whose concrete COMBO value is edited by a combo dropdown. */
-export const isComboWidgetInput = (spec: InputSpec): boolean =>
+export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'COMBO'
 
 export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>

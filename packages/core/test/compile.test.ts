@@ -13,6 +13,7 @@ import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, Json, WorkflowDocument } from '../src/format/document.js'
 import type { Diagnostic } from '../src/diagnostics.js'
 import type { LookupAnswerState } from '../src/schema/elaborate.js'
+import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { asConnectionId, asNodeId } from '../src/ids.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
@@ -21,6 +22,7 @@ import { DINKSTER_GRAPH_FEATURE_ABSENT_INPUT, DINKSTER_GRAPH_FEATURE_DECIMAL_INT
 import { coreVirtualNodeKind } from '../src/virtual-node.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
+import { companionSourcesOf } from '../src/companion.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
@@ -143,8 +145,8 @@ describe('golden pairs', () => {
         { kind: 'input', id: 'h', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 3, widget: { type: 'NUMBER', min: 0 } },
       ],
       validate: [
-        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix },
-        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix },
+        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
+        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
       ],
     } as never).schema!
     const base = loadWorkflow('minimal')
@@ -157,8 +159,8 @@ describe('golden pairs', () => {
     const refused = compile(compileInput(document, { kind: 'full' }, () => schemaWith([])))
     expect(refused.ok).toBe(false)
     if (!refused.ok) expect(rules(refused.diagnostics)).toEqual([
-      ['error', [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: false, fields: ['w'] }],
-      ['error', [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: false, fields: ['w', 'h'] }],
+      ['error', [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: false, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
+      ['error', [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: false, fields: ['w', 'h'], nodeMessage: 'Too big' }],
     ])
     const warned = compile(compileInput(document, { kind: 'full' }, () => schemaWith([{ step: 'Set', row: 'w', value: { value: 6 } }])))
     expect(warned.ok).toBe(true)
@@ -553,6 +555,7 @@ describe('value handling', () => {
   })
 
   it('passes on what a tapped automatic field shows, warning on the field only when that is its default', () => {
+    const picked = { digest: `blake3:${'a'.repeat(64)}`, name: 'source.png', size: 12, mediaType: 'image/png', virtualPath: '' }
     const resolve: CompileInput['resolve'] = (type) => {
       const schema = backendResolve(type)
       if (type !== 'EmptyImage' || schema === undefined) return schema
@@ -561,21 +564,27 @@ describe('value handling', () => {
         batch_size: { lookup: 'sizes.batch', args: ['width'] },
         height: { formula: 'missing_name' },
       }
-      const body = schema.body.map((row) =>
-        row.kind !== 'input' || automatic[row.id] === undefined ? row : { ...row, automatic: automatic[row.id] })
+      const body = [
+        ...schema.body.map((row) =>
+          row.kind !== 'input' || automatic[row.id] === undefined ? row : { ...row, automatic: automatic[row.id] }),
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: true },
+        { kind: 'input', id: 'decoded', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 0 }, automatic: { formula: 'width(file)' } },
+      ]
       return { ...schema, body } as NodeSchema
     }
-    const tapped = (tap: string, lookupAnswers?: CompileInput['lookupAnswers']) => {
+    const tapped = (tap: string, lookupAnswers?: CompileInput['lookupAnswers'], fileFacts?: CompileInput['fileFacts']) => {
       const doc = mutableWorkflow('exec-basic')
       const graph = (doc['graphs'] as Mutable)['g0'] as Mutable
       const nodes = graph['nodes'] as Mutable
-      ;(nodes['n0'] as Mutable)['values'] = { width: 24 }
+      ;(nodes['n0'] as Mutable)['values'] = { width: 24, file: picked }
       nodes['n2'] = { id: 'n2', type: 'EmptyImage', title: 'Retime 2', values: { width: 8, height: 64, batch_size: 1, color: 0 } }
       graph['links'] = {
         l2: { id: 'l2', from: { node: 'n2', port: 'out0' }, to: { node: 'n1', port: 'images' } },
         l3: { id: 'l3', from: { node: 'n0', tap }, to: { node: 'n2', port: 'width' } },
       }
-      const result = compile({ ...compileInput(doc as unknown as WorkflowDocument, { kind: 'full' }, resolve), ...(lookupAnswers !== undefined ? { lookupAnswers } : {}) })
+      const result = compile({ ...compileInput(doc as unknown as WorkflowDocument, { kind: 'full' }, resolve),
+        ...(lookupAnswers !== undefined ? { lookupAnswers } : {}), ...(fileFacts !== undefined ? { fileFacts } : {}) })
       expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
       if (!result.ok) return undefined
       return {
@@ -586,10 +595,15 @@ describe('value handling', () => {
     }
     const answer = (state: LookupAnswerState): CompileInput['lookupAnswers'] => (lookup, args) =>
       lookup === 'sizes.batch' && JSON.stringify(args) === '[24]' ? state : undefined
-    const batchDefault = [['Could not work out batch_size. Retime 2 gets the default, 1.', { node: 'n0', port: 'batch_size' }]]
+    const batchDefault = [['Could not work out batch size. Retime 2 gets the default, 1.', { node: 'n0', port: 'batch_size' }]]
     // Every value passed on is kept with the run, keyed as the run records the field's own node.
     const tapOf = (inputId: string, value: Json) => [{ runtimeNodeId: 'n0', inputId, value, receiverRuntimeId: 'n2', receiver: 'Retime 2' }]
     expect(tapped('color')).toEqual({ width: 48, warnings: [], taps: tapOf('color', 48) })
+    expect(tapped('decoded', undefined, (digest) => digest === picked.digest ? { width: 13 } : undefined))
+      .toEqual({ width: 13, warnings: [], taps: tapOf('decoded', 13) })
+    expect(tapped('decoded')).toEqual({ width: 0, taps: tapOf('decoded', 0), warnings: [
+      ['Could not work out decoded. Retime 2 gets the default, 0.', { node: 'n0', port: 'decoded' }],
+    ] })
     // A kept answer is what the row shows, fresh or not.
     expect(tapped('batch_size', answer({ state: 'ready', answer: 3 }))).toEqual({ width: 3, warnings: [], taps: tapOf('batch_size', 3) })
     expect(tapped('batch_size', answer({ state: 'stale', answer: 4, reason: 'failed' }))).toEqual({ width: 4, warnings: [], taps: tapOf('batch_size', 4) })
@@ -1041,6 +1055,286 @@ const dynDoc = (parts: {
 const dynCompile = (doc: WorkflowDocument, scope: ExecutionScope = { kind: 'full' }) =>
   compile({ ...compileInput(doc, scope), resolve: dynResolve })
 
+describe('secret names', () => {
+  it('refuses outgoing name taps on active and bypassed nodes, including selected choice fields', () => {
+    const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
+    const key = { kind: 'input', id: 'key', type: concrete('STRING'), pin: false, default: 'caption-service' }
+    const sink = parseDinksterSchema('TextSink', { outputNode: true, body: [
+      { kind: 'input', id: 'text', type: concrete('STRING') },
+    ] }).schema!
+    for (const nested of [false, true]) {
+      for (const secret of [false, true]) {
+        const field = { ...key, secret }
+        const source = parseDinksterSchema('SecretSource', { body: nested
+          ? [{ kind: 'choice', id: 'service', options: [{ key: 'caption', rows: [field] }] }]
+          : [field],
+        }).schema!
+        const resolve = (type: string) => type === 'SecretSource' ? source : type === 'TextSink' ? sink : undefined
+        for (const mode of ['active', 'bypassed'] as const) {
+          const document = dynDoc({ nodes: {
+            source: { type: 'SecretSource', mode, ...(nested ? { dynamic: { service: { selected: 'caption' } } } : {}) },
+            sink: { type: 'TextSink' },
+          }, links: [[{ node: 'source', tap: nested ? 'service.key' : 'key' }, ['sink', 'text']]] })
+          const result = compile(compileInput(document, { kind: 'full' }, resolve))
+          if (!secret) {
+            expect(result.ok && result.artifact.prompt['sink']!.inputs['text']).toBe('caption-service')
+            continue
+          }
+          expect(result.ok).toBe(false)
+          if (result.ok) throw new Error('A secret-name tap reached a run')
+          expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error'
+            && diagnostic.code === 'compile.tap.secret'), JSON.stringify({ nested, mode, diagnostics: result.diagnostics })).toBe(true)
+        }
+      }
+    }
+  })
+})
+
+it('subgraph lookups read the effective submitted value of an unshown inner sibling', () => {
+  const probe = (id: string, arg: string) => dynInput(id, {
+    type: { kind: 'concrete', name: 'COMBO' }, widget: {
+      widgetType: 'COMBO', options: { options: ['ok'] },
+      looked: { options: { lookup: 'probe.options', args: [arg] } },
+    },
+  })
+  const siblings = ['limited', 'authored', 'hid', 'secret']
+  const schema = dynSchemaOf('Picker', [
+    dynInput('limited', { type: INT, widget: { widgetType: 'INT', options: {}, looked: { min: { formula: '2 + 5' } } } }),
+    dynInput('authored', { type: { kind: 'concrete', name: 'COMBO' }, widget: {
+      widgetType: 'COMBO', options: { options: ['declared'] }, editableOptions: true,
+    } }),
+    dynInput('hid', { type: INT, visible: { formula: 'False' }, widget: { widgetType: 'INT', options: { min: 9 } } }),
+    dynInput('secret', { type: INT, hidden: true, widget: { widgetType: 'INT', options: { min: 13 } } }),
+    ...siblings.map((id) => probe(`reads_${id}`, id)),
+    group('g', 'm', { member: [
+      dynInput('entry', { type: INT, widget: { widgetType: 'INT', options: { min: 3 } } }),
+      probe('pick', 'entry'),
+    ] }, { grows: 'button', minMembers: 1, optionalAfterMinimum: true }),
+  ])
+  const exposed = [...['m0', 'm1'].map((member) => ({
+    id: member, promoted: true, binds: { kind: 'port', node: 'p', port: `g.${member}.pick` },
+  })), ...siblings.map((id) => ({ id: `reads_${id}`, promoted: true, binds: { kind: 'port', node: 'p', port: `reads_${id}` } }))]
+  const resolve = (type: string) => type === 'Picker' ? schema : undefined
+  const lookupAnswers: CompileInput['lookupAnswers'] = () => ({ state: 'ready', answer: ['ok'] })
+  for (const nested of [false, true]) {
+    for (const stored of [false, true]) {
+      const doc = dynDoc({ nodes: { s: { type: nested ? '#outer' : '#sub' } }, subgraphs: {
+        sub: {
+          nodes: { p: { type: 'Picker', values: stored ? { 'g.m1.entry': 11 } : {}, dynamic: {
+            g: { members: ['m0', 'm1'] }, authored: { options: ['first', 'second'] },
+          } } },
+          boundary: { inputs: exposed },
+        },
+        outer: { nodes: { inner: { type: '#sub' } }, boundary: { inputs: exposed.map(({ id }) => ({
+          id, promoted: true, binds: { kind: 'port', node: 'inner', port: id },
+        })) } },
+      } })
+      const result = compile({ ...compileInput(doc, { kind: 'full' }, resolve), lookupAnswers })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) return
+      const inputs = result.artifact.prompt[nested ? 's.inner.p' : 's.p']!.inputs
+      expect([inputs['g.m0.entry'], inputs['g.m1.entry'], ...siblings.map((id) => inputs[id])])
+        .toEqual([3, stored ? 11 : undefined, 7, 'first', 9, undefined])
+      const face = documentResolver(doc, resolve)(nested ? '#outer' : '#sub')!
+      const rows = elabInputsOf(elaborateInterface(face, { values: {} }, undefined, { lookupAnswers: () => undefined }))
+      for (const [id, inner] of [['m0', 'g.m0.entry'], ['m1', 'g.m1.entry'], ...siblings.map((id) => [`reads_${id}`, id])]) {
+        const value = inputs[inner!]
+        expect(rows.find((row) => row.spec.id === id)?.looked?.options)
+          .toMatchObject(value === undefined ? { state: 'waiting' } : { state: 'loading', call: { args: [value] } })
+      }
+    }
+  }
+})
+
+it('submits the saved empty-record selector instead of its display-only placeholder', () => {
+  const record = { kind: 'record', types: ['settings'], fields: [] } as const
+  const wire = { schemaVersion: 2, nodeType: 'change', body: [
+    { kind: 'input', id: 'record', type: { ...record, templateId: 'Record' }, required: true },
+    { kind: 'input', id: 'field', type: { kind: 'concrete', types: ['COMBO'] }, pin: false,
+      default: '[]', widget: { type: 'COMBO' } },
+    { kind: 'input', id: 'value', type: { kind: 'record_field', input: 'record', index: 'field' } },
+    { kind: 'output', id: 'record', type: { kind: 'variable', templateId: 'Record' } },
+  ] } as never
+  const parsed = parseDinksterSchema('change', wire)
+  expect(parsed.diagnostics).toEqual([])
+  const source = parseDinksterSchema('source', { body: [{ kind: 'output', id: 'record', type: record }] } as never).schema!
+  for (const values of [{}, { field: '[]' }]) {
+    const document = dynDoc({ nodes: { source: { type: 'source' }, change: { type: 'change', values } },
+      links: [[['source', 'record'], ['change', 'record']]] })
+    const result = compile({ ...compileInput(document, { kind: 'full' }, (type) => type === 'source' ? source : parsed.schema),
+      graphFeatures: ['regions', 'typedLiteral'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.prompt.change?.inputs).toEqual({ record: ['source', 0], field: '[]' })
+  }
+})
+
+it('compiles a record selected from generic list and tuple nodes through a subgraph', () => {
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const integer = { kind: 'concrete', types: ['INT'] } as const
+  const text = { kind: 'concrete', types: ['STRING'] } as const
+  const record = { kind: 'record', types: ['settings'], fields: [
+    { id: 'seed', name: 'seed', type: integer },
+    { id: 'prompt', name: 'prompt', type: text },
+  ] } as const
+  const bodies = {
+    source: [{ kind: 'output', id: 'record', type: record }],
+    collect: [{ kind: 'input', id: 'value', type: variable, required: true },
+      { kind: 'output', id: 'value', type: { kind: 'list', element: variable } }],
+    pair: [{ kind: 'input', id: 'value', type: { kind: 'list', element: variable }, required: true },
+      { kind: 'output', id: 'value', type: { kind: 'tuple', elements: [text, variable] } }],
+    pick: [{ kind: 'input', id: 'value', type: variable, required: true },
+      { kind: 'input', id: 'index', type: integer, required: true, default: 0 },
+      { kind: 'output', id: 'value', type: { kind: 'tuple_element', input: 'value', index: 'index' } }],
+    sink: [{ kind: 'input', id: 'record', type: record, required: true }],
+  } as const
+  const schemas = new Map(Object.entries(bodies).map(([type, body]) => [type,
+    parseDinksterSchema(type, { schemaVersion: 2, nodeType: type, outputNode: type === 'sink', body }).schema!]))
+  const document = dynDoc({
+    nodes: { source: { type: 'source' }, sub: { type: '#container' }, sink: { type: 'sink' } },
+    links: [[['source', 'record'], ['sub', 'record']], [['sub', 'result'], ['sink', 'record']]],
+    subgraphs: { container: {
+      nodes: { collect: { type: 'collect' }, pair: { type: 'pair' }, pick: { type: 'pick', values: { index: 1 } } },
+      links: [[['collect', 'value'], ['pair', 'value']], [['pair', 'value'], ['pick', 'value']]],
+      boundary: {
+        inputs: [{ id: 'record', binds: { kind: 'port', node: 'collect', port: 'value' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'pick', port: 'value' } }],
+      },
+    } },
+  })
+  const result = compile({ ...compileInput(document, { kind: 'full' }, (type) => schemas.get(type)),
+    graphFeatures: ['regions', 'typedLiteral'] })
+  expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+  if (!result.ok) return
+  expect(result.artifact.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+  expect(result.artifact.prompt.sink?.inputs).toEqual({ record: ['sub.pick', 0] })
+  expect(result.artifact.prompt['sub.pick']?.inputs).toEqual({ value: ['sub.pair', 0], index: 1 })
+})
+
+describe('small flow nodes', () => {
+  const flowSchemas = new Map(Object.entries(readJson('test/fixtures/flow_schemas.json') as Record<string, DinksterWireSchema>)
+    .map(([type, wire]) => [type, parseDinksterSchema(type, wire).schema!]))
+  const resolve = (type: string) => flowSchemas.get(type) ?? backendResolve(type)
+  const run = (document: WorkflowDocument, target: string) => compile({
+    ...compileInput(document, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId(target) }] }),
+    resolve,
+    graphFeatures: ['regions', 'typedLiteral'],
+  })
+
+  it('submits Unpack output members from the stored count without inventing document state', () => {
+    for (const count of [0, 3, 512]) {
+      const document = dynDoc({ nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count } } } })
+      const before = JSON.stringify(document)
+      const result = run(document, 'unpack')
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const members = Array.from({ length: count }, (_, index) => String(index))
+      expect(result.artifact.dinksterGraph?.nodes.unpack).toEqual({
+        nodeType: 'dinkster.utilities.unpack', inputs: { count }, outputMembers: { items: members },
+      })
+      expect(JSON.stringify(document)).toBe(before)
+    }
+  })
+
+  it('delivers absence from a retained Unpack output, restores it on growth, and rejects malformed outputs', () => {
+    for (const port of ['items.2', 'items.02', 'items.512', 'items.2.unknown']) {
+      const document = dynDoc({
+        nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } },
+          sink: { type: 'dinkster.utilities.has_value' } },
+        links: [[['unpack', port], ['sink', 'value']]],
+      })
+      const result = compile({ ...compileInput(document), resolve,
+        graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
+      if (port !== 'items.2') {
+        expect(result.ok).toBe(false)
+        if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+        continue
+      }
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      expect(result.artifact.dinksterGraph?.nodes.sink).toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+      expect(result.artifact.dinksterGraph?.nodes.unpack).toMatchObject({ outputMembers: { items: ['0', '1'] } })
+      const grown = { ...document, graphs: { ...document.graphs, g0: { ...document.graphs.g0!,
+        nodes: { ...document.graphs.g0!.nodes, unpack: { ...document.graphs.g0!.nodes.unpack!, values: { count: 3 } } } } } }
+      const restored = compile({ ...compileInput(grown), resolve, graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
+      expect(restored.ok, JSON.stringify(!restored.ok && restored.diagnostics)).toBe(true)
+      if (restored.ok) expect(restored.artifact.dinksterGraph?.nodes.sink).toMatchObject({ inputs: { value: { $link: { node: 'unpack', output: 'items.2' } } } })
+    }
+    const forwarded = dynDoc({
+      nodes: { box: { type: '#inner' }, sink: { type: 'dinkster.utilities.has_value' } },
+      links: [[['box', 'third'], ['sink', 'value']]],
+      subgraphs: { inner: { nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } } },
+        boundary: { outputs: [{ id: 'third', binds: { kind: 'port', node: 'unpack', port: 'items.2' } }] } } },
+    })
+    const throughBoundary = compile({ ...compileInput(forwarded), resolve,
+      graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
+    expect(throughBoundary.ok, JSON.stringify(!throughBoundary.ok && throughBoundary.diagnostics)).toBe(true)
+    if (throughBoundary.ok) expect(throughBoundary.artifact.dinksterGraph?.nodes.sink)
+      .toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+  })
+
+  it.each([
+    ['dinkster.utilities.or_else', 'values.1', { values: { members: ['1', '2'] } }],
+    ['dinkster.utilities.has_value', 'value', {}],
+    ['dinkster.utilities.only_if', 'value', {}],
+  ] as const)('treats a muted producer as no wire for %s', (type, port, dynamic) => {
+    const document = (linked: boolean) => dynDoc({
+      nodes: { source: { type: 'EmptyImage', mode: 'muted' }, flow: { type, dynamic } },
+      links: linked ? [[['source', 'out0'], ['flow', port]]] : [],
+    })
+    const linked = run(document(true), 'flow')
+    const unplugged = run(document(false), 'flow')
+    expect(linked.ok, JSON.stringify(!linked.ok && linked.diagnostics)).toBe(true)
+    expect(unplugged.ok, JSON.stringify(!unplugged.ok && unplugged.diagnostics)).toBe(true)
+    if (!linked.ok || !unplugged.ok) return
+    expect(linked.artifact.prompt).toEqual(unplugged.artifact.prompt)
+    expect(linked.artifact.prompt.flow!.inputs).not.toHaveProperty(port)
+    expect(linked.artifact.prompt.source).toBeUndefined()
+  })
+
+  it('changes Or else priority through the row move command without changing wire identities', () => {
+    const document = dynDoc({
+      nodes: {
+        first: { type: 'EmptyImage' }, next: { type: 'EmptyImage' },
+        flow: { type: 'dinkster.utilities.or_else', dynamic: { values: { members: ['1', '2', '3'], seq: 3 } } },
+      },
+      links: [[['first', 'out0'], ['flow', 'values.1']], [['next', 'out0'], ['flow', 'values.3']]],
+    })
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const before = run(store.doc, 'flow')
+    expect(before.ok).toBe(true)
+    if (!before.ok) return
+    expect(before.artifact.prompt.flow!.outputMembers).toEqual({ values: ['1', '2', '3'] })
+    expect(store.dispatch({ command: 'dynamic.moveMember', params: {
+      graphId: 'g0', nodeId: 'flow', construct: 'values', member: '3', index: 0,
+    } }).ok).toBe(true)
+    const after = run(store.doc, 'flow')
+    expect(after.ok, JSON.stringify(!after.ok && after.diagnostics)).toBe(true)
+    if (!after.ok) return
+    expect(after.artifact.prompt.flow!.outputMembers).toEqual({ values: ['3', '1', '2'] })
+    expect(after.artifact.prompt.flow!.inputs).toEqual({ 'values.1': ['first', 0], 'values.3': ['next', 0] })
+    expect(store.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+    store.undo()
+    expect(run(store.doc, 'flow')).toEqual(before)
+  })
+
+  it.each([
+    ['dinkster.utilities.or_else', 'value', { values: { members: ['1', '2'] } }, { 'values.1': 0, 'values.2': 9 }],
+    ['dinkster.utilities.has_value', 'has_value', {}, { value: 0 }],
+    ['dinkster.utilities.only_if', 'value', {}, { condition: false, value: 7 }],
+  ] as const)('keeps %s output runtime-only even with stored inputs', (type, output, dynamic, values) => {
+    const boolean = type === 'dinkster.utilities.has_value'
+    const port = boolean ? 'condition' : 'value'
+    const document = dynDoc({
+      nodes: { flow: { type, dynamic, values }, sink: { type: 'dinkster.utilities.only_if' } },
+      links: [[['flow', output], ['sink', port]]],
+    })
+    expect(companionSourcesOf(document.graphs.g0!, undefined, undefined, resolve).get('sink')?.get(port))
+      .toEqual({ kind: 'producer', node: 'flow', output })
+  })
+})
+
 describe('dynamic interfaces', () => {
   it('keeps blocked-field wires and promoted execution identity when representation choices are saved and reopened', () => {
     const source = dynSchemaOf('ValueSource', [
@@ -1181,6 +1475,41 @@ describe('dynamic interfaces', () => {
     if (!unsupported.ok) {
       expect(unsupported.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.value.decimalIntUnsupported')
     }
+  })
+
+  it('compiles saved mount names and project defaults with a concrete mount type', () => {
+    const mountSchema = dynSchemaOf('MountSink', [dynInput('mount', {
+      type: { kind: 'union', names: ['MOUNT', 'STRING'] },
+      optional: true,
+      widget: { widgetType: 'MOUNT', options: {}, default: null },
+    })])
+    const resolve = (type: string) => type === 'MountSink' ? mountSchema : dynResolve(type)
+    for (const values of [{ mount: 'archive' }, { mount: null }, {}]) {
+      const stored = dynDoc({ nodes: { save: { type: 'MountSink', values } } })
+      const document = loadDocument(JSON.parse(JSON.stringify(stored))).document!
+      const result = compile({ ...compileInput(document), resolve, graphFeatures: ['regions', 'typedLiteral'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      expect(result.artifact.prompt.save?.inputs.mount).toEqual({ $typed: { type: 'MOUNT', value: values.mount ?? null } })
+      expect(result.artifact.snapshot).toEqual(document)
+    }
+    const named = dynDoc({ nodes: { save: { type: 'MountSink', values: { mount: 'archive' } } } })
+    const legacy = dynCompile(named)
+    expect(legacy.ok).toBe(true)
+    if (legacy.ok) expect(legacy.artifact.prompt.save?.inputs.mount).toBe('archive')
+    const unsupported = compile({ ...compileInput(named), resolve })
+    expect(unsupported.ok).toBe(false)
+    if (!unsupported.ok) expect(unsupported.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.value.mountUnionUnsupported')
+    const wired = compile({
+      ...compileInput(dynDoc({
+        nodes: { source: { type: 'MountSrc' }, save: { type: 'MountSink', values: { mount: 'archive' } } },
+        links: [[['source', 'mount'], ['save', 'mount']]],
+      })),
+      resolve,
+      graphFeatures: ['regions', 'typedLiteral'],
+    })
+    expect(wired.ok, JSON.stringify(!wired.ok && wired.diagnostics)).toBe(true)
+    if (wired.ok) expect(wired.artifact.prompt.save?.inputs.mount).toEqual(['source', 0])
   })
 
   it('compiles a STRING producer into a mount widget as an ordinary link without changing dormant values', () => {
@@ -2974,6 +3303,7 @@ describe('a type variable fed two different types', () => {
       links: [[['img', 'out'], ['pair', 'first']], [['lat', 'out'], ['pair', 'second']]],
     }), 'pair')
     expect(refusals(result)).toEqual([['Pair: The inputs must be the same type, but the input first is an image and the input second is latent data.', 'pair']])
+    if (!result.ok) expect(result.diagnostics.find((diagnostic) => diagnostic.code === 'compile.typeVariableConflict')?.accessibleDescription).toBe('IMAGE, LATENT')
   })
 
   it.each([

@@ -5,16 +5,18 @@ import {
   ProductDialog,
   ProductField,
   ProductSelect,
-  ProductEmptyState,
+  ProductDialogEmptyState,
   ProductErrorBanner,
   ProductToast,
   ProductList,
   ProductListRow,
   ProductLoading,
   ProductNotice,
+  ProductPanelMessage,
   ProductPage,
   ProductSection,
   ProductShell,
+  ProductTextButton,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 
@@ -97,9 +99,6 @@ declare global {
   }
 }
 
-const unavailable =
-  'By the way, these projects and files cannot be shown with the installed tools.'
-
 function Library() {
   const bridge = window.dinksterLibrary
   const [installation, setInstallation] = createSignal<LibraryEntry>()
@@ -136,9 +135,10 @@ function Library() {
       if (active) setOpening(false)
     }
   }
-  const [installations] = createResource(async () => {
+  const [installations, { refetch: refetchInstallations }] = createResource(async () => {
     try {
       if (!bridge) throw new Error('Desktop library bridge is unavailable')
+      setNotice(false)
       return await bridge.installations()
     } catch {
       setNotice(true)
@@ -154,7 +154,7 @@ function Library() {
       onNavigate={() => {}}
     >
       <ProductPage
-        title={project()?.name ?? installation()?.name ?? 'Projects'}
+        title={project()?.name ?? installation()?.name ?? 'Installations'}
       >
         <Show when={error()}>
           {(detail) => (
@@ -168,7 +168,8 @@ function Library() {
           onDismiss={() => setNotification(undefined)}
         />
         <Show when={notice()}>
-          <ProductNotice>{unavailable}</ProductNotice>
+          <ProductPanelMessage tone="error" message="Could not load installations"
+            action={<ProductTextButton label="Try again" onClick={() => void refetchInstallations()} />} />
         </Show>
         <Show
           when={installation()}
@@ -181,7 +182,7 @@ function Library() {
                 <Show
                   when={installations()?.length}
                   fallback={
-                    <ProductEmptyState message="No local installations yet." />
+                    <ProductPanelMessage message="No installations yet" />
                   }
                 >
                   <ProductList label="Local installations">
@@ -253,11 +254,10 @@ function Library() {
                 fallback={
                   <Entries
                     title="Projects"
-                    empty="No projects yet."
+                    empty="No projects yet"
                     load={(cursor) =>
                       bridge!.projects(selectedInstallation.id, cursor)
                     }
-                    onError={() => setNotice(true)}
                     onSelect={(entry) => {
                       setNotice(false)
                       setProject(entry)
@@ -296,16 +296,11 @@ function Library() {
                             message: 'Software restored and project opened.',
                           })
                         }
-                        onError={() =>
-                          setError(
-                            'Software history could not be read. Select the project again to retry.',
-                          )
-                        }
                       />
                     </Show>
                     <Entries
                       title="Saved workflows"
-                      empty="No saved workflows in this project."
+                      empty="No workflows yet"
                       load={(cursor) =>
                         bridge!.workflows(
                           selectedInstallation.id,
@@ -313,11 +308,10 @@ function Library() {
                           cursor,
                         )
                       }
-                      onError={() => setNotice(true)}
                     />
                     <Entries
                       title="Files"
-                      empty="No recorded files in this project."
+                      empty="No files yet"
                       load={(cursor) =>
                         bridge!.assets(
                           selectedInstallation.id,
@@ -325,7 +319,6 @@ function Library() {
                           cursor,
                         )
                       }
-                      onError={() => setNotice(true)}
                     />
                   </>
                 )}
@@ -345,20 +338,21 @@ function SoftwareHistory(props: {
     | undefined
   apply: (token: string, alternative: number) => Promise<void>
   onSuccess: () => void
-  onError: () => void
 }) {
   const [restoring, setRestoring] =
     createSignal<LibraryHistory['entries'][number]>()
+  const [failed, setFailed] = createSignal(false)
   let active = true
   onCleanup(() => {
     active = false
   })
   const [history, { refetch }] = createResource(async () => {
     try {
+      setFailed(false)
       const result = await props.load()
       return active ? result : undefined
     } catch {
-      if (active) props.onError()
+      if (active) setFailed(true)
       return undefined
     }
   })
@@ -367,6 +361,8 @@ function SoftwareHistory(props: {
       title="Environment software history"
       description="Recorded software snapshots, not finished workflow runs. Reading history does not start an engine or restore software."
     >
+      <Show when={failed()}><ProductPanelMessage tone="error" message="Could not load software history"
+        action={<ProductTextButton label="Try again" onClick={() => void refetch()} />} /></Show>
       <Show when={history.loading}>
         <ProductLoading label="Loading software history" />
       </Show>
@@ -384,7 +380,7 @@ function SoftwareHistory(props: {
             <Show
               when={value().entries.length}
               fallback={
-                <ProductEmptyState message="No recorded software snapshots." />
+                <ProductPanelMessage message="No snapshots yet" />
               }
             >
               <ProductList label="Environment software history">
@@ -507,6 +503,18 @@ function RestoreSoftware(props: {
       title={`Restore snapshot ${props.entry.generation}`}
       pending={applying()}
       onDismiss={props.onDismiss}
+      action={
+        review()?.alternatives[alternative()] ? (
+          <ProductButton
+            intent="neutral"
+            fill="solid"
+            pending={applying()}
+            onClick={() => void apply()}
+          >
+            Apply restore
+          </ProductButton>
+        ) : undefined
+      }
     >
       <ProductNotice>
         Restoring changes environment software, not saved workflow runs. Review
@@ -519,17 +527,14 @@ function RestoreSoftware(props: {
             {...attributes}
             value={scope()}
             disabled={reviewing() || applying()}
-            onChange={(event) => {
-              setScope(event.currentTarget.value as RestoreScope | '')
+            onChange={(value) => {
+              setScope(value as RestoreScope | '')
               window.clearTimeout(expires)
               setReview(undefined)
               setError(undefined)
             }}
-          >
-            <option value="">Choose a scope</option>
-            <option value="every-project">Every project on it</option>
-            <option value="only-project">Only this project</option>
-          </ProductSelect>
+            options={[{ value: '', label: 'Choose a scope' }, { value: 'every-project', label: 'Every project on it' }, { value: 'only-project', label: 'Only this project' }]}
+          />
         )}
       </ProductField>
       <ProductButton
@@ -568,28 +573,20 @@ function RestoreSoftware(props: {
             <Show
               when={value().alternatives.length}
               fallback={
-                <ProductEmptyState message="No compatible software alternatives are available. Nothing can be applied." />
+                <ProductDialogEmptyState message="No compatible software alternatives are available. Nothing can be applied." />
               }
             >
               <ProductField label="Software alternative">
                 {(attributes) => (
                   <ProductSelect
                     {...attributes}
-                    value={alternative()}
+                    value={String(alternative())}
                     disabled={applying()}
-                    onChange={(event) =>
-                      setAlternative(Number(event.currentTarget.value))
+                    onChange={(value) =>
+                      setAlternative(Number(value))
                     }
-                  >
-                    <For each={value().alternatives}>
-                      {(choice, index) => (
-                        <option value={index()}>
-                          Alternative {index() + 1}: engine{' '}
-                          {choice.snapshot.engine.version}
-                        </option>
-                      )}
-                    </For>
-                  </ProductSelect>
+                    options={value().alternatives.map((choice, index) => ({ value: String(index), label: `Alternative ${index + 1}: engine ${choice.snapshot.engine.version}` }))}
+                  />
                 )}
               </ProductField>
               <Show when={value().alternatives[alternative()]}>
@@ -617,14 +614,6 @@ function RestoreSoftware(props: {
                   </ProductSection>
                 )}
               </Show>
-              <ProductButton
-                intent="neutral"
-                fill="solid"
-                pending={applying()}
-                onClick={() => void apply()}
-              >
-                Apply restore
-              </ProductButton>
             </Show>
           </>
         )}
@@ -637,7 +626,6 @@ function Entries(props: {
   title: string
   empty: string
   load: (cursor: string | null) => Promise<LibraryPage>
-  onError: () => void
   onSelect?: (entry: LibraryEntry) => void
 }) {
   const [entries, setEntries] = createSignal<readonly LibraryEntry[]>([])
@@ -658,12 +646,13 @@ function Entries(props: {
     } catch {
       if (!active) return undefined
       setFailed(true)
-      props.onError()
       return undefined
     }
   })
   return (
     <ProductSection title={props.title}>
+      <Show when={failed()}><ProductPanelMessage tone="error" message={`Could not load ${props.title.toLowerCase()}`}
+        action={<ProductTextButton label="Try again" disabled={page.loading} onClick={() => void refetch()} />} /></Show>
       <Show when={entries().length}>
         <ProductList label={props.title}>
           <For each={entries()}>
@@ -684,7 +673,7 @@ function Entries(props: {
         </ProductList>
       </Show>
       <Show when={!page.loading && !failed() && entries().length === 0}>
-        <ProductEmptyState message={props.empty} />
+        <ProductPanelMessage message={props.empty} />
       </Show>
       <Show when={page.loading}>
         <ProductLoading label={`Loading ${props.title.toLowerCase()}`} />

@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
-import { ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductSelect } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductPanelMessage, ProductSelect, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink'>
 
@@ -22,6 +23,7 @@ export function ProjectAccountLink(props: {
   const [saving, setSaving] = createSignal(false)
   const [removing, setRemoving] = createSignal(false)
   const [error, setError] = createSignal(false)
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [reload, setReload] = createSignal(0)
   let lifetime: AbortController | undefined
 
@@ -40,6 +42,7 @@ export function ProjectAccountLink(props: {
     setLoading(true)
     setSaving(false)
     setError(false)
+    setLoadError(undefined)
     void (async () => {
       try {
         const [record, account] = await Promise.all([connection.getProject(id, controller.signal), connection.accountStatus(controller.signal)])
@@ -51,8 +54,8 @@ export function ProjectAccountLink(props: {
         setChoices(listed)
         const link = record.accountProject
         setSelection(link && link.issuer === listed?.issuer && listed.projects.some((item) => item.id === link.id) ? link.id : '')
-      } catch {
-        if (!controller.signal.aborted) setError(true)
+      } catch (cause) {
+        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed')))
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
@@ -87,8 +90,13 @@ export function ProjectAccountLink(props: {
   }
 
   // The nested dialog must not trigger the Projects dialog's backdrop or shortcuts.
-  return <div onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ProductDialog title={message('projectAccount.title')} pending={saving()} onDismiss={props.onClose}>
+  return <div onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ProductDialog title={message('projectAccount.title')} pending={saving()} onDismiss={props.onClose}
+    action={!loading() && !removing() && choices()?.projects.length
+      ? <ProductButton intent="add" fill="solid" pending={saving()} disabled={!changed() || !project()?.uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton>
+      : undefined}>
     <Show when={error() && !removing()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('projectAccount.error')}</ProductErrorBanner></Show>
+    <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setReload((value) => value + 1)} /> : undefined} />}</Show>
     <Show when={loading()} fallback={<>
       <Show when={project()}>{(record) => <>
         <p class="dinkster-description">{message('projectAccount.project', { name: record().name })}</p>
@@ -100,22 +108,19 @@ export function ProjectAccountLink(props: {
           <Show when={status()?.signedIn && status()?.signIn !== 'pending'} fallback={<ProductNotice>{message('projectAccount.signIn')}</ProductNotice>}>
             <Show when={choices()?.projects.length} fallback={<ProductNotice>{message('projectAccount.empty')}</ProductNotice>}>
               <ProductField label={message('projectAccount.choice')}>{(attributes) =>
-                <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={(event) => setSelection(event.currentTarget.value)}>
-                  <option value="" disabled>{message('projectAccount.choose')}</option>
-                  <For each={choices()?.projects}>{(item) => <option value={item.id}>{item.displayName ?? item.id}</option>}</For>
-                </ProductSelect>
+                <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={setSelection}
+                  options={[{ value: '', label: message('projectAccount.choose'), disabled: true }, ...(choices()?.projects ?? []).map((item) => ({ value: item.id, label: item.displayName ?? item.id }))]} />
               }</ProductField>
             </Show>
           </Show>
           <div class="dinkster-actions">
-            <Show when={choices()?.projects.length}><ProductButton intent="add" fill="solid" pending={saving()} disabled={!changed() || !record().uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton></Show>
             <Show when={record().accountProject}><ProductButton intent="remove" disabled={saving() || !record().uid} onClick={() => setRemoving(true)}>{message('projectAccount.unlink')}</ProductButton></Show>
           </div>
         </>}>
           <ProductConfirmation title={message('projectAccount.unlinkTitle', { name: record().name })} consequence={message('projectAccount.unlinkNotice')} error={error() ? message('projectAccount.error') : undefined} actionLabel={message('projectAccount.unlink')} intent="remove" pending={saving()} onCancel={() => { setError(false); setRemoving(false) }} onConfirm={() => { void save(null) }} />
         </Show>
       </>}</Show>
-      <div class="dinkster-actions"><ProductButton disabled={saving()} onClick={() => setReload((value) => value + 1)}>{message('projectAccount.refresh')}</ProductButton></div>
+      <Show when={!loadError()}><div class="dinkster-actions"><ProductButton disabled={saving()} onClick={() => setReload((value) => value + 1)}>{message('projectAccount.refresh')}</ProductButton></div></Show>
     </>}><ProductLoading label={message('projectAccount.loading')} /></Show>
   </ProductDialog></div>
 }

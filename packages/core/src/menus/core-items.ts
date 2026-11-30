@@ -130,45 +130,6 @@ const nodePreviews: MenuContribution = {
   },
 }
 
-const NODE_MIRROR_PREVIEW_MODES: readonly { value: boolean | null; label: string }[] = [
-  { value: null, label: 'Inherit' },
-  { value: true, label: 'On' },
-  { value: false, label: 'Off' },
-]
-
-const nodeMirrorPreviews: MenuContribution = {
-  id: 'core.node.mirrorPreviews',
-  targets: ['node'],
-  group: '20-mode',
-  order: 2,
-  resolve(ctx) {
-    if (ctx.target.kind !== 'node') return []
-    const def = ctx.doc.graphs[ctx.graphId]
-    if (!def) return []
-    // Capability gates the whole submenu: only node types whose schema
-    // declares a mirror this frontend can evaluate get the override, and a
-    // mixed selection acts on the capable nodes only. Without a capability
-    // source the menu stays hidden - an override on a node that can never
-    // estimate would be dead state.
-    const capable = ctx.mirrorCapable
-    if (capable === undefined) return []
-    const nodeIds = targetNodeIds(ctx, ctx.target.nodeId)
-      .filter((id) => def.nodes[id])
-      .filter((id) => capable(def.nodes[id]!.type))
-    if (nodeIds.length === 0) return []
-    const children = NODE_MIRROR_PREVIEW_MODES.map(({ value, label }): MenuItem => ({
-      id: `core.node.mirrorPreviews.${value === null ? 'inherit' : value ? 'on' : 'off'}`,
-      label,
-      checked: nodeIds.every((id) => (def.nodes[id]!.mirrorPreviews ?? null) === value),
-      action: {
-        kind: 'command',
-        invocation: { command: 'node.setMirrorPreviews', params: { graphId: ctx.graphId, nodeIds: [...nodeIds], mirrorPreviews: value } },
-      },
-    }))
-    return [{ id: 'core.node.mirrorPreviews', label: 'Mirror estimates', icon: 'eye', children }]
-  },
-}
-
 const nodeColor: MenuContribution = {
   id: 'core.node.color',
   targets: ['node'],
@@ -374,7 +335,7 @@ const nodeCompactDynamic: MenuContribution = {
     }))
     return [{
       id: 'core.node.compactDynamic',
-      label: nodeIds.length > 1 ? `Remove unused dynamic inputs from ${nodeIds.length} nodes` : 'Remove unused dynamic inputs',
+      label: nodeIds.length > 1 ? t('node.clearUnusedSlots.multiple', { count: nodeIds.length }) : t('node.clearUnusedSlots'),
       action: {
         kind: 'command',
         invocation: invocations.length === 1
@@ -902,6 +863,25 @@ const groupDelete: MenuContribution = {
   },
 }
 
+const lineToggle: MenuContribution = {
+  id: 'core.line.toggle',
+  targets: ['widget', 'line'],
+  group: '30-layout',
+  resolve(ctx) {
+    const target = ctx.target
+    const line = target.kind === 'line' ? target : target.kind === 'widget' ? target.line : undefined
+    if (line === undefined || !('nodeId' in target)) return []
+    return [{
+      id: 'core.line.toggle',
+      label: line.folded ? 'Unfold line' : 'Fold line',
+      action: { kind: 'command', invocation: {
+        command: 'view.setLineFolded',
+        params: { graphId: ctx.graphId, nodeId: target.nodeId, lineKey: line.key, folded: !line.folded },
+      } },
+    }]
+  },
+}
+
 const sectionToggle: MenuContribution = {
   id: 'core.section.toggle',
   targets: ['section'],
@@ -1109,7 +1089,6 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     showConstructOnSubgraphNode,
     nodeMode,
     nodePreviews,
-    nodeMirrorPreviews,
     nodeColor,
     nodeMinimize,
     nodeOpenSubgraph,
@@ -1140,6 +1119,7 @@ export function coreMenuContributions(): readonly MenuContribution[] {
     groupColor,
     groupDelete,
     sectionToggle,
+    lineToggle,
     widgetExpose,
     widgetSubgraphNode,
     nodePreviewExpose,

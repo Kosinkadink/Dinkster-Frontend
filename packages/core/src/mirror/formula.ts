@@ -77,6 +77,8 @@ export interface FormulaScope {
   readonly assets?: ReadonlySet<string>
   readonly tables?: ReadonlyMap<string, FormulaTableValue>
   readonly derived?: ReadonlyMap<string, string>
+  /** Mirror-only aliases preserve actual primitive kinds, outside ordinary row scopes. */
+  readonly mirrorNames?: ReadonlyMap<string, 'scalar' | 'list'>
   readonly inMember?: boolean
   /** Allows `previous()`, in the formulas of steps applied with the user's own change of a field. */
   readonly inOnEdit?: boolean
@@ -1129,6 +1131,7 @@ class Checker {
       return
     }
     if (this.scope.tables?.has(name)) return
+    if (this.scope.mirrorNames?.has(name)) return
     const kind = this.scope.names.get(name)
     if (kind === undefined) refuse(`unknown name "${name}"`)
     if (asValue && kind === 'opaque') refuse(`${name} has no value in a formula; ask about it with a fact`)
@@ -1139,7 +1142,7 @@ class Checker {
     const path = dotted(node)
     if (path !== undefined) {
       this.count()
-      if (node.type === 'name' || this.scope.names.has(path)) {
+      if (node.type === 'name' || this.scope.names.has(path) || this.scope.mirrorNames?.has(path)) {
         this.name(path)
         return
       }
@@ -1196,7 +1199,7 @@ class Checker {
 
   private comprehension(node: Extract<Node, { type: 'comprehension' }>): void {
     if (this.inComprehension) refuse('comprehensions cannot nest')
-    if (this.scope.names.has(node.target) || this.scope.tables?.has(node.target) || this.scope.derived?.has(node.target)) {
+    if (this.scope.names.has(node.target) || this.scope.mirrorNames?.has(node.target) || this.scope.tables?.has(node.target) || this.scope.derived?.has(node.target)) {
       refuse(`comprehension name ${node.target} is already a row, table or formula`)
     }
     this.count()
@@ -1306,7 +1309,7 @@ export class Formula {
     const source = trimWhitespace(text)
     if (source === '') refuse('a formula cannot be empty')
     if (textLength(text) > MAX_FORMULA_LENGTH) refuse(`formula exceeds ${MAX_FORMULA_LENGTH} characters`)
-    for (const name of scope.names.keys()) {
+    for (const name of [...scope.names.keys(), ...(scope.mirrorNames?.keys() ?? [])]) {
       if (!name.split('.').every((part) => NAME_PART.test(part) && !PYTHON_KEYWORDS.has(part))) {
         refuse(`row id ${name} cannot be named in a formula`)
       }
@@ -1352,7 +1355,7 @@ export class Formula {
     const walk = (node: Node, locals: ReadonlySet<string>): void => {
       const path = dotted(node)
       if (path !== undefined) {
-        if (!locals.has(path) && this.scope.names.has(path)) names.add(path)
+        if (!locals.has(path) && (this.scope.names.has(path) || this.scope.mirrorNames?.has(path))) names.add(path)
         return
       }
       switch (node.type) {
@@ -1481,6 +1484,18 @@ class Evaluator {
     this.values.onRead?.(name)
     // A stored None is a value; only a missing name is unknown.
     const stored = this.values.read === undefined ? this.values.values?.get(name) : this.values.read(name, this.checkingAvailability)
+    const shape = this.scope.mirrorNames?.get(name)
+    if (shape !== undefined) {
+      if (stored === undefined || stored === UNKNOWN) throw STOP_UNKNOWN
+      if (shape === 'list') {
+        if (!Array.isArray(stored)) throw STOP_UNKNOWN
+        check(stored)
+        if (stored.some((item: unknown) => item !== null && !['bigint', 'number', 'boolean', 'string'].includes(typeof item))) throw STOP_UNKNOWN
+        return Object.freeze(stored.map((item: FormulaScalar) => check(item)))
+      }
+      if (stored !== null && !['bigint', 'number', 'boolean', 'string'].includes(typeof stored)) throw STOP_UNKNOWN
+      return check(stored)
+    }
     const value = bind(kind, stored === undefined ? UNKNOWN : stored)
     if (value === UNKNOWN) throw STOP_UNKNOWN
     return check(value)

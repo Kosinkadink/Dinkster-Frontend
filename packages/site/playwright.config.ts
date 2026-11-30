@@ -11,8 +11,7 @@ export default defineConfig({
     contextOptions: { reducedMotion: 'reduce' },
   },
   webServer: {
-    command:
-      'pnpm build && pnpm exec vite preview --host 127.0.0.1 --port 5287 --strictPort',
+    command: 'pnpm exec vite preview --host 127.0.0.1 --port 5287 --strictPort',
     url: 'http://127.0.0.1:5287/account-view.js',
     reuseExistingServer: false,
   },

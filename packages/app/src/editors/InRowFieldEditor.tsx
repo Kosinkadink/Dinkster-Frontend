@@ -1,11 +1,12 @@
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
 import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
-import { createTextCompletions } from './text-completions.js'
+import { createTextCompletions, type TextControl } from './text-completions.js'
 import type { RowRepresentation } from './RowFocusOverlay.js'
 import { useAppMessage } from '../locale.js'
 
@@ -29,18 +30,19 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const automaticNow = inRow.automatic
   const automatic = automaticNow === undefined ? undefined : createMemo(automaticNow)
   const unfixed = automatic !== undefined && inRow.storedAtOpen === null
+  const optionalNumber = numeric && inRow.optional === true && spec.default === undefined
   // Typing and stepping start from the stored value, or from the value in use
   // while the field is automatic.
-  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial) as IntegerWidgetValue
+  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
   // The field holds the full stored value, not the row's formatted text.
   const initialText = unfixed || ed.initial === undefined || ed.initial === null ? '' : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)
   // Emptied by the user: a fixed text field that stores '' is not emptied until it is edited.
-  const emptied = (): boolean => automatic !== undefined && draft().trim() === '' && (unfixed || draft() !== initialText)
+  const emptied = (): boolean => (automatic !== undefined || optionalNumber) && draft().trim() === '' && (unfixed || draft() !== initialText)
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(host.boundary)
   let live = true
-  let input: HTMLInputElement | undefined
+  let input: TextControl | undefined
   onCleanup(() => { live = false })
 
   // Text keeps today's suggestion list. It is part of the open field: while
@@ -68,7 +70,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const problemId = createUniqueId()
   // A kept stored number's note is not a problem, so it does not mark the field invalid.
   const problem = (): string | undefined => props.commitError() ?? invalid() ?? typed()?.problem
-  const shownProblem = (): string | undefined => problem() ?? note()
 
   // A slider keeps its fill while typing. The fill follows what Enter would
   // store while that lies inside the range, and stays where it was while the
@@ -140,7 +141,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     }
     return props.commitValue(value)
   }
-  // Removing the stored value makes an automatic field automatic again.
+  // Removing a stored value restores its automatic value or optional absence.
   const clearValue = (): Promise<boolean> => {
     if (ed.target.kind !== 'input') return Promise.resolve(false)
     return props.commitCommand({ command: 'node.setValues', params: {
@@ -158,11 +159,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   type Plan =
     | { readonly kind: 'close' }
     | { readonly kind: 'blocked' }
-    | { readonly kind: 'automatic' }
+    | { readonly kind: 'clear' }
     | { readonly kind: 'store'; readonly value: Json }
   const plan = (): Plan => {
     if (!live || props.commitPending()) return { kind: 'blocked' }
-    if (emptied()) return unfixed ? { kind: 'close' } : { kind: 'automatic' }
+    if (emptied()) return unfixed ? { kind: 'close' } : { kind: 'clear' }
     if (draft() === initialText) return { kind: 'close' }
     let value: Json
     if (numeric) {
@@ -186,7 +187,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const next = plan()
     if (next.kind === 'blocked') return Promise.resolve(false)
     if (next.kind === 'close') { props.close(); return Promise.resolve(true) }
-    const store = next.kind === 'automatic' ? clearValue()
+    const store = next.kind === 'clear' ? clearValue()
       : numeric ? props.commitValue(next.value) : commitText(next.value as string)
     return store.then((closed) => closed || !live)
   }
@@ -204,7 +205,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // wait for the store, so the next row opens on the updated document.
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
-    if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: HTMLInputElement })) return
+    if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl })) return
     if (numeric && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Up and Down step what is typed, as the minus and plus do; Shift is ten steps.
       event.preventDefault()
@@ -234,12 +235,25 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
 
   // A number is selected. Text opened by a click has its cursor where it was
   // clicked; text opened by Tab is selected.
-  const placeCursor = (element: HTMLInputElement): void => {
+  const placeCursor = (element: TextControl): void => {
     element.focus()
     const at = inRow.caret === undefined ? null : document.caretPositionFromPoint?.(inRow.caret.x, inRow.caret.y)
     if (at !== null && at !== undefined && at.offsetNode === element) element.setSelectionRange(at.offset, at.offset)
     else if (inRow.caret !== undefined && !numeric) element.setSelectionRange(element.value.length, element.value.length)
     else element.select()
+  }
+
+  const bindControl = (element: TextControl): void => {
+    input = element
+    element.setAttribute('aria-description', spec.widgetType)
+    if (completions !== undefined) {
+      completions.anchor(element, () => element.closest<HTMLElement>('.dinkster-canvas-field-row'))
+      element.addEventListener('click', () => suggest(''))
+      element.addEventListener('keyup', (event) => {
+        if (completions.entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes((event as KeyboardEvent).key)) suggest('')
+      })
+    }
+    queueMicrotask(() => placeCursor(element))
   }
 
   const placement = createMemo(() => rowPlacement(
@@ -298,7 +312,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     // A limit from a lookup follows the answers as they come, for the row's current arguments.
     const lookups = inRow.lookups?.current()
     const facts = numeric
-      ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked).map((fact) => ({
+      ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
+        .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
+        .map((fact) => ({
           key: fact.key,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
@@ -313,11 +329,14 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       : []
     const resolved = typed()
     const blocked = props.commitError() ?? invalid()
-    const line = shownProblem() ?? automaticWarning()
-    const result = blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
+    const line = problem() ?? automaticWarning()
+    const keptNote = line === undefined ? note() : undefined
+    const lines = numeric ? 1 : draft().split(/\r\n|[\r\n]/u).length
+    const result = lines > 1 ? message('widgetSummary.lines', { count: lines })
+      : blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
     const representation = inRow.representation
     const noteLine = lookupNote()
-    if (facts.length === 0 && line === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
+    if (facts.length === 0 && line === undefined && keptNote === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
     return (
       <CanvasSidePart
         {...(representation === undefined ? {} : { representation: {
@@ -344,6 +363,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
+        {...(keptNote === undefined ? {} : { note: keptNote })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       />
     )
@@ -364,7 +384,30 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   let frame!: HTMLDivElement
-  createEffect(() => placeRow(frame, placement()))
+  // Match the painter in screen space, then translate in row units. Layout
+  // offsets round before ancestor scaling and can move ink by a whole pixel.
+  const alignText = (): void => {
+    if (inRow.look !== 'flat-title' || input === undefined) return
+    const label = frame.querySelector<HTMLElement>('.dinkster-canvas-field-label')!
+    label.style.transform = input.style.transform = 'none'
+    const marker = document.createElement('span')
+    marker.className = 'dinkster-canvas-field-baseline'
+    label.append(marker)
+    const scale = Math.max(1, placement().scale)
+    const row = label.parentElement!.getBoundingClientRect()
+    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
+    const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
+    const shift = (baseline - marker.getBoundingClientRect().top) / scale
+    marker.remove()
+    label.style.transform = input.style.transform = `translateY(${shift}px)`
+  }
+  createEffect(() => {
+    placeRow(frame, placement())
+    alignText()
+  })
+  onMount(() => {
+    void document.fonts?.ready.then(() => { if (live) alignText() })
+  })
 
   return (
     <div
@@ -386,18 +429,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           suggest(value.at((input?.selectionStart ?? 0) - 1) ?? '')
         }}
         onKeyDown={onKeyDown}
-        inputRef={(element) => {
-          input = element
-          element.setAttribute('aria-description', spec.widgetType)
-          if (completions !== undefined) {
-            completions.anchor(element, () => element.closest<HTMLElement>('.dinkster-canvas-field-row'))
-            element.addEventListener('click', () => suggest(''))
-            element.addEventListener('keyup', (event) => {
-              if (completions.entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) suggest('')
-            })
-          }
-          queueMicrotask(() => placeCursor(element))
-        }}
+        {...(!numeric && /[\r\n]/u.test(initialText) ? { textareaRef: bindControl } : { inputRef: bindControl })}
         inputLabel={ed.label}
         {...(automatic !== undefined ? { placeholder: automaticText()! }
           : typeof spec.options['placeholder'] === 'string' ? { placeholder: spec.options['placeholder'] } : {})}
@@ -409,7 +441,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         } : {})}
         {...(fill() === undefined ? {} : { fill: fill()! })}
         {...(inRow.controllerMode !== undefined ? { mark: <CanvasSeedModeIcon mode={mode()!} /> }
-          : emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
+          : automatic !== undefined && emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
         zoomed={placement().scale > 1}
         place={placement().place}
         sideTop={placement().sideTop}

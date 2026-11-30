@@ -1,12 +1,12 @@
 import type { PreviewData } from '@dinkster/client'
 import { canvasPaintTokens } from '@dinkster/canvas'
-import { CanvasEditorChoice, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture } from '@dinkster/ui'
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { CanvasEditorChoice, CanvasEditorControls, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture } from '@dinkster/ui'
+import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { drawImageCompare, frameBitmap, IMAGE_COMPARE_SIDES, type ImageCompareSide } from './image-compare-frames.js'
 import { useAppMessage } from './locale.js'
 
 /**
- * The comparison's controls in the node: both images of the last run with
+ * The comparison's controls in the node: known inputs or the last run with
  * the divider between them, dragged in the picture, then Wipe divider (%) and
  * the frame each side shows. Nothing is stored; the divider and the frames
  * start again when the workflow is opened again.
@@ -14,6 +14,7 @@ import { useAppMessage } from './locale.js'
 export function ImageCompareSpace(props: {
   readonly frames: Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
   readonly pictureHeight: number
+  readonly measured?: (height: number) => void
 }) {
   const message = useAppMessage()
   const [split, setSplit] = createSignal<number>(canvasPaintTokens.editor.imageCompare.initialSplit)
@@ -71,7 +72,7 @@ export function ImageCompareSpace(props: {
   return (
     <>
       <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
-        {...(count() === 0 ? { message: message('inNodeCompare.runToCompare') } : {})}>
+        {...(count() === 0 ? { message: message('inNodeEditor.notKnown') } : {})}>
         <canvas class="node-image-compare" data-images={count()} role="img" aria-label={message('imageCompareWidget.preview')}
           ref={(element) => { canvas = element }}
           onPointerDown={(event) => {
@@ -81,21 +82,27 @@ export function ImageCompareSpace(props: {
           }}
           onPointerMove={drag} />
       </CanvasEditorPicture>
-      <CanvasEditorLine dimmed={count() < 2}>
-        <CanvasEditorNumber label={message('inNodeCompare.divider')} value={split()} min={0} max={100} step={1}
-          onChange={(value) => setSplit(Math.round(value))} />
-      </CanvasEditorLine>
-      {IMAGE_COMPARE_SIDES.map((side) => (
-        <CanvasEditorLine dimmed={props.frames[side].length === 0}>
-          <CanvasEditorChoice label={message(`imageCompareWidget.${side}`)}
-            value={shown(side) === undefined ? message('imageCompareWidget.noFrames') : frameLabel(shown(side)!)}
-            options={props.frames[side].map(frameLabel)}
-            onChange={(label) => {
-              const frame = props.frames[side].find((entry) => frameLabel(entry) === label)
-              if (frame !== undefined) setSelected((previous) => ({ ...previous, [side]: frame.frameIndex ?? 0 }))
-            }} />
-        </CanvasEditorLine>
-      ))}
+      <CanvasEditorControls measured={props.measured}>
+        <Show when={count() === 2}>
+          <CanvasEditorLine>
+            <CanvasEditorNumber label={message('inNodeCompare.divider')} value={split()} min={0} max={100} step={1}
+              onChange={(value) => setSplit(Math.round(value))} />
+          </CanvasEditorLine>
+        </Show>
+        {IMAGE_COMPARE_SIDES.map((side) => (
+          <Show when={props.frames[side].length > 1}>
+            <CanvasEditorLine>
+              <CanvasEditorChoice label={message(`imageCompareWidget.${side}`)}
+                value={frameLabel(shown(side)!)}
+                options={props.frames[side].map(frameLabel)}
+                onChange={(label) => {
+                  const frame = props.frames[side].find((entry) => frameLabel(entry) === label)
+                  if (frame !== undefined) setSelected((previous) => ({ ...previous, [side]: frame.frameIndex ?? 0 }))
+                }} />
+            </CanvasEditorLine>
+          </Show>
+        ))}
+      </CanvasEditorControls>
     </>
   )
 }

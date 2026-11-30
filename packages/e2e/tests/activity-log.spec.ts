@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseRunScope, expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_ACTIVITY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -24,8 +24,14 @@ const entries = (count: number): readonly ProofLogEntry[] => Array.from({ length
 }))
 
 async function installFixture(page: Page): Promise<void> {
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: {}, nodes: {} } }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ json: {} }))
+  await page.route('/memory/status*', (route) => route.fulfill({ json: {
+    devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+    memoryGovernor: null, leases: null,
+  } }))
 }
 
 async function setEntries(page: Page, value: readonly ProofLogEntry[]): Promise<void> {
@@ -79,7 +85,60 @@ test.beforeEach(async ({ page }) => {
   await installFixture(page)
 })
 
-test('semantic rows and guarded Clear preserve exact activity facts', async ({ page }) => {
+test('selected log, problem and failure text keeps its normal color on neutral fill', async ({ page }, testInfo) => {
+  await page.route('**/api/history?*', (route) => route.fulfill({ status: 503, body: 'History unavailable' }))
+  await page.goto('/')
+  await setEntries(page, [{ timestamp: Date.UTC(2026, 10, 30), severity: 'info', source: 'Local', message: 'Connecting to the local engine' }])
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.connection', message: 'Connection interrupted while loading the model' }])
+  })
+  await page.getByTestId('bottom-panel-toggle').click()
+  const surfaces = [
+    { name: 'log', selector: '.dinkster-log-message', word: 'Connecting' },
+    { name: 'problem', selector: '.problem-box-text', word: 'interrupted' },
+    { name: 'failure', selector: '[role="alert"] .dinkster-panel-message-copy', word: 'load' },
+  ]
+  for (const surface of surfaces) {
+    if (surface.name !== 'log') {
+      if (surface.name === 'failure') await page.evaluate(() => {
+        const connection = window.__dinksterTest!.app.connection as unknown as { status: { set(value: string): void } }
+        connection.status.set('connected')
+      })
+      await openRailPanel(page, surface.name === 'problem' ? 'Problems' : 'Runs')
+      if (surface.name === 'failure') await chooseRunScope(page, 'all')
+    }
+    const text = page.locator(surface.selector).filter({ hasText: surface.word }).first()
+    await expect(text).toBeVisible()
+    const point = await text.evaluate((element, word) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let node: Node | null
+      while ((node = walker.nextNode())) {
+        const start = node.textContent!.indexOf(word)
+        if (start < 0) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + word.length)
+        const rect = range.getBoundingClientRect()
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+      }
+      throw new Error(`Missing word: ${word}`)
+    }, surface.word)
+    await page.mouse.dblclick(point.x, point.y)
+    const colors = await text.evaluate((element) => {
+      const style = getComputedStyle(element)
+      const highlight = getComputedStyle(element, '::selection')
+      return { selected: window.getSelection()!.toString(), background: highlight.backgroundColor, color: highlight.color, normal: style.color, selectable: style.userSelect }
+    })
+    expect(colors.selected).toBe(surface.word)
+    expect(colors.selectable).not.toBe('none')
+    await page.screenshot({ path: testInfo.outputPath(`${surface.name}-selection.png`), animations: 'disabled' })
+    expect(colors.background).toBe('rgb(60, 69, 70)')
+    expect(colors.color).toBe(colors.normal)
+  }
+})
+
+test('semantic rows and immediate Clear preserve activity facts', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
   const seeded = entries(3)
@@ -87,26 +146,21 @@ test('semantic rows and guarded Clear preserve exact activity facts', async ({ p
   await page.getByTestId('bottom-panel-toggle').click()
 
   const log = page.getByRole('log', { name: 'Activity events' })
-  const rows = log.locator('.activity-log-row')
+  const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(3)
   await expect(rows.nth(2).locator('time')).toHaveAttribute('datetime', '2026-08-16T12:30:02.000Z')
-  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText('2026-08-16 12:30:02.000 UTC')
-  await expect(rows.nth(2).locator('.activity-log-severity')).toHaveText('error')
-  await expect(rows.nth(2).locator('.activity-log-source')).toHaveText(seeded[2]!.source)
-  await expect(rows.nth(2).locator('.activity-log-message')).toHaveText(seeded[2]!.message)
+  await expect(rows.nth(2).locator('.activity-log-time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(rows.nth(2).locator('.dinkster-log-severity')).toHaveText('Error')
+  const source = rows.nth(2).locator('.dinkster-middle-text')
+  await expect(source).toHaveAttribute('data-tooltip-label', seeded[2]!.source)
+  await expect(source).toHaveText(/^Disconnected.*\.\.\..*b378e6$/)
+  await source.hover()
+  await expect(page.getByRole('tooltip')).toContainText(seeded[2]!.source)
+  await page.mouse.move(1000, 80)
+  await expect(rows.nth(2).locator('.dinkster-log-message')).toHaveText(`Error${seeded[2]!.message}`)
   await capture(page, 'after-normal-1600x950')
 
   const clear = page.getByTestId('logs-clear')
-  await clear.click()
-  await expect(page.locator('.activity-log-clear-status')).toContainText('Choose Clear again within 4 seconds')
-  await expect(rows).toHaveCount(3)
-  await expect(clear).toBeFocused()
-  await capture(page, 'after-clear-armed-1600x950')
-
-  await expect(page.getByText('Clear is armed.')).toHaveCount(0, { timeout: 5000 })
-  await clear.click()
-  await expect(rows).toHaveCount(3)
-  await expect(page.getByText('Clear is armed.')).toBeVisible()
   await clear.click()
   await expect(log).toHaveCount(1)
   await expect(rows).toHaveCount(0)
@@ -125,6 +179,41 @@ test('semantic rows and guarded Clear preserve exact activity facts', async ({ p
   )).toBeLessThanOrEqual(1)
 })
 
+test('narrow log rows wrap messages below local time and source without overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.goto('/')
+  await setEntries(page, [
+    { timestamp: Date.UTC(2026, 10, 27, 6, 48, 47), severity: 'info', source: 'Local', message: 'Connected' },
+    { timestamp: Date.UTC(2026, 10, 27, 6, 48, 48), severity: 'warn', source: 'Local', message: 'Connection interrupted' },
+    { timestamp: Date.UTC(2026, 10, 27, 6, 48, 49), severity: 'error', source: 'Local', message: 'A long message with workflow/very-long-identifier/that-must-not-overlap and enough text to wrap.' },
+  ])
+  await page.getByTestId('bottom-panel-toggle').click()
+  const panel = page.getByTestId('log-panel')
+  await page.evaluate(() => document.fonts.ready)
+
+  for (const width of [200, 240, 280, 320, 700, 701, 900]) {
+    await panel.evaluate((element, width) => {
+      element.style.width = `${width}px`
+      element.style.flex = 'none'
+    }, width)
+    await expect.poll(() => panel.locator('.dinkster-log-row').evaluateAll((rows) => rows.every((row) => {
+      const time = row.querySelector('time')!
+      const source = row.querySelector('.dinkster-log-source')!
+      const message = row.querySelector('.dinkster-log-message')!
+      const range = document.createRange()
+      range.selectNodeContents(time)
+      const textRight = Math.max(...Array.from(range.getClientRects(), (rect) => rect.right))
+      const fields = [time, source, message].map((field) => field.getBoundingClientRect())
+      return textRight <= source.getBoundingClientRect().left && fields.every((a, index) =>
+        fields.slice(index + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top),
+      )
+    }))).toBe(true)
+    const time = panel.locator('.dinkster-log-row').first().locator('time')
+    await expect(time).toHaveAttribute('datetime', '2026-11-27T06:48:47.000Z')
+    await expect(time).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  }
+})
+
 test('overflow, reader position, long content, narrow layout, and zoom remain contained', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.goto('/')
@@ -133,14 +222,14 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   await page.getByTestId('bottom-panel-toggle').click()
 
   const log = page.getByRole('log', { name: 'Activity events' })
-  const rows = log.locator('.activity-log-row')
+  const rows = log.locator('.dinkster-log-row')
   await expect(rows).toHaveCount(45)
   await expect.poll(() => log.evaluate((element) => {
     const panel = element.closest('.product-tabpanel')!.getBoundingClientRect()
     const list = element.getBoundingClientRect()
     const last = element.lastElementChild!.getBoundingClientRect()
-    const rowPadding = parseFloat(getComputedStyle(element.lastElementChild!).paddingInlineEnd)
-    return list.bottom <= panel.bottom + 1 && last.bottom <= list.bottom - rowPadding + 1
+    const bottomPadding = parseFloat(getComputedStyle(element).paddingBottom)
+    return list.bottom <= panel.bottom + 1 && last.bottom <= list.bottom - bottomPadding + 1
       && element.scrollHeight > element.clientHeight
   })).toBe(true)
   await expect.poll(() => log.evaluate((element) =>
@@ -179,7 +268,7 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   )).toBeLessThanOrEqual(1)
 
   await page.evaluate(() => {
-    const message = document.querySelector('.activity-log-row:last-child .activity-log-message')!
+    const message = document.querySelector('.dinkster-log-row:last-child .dinkster-log-message')!
     const selection = document.getSelection()!
     const range = document.createRange()
     range.selectNodeContents(message)
@@ -199,8 +288,8 @@ test('overflow, reader position, long content, narrow layout, and zoom remain co
   })
   await page.setViewportSize({ width: 360, height: 640 })
   await expect(page.getByTestId('bottom-panel')).toBeVisible()
-  await expect(rows.last().locator('.activity-log-source')).toBeVisible()
-  await expect(rows.last().locator('.activity-log-message')).toBeVisible()
+  await expect(rows.last().locator('.dinkster-log-source')).toBeVisible()
+  await expect(rows.last().locator('.dinkster-log-message')).toBeVisible()
   await expect.poll(() => log.evaluate((element) =>
     Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop),
   )).toBeLessThanOrEqual(1)

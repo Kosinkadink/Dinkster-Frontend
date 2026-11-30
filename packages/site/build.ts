@@ -35,6 +35,10 @@ await writeFile(
   `${head}${modulePreloads('src/account.tsx')}<title>Account | Dinkster</title><meta name="account-config" content="__ACCOUNT_CONFIG__"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="account-root"></div><script type="module" src="/account.js"></script></body></html>\n`,
 )
 await writeFile(
+  new URL('admin.html', dist),
+  `${head}${modulePreloads('src/admin.tsx')}<title>QA administration | Dinkster</title></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="admin-root"></div><script type="module" src="/admin.js"></script></body></html>\n`,
+)
+await writeFile(
   new URL('authorization.html', dist),
   `${head}${modulePreloads('src/authorization.tsx')}<title>Authorize application | Dinkster</title><meta name="authorization-config" content="__AUTHORIZATION_CONFIG__"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="authorization-root"></div><script type="module" src="/site/authorization.js"></script></body></html>\n`,
 )
@@ -114,18 +118,19 @@ for (const node of postcss.parse(embeddedCss).nodes) {
   if (node.selector === ':root')
     chromeCss.append(
       node.clone({
-        selector: ':is(.dinkster-desktop-bar, [data-desktop-chrome])',
+        selector:
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)',
       }),
     )
   else if (node.selector === '[data-theme="light"]')
     chromeCss.append(
       node.clone({
         selector:
-          ':is(.dinkster-desktop-bar, [data-desktop-chrome])[data-theme="light"]',
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)[data-theme="light"]',
       }),
     )
   else if (
-    /\.dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action))\b/.test(
+    /\.(?:app-tooltip|dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action)))\b/.test(
       node.selector,
     )
   )

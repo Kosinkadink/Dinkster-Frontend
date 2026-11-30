@@ -67,6 +67,8 @@ export type MenuTarget =
       readonly kind: 'widget'
       readonly nodeId: string
       readonly inputId: string
+      /** Shared field line containing this row, keyed by its first input. */
+      readonly line?: { readonly key: string; readonly folded: boolean }
       /**
        * Canonical value owner when the row PRESENTS forwarded state (a
        * subgraph instance surfacing another node's family member). Items
@@ -88,7 +90,14 @@ export type MenuTarget =
        */
       readonly construct?: true
     }
+  | {
+      readonly kind: 'saveTarget'
+      readonly nodeId: string
+      readonly inputId: string
+      readonly part?: 'mount' | 'name'
+    }
   | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'line'; readonly nodeId: string; readonly key: string; readonly folded: boolean }
   | {
       /** A group's add row, by the group's flattened id. */
       readonly kind: 'growth'
@@ -118,13 +127,6 @@ export interface MenuContext {
    * headless consumers and backends whose schemas predate the flag.
    */
   readonly previewCapable?: (nodeType: string) => boolean
-  /**
-   * Mirror-estimate capability of a node type: whether its schema declares
-   * a mirror this frontend can evaluate locally. Omitted means unknown:
-   * the mirror-estimate override menu stays hidden (an override on a node
-   * that can never estimate would be dead state).
-   */
-  readonly mirrorCapable?: (nodeType: string) => boolean
   /**
    * Node schemas by type, subgraph types included. Omitted for headless
    * consumers; items that need a node's rows then offer nothing.

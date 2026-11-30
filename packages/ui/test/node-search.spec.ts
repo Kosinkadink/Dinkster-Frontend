@@ -1,7 +1,42 @@
 import { expect, test } from '@playwright/test'
 
+test('catalog recovery replaces empty-search announcements until nodes return', async ({ page }) => {
+  await page.goto('/#node-search')
+  const search = page.getByTestId('node-search-disabled')
+  const input = search.getByRole('combobox')
+  await expect(input).toHaveValue('image')
+  await expect(search.getByRole('status')).not.toContainText('No matches')
+  await expect(search.getByRole('note')).toContainText('No packs are enabled in this project')
+  await input.press('Enter')
+  await expect(search.getByRole('option')).toHaveCount(0)
+  const action = search.getByRole('button', { name: 'Enable all installed packs', exact: true })
+  for (let step = 0; step < 8 && !await action.evaluate((element) => element === document.activeElement); step++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(action).toBeFocused()
+  await action.press('Enter')
+  await expect(input).toHaveValue('image')
+  await expect(search.getByRole('option').first()).toBeVisible()
+  await input.fill('not-a-node')
+  await expect(search.getByRole('status')).toHaveText('No matches')
+})
+
+test('ordinary empty node search omits empty groups and restores populated headings', async ({ page }) => {
+  await page.goto('/#node-search')
+  const search = page.getByTestId('node-search-typed')
+  const input = search.getByRole('combobox')
+  await input.fill('not-a-node')
+  await expect(search.getByRole('status')).toHaveText('No matches')
+  await expect(search).toContainText('Try another name or type.')
+  await expect(search.getByRole('listbox').getByRole('group')).toHaveCount(0)
+  await input.fill('Gradient')
+  await expect(search.getByRole('listbox').getByRole('group', { name: 'Nodes 1', exact: true })).toBeVisible()
+  await expect(search.getByRole('option')).toHaveText('Gradient Imagedev / image')
+})
+
 test('a dropped image wire offers compatible installed nodes and blueprints and names their target inputs', async ({ page }) => {
   await page.goto('/#node-search')
+  await page.clock.install()
   const search = page.getByTestId('node-search-wire')
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText([
     'Image Batch to Listinto batch', 'Image Statsinto image',
@@ -13,8 +48,13 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   await expect(dot).toBeVisible()
   await expect(dot.locator('circle')).toHaveAttribute('fill', '#64B5F6')
   const chip = search.getByRole('group', { name: 'Takes image', exact: true })
-  await expect(chip).toHaveAttribute('title', 'Takes image')
+  await expect(chip).not.toHaveAttribute('title')
   await expect(chip).toHaveText('image')
+  await chip.hover()
+  await page.clock.fastForward(1000)
+  await expect(page.getByRole('tooltip')).toHaveText('Takes image')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   expect(await chip.evaluate((element) => {
     const dot = element.querySelector('svg')!.getBoundingClientRect()
     const word = element.querySelector('.dinkster-search-type-label > span')!.getBoundingClientRect()
@@ -35,6 +75,7 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
 
 test('recent entries, categories, type menus and installation actions stay on the same surface', async ({ page }) => {
   await page.goto('/#node-search')
+  await page.clock.install()
   const before = page.getByTestId('node-search-before')
   await expect(before.getByRole('group', { name: 'Recent', exact: true }).getByRole('option')).toHaveText([
     'Gradient Imagedev / image', 'Image Statsdev / image',
@@ -50,8 +91,11 @@ test('recent entries, categories, type menus and installation actions stay on th
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
   for (const direction of ['Takes', 'Gives'] as const) {
     const trigger = typed.getByRole('button', { name: direction, exact: true })
-    await expect(trigger).toHaveAttribute('title', direction)
+    await expect(trigger).not.toHaveAttribute('title')
     await expect(trigger).toHaveText(direction)
+    await trigger.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
     await trigger.click()
     const labels = typed.getByRole('menu').locator('.dinkster-search-type-label')
     await expect(labels).toHaveCount(5)
@@ -220,16 +264,41 @@ test('picked requirements keep order, require all types and support individual o
   }
 })
 
+test('keyboard menus survive queued scroll events but close when their anchor moves', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 180 })
+  await page.goto('/#node-search')
+  const trigger = page.getByRole('button', { name: 'Choose example type', exact: true })
+  await trigger.scrollIntoViewIfNeeded()
+  await trigger.focus()
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  const scroll = await page.evaluate(() => [window.scrollX, window.scrollY])
+  await trigger.evaluate((button) => new Promise<void>((resolve) => {
+    document.addEventListener('scroll', () => requestAnimationFrame(() => resolve()), { once: true })
+    const offset = window.scrollY > 0 ? -1 : 1
+    window.scrollBy(0, offset)
+    window.scrollBy(0, -offset)
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  }))
+  const menu = page.getByRole('menu', { name: 'Type label examples', exact: true })
+  await expect(menu.getByRole('menuitem', { name: 'Image input', exact: true })).toBeFocused()
+  expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual(scroll)
+  await page.evaluate(() => window.scrollBy(0, -40))
+  await expect(menu).toHaveCount(0)
+})
+
 test('custom menu content keeps string names, separate descriptions and selection behavior', async ({ page }) => {
   for (const width of [240, 360, 600]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/#node-search')
     const trigger = page.getByRole('button', { name: 'Choose example type', exact: true })
     await expect(trigger).toHaveText('image')
-    await expect(trigger).toHaveAttribute('title', 'Choose an example type')
+    await expect(trigger).not.toHaveAttribute('title')
     await trigger.scrollIntoViewIfNeeded()
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    await trigger.hover()
+    await expect(page.getByRole('tooltip')).toHaveText('Choose an example type')
     await trigger.click()
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
     const menu = page.getByRole('menu', { name: 'Type label examples', exact: true })
     const bounds = (await menu.boundingBox())!
     expect(bounds.x).toBeGreaterThanOrEqual(8)

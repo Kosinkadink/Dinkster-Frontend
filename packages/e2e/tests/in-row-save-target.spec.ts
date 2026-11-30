@@ -19,7 +19,7 @@ type Mounts = (route: Route) => Promise<void> | void
  * with the name ComfyUI as their default. A Source node can wire a target
  * into the Save image node.
  */
-async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean } = {}): Promise<void> {
+async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean; suffix?: string | null } = {}): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 2, epoch: 1, dinkster: { version: 'save-target-fixture', schemaWire: 2 }, nodes: {},
   } }))
@@ -27,13 +27,11 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  const close = page.locator('.template-gallery-close')
-  if ((await close.count()) > 0 && (await close.first().isVisible())) await close.first().click()
-  await page.evaluate(async (wired) => {
+  await page.evaluate(async ({ wired, suffix }) => {
     const target = (optional: boolean) => ({
       kind: 'input', id: 'target', type: { kind: 'concrete', name: 'dinkster.save_target' }, optional,
       ...(optional ? {} : { tooltip: 'Where the saved images are written.' }),
-      widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, default: { prefix: 'ComfyUI' } },
+      widget: { widgetType: 'SAVE_TARGET', options: suffix === null ? {} : { suffix }, default: { prefix: 'ComfyUI' } },
     })
     const image = { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }
     window.__dinksterTest!.app.registerSchemas([
@@ -55,7 +53,7 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
       } } } },
     } as never, 'Save targets')
     window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
-  }, options.wired === true)
+  }, { wired: options.wired === true, suffix: options.suffix === undefined ? '.png' : options.suffix })
 }
 
 async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
@@ -97,6 +95,33 @@ async function pickMount(page: Page, id: string): Promise<void> {
   await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
 }
 
+test('mounted Save Name help uses complete sentences with and without a declared ending in each language', async ({ page }) => {
+  for (const suffix of [null, '', '   ', '.png']) {
+    await openTargets(page, undefined, { suffix })
+    for (const locale of ['en', 'zh']) {
+      await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+      const expected = locale === 'en'
+        ? `A number and ${suffix === '.png' ? '.png' : 'the file type'} are added to the name. Use / for a sub-folder.`
+        : suffix === '.png'
+          ? '\u540d\u79f0\u540e\u4f1a\u81ea\u52a8\u6dfb\u52a0\u7f16\u53f7\u548c .png\u3002\u4f7f\u7528 / \u521b\u5efa\u5b50\u6587\u4ef6\u5939\u3002'
+          : '\u540d\u79f0\u540e\u4f1a\u81ea\u52a8\u6dfb\u52a0\u7f16\u53f7\u548c\u6587\u4ef6\u7c7b\u578b\u3002\u4f7f\u7528 / \u521b\u5efa\u5b50\u6587\u4ef6\u5939\u3002'
+      const point = await rowPoint(page, 'save', 'target')
+      await page.mouse.click(point.x, point.y)
+      const name = box(page).locator('.dinkster-canvas-target-name')
+      await expect(name).toHaveAttribute('data-tooltip-label', `Where the saved images are written.\n\n${expected}`)
+      await name.hover()
+      await expect(page.getByRole('tooltip')).toContainText(expected)
+      expect(await page.getByRole('tooltip').innerText()).not.toMatch(/ and \.(?:\s|$)|and\s*$/)
+      await page.mouse.click(point.x, point.y)
+      await expect(box(page)).toHaveCount(0)
+      await page.mouse.move(point.x, point.y)
+      await expect(page.getByRole('tooltip')).toContainText(expected)
+      expect(await page.getByRole('tooltip').innerText()).not.toMatch(/ and \.(?:\s|$)|and\s*$/)
+      await page.mouse.move(900, 700)
+    }
+  }
+})
+
 test('an unfolded Save target draft stays in its document when an equal target opens in another tab', async ({ page }) => {
   await openTargets(page)
   await page.evaluate(async () => {
@@ -127,16 +152,13 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
     ['Enter', (page) => page.keyboard.press('Enter'), { mount: 'archive', prefix: 'renders/final' }],
     ['Tab', async (page) => {
       await page.keyboard.press('Tab')
-      await expect(box(page).getByRole('button', { name: 'Reset to default' })).toBeFocused()
-      expect(await target(page)).toEqual(stored)
-      await page.keyboard.press('Tab')
     }, { mount: 'archive', prefix: 'renders/tab' }],
     ['a click outside', async (page) => { await page.mouse.click(900, 700) }, { mount: 'archive', prefix: 'renders/click' }],
   ]
   for (const [how, leave, expected] of leaves) {
     await openRow(page)
     await expect(prefix(page)).toBeFocused()
-    await expect(box(page).locator('.dinkster-canvas-target-name')).toHaveAttribute('title', 'Where the saved images are written.\n\nSubfolders and filename stem only. The writer adds numbering and .png.')
+    await expect(box(page).locator('.dinkster-canvas-target-name')).toHaveAttribute('data-tooltip-label', 'Where the saved images are written.\n\nA number and .png are added to the name. Use / for a sub-folder.')
     await pickMount(page, 'archive')
     await prefix(page).fill(expected.prefix)
     if (how === 'Enter') await page.screenshot({ path: testInfo.outputPath('changed.png') })
@@ -156,7 +178,7 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
   expect(await target(page)).toEqual(stored)
 })
 
-test('while mounts load, when none is ready and when they cannot be read, nothing is stored', async ({ page }) => {
+test('unreadable mounts preserve the target, while Project default keeps name edits with no ready mount', async ({ page }) => {
   let release: (() => void) | undefined
   const cases: readonly [string, Mounts, string][] = [
     ['loading', async (route) => { await new Promise<void>((resolve) => { release = resolve }); await route.fulfill({ json: READY }) }, 'Loading mounts'],
@@ -171,19 +193,20 @@ test('while mounts load, when none is ready and when they cannot be read, nothin
     await openRow(page)
     await expect(mount(page), state).toHaveAttribute('data-state', state)
     await expect(mount(page), state).toContainText(words)
-    if (state === 'none') await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No writable mount.')
+    if (state === 'none') await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No output mount.')
     if (state === 'failed') {
       await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('Mounts unavailable.')
       await expect(box(page).locator('.dinkster-canvas-editor-note')).toHaveAttribute('data-tone', 'problem')
       await expect(box(page).locator('.dinkster-canvas-target-note')).toHaveCount(0)
     }
-    // The list does not open, and a typed name cannot be stored.
+    // The list does not open. Project default still permits a name edit
+    // after settings load, even when no output mount is ready.
     await mount(page).click({ force: true })
     await expect(page.getByRole('listbox', { name: 'Mount options', exact: true }), state).toHaveCount(0)
     await prefix(page).fill('renders/other')
     await page.keyboard.press('Enter')
     await expect(box(page), state).toBeVisible()
-    expect(await target(page), state).toEqual({ prefix: 'renders/portrait' })
+    expect(await target(page), state).toEqual({ prefix: state === 'none' ? 'renders/other' : 'renders/portrait' })
     release?.()
     release = undefined
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -198,7 +221,7 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await openRow(page)
   await expect(mount(page)).toHaveAttribute('data-tone', 'warning')
   await expect(mount(page)).toContainText('usb1')
-  await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('usb1 not found.')
+  await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('"usb1" not found.')
   await prefix(page).fill('renders/renamed')
   // In the list the missing mount is dimmed and cannot be picked.
   await mount(page).click()
@@ -216,7 +239,7 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await page.keyboard.press('Escape')
   // Use project default puts the box on Project default; leaving stores no mount.
   await box(page).getByRole('button', { name: 'Details', exact: true }).press('Enter')
-  const note = page.getByRole('dialog', { name: 'usb1 is not on this machine.', exact: true })
+  const note = page.getByRole('dialog', { name: '"usb1" is not on this machine.', exact: true })
   await expect(note.getByRole('button', { name: 'Use project default' })).toBeFocused()
   await note.getByRole('button', { name: 'Use project default' }).press('Enter')
   await expect(note).toHaveCount(0)
@@ -234,7 +257,7 @@ test('a name that cannot be used is not stored and the earlier target stays', as
     await openRow(page)
     await prefix(page).fill(bad)
     await expect(prefix(page), bad).toHaveAttribute('aria-invalid', 'true')
-    await expect(box(page), bad).toContainText('Enter a relative prefix with no empty, dot or parent segments and no backslashes.')
+    await expect(box(page), bad).toContainText('Use / between folders. A name cannot contain a backslash, ".." or an empty folder name.')
     await page.keyboard.press('Enter')
     await expect(prefix(page), bad).toHaveValue(bad)
     expect(await target(page), bad).toEqual({ mount: 'output', prefix: 'renders/portrait' })
@@ -243,7 +266,7 @@ test('a name that cannot be used is not stored and the earlier target stays', as
   }
 })
 
-test('Project default stores no mount, an empty target shows its default name, and Reset changes only the draft', async ({ page }) => {
+test('Project default stores no mount, an empty target shows its default name, and the menu resets the target', async ({ page }) => {
   await openTargets(page)
   // Picking Project default stores only the name; the row names the mount it means here.
   await openRow(page, 'gallery')
@@ -266,16 +289,46 @@ test('Project default stores no mount, an empty target shows its default name, a
   await expect(prefix(page)).toHaveValue('ComfyUI')
   await page.keyboard.press('Enter')
   expect(await target(page, 'gallery')).toBeNull()
-  // Reset changes the draft, not the stored target, and keeps Name focused.
+  // The target menu resets both parts as one undoable edit.
   await openRow(page, 'save')
-  await box(page).getByRole('button', { name: 'Reset to default' }).press('Enter')
+  await expect(box(page).getByRole('button', { name: 'Reset to default' })).toHaveCount(0)
+  const point = await rowPoint(page, 'save', 'target')
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toContainText('Project default')
   await expect(prefix(page)).toHaveValue('ComfyUI')
-  await expect(prefix(page)).toBeFocused()
-  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
-  await page.keyboard.press('Enter')
   await expect.poll(() => target(page)).toEqual({ prefix: 'ComfyUI' })
+  expect(await undo(page)).toBe(true)
+  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+  for (const [part, expected] of [
+    [mount, { prefix: 'renders/portrait' }],
+    [prefix, { mount: 'output', prefix: 'ComfyUI' }],
+  ] as const) {
+    await mount(page).focus()
+    await part(page).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
+    await expect.poll(() => target(page)).toEqual(expected)
+    expect(await undo(page)).toBe(true)
+  }
+  await prefix(page).focus()
+  await page.evaluate(() => document.addEventListener('contextmenu', (event) => {
+    document.querySelector<HTMLInputElement>('.dinkster-canvas-target-input')!.dataset['contextMenuPrevented'] = String(event.defaultPrevented)
+  }, { once: true }))
+  await prefix(page).click({ button: 'right' })
+  await expect(prefix(page)).toHaveAttribute('data-context-menu-prevented', 'false')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Reset to default', exact: true }).click()
+  for (const part of [undefined, mount, prefix]) {
+    await mount(page).focus()
+    if (part === undefined) await page.mouse.click(point.x, point.y, { button: 'right' })
+    else await part(page).click({ button: 'right' })
+    await expect(page.getByRole('menuitem', { name: 'Reset to default', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Rename...', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
 })
 
 test('in a project with no default output mount, Project default says a run cannot save but nothing is refused', async ({ page }) => {
@@ -302,7 +355,7 @@ test('in a project with no default output mount, Project default says a run cann
   await openRow(page, 'save')
   await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No output mount.')
   await box(page).getByRole('button', { name: 'Details', exact: true }).click()
-  const both = page.getByRole('dialog', { name: 'usb1 is missing and this project has no default output mount.', exact: true })
+  const both = page.getByRole('dialog', { name: '"usb1" is missing and this project has no output mount.', exact: true })
   await expect(both).toBeVisible()
   await expect(both.getByRole('button', { name: 'Use project default' })).toHaveCount(0)
   await page.keyboard.press('Escape')

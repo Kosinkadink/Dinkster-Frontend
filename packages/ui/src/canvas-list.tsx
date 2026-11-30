@@ -8,6 +8,8 @@ import {
   type JSX,
 } from 'solid-js'
 import { Check, ChevronLeft, ChevronRight, CircleAlert } from 'lucide-solid'
+import { canvasPaintTokens } from '@dinkster/canvas'
+import { createListPointer } from './list-pointer.js'
 import {
   CanvasRowField,
   canvasSideLayout,
@@ -22,6 +24,8 @@ export interface CanvasListOption {
   /** Unique among the entries; names the entry's element. */
   readonly key: string
   readonly label: string
+  /** Quiet text following the name, without changing its strength. */
+  readonly suffix?: string
   /** A second line, such as the folder or information of a matching leaf. */
   readonly detail?: string
   /** A folder opens without storing; "back" returns to its parent. */
@@ -52,6 +56,20 @@ export interface CanvasListStatus {
 
 /** The most entries a list shows before it scrolls. */
 export const CANVAS_LIST_ROWS = 8
+
+/** Fits a menu's complete heading before wrapping, at a screen-pixel cap. */
+export function canvasListBox(row: CanvasBox, bounds: CanvasBox, heading: CanvasSideSize, scale: number): CanvasBox {
+  const width = Math.min(bounds.width, Math.max(row.width,
+    Math.min(heading.width * scale, Math.max(canvasPaintTokens.attachedMaxWidth, row.width))))
+  const height = Math.max(row.height, heading.height * scale)
+  return {
+    ...row,
+    x: Math.max(bounds.x, Math.min(row.x, bounds.x + bounds.width - width)),
+    y: Math.max(bounds.y, Math.min(row.y, bounds.y + bounds.height - height)),
+    width,
+    height,
+  }
+}
 
 /** Where a list opened in a row goes and how it fits the visible canvas. */
 export interface CanvasListLayout extends CanvasSideLayout {
@@ -184,6 +202,8 @@ export function CanvasRowList(
     listMaxHeight?: number
     /** The list's height without a limit, at normal size. */
     onListSize?: (height: number) => void
+    /** Natural heading width (with room for the filter) and rendered row height. */
+    onHeadingSize?: (size: CanvasSideSize) => void
     /** A store is in flight: nothing in the list can be pressed. */
     frozen?: boolean
   },
@@ -191,13 +211,17 @@ export function CanvasRowList(
   const listboxId = createUniqueId()
   const optionId = (index: number) => `${listboxId}-${index}`
   let input: HTMLInputElement | undefined
+  let root: HTMLDivElement | undefined
+  let heading!: HTMLSpanElement
   let body!: HTMLDivElement
   let status: HTMLElement | undefined
   let entries!: HTMLDivElement
   let actions: HTMLDivElement | undefined
   let reported = -1
+  const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
+    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: (root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0 })
     // Offsets and scrollHeight measure the contents without removing the
     // height limit, which would reset the keyboard's scroll position.
     const items = [...entries.children] as HTMLElement[]
@@ -223,12 +247,14 @@ export function CanvasRowList(
     }
   }
   createEffect(() => {
-    void [props.options, props.status, props.actions, props.listMaxHeight, props.empty, props.hiddenBefore, props.hiddenAfter]
+    void [props.options, props.status, props.actions, props.listMaxHeight, props.empty, props.hiddenBefore, props.hiddenAfter, props.label, props.rowWidth]
     queueMicrotask(measure)
   })
   onMount(() => {
     const observer = new ResizeObserver(measure)
     observer.observe(body)
+    observer.observe(heading)
+    if (root) observer.observe(root)
     onCleanup(() => observer.disconnect())
   })
   // The candidate stays in view as the keyboard moves it, without scrolling
@@ -236,7 +262,9 @@ export function CanvasRowList(
   createEffect(() => {
     const index = props.highlight
     void props.options
+    pointer.shouldReveal()
     queueMicrotask(() => {
+      if (!pointer.shouldReveal()) return
       const scroller = body?.dataset['scroll'] === 'whole' ? body : entries
       const element = index === undefined ? undefined : document.getElementById(optionId(index))
       if (!scroller || !element) return
@@ -252,7 +280,7 @@ export function CanvasRowList(
   createEffect(() => {
     if (!input) return
     const index = props.highlight
-    if (index === undefined || props.options[index] === undefined) input.removeAttribute('aria-activedescendant')
+    if (!pointer.visible() || index === undefined || props.options[index] === undefined) input.removeAttribute('aria-activedescendant')
     else input.setAttribute('aria-activedescendant', optionId(index))
   })
   const action = (item: CanvasListAction) => (
@@ -303,12 +331,18 @@ export function CanvasRowList(
   // pauses; with none, it stands where the options would be.
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (
-    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}>
-      <Show when={!statusBelow() && props.status}>{(current) => statusLine(current(), true)}</Show>
+    <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
+      onWheel={pointer.wheel}
+      onPointerLeave={pointer.leave}
+      onPointerDown={pointer.wheel}
+      onScroll={() => pointer.scroll(body)}>
+      <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
+      <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
         id={listboxId}
         class="dinkster-canvas-list-entries"
+        onScroll={() => pointer.scroll(entries)}
         role="listbox"
         aria-label={`${props.inputLabel} options`}
       >
@@ -319,21 +353,21 @@ export function CanvasRowList(
               id={optionId(index())}
               class="dinkster-canvas-list-option"
               role="option"
-              aria-selected={props.highlight === index()}
+              aria-selected={pointer.visible() && props.highlight === index()}
               aria-disabled={option.disabled === true}
               data-kind={option.kind ?? 'option'}
-              data-active={props.highlight === index()}
+              data-active={pointer.visible() && props.highlight === index()}
               data-saved={option.saved === true}
               data-detail={option.detail !== undefined}
               onPointerDown={(event) => event.preventDefault()}
-              onPointerMove={() => { if (props.highlight !== index()) props.onHighlight?.(index()) }}
+              onPointerMove={(event) => { if (props.frozen !== true && option.disabled !== true) pointer.move(event, index()) }}
               onClick={() => { if (props.frozen !== true && option.disabled !== true) props.onPick?.(index()) }}
             >
               <Show when={option.kind === 'back'}>
                 <ChevronLeft class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <span class="dinkster-canvas-list-copy">
-                <span class="dinkster-canvas-list-label">{option.label}</span>
+                <span class="dinkster-canvas-list-label">{option.label}<Show when={option.suffix}>{(suffix) => <span class="dinkster-canvas-list-detail"> {suffix()}</span>}</Show></span>
                 <Show when={option.detail}>
                   <span class="dinkster-canvas-list-detail">{option.detail}</span>
                 </Show>
@@ -354,7 +388,7 @@ export function CanvasRowList(
       </div>
       <Show when={(props.actions?.length ?? 0) > 0 || statusBelow()}>
         <div ref={(element) => (actions = element)} class="dinkster-canvas-list-actions">
-          <Show when={statusBelow() && props.status}>{(current) => statusLine(current(), false)}</Show>
+          <Show when={statusBelow() && props.status} keyed>{(current) => statusLine(current, false)}</Show>
           <For each={props.actions}>{(item) => action(item)}</For>
         </div>
       </Show>
@@ -370,15 +404,16 @@ export function CanvasRowList(
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
-      {...(props.ref === undefined ? {} : { ref: props.ref })}
+      ref={(element) => { root = element; props.ref?.(element) }}
       {...(props.look === undefined ? {} : { look: props.look })}
       {...(props.zoomed === undefined ? {} : { zoomed: props.zoomed })}
       panel={listBody}
+      wrapLabel
       panelPlace={props.listPlace ?? 'below'}
       label={props.label}
       value={props.query}
       onInput={(text) => props.onQuery(text)}
-      {...(props.onKeyDown === undefined ? {} : { onKeyDown: props.onKeyDown })}
+      onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}
       inputLabel={props.inputLabel}
       placeholder={props.placeholder ?? 'Filter options'}
       inputRef={(element) => {

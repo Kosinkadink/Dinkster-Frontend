@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type Component } from 'solid-js'
-import { assetMultiSelect, type CollectionEntry, type JsonObject } from '@dinkster/core'
+import { assetMultiSelect, formatByteSize, type CollectionEntry, type JsonObject } from '@dinkster/core'
 import type { AssetGuessCandidate } from '@dinkster/client'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { Check, RotateCw, Upload, X } from 'lucide-solid'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
-import { assetSourcesStatus, committableAssetRef, formatSize, mediaAcceptsFile, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
+import { assetSourcesStatus, committableAssetRef, mediaAcceptsFile, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { mountAssetSources } from '../asset-browser/mountAssetSource.js'
 import { localAssetSource } from '../asset-browser/localAssetSource.js'
 import { localMountScanAdapter } from '../asset-browser/local-mount-logical-model.js'
@@ -101,7 +103,6 @@ export { mediaAcceptsFile } from '../asset-browser/helpers.js'
 
 function assetPickerState(state: CollectionPanelState, vocabulary: AssetPickerVocabulary) {
   if (state.kind === 'loading') return <SearchState kind="loading" title={`Loading ${vocabulary.plural}`} detail={`Searching ${state.sourceLabel}.`} />
-  if (state.kind === 'error') return <SearchState kind="error" title={`${vocabulary.titlePlural} unavailable`} detail={state.message ?? `Unable to load ${state.sourceLabel}.`} />
   if (state.kind === 'no-compatible') return <SearchState kind="empty" title={`No available ${vocabulary.plural}`} detail="Choose another source or adjust the picker requirements." />
   if (state.kind === 'no-match') return <SearchState kind="empty" title={`No matching ${vocabulary.plural}`} detail="Try another search or remove an active filter." />
   return <SearchState kind="empty" title={`No ${vocabulary.plural} yet`} detail={`No matching ${vocabulary.plural} are available in ${state.sourceLabel}.`} />
@@ -182,7 +183,8 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   // undefined = discovery not settled; [] = settled with nothing browsable.
   const [assetSources, setAssetSources] = createSolidSignal<readonly AssetSourceAdapter[] | undefined>(undefined)
   const [assetSourcesError, setAssetSourcesError] = createSolidSignal<string | undefined>(undefined)
-  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<string | undefined>(undefined)
+  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<PageLoadError>()
+  const [mountDiscoveryLoading, setMountDiscoveryLoading] = createSolidSignal(false)
   const [logicalModels, setLogicalModels] = createSolidSignal<readonly LogicalModel[] | undefined>(undefined)
   const [logicalModelsError, setLogicalModelsError] = createSolidSignal<string | undefined>(undefined)
   const [logicalModelsLoading, setLogicalModelsLoading] = createSolidSignal(false)
@@ -233,10 +235,10 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   // is not an authoritative model limit, so they render no limit copy
   // (enforcement still applies through assetUploadMaxBytes).
   const assetUploadLimitLabel = classifiedMediaKind === 'media/image'
-    ? '256 MiB per file'
+    ? `${formatByteSize(IMAGE_UPLOAD_MAX_BYTES)} per file`
     : classifiedMediaKind !== undefined || classifiedLatent
-      ? '1 GiB per file'
-      : uploadKind?.startsWith('model/') === true ? undefined : '16 MiB per file'
+      ? `${formatByteSize(MEDIA_UPLOAD_MAX_BYTES)} per file`
+      : uploadKind?.startsWith('model/') === true ? undefined : `${formatByteSize(GENERIC_UPLOAD_MAX_BYTES)} per file`
   // The SCALAR MERGE arm specifically (multi-select whose declaration is
   // NOT list-outer): an empty selection cannot commit `[]` there - the
   // declared type is scalar T, and a bare empty array would compile as raw
@@ -343,7 +345,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
       }, url)
     } catch (error) {
-      if (live && request === assetPreviewRequest) setAssetError(error instanceof Error ? error.message : String(error))
+      if (live && request === assetPreviewRequest) setAssetError(failureMessage(error))
     }
   }
   onCleanup(() => {
@@ -376,9 +378,31 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
       const errors = [...sourceErrors, ...result.diagnostics.map((entry) => entry.message)]
       if (errors.length > 0) setLogicalModelsError(errors.join('; '))
     } catch (error) {
-      if (live && load === logicalModelLoad) setLogicalModelsError(error instanceof Error ? error.message : String(error))
+      if (live && load === logicalModelLoad) setLogicalModelsError(failureMessage(error))
     } finally {
       if (live && load === logicalModelLoad) setLogicalModelsLoading(false)
+    }
+  }
+
+  const loadAssetSources = async (): Promise<void> => {
+    if (mountDiscoveryLoading()) return
+    const backend = props.app.backendForTab(ed.tab)
+    if (backend.protocol !== 'dinkster') return
+    setMountDiscoveryLoading(true)
+    try {
+      const sources = await mountAssetSources(backend.connection, assetBrowseKind())
+      if (!live) return
+      const combined = [localAssetSource(backend.connection), ...sources]
+      setAssetSources(combined)
+      setMountDiscoveryError(undefined)
+      void loadLogicalModels(combined)
+    } catch (reason) {
+      if (live) {
+        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders'))
+        void loadLogicalModels([localAssetSource(backend.connection)])
+      }
+    } finally {
+      if (live) setMountDiscoveryLoading(false)
     }
   }
 
@@ -395,16 +419,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     } else {
       const local = localAssetSource(backend.connection)
       setAssetSources([local])
-      void mountAssetSources(backend.connection, assetBrowseKind()).then((sources) => {
-        if (!live) return
-        const combined = [local, ...sources]
-        setAssetSources(combined)
-        void loadLogicalModels(combined)
-      }).catch((reason: unknown) => {
-        if (!live) return
-        setMountDiscoveryError(reason instanceof Error ? reason.message : String(reason))
-        void loadLogicalModels([local])
-      })
+      void loadAssetSources()
     }
   }
 
@@ -447,7 +462,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         return false
       }
       if (!existing && file.size > assetUploadMaxBytes) {
-        setAssetError(`File exceeds the ${assetUploadLimitLabel?.replace(' per file', '') ?? formatSize(assetUploadMaxBytes)} upload limit`)
+        setAssetError(`File exceeds the ${assetUploadLimitLabel?.replace(' per file', '') ?? formatByteSize(assetUploadMaxBytes)} upload limit`)
         return false
       }
       const choice = destination()
@@ -493,7 +508,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
       return true
     } catch (error) {
       if (current()) {
-        setAssetError(error instanceof Error ? error.message : String(error))
+        setAssetError(failureMessage(error))
       }
       return false
     }
@@ -603,7 +618,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         match.candidates.filter((candidate) => assetGuessCandidateToRef(candidate) !== undefined),
       ))
     } catch (error) {
-      if (live) setAssetMatchError(error instanceof Error ? error.message : String(error))
+      if (live) setAssetMatchError(failureMessage(error))
     } finally {
       if (live) setAssetMatchPending(false)
     }
@@ -772,7 +787,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                           <strong>{candidate.name}</strong>
                           <span>{candidate.virtualPath}</span>
                         </span>
-                        <span class="asset-match-candidate-size">{candidate.size} bytes</span>
+                        <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
                         <code title={candidate.digest}>{candidate.digest}</code>
                       </button>
                     )}
@@ -781,7 +796,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                 <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
               </section>
             </Show>
-            <Show when={assetError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+            <Show when={assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
             <div class="asset-editor-body">
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
               <header class="asset-section-heading">
@@ -795,12 +810,13 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                   </button>
                 </Show>
               </header>
-              <Show when={assetSourcesError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+              <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+              <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
+                action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
+              <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
                 <SearchState
                   kind="empty"
                   title={`No browsable ${assetVocabulary().singular} sources`}
@@ -809,7 +825,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
               </Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
                 <Show when={usesLogicalModelSource()}>
-                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
+                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
                 </Show>
                 <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
                   <Show when={logicalModelsLoading()}>
@@ -836,7 +852,8 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                     searchPriority="primary"
                     searchLabel={`Search ${assetVocabulary().plural}`}
                     searchPlaceholder={`Search ${assetVocabulary().plural}`}
-                    renderState={(state) => assetPickerState(state, assetVocabulary())}
+                    renderState={(state) => mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')
+                      ? <></> : assetPickerState(state, assetVocabulary())}
                     entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
                   />
                 </Show>
@@ -851,7 +868,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                     : assetSelection()[0]?.name ?? selectedUncommittableModel()?.modelName ?? 'Nothing selected'}</h3>
                 </div>
                 <Show when={!assetMulti ? assetSelection()[0]?.size ?? selectedUncommittableModel()?.variant.size : undefined}>
-                  {(size) => <span>{formatSize(size())}</span>}
+                  {(size) => <span>{formatByteSize(size())}</span>}
                 </Show>
               </header>
               <Show when={!assetMulti && assetSelection().length === 0 && selectedUncommittableModel() === undefined}>
@@ -892,7 +909,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
                       <AssetVideoPreview
                         preview={preview()}
                         onError={(error) => {
-                          if (error !== undefined) setAssetError(error instanceof Error ? error.message : String(error))
+                          if (error !== undefined) setAssetError(failureMessage(error, 'Video preview unavailable.'))
                           setAssetPreviewFailed(true)
                         }}
                         onDimensions={setAssetPreviewDims}

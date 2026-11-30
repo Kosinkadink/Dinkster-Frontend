@@ -280,12 +280,6 @@ export interface NodeData {
    * node the instance lowers to. Excluded from the semantic hash.
    */
   readonly previews?: PreviewMode
-  /**
-   * Mirror-estimate override for this node (absent = follow the app's
-   * global mirror-previews setting). Display-only gating of locally
-   * computed estimates; excluded from the semantic hash.
-   */
-  readonly mirrorPreviews?: boolean
   readonly ext?: ExtData
 }
 
@@ -778,6 +772,8 @@ export interface NodeViewState {
    * default-collapsed section can also be explicitly expanded.
    */
   readonly sections?: Readonly<Record<string, { readonly collapsed: boolean }>>
+  /** Fold state by the flattened id of a line's first field; absent means folded. */
+  readonly lines?: Readonly<Record<string, { readonly folded: boolean }>>
   /**
    * Per-editor fold OVERRIDES by value key, for editors shown in the node.
    * Absent = the declaration's starting state (folded unless it declares
@@ -795,11 +791,7 @@ export interface NodeViewState {
   readonly ext?: ExtData
 }
 
-/**
- * A visual grouping rectangle. Pure view state with NO stored membership:
- * which nodes a group contains is derived spatially (node center inside
- * bounds) at interaction time, so there is nothing to keep in sync.
- */
+/** A visual grouping rectangle. Membership is stored separately in its graph view. */
 export interface GroupViewState {
   readonly id: string
   readonly title: string
@@ -829,6 +821,14 @@ export interface BoundaryNodeViewState {
   readonly ext?: ExtData
 }
 
+/** Each canvas item has at most one immediate containing group. */
+export interface GroupMembership {
+  readonly nodes: Readonly<Record<string, string>>
+  readonly reroutes: Readonly<Record<string, string>>
+  readonly groups: Readonly<Record<string, string>>
+  readonly boundary: Readonly<Record<string, string>>
+}
+
 /** Per-graph-definition view data. Key: graph def id. */
 export interface GraphViewState {
   /** Key: node id. */
@@ -837,6 +837,8 @@ export interface GraphViewState {
   readonly reroutes?: Readonly<Record<string, RerouteViewState>>
   /** Key: group id. */
   readonly groups?: Readonly<Record<string, GroupViewState>>
+  /** Absent only in older workflows, initialized from geometry on their first edit. */
+  readonly groupMembership?: GroupMembership
   /**
    * Group id allocation cursor (never-reuse, like surfaceSeq): group ids
    * outlive their groups in surface bindings, so a removed group's id must
@@ -927,6 +929,8 @@ export interface EnvironmentPackStamp {
 export interface EnvironmentNodeStamp {
   /** Owning pack id at stamp time (host-attributed, never self-claimed). */
   readonly pack?: string
+  /** Declared input names retained for display when the node type is unavailable. */
+  readonly inputLabels?: Readonly<Record<string, string>>
   /**
    * The backend's schema_signature content hash (computational interface
    * only). Opaque: compared for equality, never parsed.

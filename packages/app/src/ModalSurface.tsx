@@ -18,6 +18,7 @@ export function ModalSurface(props: {
   readonly onRequestClose: () => void
   readonly onBackdropPointerDown?: (event: PointerEvent) => void
   readonly onKeyDown?: JSX.EventHandler<HTMLDialogElement, KeyboardEvent>
+  readonly headerActions?: JSX.Element
   readonly children: JSX.Element
 }) {
   let dialogEl!: HTMLDialogElement
@@ -55,6 +56,7 @@ export function ModalSurface(props: {
         if (props.dismissBlocked) event.preventDefault()
       }}
       onPointerDown={(event) => {
+        if (event.target !== dialogEl) return
         const rect = dialogEl.getBoundingClientRect()
         if (
           event.clientX < rect.left || event.clientX > rect.right ||
@@ -68,6 +70,7 @@ export function ModalSurface(props: {
     >
       <header class="dock-header">
         <span class="dock-title">{props.title}</span>
+        {props.headerActions}
         <button
           class="dock-close"
           data-testid="modal-close"

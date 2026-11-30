@@ -1,6 +1,6 @@
 /** Registry behavior is tested without Solid or a browser storage implementation. */
 import { describe, expect, it } from 'vitest'
-import { captureKeydown, initialSettingsCategory, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
+import { captureKeydown, CommandRegistry, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
 
 function storage(seed?: string): Storage {
   const data = new Map<string, string>(seed ? [[SETTINGS_STORAGE_KEY, seed]] : [])
@@ -144,15 +144,78 @@ describe('settings registry', () => {
     registry.set('test.valid', Number.POSITIVE_INFINITY)
     expect(registry.get('test.valid')).toBe(5)
   })
-
-  it('selects the first populated derived category initially', () => {
-    expect(initialSettingsCategory([setting], (definition) => new SettingsRegistry(storage()).categoryOf(definition))).toBe('canvas.grid')
-    expect(initialSettingsCategory([], () => 'unused')).toBe('keybindings')
-  })
 })
 
 describe('keybindings', () => {
   const event = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, ...over }) as KeyboardEvent
+  it('keeps independently customized or cleared legacy shortcuts when commands merge', () => {
+    for (const [command, alternate, primary, secondary] of [
+      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
+      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
+    ] as const) {
+      for (const [overrides, expected] of [
+        [{ [alternate]: 'alt+x' }, [primary, 'alt+x']],
+        [{ [command]: 'alt+p' }, [secondary, 'alt+p']],
+        [{ [command]: null, [alternate]: 'alt+x' }, ['alt+x']],
+        [{ [command]: 'alt+p', [alternate]: null }, ['alt+p']],
+        [{ [command]: null, [alternate]: null }, []],
+      ] as const) {
+        const store = storage()
+        const settings = new SettingsRegistry(store)
+        const keys = new KeybindingRegistry(settings)
+        keys.register({ command, combo: primary, additionalCombos: [secondary] })
+        settings.set('keybindings.overrides', JSON.stringify(overrides))
+        expect(keys.combos(command)).toEqual(expected)
+        if (expected.some((combo) => combo === 'alt+x')) expect(keys.match(event('x', { altKey: true }))).toBe(command)
+        keys.set(command, ['alt+q'])
+        const restored = new KeybindingRegistry(new SettingsRegistry(store))
+        restored.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(restored.combos(command)).toEqual(['alt+q'])
+        restored.set(command, null)
+        const cleared = new KeybindingRegistry(new SettingsRegistry(store))
+        cleared.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(cleared.combos(command)).toEqual([])
+        cleared.reset(command)
+        expect(cleared.combos(command)).toEqual([primary, secondary])
+      }
+    }
+  })
+  it('dispatches each binding and preserves the other binding across edits, removal and reload', () => {
+    const store = storage()
+    const keys = new KeybindingRegistry(new SettingsRegistry(store))
+    keys.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBe('delete')
+    keys.set('delete', ['Delete', 'Alt+Backspace'])
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBeUndefined()
+    expect(keys.match(event('Backspace', { altKey: true }))).toBe('delete')
+    keys.set('delete', ['Alt+Backspace'])
+    const restored = new KeybindingRegistry(new SettingsRegistry(store))
+    restored.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(restored.combos('delete')).toEqual(['alt+backspace'])
+    expect(restored.match(event('Delete'))).toBeUndefined()
+    expect(restored.match(event('Backspace', { altKey: true }))).toBe('delete')
+    restored.register({ command: 'other', combo: 'Alt+Backspace' })
+    expect(restored.conflicts().get('alt+backspace')).toEqual(['delete', 'other'])
+    restored.reset('delete')
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace'])
+    expect(restored.conflicts().size).toBe(0)
+    restored.set('delete', ['Alt+X', 'Backspace', 'Delete', 'Alt+Y', 'Alt+X'])
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace', 'alt+x', 'alt+y'])
+    restored.set('previously-unbound', ['Ctrl+K', 'Alt+K'])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBe('previously-unbound')
+    expect(restored.match(event('k', { altKey: true }))).toBe('previously-unbound')
+    restored.set('previously-unbound', [])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBeUndefined()
+    const commands = new CommandRegistry()
+    const unregister = commands.register({ id: 'action', label: 'Action', run: () => {} })
+    const active = new KeybindingRegistry(new SettingsRegistry(storage()), commands)
+    active.set('action', ['Alt+J'])
+    expect(active.match(event('j', { altKey: true }))).toBe('action')
+    unregister()
+    expect(active.match(event('j', { altKey: true }))).toBeUndefined()
+  })
   it('reloads remote overrides from the settings envelope', () => {
     const store = storage()
     const settings = new SettingsRegistry(store)
@@ -189,6 +252,21 @@ describe('keybindings', () => {
     expect(captureKeydown(event('k', { ctrlKey: true }))).toEqual({ kind: 'complete', combo: 'ctrl+k' })
     expect(captureKeydown(event('Escape'))).toEqual({ kind: 'cancel' })
   })
+  it('matches and captures physical number-row shortcuts across shifted characters and layouts', () => {
+    const keys = new KeybindingRegistry(new SettingsRegistry(storage()))
+    keys.register({ command: 'blank', combo: 'Ctrl+Shift+1' })
+    keys.register({ command: 'templates', combo: 'Cmd+Shift+2' })
+    const blank = event('!', { code: 'Digit1', ctrlKey: true, shiftKey: true })
+    const templates = event('e', { code: 'Digit2', metaKey: true, shiftKey: true })
+    expect(keys.match(blank)).toBe('blank')
+    expect(keys.match(templates)).toBe('templates')
+    expect(captureKeydown(blank)).toEqual({ kind: 'complete', combo: 'ctrl+shift+1' })
+    expect(captureKeydown(templates)).toEqual({ kind: 'complete', combo: 'meta+shift+2' })
+    expect(keys.match(event('@', { code: 'Digit2', ctrlKey: true, shiftKey: true }))).toBeUndefined()
+    expect(keys.match(event('1', { code: 'Numpad1', ctrlKey: true, shiftKey: true }))).toBe('blank')
+    keys.register({ command: 'help', combo: 'Ctrl+/' })
+    expect(keys.match(event('/', { code: 'Slash', ctrlKey: true }))).toBe('help')
+  })
   it('matches normalized modifiers and gives overrides precedence', () => {
     const settings = new SettingsRegistry(storage())
     const keys = new KeybindingRegistry(settings)
@@ -197,6 +275,17 @@ describe('keybindings', () => {
     keys.set('save', 'Alt+S')
     expect(keys.match(event('s', { ctrlKey: true }))).toBeUndefined()
     expect(keys.match(event('s', { altKey: true }))).toBe('save')
+    keys.register({ command: 'blank', combo: 'Alt+N' })
+    keys.register({ command: 'templates', combo: 'Alt+T' })
+    const blank = event('Dead', { code: 'KeyN', altKey: true })
+    const templates = event('\u2020', { code: 'KeyT', altKey: true })
+    expect(keys.match(blank)).toBe('blank')
+    expect(keys.match(templates)).toBe('templates')
+    expect(captureKeydown(blank)).toEqual({ kind: 'complete', combo: 'alt+n' })
+    expect(captureKeydown(templates)).toEqual({ kind: 'complete', combo: 'alt+t' })
+    expect(keys.match(event('Dead', { code: 'KeyN', altKey: true, shiftKey: true }))).toBeUndefined()
+    keys.register({ command: 'plainSave', combo: 'Ctrl+S' })
+    expect(keys.match(event('s', { code: 'KeyN', ctrlKey: true }))).toBe('plainSave')
   })
 
   it('suppresses text-input events unless a binding explicitly opts in', () => {

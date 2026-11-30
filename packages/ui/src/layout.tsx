@@ -33,17 +33,66 @@ export function ProductWordmark(props: { theme?: 'dark' | 'light' }) {
 
 /** A standalone site flow has no shell navigation or top bar. */
 export function ProductAuthCard(props: {
-  title: string
+  title: string | undefined
   children: JSX.Element
   footer?: JSX.Element
 }) {
+  let card!: HTMLElement
+  let content!: HTMLDivElement
+  onMount(() => {
+    let height: number | undefined
+    let width: number | undefined
+    let animation: Animation | undefined
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(card)
+      const frame = content.getBoundingClientRect()
+      const next =
+        frame.height +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth)
+      const resized = width !== frame.width
+      width = frame.width
+      if (next === height && !resized) return
+      const from =
+        animation?.playState === 'running'
+          ? card.getBoundingClientRect().height
+          : height
+      animation?.cancel()
+      height = next
+      if (
+        from === undefined ||
+        resized ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches
+      )
+        return
+      // Animate the measured change, then return to intrinsic height.
+      animation = card.animate(
+        [{ height: `${from}px` }, { height: `${next}px` }],
+        {
+          duration: 200,
+          easing: components.motion.easing,
+        },
+      )
+    })
+    observer.observe(content)
+    onCleanup(() => {
+      observer.disconnect()
+      animation?.cancel()
+    })
+  })
   return (
     <main class="dinkster-auth">
       <div class="dinkster-auth-column">
         <ProductWordmark />
-        <section class="dinkster-auth-card" aria-label={props.title}>
-          <h1 class="dinkster-title">{props.title}</h1>
-          {props.children}
+        <section ref={card} class="dinkster-auth-card" aria-label={props.title}>
+          <div ref={content} class="dinkster-auth-card-content">
+            <Show when={props.title}>
+              {(title) => <h1 class="dinkster-title">{title()}</h1>}
+            </Show>
+            {props.children}
+          </div>
         </section>
         {props.footer}
       </div>
@@ -51,8 +100,12 @@ export function ProductAuthCard(props: {
   )
 }
 
-export function ProductPanel(props: { children: JSX.Element }) {
-  return <div class="dinkster-panel">{props.children}</div>
+export function ProductPanel(props: { fill?: 'quiet'; children: JSX.Element }) {
+  return (
+    <div class="dinkster-panel" data-fill={props.fill}>
+      {props.children}
+    </div>
+  )
 }
 
 export function ProductWindowIdentity(props: {
@@ -94,13 +147,13 @@ export function ProductWindowIdentity(props: {
           <Show when={service() === 'custom'}>
             <span
               class="dinkster-window-identity-custom"
-              title={strings.customServices}
+              data-tooltip-label={strings.customServices}
             >
               {strings.customServiceShort}
             </span>
           </Show>
           <Show when={props.development}>
-            <span title={strings.developmentProject}>
+            <span data-tooltip-label={strings.developmentProject}>
               {strings.development}
             </span>
           </Show>
@@ -108,7 +161,7 @@ export function ProductWindowIdentity(props: {
         <span
           class="dinkster-window-identity-compact"
           role="note"
-          title={description()}
+          data-tooltip-label={description()}
           aria-label={description()}
         >
           {marking()}
@@ -597,12 +650,12 @@ export function ProductTable<T>(props: {
   )
 }
 
-export function ProductEmptyState(props: {
+export function ProductDialogEmptyState(props: {
   message: string
   action?: JSX.Element
 }) {
   return (
-    <div class="dinkster-empty">
+    <div class="dinkster-dialog-empty">
       <p class="dinkster-description">{props.message}</p>
       {props.action}
     </div>

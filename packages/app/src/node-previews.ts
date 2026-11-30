@@ -335,9 +335,9 @@ function ringAnimationFor(
 }
 
 /**
- * Derives the preview surface shared by the graph and App views. A media
- * source wins over recorded text, and the source order is owned by the same
- * loader and peek candidate helpers used by the canvas.
+ * Derives the preview surface shared by the graph and App views. Declared
+ * text previews use recorded strings; otherwise media wins over automatic
+ * text, with source order owned by the loader and peek candidate helpers.
  */
 export function deriveNodePreviewSurface(args: {
   readonly nodeId: string
@@ -360,6 +360,19 @@ export function deriveNodePreviewSurface(args: {
   readonly outputIndex?: (key: string) => number
 }): NodePreviewSurface {
   const { exec } = args
+  const textOutputs = args.schema === undefined ? [] : outputsOf(args.schema).filter((output) =>
+    output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+  if (textOutputs.length > 0) {
+    const text = recordedTextOutputForNode(
+      { id: args.nodeId, isSubgraph: args.isSubgraph },
+      { execNodes: exec?.nodes, runtimeIdsOf: args.runtimeIdsOf, frozen: args.frozen, exactProducer: args.exactProducer },
+      args.runtimeIds.flatMap((runtimeId) => textOutputs.map((output) =>
+        exec?.artifact?.provenance.outputAliases?.[runtimeId]?.[output.id] ?? output.id)),
+    )
+    // A passthrough output may also be STRING or media; only the declared
+    // text output owns this preview, never a media decode or a local formula.
+    return text === null ? {} : { text }
+  }
   let selectedInput: SelectedPreviewAsset | undefined
   let selectedAsset: SelectedPreviewAsset | undefined
   let representedOutput = false
@@ -1009,7 +1022,7 @@ export function createPreviewLoader(deps: {
             const image = known.imageAt(Math.max(0, Math.min(batchIndex, known.count - 1)))
             const result = await image.load!(signal ?? new AbortController().signal)
             signal?.throwIfAborted()
-            if (!result.available) throw Object.assign(new Error(`${result.reason}: ${result.error}`), { negativeCache: [400, 404, 406, 410].includes(result.status) })
+            if (!result.available) throw Object.assign(new Error(`Image preview unavailable. ${result.error}`), { negativeCache: [400, 404, 406, 410].includes(result.status) })
             const preview = await decodeRendition({ ...result, node: image.runtimeId, output: image.outputId, count: known.count })
             peekAttribution.set(preview, { runtimeId: image.runtimeId, outputId: image.outputId })
             return preview
@@ -1062,7 +1075,7 @@ export function createPreviewLoader(deps: {
                     ...(batch.rendition.version !== undefined ? { rendererVersion: batch.rendition.version } : {}),
                   })
                   if (result.available && (result.mime !== 'image/png' || result.bytes.byteLength > 64 * 1024 * 1024)) {
-                    return { available: false, status: 406, reason: 'preview-budget', error: 'Expected a PNG preview no larger than 64 MiB' }
+                    return { available: false, status: 406, reason: 'preview-budget', error: 'Expected a PNG preview no larger than 64 MB' }
                   }
                   return result
                 },

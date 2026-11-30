@@ -44,7 +44,7 @@ describe('core extension door dogfooding', () => {
     command.run()
     await vi.waitFor(() => expect(app.store.get(ref)?.status).toBe('cancelled'))
     expect(command.enabled?.()).toBe(false)
-    expect(app.transientStatus.get()).toBe('Cancelled')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Cancelled')
   })
 
   it('preserves live command properties through the public command door', () => {

@@ -10,6 +10,7 @@ import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Ta
 import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { deriveProblemProjection } from '../src/problem-display.js'
+import { buildParamRows } from '../src/app-view-rows.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const nodesPayload: DinksterNodesPayload = {
@@ -275,6 +276,28 @@ describe('workflow model presence', () => {
   }
   const models = (tab: Tab) => app.problems.get().filter((entry) => entry.owner === tab.id && entry.code.startsWith('model.availability.'))
 
+  it('keeps the submitted model kind when schemas change before a missing-asset response', async () => {
+    const asset = { digest: 'blake3:' + 'b'.repeat(64), name: 'exact.safetensors', size: 731,
+      mediaType: 'application/octet-stream', virtualPath: 'models/exact.safetensors' }
+    const { backend, tab } = await setup({ model: asset }, [field('model', 'model/vae')])
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'c'.repeat(64))
+    const submit = deferred<unknown>()
+    const submitSpy = vi.spyOn(backend.connection, 'submit').mockReturnValue(submit.promise as never)
+    const queueing = app.queueSelection(tab, ['n0'])
+    await callStarted(submitSpy)
+    const schema = { ...backend.registry.get()!.schemas.get('ModelLoader')!, body: [field('model', 'image')] }
+    backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
+      schemas: new Map([[schema.type, schema]]) })
+    submit.resolve({ ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [
+      { digest: asset.digest, name: asset.name, status: 'missing', sources: [], fetchable: true },
+    ] }, retryWithAssets: vi.fn() })
+    await queueing
+    expect(app.assetConsent.get()?.models?.map((row) => row.requirement)).toEqual([
+      { name: asset.name, kind: 'model/vae', asset },
+    ])
+    expect(app.assetConsent.get()?.assets).toEqual([])
+  })
+
   it('keeps every affected row when two fields and two nodes use the same missing model', async () => {
     const { backend } = await setup({ first: 'same.safetensors', second: 'same.safetensors' })
     await app.openDocument({ ...CHAIN_DOC, lineage: 'repeated-model', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
@@ -358,17 +381,31 @@ describe('workflow model presence', () => {
     expect(app.store.executions.get().size).toBe(0)
   })
 
-  it('reviews only the selected model without a run and cancels when its document changes', async () => {
-    const { backend, tab } = await setup({ first: 'first.safetensors', second: 'second.safetensors' })
-    await vi.waitFor(() => expect(models(tab)).toHaveLength(2))
+  it('reviews the workflow models from either entry without a run and cancels when its document changes', async () => {
+    const { backend, tab } = await setup({ first: 'first.safetensors', second: 'second.safetensors',
+      repeated: 'first.safetensors', vae: 'first.safetensors' }, [
+      field('first'), field('second'), field('repeated'), field('vae', 'model/vae'),
+    ])
+    await vi.waitFor(() => expect(models(tab)).toHaveLength(4))
     const diagnostic = models(tab).find((entry) => entry.data?.['name'] === 'second.safetensors')!
     vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
     vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     app.reviewModelDownload(tab, diagnostic)
     const request = app.assetConsent.get()!
-    expect(request.models).toHaveLength(1)
-    expect(request.models?.[0]?.requirement).toEqual({ name: 'second.safetensors', kind: 'model/checkpoint' })
+    expect(request.models?.map((entry) => entry.requirement)).toEqual([
+      { name: 'first.safetensors', kind: 'model/checkpoint' },
+      { name: 'second.safetensors', kind: 'model/checkpoint' },
+      { name: 'first.safetensors', kind: 'model/vae' },
+    ])
+    expect(request.workflowTitle).toBe(tab.title)
+    expect(request.focusedModel).toEqual({ name: 'second.safetensors', kind: 'model/checkpoint' })
     expect(request.retry).toBeUndefined()
+    app.assetConsent.set(undefined)
+    app.reviewModelDownload(tab)
+    expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual(request.models?.map((entry) => entry.requirement))
+    expect(app.assetConsent.get()?.workflowTitle).toBe(tab.title)
+    expect(app.assetConsent.get()?.focusedModel).toBeUndefined()
+    expect(app.assetConsent.get()?.retry).toBeUndefined()
     expect(app.store.executions.get().size).toBe(0)
     await app.dispatchTo(tab, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'n0', inputId: 'second', value: 'replacement.safetensors',
@@ -378,8 +415,37 @@ describe('workflow model presence', () => {
     expect(app.assetConsent.get()).toBeUndefined()
   })
 
+  it('locates the reviewed model field or its storage without letting an old request navigate', async () => {
+    const { backend, tab } = await setup({ first: 'first.safetensors', second: 'second.safetensors' }, [field('first'), field('second')])
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) =>
+      ({ status: requirement.name === 'second.safetensors' ? 'duplicate' : 'destination-required' }))
+    app.reviewModelDownload(tab)
+    await app.assetConsent.get()!.reviewModel!(1)
+    const stale = app.assetConsent.get()!
+    app.assetConsent.set(undefined)
+    app.reviewModelDownload(tab)
+    const current = app.assetConsent.get()!
+    stale.locateModel!(1)
+    expect(app.assetConsent.get()).toBe(current)
+    expect(app.diagnosticFocus.get()).toBeUndefined()
+    await open('another-workflow')
+    app.assetConsent.get()!.locateModel!(1)
+    expect(app.assetConsent.get()).toBeUndefined()
+    expect(app.activeTabId.get()).toBe(tab.id)
+    expect(app.diagnosticFocus.get()).toEqual({ tab, openAssetInput: 'second',
+      anchor: { occurrence: { instancePath: [], node: asNodeId('n0') } },
+    })
+    app.reviewModelDownload(tab)
+    await app.assetConsent.get()!.reviewModel!(0)
+    app.assetConsent.get()!.locateModel!(0)
+    expect(app.assetConsent.get()).toBeUndefined()
+    expect(app.storageOpenRequest.get()).toEqual({ id: backend.id, hiddenModels: false })
+    expect(app.store.executions.get().size).toBe(0)
+  })
+
   it('checks active flattened model fields, not dormant choices, media, selections or digest references', async () => {
-    const { tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
+    const { backend, tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
       digest: { digest: 'blake3:' + 'a'.repeat(64), name: 'stored.safetensors', size: 1, mediaType: 'application/octet-stream', virtualPath: 'models/stored.safetensors' },
       'mode.offline': 'dormant.safetensors',
     }, [
@@ -390,6 +456,21 @@ describe('workflow model presence', () => {
     await vi.waitFor(() => expect(models(tab).filter((entry) => entry.code === 'model.availability.missing')).toHaveLength(1))
     expect(models(tab)[0]?.data?.['input']).toBe('files.model')
     expect(models(tab)[0]?.data?.['name']).toBe('active.safetensors')
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
+      { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
+    ])
+    await app.openDocument({ ...tab.store.doc, lineage: 'digest-model-review' }, 'Digest models')
+    const reopened = app.activeTab()!
+    app.setTabTarget(reopened.id, backend.id)
+    await vi.waitFor(() => expect(app.problems.get().some((entry) => entry.owner === reopened.id &&
+      entry.code === 'asset.availability.missing')).toBe(true))
+    app.reviewModelDownload(reopened)
+    expect(app.assetConsent.get()?.models?.map((entry) => entry.requirement)).toEqual([
+      { name: 'active.safetensors', kind: 'model/checkpoint' },
+      { name: 'stored.safetensors', kind: 'model/checkpoint', asset: tab.store.doc.graphs['g0']!.nodes['n0']!.values['digest'] },
+    ])
+    expect(app.assetConsent.get()?.retry).toBeUndefined()
+    expect(app.store.executions.get().size).toBe(0)
   })
 
   it('ignores an old document response and refreshes mount changes without acquiring anything', async () => {
@@ -456,6 +537,50 @@ describe('workflow asset presence', () => {
       n0: { ...CHAIN_DOC.graphs.g0.nodes.n0, values: { a: first, b: [other, first] } },
     }, links: {} } },
   }
+
+  it('retires a known formula fact when the library changes and records the new refusal', async () => {
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    const schema: NodeSchema = {
+      type: 'ImageWidth', displayName: 'Image width', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: -1 }, automatic: { formula: 'width(image)' } },
+      ],
+    }
+    backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
+      schemas: new Map([[schema.type, schema]]) })
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: first.digest, status: 'available' }])
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockResolvedValue({
+      digest: first.digest, metadata: { facts: { width: 13 } },
+    })
+    await app.openDocument({ ...CHAIN_DOC, lineage: 'file-facts-library', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
+      nodes: { n0: { id: 'n0', type: schema.type, values: { image: first } } }, links: {},
+    } }, ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'width' }] } }, 'Image width')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const width = () => {
+      const row = buildParamRows(tab.store.doc, backend.registry.get()!.resolve, undefined, backend.fileFacts.read)[0]!
+      if (row.kind !== 'live') throw new Error('expected live width row')
+      return row.value
+    }
+    await vi.waitFor(() => expect(width()).toBe(13))
+    const denied = deferred<never>()
+    metadata.mockReturnValue(denied.promise)
+    backend.connection.ingest({ type: 'library_changed' })
+    expect(width()).toBe(-1)
+    denied.reject(new Error('This file is no longer readable in this library.'))
+    await vi.waitFor(() => expect(app.problems.get()).toContainEqual(expect.objectContaining({
+      owner: tab.id, code: 'asset.facts.failed',
+      message: 'portrait.png: This file is no longer readable in this library.',
+      refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
+    })))
+    expect(width()).toBe(-1)
+  })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {
     const { backend } = (await nativeSetup())

@@ -316,7 +316,7 @@ test('native picker references stage exact identity and never copy on errors or 
     expect(await page.evaluate(() => (window as unknown as { pickerUploads: number }).pickerUploads)).toBe(0)
     expect(await preferences()).toEqual(before)
   }
-  await editor.locator('.asset-error').scrollIntoViewIfNeeded()
+  await editor.getByTestId('asset-error').scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('native-picker-error.png') })
   for (const mode of ['not-resolvable', 'not-native-file', 'unsupported-backend']) {
     await page.evaluate((mode) => { (window as unknown as { nativePickerMode: string }).nativePickerMode = mode }, mode)

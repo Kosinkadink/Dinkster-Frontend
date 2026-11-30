@@ -706,9 +706,7 @@ export function wiresFromNode(def: GraphDef, nodeId: string): readonly WireFromN
 }
 
 /**
- * A count that shrank takes its later members off the node, and the wires,
- * named nets and subgraph output forwards on their outputs and fields'
- * outputs go in the same step.
+ * A count that shrank removes wires on its later members in the same step.
  */
 function removeWiresOfGoneMembers(
   doc: WorkflowDocument,
@@ -749,10 +747,13 @@ function nodeSetValueOf(resolve?: SchemaResolver): CommandDefinition {
       if (!node) return [err('node.missing', `node.setValue: unknown node '${params.nodeId}'`)]
       if (params.value === undefined)
         return [err('params.invalid', 'node.setValue: value is required')]
-      tx.set(
-        ['graphs', params.graphId as string, 'nodes', params.nodeId, 'values', params.inputId],
-        params.value,
-      )
+      // A shared intention may replay after another viewer stored the same value.
+      if (node.values[params.inputId] === undefined || canonicalJson(node.values[params.inputId]!) !== canonicalJson(params.value)) {
+        tx.set(
+          ['graphs', params.graphId as string, 'nodes', params.nodeId, 'values', params.inputId],
+          params.value,
+        )
+      }
       removeWiresOfGoneMembers(doc, params.graphId as string, params.nodeId, tx, context, resolve)
       return []
     },
@@ -1041,38 +1042,6 @@ const nodeSetPreviews: CommandDefinition = {
         if (def.nodes[nodeId]!.previews !== undefined) tx.remove(path)
       }
       else tx.set(path, previews)
-    }
-    return []
-  },
-}
-
-// ---------------------------------------------------------------------------
-// node.setMirrorPreviews {graphId, nodeIds, mirrorPreviews: boolean | null}
-// ---------------------------------------------------------------------------
-
-const nodeSetMirrorPreviews: CommandDefinition = {
-  id: 'node.setMirrorPreviews',
-  run(doc, params, tx) {
-    if (!isObj(params) || !Array.isArray(params.nodeIds))
-      return [err('params.invalid', 'node.setMirrorPreviews: params must be {graphId, nodeIds[], mirrorPreviews: boolean|null}')]
-    if (params.mirrorPreviews !== null && typeof params.mirrorPreviews !== 'boolean')
-      return [err('params.invalid', 'node.setMirrorPreviews: mirrorPreviews must be null or a boolean')]
-    const mirrorPreviews = params.mirrorPreviews as boolean | null
-    const def = graphOf(doc, params.graphId)
-    if (!def) return [err('graph.missing', `node.setMirrorPreviews: unknown graph '${String(params.graphId)}'`)]
-    const graphId = params.graphId as string
-    const nodeIds = new Set<string>()
-    for (const nodeId of params.nodeIds) {
-      if (typeof nodeId !== 'string' || !def.nodes[nodeId])
-        return [err('node.missing', `node.setMirrorPreviews: unknown node '${String(nodeId)}'`)]
-      nodeIds.add(nodeId)
-    }
-    for (const nodeId of nodeIds) {
-      const path = ['graphs', graphId, 'nodes', nodeId, 'mirrorPreviews']
-      if (mirrorPreviews === null) {
-        if (def.nodes[nodeId]!.mirrorPreviews !== undefined) tx.remove(path)
-      }
-      else if (def.nodes[nodeId]!.mirrorPreviews !== mirrorPreviews) tx.set(path, mirrorPreviews)
     }
     return []
   },
@@ -2058,14 +2027,39 @@ const viewSetSectionCollapsed: CommandDefinition = {
       }
       return []
     }
-    if (!viewNode)
-      return [err('node.missing', `view.setSectionCollapsed: node '${params.nodeId}' has no view state`)]
+    if (!viewNode) {
+      ensureViewGraph(tx, graphId)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], {
+        sections: { [params.sectionId]: { collapsed: params.collapsed } },
+      })
+      return []
+    }
     if (!viewNode.sections) {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'sections'], {})
     }
     tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'sections', params.sectionId], {
       collapsed: params.collapsed,
     })
+    return []
+  },
+}
+
+const viewSetLineFolded: CommandDefinition = {
+  id: 'view.setLineFolded',
+  run(doc, params, tx) {
+    if (
+      !isObj(params) || typeof params.nodeId !== 'string' ||
+      typeof params.lineKey !== 'string' || params.lineKey.length === 0 ||
+      typeof params.folded !== 'boolean'
+    ) return [err('params.invalid', 'view.setLineFolded: params must be {graphId, nodeId, lineKey, folded: boolean}')]
+    const def = graphOf(doc, params.graphId)
+    if (!def) return [err('graph.missing', `view.setLineFolded: unknown graph '${String(params.graphId)}'`)]
+    const graphId = params.graphId as string
+    const nodeId = params.nodeId
+    const view = doc.view.graphs[graphId]?.nodes[nodeId]
+    if (!def.nodes[nodeId] || !view) return [err('node.missing', `view.setLineFolded: unknown placed node '${nodeId}'`)]
+    if (!view.lines) tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'lines'], {})
+    tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'lines', params.lineKey], { folded: params.folded })
     return []
   },
 }
@@ -2172,8 +2166,7 @@ const viewSetPictureHeight: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// Groups: pure view rectangles with NO stored membership (which nodes a
-// group contains is derived spatially at interaction time). All group
+// Groups and their persisted membership are pure view state. All group
 // commands live entirely in the view tree - creating/moving/deleting a
 // group never touches semantic state or the semantic hash.
 // ---------------------------------------------------------------------------
@@ -2243,7 +2236,7 @@ const viewCreateGroup: CommandDefinition = {
 // view.moveGroup {graphId, groupId, bounds, positions, reroutes?, boundary?}
 //
 // One undo step per group drag: the group's new origin plus the final
-// positions of the nodes it carried (membership was derived at drag start).
+// positions of its persisted descendants.
 // ---------------------------------------------------------------------------
 
 const viewMoveGroup: CommandDefinition = {
@@ -2262,6 +2255,14 @@ const viewMoveGroup: CommandDefinition = {
       x: params.bounds.x,
       y: params.bounds.y,
     })
+    if (params.groups !== undefined) {
+      if (!isObj(params.groups)) return [err('params.invalid', 'view.moveGroup: groups must be a positions map')]
+      for (const [id, pos] of Object.entries(params.groups)) {
+        const child = groupOf(doc, graphId, id)
+        if (!child || !isVec2(pos)) return [err('params.invalid', 'view.moveGroup: invalid child group position')]
+        tx.set(['view', 'graphs', graphId, 'groups', id, 'bounds'], { ...child.bounds, x: pos.x, y: pos.y })
+      }
+    }
     for (const [nodeId, pos] of Object.entries(params.positions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `view.moveGroup: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `view.moveGroup: position for '${nodeId}' must be {x,y}`)]
@@ -2361,7 +2362,7 @@ const viewSetGroupColor: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.removeGroup {graphId, groupId}  (nodes are untouched: no membership)
+// view.removeGroup {graphId, groupId}  (children are released, never deleted)
 // ---------------------------------------------------------------------------
 
 const viewRemoveGroup: CommandDefinition = {
@@ -2697,7 +2698,6 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
-  nodeSetMirrorPreviews,
   nodeSetTitle,
   workflowSetPreviews,
   linkConnect,
@@ -2727,6 +2727,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetTextBoxLines,
   viewSetPreviewFolded,
   viewSetSectionCollapsed,
+  viewSetLineFolded,
   viewSetEditorUnfolded,
   viewSetHistogramVisible,
   viewSetPictureHeight,

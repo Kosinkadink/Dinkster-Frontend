@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductTextButton } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
 import { ConnectionCredentialControls, createConnectionProfiles } from './ConnectionProfiles.js'
@@ -9,6 +9,8 @@ import { useAppMessage } from './locale.js'
 import { ProductField, productFieldIds } from './ProductForm.js'
 import { ProductTextInput } from './ProductControls.js'
 import { useSignal } from './solid-adapter.js'
+import { failureMessage } from './request-failure.js'
+import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
 
 function BackendAddress(props: { readonly value: string }) {
   const address = createMemo(() => props.value.match(/^(https?:\/\/)(\[[^\]]+\]|[^/:]+)(:\d+)?(.*)$/i))
@@ -44,6 +46,9 @@ function BackendRow(props: {
   const [error, setError] = createSignal('')
   const [connectFailed, setConnectFailed] = createSignal(false)
   const [opened, setOpened] = createSignal(props.backend?.id === (props.activeBackendId ?? props.defaultBackend.id))
+  const [confirmRestart, setConfirmRestart] = createSignal(false)
+  let retired = false
+  onCleanup(() => { retired = true })
   const status = () => { props.tick(); return props.backend ? backendConnectionStatus(props.backend) : 'disconnected' }
   const connectionStatus = () => { props.tick(); return props.backend?.connection.status.get() ?? 'disconnected' }
   const registry = () => { props.tick(); return props.backend?.registry.get() }
@@ -55,7 +60,7 @@ function BackendRow(props: {
     setError('')
     setConnectFailed(false)
     try { await action() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    catch (cause) { setError(failureMessage(cause)) }
     finally { setBusy(false) }
   }
   const connect = async () => {
@@ -67,6 +72,20 @@ function BackendRow(props: {
     if (!await props.connections.remove(props.url)) return
     if (backend && props.app.backends.get().includes(backend)) props.app.removeBackend(backend.id)
     props.onCancelRemove()
+  }
+  const restart = async (confirmed = false) => {
+    const backend = props.backend
+    if (!backend || backend.protocol !== 'dinkster') return
+    const principal = backend.connection.principalGeneration.get()
+    await perform(async () => {
+      if (!confirmed && backend.supervisor.get()?.state === 'ready') {
+        const hasWork = await engineHasRunningOrQueuedWork(backend.connection)
+        if (retired || !props.app.backends.get().includes(backend) || principal !== backend.connection.principalGeneration.get()) return
+        if (hasWork) { setConfirmRestart(true); return }
+      }
+      setConfirmRestart(false)
+      await props.app.restartEngine(backend)
+    })
   }
   const summary = () => {
     if (status() === 'connecting' || status() === 'reconnecting') return message(`backendsPanel.connection.${status()}`)
@@ -90,20 +109,21 @@ function BackendRow(props: {
   >
     <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? message('connectionProfiles.error.connect', { name: props.name }) : error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
-          <Show when={schemaState()?.status === 'error'}><ProductNotice tone="warning">
-            {message('backendsPanel.notice.schemaFailed', { message: (schemaState() as { message: string }).message })}{' '}
-            <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('backendsPanel.action.retrySchemas')} />
-          </ProductNotice></Show>
+          <Show when={connectionStatus() === 'connected' && schemaState()?.status === 'error'}><ProductPanelMessage tone="error" message={message('panel.backendLoadFailed')} action={
+            <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
+          } /></Show>
           <ProductFacts label={props.name} items={[
             { label: message('backendsPanel.fact.address'), value: props.url ? <BackendAddress value={props.url} /> : message('backendsPanel.sameOrigin') },
             ...(supervisor() ? [{ label: message('backendsPanel.engine.label'), value: <><span>{message(`backendsPanel.engine.${supervisor()!.state}`)}</span><Show when={supervisor()!.detail}><span class="dinkster-metadata">{supervisor()!.detail}</span></Show></> }] : []),
           ]} />
           <div class="backend-row-actions">
-            <Show when={connectionStatus() === 'disconnected'}>
-              <ProductTextButton data-testid="profile-connect" intent="add" disabled={busy() || props.connections.busy()} onClick={() => { void perform(connect) }} label={message(busy() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')} />
+            <Show when={connectionStatus() !== 'connected'}>
+              <ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')} action={
+                <ProductTextButton data-testid="profile-connect" disabled={busy() || props.connections.busy()} onClick={() => { void perform(connect) }} label={message('common.tryAgain')} />
+              } />
             </Show>
             <Show when={props.backend} keyed>{(backend) => <>
-              <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.restartEngine(backend)) }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
+              <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void restart() }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
               <div class="backend-row-destinations">
                 <Show when={props.onOpenStorage}><ProductTextButton onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
                 <Show when={props.onOpenResources}><ProductTextButton onClick={() => props.onOpenResources?.(backend)} label={message('backendsPanel.resources')} /></Show>
@@ -111,6 +131,7 @@ function BackendRow(props: {
               </div>
             </>}</Show>
           </div>
+          <Show when={confirmRestart()}><EngineRestartConfirmation pending={busy()} onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
           <Show when={editingToken()}><ConnectionCredentialControls connections={props.connections} url={props.url} name={props.name} onClose={() => setEditingToken(false)} /></Show>
     </>}>
       <ProductConfirmation title={message('backendsPanel.removeTitle', { backend: props.name })} consequence={message('backendsPanel.removeNotice', { backend: props.name })}

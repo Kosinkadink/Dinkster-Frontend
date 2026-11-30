@@ -20,8 +20,10 @@ import type {
   WidgetSpec,
   WidgetView,
   IntegerWidgetValue,
+  SaveTarget,
+  ProjectDefaultTarget,
 } from '@dinkster/core'
-import { comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -146,6 +148,15 @@ export const stringKind: WidgetKind<string> = {
   defaultView: (spec) => (spec.options['multiline'] === true ? 'core.text' : 'core.line'),
 }
 
+export const secretKind: WidgetKind<string> = {
+  type: 'SECRET',
+  valueSchema: stringSchema,
+  defaultValue: (spec) => typeof spec.default === 'string' ? spec.default : '',
+  validate: (value) => value === '' || (value.length <= 128 && /^[A-Za-z_]/.test(value) && !/[^A-Za-z0-9_.-]/.test(value)) ? []
+    : [diag('error', 'schema', 'widget.SECRET.invalid', 'Choose a secret name')],
+  defaultView: () => 'core.secret',
+}
+
 export const buttonKind: WidgetKind<null> = {
   type: 'BUTTON',
   valueSchema: { version: 1, validate: (value): value is null => value === null },
@@ -179,28 +190,7 @@ export const cameraAngleKind: WidgetKind<string> = {
   defaultView: () => 'core.cameraAngle',
 }
 
-type SaveTarget = { mount: string; prefix: string }
-/**
- * A target on Project default: it names no mount, so each project saves it
- * to its own default output mount. The mount key is left out; there is no
- * other way to write it.
- */
-type ProjectDefaultTarget = { prefix: string }
-
-const usablePrefix = (prefix: unknown): prefix is string =>
-  typeof prefix === 'string' && prefix !== '' && !prefix.includes('\\')
-  && prefix.split('/').every((segment) => !['', '.', '..'].includes(segment))
-
-export const isSaveTarget = (value: unknown): value is SaveTarget => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const target = value as Record<string, unknown>
-  return Object.keys(target).length === 2 && typeof target['mount'] === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(target['mount'])
-    && usablePrefix(target['prefix'])
-}
-
-export const isProjectDefaultTarget = (value: unknown): value is ProjectDefaultTarget =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && Object.keys(value).length === 1 && usablePrefix((value as Record<string, unknown>)['prefix'])
+export { isSaveTarget, isProjectDefaultTarget } from '@dinkster/core'
 
 export const saveTargetKind: WidgetKind<SaveTarget | ProjectDefaultTarget | null> = {
   type: 'SAVE_TARGET',
@@ -685,7 +675,7 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text follows schema step precision and retains trailing 0s. */
+/** FLOAT compact text keeps schema precision as its minimum, never hiding a nonzero value. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
   return formatWidgetValue(value, spec)
 }
@@ -794,7 +784,9 @@ export const lineView: WidgetView<string> = {
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const placeholder = value === '' && typeof spec.options['placeholder'] === 'string'
-    compactRow(ctx, label, placeholder ? spec.options['placeholder'] as string : formatWidgetValue(value, spec), state, 'widget.edit', placeholder)
+    const text = placeholder ? spec.options['placeholder'] as string : formatWidgetValue(value, spec)
+    const first = text.split(/\r\n|[\r\n]/u)[0]!
+    compactRow(ctx, label, first === text ? text : first + '...', state, 'widget.edit', placeholder)
   },
 }
 export const markdownView: WidgetView<string> = {
@@ -824,11 +816,9 @@ export const markdownView: WidgetView<string> = {
 export const textView: WidgetView<string> = {
   ...makeCompactView<string>('core.text', 'STRING', 2),
   drawCompact(ctx, value, spec, state) {
-    const placeholder = value === ''
+    const placeholder = value === '' && typeof spec.options['placeholder'] === 'string'
     const lines = placeholder
-      ? [typeof spec.options['placeholder'] === 'string'
-          ? spec.options['placeholder']
-          : (spec.options['display_name'] as string | undefined) ?? '']
+      ? [spec.options['placeholder'] as string]
       : formatWidgetValue(value, spec).split('\n')
     ctx.rect(0, 0, 1, Math.max(2, lines.length), {
       role: 'widgetBackground', focused: state.focused, connected: state.connected,
@@ -857,6 +847,10 @@ export const selectView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.select', 'COMBO'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
+    if (value === '' && typeof spec.options['placeholder'] === 'string') {
+      compactRow(ctx, label, spec.options['placeholder'], state, 'widget.edit', true)
+      return
+    }
     ctx.rect(1, 0, 0, 1, { role: 'comboChevron' })
     compactRow(ctx, label, formatWidgetValue(value, spec), state, 'widget.edit')
   },
@@ -889,12 +883,11 @@ function multiSelectLabels(value: readonly Json[], spec: WidgetSpec): string[] {
 }
 
 /**
- * A number is written as stored, in the shortest text that reads back as
- * the same number, never rounded to the element's step; an empty string
- * shows as "" so it cannot pass for a missing item.
+ * Read-only list items use number formatting without the element's step.
+ * An empty string shows as "" so it cannot pass for a missing item.
  */
 const listItemText = (item: Json): string => typeof item === 'number'
-  ? String(item)
+  ? formatReadOnlyValue(item)
   : typeof item === 'string' ? (item === '' ? '""' : item) : JSON.stringify(item)
 
 export const listView: WidgetView<Json[]> = {
@@ -907,7 +900,9 @@ export const listView: WidgetView<Json[]> = {
     }
     // `items` lets the painter show as many values as fit and count the
     // rest; `count` stands alone when not even the first one fits.
-    const items = value.map((item) => oneLine(listItemText(item)))
+    const items = value.map((item) => oneLine(typeof item === 'number'
+      ? spec.element !== undefined ? formatWidgetValue(item, spec.element) : formatReadOnlyValue(item)
+      : listItemText(item)))
     compactRow(ctx, label, items.join(', '), state, 'widget.edit', false,
       { items, count: t('widgetSummary.items', { count: value.length }) })
   },
@@ -1050,6 +1045,22 @@ export const webcamView: WidgetView<Json> = {
       isAssetRef(value) ? value.name : 'No frame', state, 'widget.edit', !isAssetRef(value))
   },
 }
+export const secretView: WidgetView<string> = {
+  ...makeCompactView<string>('core.secret', 'SECRET'),
+  drawCompact(ctx, value, spec, state) {
+    const presence = state.hostFacts?.['SECRET']
+    const set = isJsonObject(presence) && Object.hasOwn(presence, value) && presence[value] === true
+    const status = t(set ? 'secretWidget.set' : 'secretWidget.notSet')
+    if (state.required === true && !set) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity: 'error' })
+    const name = typeof value === 'string' ? value : ''
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', `${name} ${status}`.trim(), state, 'widget.edit', false, {
+      labelFirst: true,
+      parts: [{ text: name }, { text: `${name ? ' ' : ''}${status}`, look: state.required === true && !set ? 'error' : 'muted' }],
+    })
+  },
+  readout: () => [],
+}
+
 export const mountView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.mount', 'MOUNT'),
   drawCompact(ctx, value, spec, state) {
@@ -1266,12 +1277,12 @@ export const widgetRegistrationDoors = (registry: WidgetRegistry): WidgetRegistr
 })
 
 export function registerCoreWidgets(doors: WidgetRegistrationDoors): void {
-  for (const kind of [intKind, floatKind, stringKind, booleanKind, comboKind, multiComboKind,
+  for (const kind of [intKind, floatKind, stringKind, secretKind, booleanKind, comboKind, multiComboKind,
     listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, videoEditKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, painterKind, cameraAngleKind, saveTargetKind]) {
     doors.widgetKind(kind.type, kind as WidgetKind)
   }
   for (const view of [numberView, floatNumberView, floatSliderView, lineView, textView, toggleView, selectView,
-    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, painterView, cameraAngleView, saveTargetView]) {
+    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, painterView, cameraAngleView, saveTargetView]) {
     doors.widgetView(view.id, view as WidgetView)
   }
   for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, model3dPreviewRenderer]) {

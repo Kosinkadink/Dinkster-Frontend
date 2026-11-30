@@ -37,6 +37,7 @@ import {
   type Scene,
 } from '@dinkster/canvas'
 import {
+  analyzeSelectionExecution,
   asNodeId,
   asPortId,
   boundaryItems,
@@ -46,11 +47,15 @@ import {
   deriveMirrorEstimates,
   documentPrimitiveResolver,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
+  formatReadOnlyValue,
   isDeprecated,
+  isMathExpressionGrammar,
   outputsOf,
   parseOccurrenceKey,
   primitiveOf,
+  supportsFormulaMirror,
   supportsOutputRepresentation,
   withPrimitiveValue,
   effectiveWidgetDefault,
@@ -90,7 +95,8 @@ import {
   type PreviewSource,
   type SelectedPreviewAsset,
 } from './node-previews.js'
-import type { NodeProblemMap } from './problem-display.js'
+import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
+import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
 const controllerSensitiveFor = (
@@ -204,8 +210,6 @@ function eachRecordedAutomaticRow(
   }
 }
 
-const shownValue = (value: Json): string => typeof value === 'string' ? value : JSON.stringify(value)
-
 /**
  * The fields the viewed graph's last run filled with their default because
  * it could not work out their automatic value, while the editor works one
@@ -224,7 +228,7 @@ export function lastRunAutomaticDiagnostics(args: {
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => !record.workedOut, (node, row, record) => {
     if (row.automatic?.state !== 'worked-out') return
     out.push(diag('warning', 'runtime', 'automatic.lastRunDefault',
-      `The last run could not work out ${row.label} and used the default, ${shownValue(record.value)}.`, {
+      `The last run could not work out ${row.label} and used the default, ${formatReadOnlyValue(record.value)}.`, {
         anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
         data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
       }))
@@ -248,7 +252,7 @@ export function lastRunAutomaticDiagnostics(args: {
       const names = [...receivers.values()]
       const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} nodes`
       out.push(diag('warning', 'runtime', 'automatic.lastRunTapDiffers',
-        `The last run used ${shownValue(record.value)} for ${row.label}, but ${who} got ${shownValue(JSON.parse(key) as Json)}.`, {
+        `The last run used ${formatReadOnlyValue(record.value)} for ${row.label}, but ${who} got ${formatReadOnlyValue(JSON.parse(key) as Json)}.`, {
           anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
           data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
         }))
@@ -293,7 +297,7 @@ export function withRecordedAutomaticValues(
           if (record === undefined || row.kind !== 'widget') return row
           if (!record.workedOut) {
             diagnostics.push(diag('warning', 'runtime', 'automatic.default',
-              `Could not work out ${row.label}. Using the default, ${shownValue(record.value)}.`, {
+              `Could not work out ${row.label}. Using the default, ${formatReadOnlyValue(record.value)}.`, {
                 anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
                 data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
               }))
@@ -449,6 +453,7 @@ export interface SceneOverlayModel {
   readonly blockedByNode: ReadonlyMap<string, string>
   /** Runtime expansion child counts projected onto their visible parent nodes. */
   readonly expandedByNode: ReadonlyMap<string, number>
+  readonly nodeProblems: NodeProblemMap
   readonly rowProblems: RowProblemMap
   /** Nodes whose problems from the run have lost their color: changed since it (run-problem-standing.ts). */
   readonly lastRunNodes: ReadonlySet<string>
@@ -682,6 +687,8 @@ export function deriveSceneOverlays(args: {
   readonly graphId: string
   readonly doc: WorkflowDocument | undefined
   readonly def: GraphDef | undefined
+  /** Nodes with unstored editor values in this display-only definition. */
+  readonly draftNodes?: ReadonlySet<string>
   /** Undefined means navigation provenance is untrustworthy: never guess. */
   readonly instancePath: readonly string[] | undefined
   /** Frozen tab: the document is the execution's snapshot. */
@@ -697,6 +704,7 @@ export function deriveSceneOverlays(args: {
   readonly nodeProblems?: NodeProblemMap
   /** Nodes whose runtime error badge the user dismissed for THIS run. */
   readonly dismissedErrorNodes?: ReadonlySet<string>
+  readonly dismissedLogTabs?: ReadonlySet<string> | undefined
   readonly rowProblems?: RowProblemMap
   /**
    * Live tabs: whether a node no longer runs as the run ran it, given the
@@ -708,7 +716,6 @@ export function deriveSceneOverlays(args: {
   /**
    * Locally evaluate schema-declared expression mirrors and display the
    * results as companion estimates (execution.mirrorPreviews setting).
-   * A stored node.mirrorPreviews override wins over this for that node.
    * Frozen tabs never estimate: their document is the run's snapshot.
    */
   readonly mirrorPreviews?: boolean
@@ -868,10 +875,20 @@ export function deriveSceneOverlays(args: {
     progress.state === 'error'
       ? !lastRunNodes.has(id)
       : args.frozen || !ended || (progress.state !== 'done' && progress.state !== 'cached' && progress.state !== 'skipped')))
-  let rowProblems = args.rowProblems ?? {}
-  if (lastRunNodes.size > 0) {
+  const runtimeRows: Record<string, Record<string, ProblemKind>> = {}
+  for (const node of scene.nodes) {
+    if (lastRunNodes.has(node.id) || args.dismissedErrorNodes?.has(node.id)) continue
+    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === node.id)
+    if (errors.length === 0) continue
+    for (const line of runtimeProblemBoxLines(errors, [], 'error', problemBoxRows(node))) {
+      if (line.row !== undefined) (runtimeRows[node.id] ??= {})[line.row] = 'error'
+    }
+  }
+  let rowProblems = { ...args.rowProblems }
+  for (const [nodeId, rows] of Object.entries(runtimeRows)) rowProblems[nodeId] = { ...rowProblems[nodeId], ...rows }
+  if (lastRunNodes.size > 0 || (args.dismissedErrorNodes?.size ?? 0) > 0) {
     const rows: Record<string, Readonly<Record<string, ProblemKind>>> = { ...rowProblems }
-    for (const id of lastRunNodes) {
+    for (const id of new Set([...lastRunNodes, ...(args.dismissedErrorNodes ?? [])])) {
       const kept: Record<string, ProblemKind> = {}
       for (const line of args.nodeProblems?.[id] ?? []) {
         if (line.row === undefined || line.diagnostic.origin === 'runtime') continue
@@ -937,27 +954,15 @@ export function deriveSceneOverlays(args: {
 
   // Mirror estimates: locally computed per-output scalars for nodes whose
   // schema declares a supported expression mirror (display only, fail-soft).
-  // The global setting is the default; a stored node.mirrorPreviews override
-  // wins for that node, so derivation runs when anything can estimate and
-  // each node's effective value gates its own estimate.
-  const nodeMirrorsOn = (nodeId: string, path: readonly string[] | undefined = instancePath): boolean => {
-    let graph = args.def
-    if (args.doc !== undefined && path !== instancePath) {
-      graph = args.doc.graphs[args.doc.root]
-      for (const hop of path ?? []) {
-        const child = graph?.nodes[hop] && subgraphDefIdOf(graph.nodes[hop]!.type)
-        graph = child === undefined ? undefined : args.doc.graphs[child]
-      }
-    }
-    return graph?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
-  }
-  const anyMirrorsOn = args.mirrorPreviews === true ||
-    (args.def !== undefined && Object.values(args.def.nodes).some((n) => n.mirrorPreviews === true))
+  const mirrorsOn = args.mirrorPreviews === true
+  const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
+    ? analyzeSelectionExecution(args.def, args.draftNodes).downstream
+    : new Set<string>()
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
     runtimeIdsOf: (nodeId: string, path?: readonly string[]) => {
-      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return ownRuntimeIds?.(nodeId) ?? []
+      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? []
       if (exec === undefined) return []
       return occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource }).own.get(nodeId) ?? []
     },
@@ -972,15 +977,26 @@ export function deriveSceneOverlays(args: {
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
-    anyMirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
-          enabled: nodeMirrorsOn,
           producerValue: currentProducerValue,
           ...(args.doc === undefined || instancePath === undefined ? {} : {
             occurrence: { document: args.doc, instancePath },
           }),
         })
       : undefined
+
+  const nodeProblems: Record<string, readonly NodeProblemLine[]> = { ...args.nodeProblems }
+  for (const [nodeId, estimate] of estimates ?? []) {
+    const node = args.def?.nodes[nodeId]
+    const schema = node === undefined ? undefined : args.resolveSchema?.(node.type)
+    if (estimate.error === undefined || !isMathExpressionGrammar(schema?.mirror?.grammarVersion) || args.draftNodes?.has(nodeId)) continue
+    const diagnostic = diag('error', 'schema', 'expression.invalid', estimate.error, {
+      refs: [{ graphId: args.graphId, nodeId, portId: 'expression', valueKey: 'expression', direction: 'input' }],
+    })
+    nodeProblems[nodeId] = [...(nodeProblems[nodeId] ?? []), { kind: 'error', diagnostic, row: 'expression' }]
+    rowProblems[nodeId] = { ...rowProblems[nodeId], expression: 'error' }
+  }
 
   const derived = deriveCompanions({
     def: args.def,
@@ -1006,11 +1022,18 @@ export function deriveSceneOverlays(args: {
     if (blocked !== undefined) list.push(executionBlockedBadge(blocked))
     const expanded = expandedByNode.get(n.id)
     if (expanded !== undefined) list.push(executionExpandedBadge(expanded))
+    // Execution errors own their runtime tab; warnings still belong to Problems.
+    const problemLines = (nodeProblems[n.id] ?? []).filter((line) =>
+      !(line.kind === 'error' && (runErrorsByNode.has(n.id) || lastRunNodes.has(n.id)) && line.diagnostic.origin === 'runtime'))
+    const errorLines = problemLines.filter((line) => line.kind === 'error')
+    const warningLines = problemLines.filter((line) => line.kind === 'warning')
     const nodeLogs = runLogsByNode.get(n.id)
     if (nodeLogs !== undefined) {
-      const warnings = nodeLogs.reduce((total, entry) => entry.level === 'warning' ? total + 1 : total, 0)
-      if (warnings > 0) list.push(logWarningBadge(warnings))
-      if (nodeLogs.length > warnings) list.push(LOG_INFO_BADGE)
+      const warnings = nodeLogs.filter((entry) => entry.level === 'warning' &&
+        !(entry.code !== undefined && entry.origin === undefined && warningLines.some((line) =>
+          line.diagnostic.code === `runtime.${entry.code}` && line.diagnostic.data?.['runtimeId'] === entry.runtimeNodeId))).length
+      if (warnings > 0 && !args.dismissedLogTabs?.has(`${n.id}\u0000warning`)) list.push(logWarningBadge(warnings))
+      if (nodeLogs.some((entry) => entry.level !== 'warning') && !args.dismissedLogTabs?.has(`${n.id}\u0000info`)) list.push(LOG_INFO_BADGE)
     }
     for (const diagnostic of mediaDiagnosticsByNode.get(n.id) ?? []) {
       const port = diagnostic.code === 'alpha_dropped' ? diagnostic.outputId : diagnostic.inputId
@@ -1018,12 +1041,6 @@ export function deriveSceneOverlays(args: {
       if (list.some((badge) => badge.id === id)) continue
       list.push(mediaDiagnosticBadge(id, `${diagnostic.code === 'alpha_dropped' ? 'Alpha dropped' : 'Mask polarity'}: ${port}`))
     }
-    // Execution errors already own the runtime error badge and its
-    // runtime-details popover, so a runtime cause is not counted again here.
-    const problemLines = (args.nodeProblems?.[n.id] ?? []).filter((line) =>
-      !((runErrorsByNode.has(n.id) || lastRunNodes.has(n.id)) && line.diagnostic.origin === 'runtime'))
-    const errorLines = problemLines.filter((line) => line.kind === 'error')
-    const warningLines = problemLines.filter((line) => line.kind === 'warning')
     // A node that cannot run here says so on its tab, with no count.
     if (errorLines.some((line) =>
       line.diagnostic.code === 'dinksterGraph.residentProcessBoundary' || line.diagnostic.code === 'dinksterGraph.nodeUnavailable')) {
@@ -1055,7 +1072,7 @@ export function deriveSceneOverlays(args: {
   for (const n of scene.nodes) {
     const runtimeIds = occ ? runtimeIdsFor(occ, n.id) : []
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
-    const representedAsset = schema !== undefined && !args.frozen && nodeMirrorsOn(n.id)
+    const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
       : undefined
     const surface = deriveNodePreviewSurface({
@@ -1087,22 +1104,49 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
-    const hasCurrentOutput = estimate !== undefined && schema !== undefined && outputsOf(schema).some((output) =>
+    const textOutputs = schema === undefined ? [] : outputsOf(schema).filter((output) =>
+      output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+    if (textOutputs.length > 0) {
+      const text = textOutputs.length === 1 ? estimate?.outputs[textOutputs[0]!.id] : undefined
+      if (surface.text === undefined && typeof text === 'string') outputTexts[n.id] = { text }
+      continue
+    }
+    if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
+      const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
+      const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
+      const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
+      // Reserve one result row while typing, including when its value is unknown.
+      // Runtime and locally computed results use the same ordinary text surface.
+      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      continue
+    }
+    if (schema !== undefined && supportsFormulaMirror(schema)) {
+      const nodeInterface = n.elaborated ?? (args.def === undefined ? undefined : elaborateInterface(
+        schema, n.node, buildGraphConnectivity(args.def)(asNodeId(n.id)), { promoteGhosts: false, nodeId: asNodeId(n.id) },
+      ))
+      const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
+        .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const lines = outputs.flatMap((output) => {
+        const recorded = currentProducerValue(n.id, output.address.port)
+        const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
+        if (value === undefined) return []
+        const text = typeof value === 'string' ? value : companionText(value)
+        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+      })
+      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
+      continue
+    }
+    const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       currentProducerValue(n.id, output.id) !== undefined)
+    const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
+      draftAffected.has(n.id)
+    if (replacesText) delete outputTexts[n.id]
     if (
-      surface.preview === undefined && surface.text === undefined &&
+      surface.preview === undefined && (surface.text === undefined || replacesText) &&
       estimate !== undefined && !hasCurrentOutput
     ) {
       if (estimate.error !== undefined) {
         outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
-      } else {
-        const lines = (schema === undefined ? [] : outputsOf(schema)).flatMap((output) => {
-          const value = estimate.outputs[output.id]
-          return value === undefined ? [] : [`${output.id}: ${companionText(value)}`]
-        })
-        if (lines.length > 0) {
-          outputTexts[n.id] = { text: ['Estimated locally', ...lines].join('\n'), estimate: true }
-        }
       }
     }
   }
@@ -1115,7 +1159,7 @@ export function deriveSceneOverlays(args: {
   // estimate applies only where no current-proof preview exists (absent or
   // retained-'cached' panels).
   if (
-    args.imageEstimator !== undefined && anyMirrorsOn && !args.frozen &&
+    args.imageEstimator !== undefined && mirrorsOn && !args.frozen &&
     args.def !== undefined && args.resolveSchema !== undefined
   ) {
     const bindings = deriveGlslMirrorBindings(args.def, args.resolveSchema)
@@ -1124,7 +1168,6 @@ export function deriveSceneOverlays(args: {
       const n = sceneNodes.get(nodeId)
       if (n === undefined) continue
       if (n.isSubgraph) continue
-      if (!nodeMirrorsOn(n.id)) continue
       const existing = previews[n.id]
       if (existing !== undefined && existing.state !== 'cached') continue
       const binding = bindings.get(n.id)
@@ -1199,6 +1242,7 @@ export function deriveSceneOverlays(args: {
     runErrorsByNode,
     blockedByNode,
     expandedByNode,
+    nodeProblems,
     rowProblems,
     lastRunNodes,
     previews,

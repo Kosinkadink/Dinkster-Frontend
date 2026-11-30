@@ -38,10 +38,11 @@ import { asPortId, isPortEndpoint, portAddressKey, type DynamicMemberId } from '
 import { subgraphDefIdOf } from '../invariants.js'
 import { rerouteInputTargets } from '../reroute.js'
 import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
-import { buildGraphConnectivity, describedEntries, elabInputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
+import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
 import { canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
+import { solveGraphTypes } from './solve.js'
 import type {
   BodyRow,
   ChoiceSpec,
@@ -64,6 +65,8 @@ import { buttonWriteFields } from '../actions/steps.js'
 export interface SchemaResolver {
   (nodeType: string): NodeSchema | undefined
   readonly forEditorRole?: (role: string) => NodeSchema | undefined
+  readonly typeDisplayNames?: import('./type-presentation.js').TypeDisplayNames | undefined
+  readonly typeAcceptance?: () => import('./type-relations.js').TypeAcceptance | undefined
 }
 
 export interface DeriveResult {
@@ -93,7 +96,7 @@ export function resolveWidgetTap(
     return { ok: false, code: matches.length === 0 ? 'boundary.tapMissing' : 'boundary.tapAmbiguous' }
   }
   const input = matches[0]!.spec
-  return input.widget !== undefined && input.forceInput !== true
+  return input.widget !== undefined && input.forceInput !== true && input.secret !== true
     ? { ok: true, input }
     : { ok: false, code: 'boundary.tapUnsupported' }
 }
@@ -108,7 +111,7 @@ const mentionsCombo = (type: TypeExpr): boolean => {
 
 const regionSourceMismatch = (source: TypeExpr, expected: TypeExpr): 'error' | 'warning' | undefined => {
   const runtimeType = canonicalTypeIdOf(source)
-  if (runtimeType === undefined || typesDirectlyCompatible(typeExprFromTypeId(runtimeType), expected)) return undefined
+  if (runtimeType === undefined || typesDirectlyCompatible(source, expected)) return undefined
   return mentionsCombo(source) || mentionsCombo(expected) ? 'error' : 'warning'
 }
 
@@ -125,6 +128,8 @@ function freshenType(
   bindings: ReadonlyMap<string, TypeExpr> = NO_TYPE_BINDINGS,
 ): TypeExpr {
   switch (type.kind) {
+    case 'record':
+      return type.templateId === undefined ? type : { ...type, templateId: `${nodeId}:${type.templateId}` }
     case 'tuple':
       return { ...type, elements: type.elements.map((element) => freshenType(element, nodeId, bindings)) }
     case 'tuple_element':
@@ -659,8 +664,13 @@ export function deriveBoundarySchema(
   graph: GraphDef,
   resolve: SchemaResolver,
   region?: RegionContract,
-  resolveNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
+  resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
 ): DeriveResult {
+  const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
+  const resolveNode = (node: NodeData): NodeSchema | undefined => {
+    if (!schemas.has(node)) schemas.set(node, resolveInnerNode(node))
+    return schemas.get(node)
+  }
   const diags: Diagnostic[] = []
   const unavailable = new Map<string, NonNullable<InputSpec['unavailable']>>()
   const knownTypes = new Map<string, TypeExpr>()
@@ -675,6 +685,7 @@ export function deriveBoundarySchema(
       currentItem === undefined ? undefined : { refs: [{ graphId: graph.id, portId: currentItem.id }] }))
   }
   let connectivityOf: ReturnType<typeof buildGraphConnectivity> | undefined
+  let solved: ReturnType<typeof solveGraphTypes> | undefined
 
   if (!graph.boundary) {
     fail('boundary.missing', `graph definition has no boundary (root graphs cannot be instanced)`)
@@ -714,6 +725,15 @@ export function deriveBoundarySchema(
   const routeCache = new WeakMap<object, Partial<Record<'input' | 'output', { node: NodeData; route: BoundaryRoute }>>>()
   const inactiveBindings = new WeakSet<object>()
   const slotTypeBindings = new WeakMap<NodeData, { readonly bindings: ReadonlyMap<string, TypeExpr>; readonly choices: Readonly<Record<string, string>> }>()
+  const interfaces = new WeakMap<NodeData, ReturnType<typeof elaborateInterface>>()
+  const interfaceOf = (node: NodeData): ReturnType<typeof elaborateInterface> => {
+    let result = interfaces.get(node)
+    if (result === undefined) {
+      result = elaborateInterface(resolveNode(node)!, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
+      interfaces.set(node, result)
+    }
+    return result
+  }
 
   /** Elaborate the requested route's selections without retaining replaced scopes. */
   const typeBindingsFor = (node: NodeData, route?: BoundaryRoute): ReadonlyMap<string, TypeExpr> => {
@@ -721,7 +741,7 @@ export function deriveBoundarySchema(
     let active = slotTypeBindings.get(node)
     if (active === undefined) {
       const bindings = new Map<string, TypeExpr>()
-      const elaborated = schema === undefined ? undefined : elaborateInterface(schema, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
+      const elaborated = schema === undefined ? undefined : interfaceOf(node)
       for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
         const origin = item.origin
         if (origin.kind !== 'slot' || origin.typeTemplateId === undefined) continue
@@ -743,6 +763,7 @@ export function deriveBoundarySchema(
       const option = selected !== undefined && hop.options.includes(selected) ? selected : hop.options[0]
       return option === undefined ? [] : [[hop.constructPath, option]]
     }))
+    if (Object.keys(choices).length === 0) return active.bindings
     const bindings = new Map<string, TypeExpr>()
     const hypothetical = schema === undefined ? undefined : elaborateInterface(schema, {
       ...node,
@@ -1125,7 +1146,7 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
-    const promoted = item.promoted === true && inner.widget !== undefined
+    const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
     const primaryType = freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     // Fan-out: the PRIMARY binding stays authoritative for type and widget;
     // each additional target must resolve structurally (errors skip the
@@ -1133,7 +1154,8 @@ export function deriveBoundarySchema(
     // documents are never rejected on type grounds). The boundary input is
     // satisfiable without a connection only when EVERY target is (each
     // falls back to its own stored value or optionality).
-    let satisfiable = inner.optional || inner.widget !== undefined
+    // A secret's widget stores a name, not proof that a credential is set.
+    let satisfiable = inner.optional || (inner.secret !== true && inner.widget !== undefined)
     // The subgraph input takes a whole list only when every target does;
     // one single-value target would receive the list unmapped.
     let acceptsList = inner.acceptsList === true
@@ -1169,12 +1191,18 @@ export function deriveBoundarySchema(
         if (!typesCompatible(primaryType, freshenType(targetSlot.type, b.node, typeBindingsFor(r.node, r.route)))) {
           diags.push(diag('warning', 'schema', 'boundary.fanoutTypeMismatch', `[${def.id}] boundary input '${item.id}' fan-out target '${b.node}/${b.port}' does not accept the boundary type`))
         }
-        if (!(targetSlot.optional || targetSlot.widget !== undefined)) satisfiable = false
+        if (targetSlot.secret !== inner.secret) {
+          fail('boundary.secretFanout', `${describe} cannot share a secret-name row with an ordinary input`)
+          fanoutOk = false
+        }
+        if (!(targetSlot.optional || (targetSlot.secret !== true && targetSlot.widget !== undefined))) satisfiable = false
         if (targetSlot.acceptsList !== true) acceptsList = false
       }
     }
     if (!fanoutOk) continue
     const inheritedOptions = inner.widget?.editableOptions ? node.dynamic?.[item.binds.port]?.options : undefined
+    const recordSelectionSource = promoted
+      ? elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.recordSelectionSource : undefined
     const narrowed = promoted ? narrowedRange(item, inner) : undefined
     const promotedWidget = promoted ? {
       ...inner.widget!,
@@ -1201,15 +1229,18 @@ export function deriveBoundarySchema(
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
       type: primaryType,
-      // A widget-backed inner input has a stored value, so the boundary
-      // input is satisfiable without a connection.
+      // Ordinary widgets provide a fallback; secret names retain requiredness.
       optional: satisfiable,
       ...(acceptsList ? { acceptsList: true as const } : {}),
+      ...(promoted && inner.socketless === true ? { socketless: true as const } : {}),
+      ...(inner.secret === true ? { secret: true as const } : {}),
       ...(promotedWidget !== undefined
         ? { widget: promotedWidget }
         : inner.widget !== undefined
           ? { forceInput: true }
           : {}),
+      ...(recordSelectionSource !== undefined ? { recordSelectionSource } : {}),
+      ...(inner.lazy !== undefined ? { lazy: inner.lazy } : {}),
       ...(automatic !== undefined ? { automatic } : {}),
       ...(promotedWidget?.looked !== undefined || automatic !== undefined
         ? { lookupScope: unwired(outerScopeOf(item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id, inner.lookupScope)) }
@@ -1286,6 +1317,12 @@ export function deriveBoundarySchema(
       const shown = exposedPathOf(node.id, path)
       return shown === undefined ? [] : [[shown, values] as const]
     })
+    // Solve the definition before projecting into its parent, never its own elaboration.
+    const type = inner.type.kind === 'concrete' ? inner.type : (solved ??= solveGraphTypes(graph, resolve, {
+      resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph),
+    }))
+      .portTypeOf(node.id, 'output', item.binds.port) ??
+      elabOutputsOf(interfaceOf(node)).find((output) => output.spec.id === item.binds.port)?.spec.type ?? inner.type
     items.push({
       ...inherited,
       id: item.id,
@@ -1293,7 +1330,7 @@ export function deriveBoundarySchema(
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
-      type: freshenType(inner.type, item.binds.node, typeBindingsFor(node, route)),
+      type: freshenType(type, item.binds.node, typeBindingsFor(node, route)),
       ...(knownValue !== undefined && knownInput !== undefined ? { knownValue: {
         ...knownValue, input: knownInput,
         ...(knownValue.limits !== undefined ? { limits: Object.fromEntries(Object.entries(knownValue.limits).flatMap(([limit, path]) => {
@@ -1304,6 +1341,10 @@ export function deriveBoundarySchema(
       ...(represents !== undefined && representedInput !== undefined && applies.length === Object.keys(represents.applies ?? {}).length
         ? { represents: { ...represents, input: representedInput,
           ...(represents.applies !== undefined ? { applies: Object.fromEntries(applies) } : {}) } } : {}),
+      ...(inner.isList !== undefined ? { isList: inner.isList } : {}),
+      ...(inner.preview !== undefined ? { preview: inner.preview } : {}),
+      // An output fed by one that may give nothing may give nothing too.
+      ...(inner.optional === true ? { optional: true } : {}),
     })
   }
 

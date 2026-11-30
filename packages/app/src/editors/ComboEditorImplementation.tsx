@@ -6,6 +6,7 @@ import { comboOptions, remoteComboRefreshCanAdvance } from '../app-view-rows.js'
 import { clampComboHighlight, comboMenuEntries, comboRenderWindow, scrollComboHighlightIntoView, type ComboHighlightSource, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
+import { failureMessage } from '../request-failure.js'
 import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
 import { ProductButton, ProductTextArea, ProductTextInput } from '../ProductControls.js'
 import { withMaterializeFrames, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
@@ -99,7 +100,7 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
       })
       .catch((error: unknown) => {
         if (!live || token !== requestToken) return
-        const detail = error instanceof Error ? error.message : String(error)
+        const detail = failureMessage(error, 'Choices could not be loaded.')
         setRemoteState(previous?.state === 'ready' || previous?.state === 'stale' ? { state: 'stale', source, options: previous.options, message: detail } : { state: 'unavailable', source, message: detail })
       })
   }
@@ -184,12 +185,12 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
       </ProductField>
       <ProductActionFooter><ProductButton data-testid="combo-selected-apply" disabled={parsedSelection() === undefined} onClick={() => { const value = parsedSelection(); if (value !== undefined) props.commitValue(value) }}>{message('comboAuthoring.applySelected')}</ProductButton></ProductActionFooter>
       <ProductField controlId="combo-menu-draft" label={message('comboAuthoring.menu')} description={message('comboAuthoring.menuHint')} layout="stack" invalid={parsedMenu() === undefined} message={parsedMenu() === undefined ? message('comboAuthoring.invalidMenu') : undefined}>
-        <ProductTextArea id="combo-menu-draft" data-testid="combo-menu-draft" rows={4} value={menuDraft()} invalid={parsedMenu() === undefined} onInput={(event) => setMenuDraft(event.currentTarget.value)} />
+        <ProductTextArea id="combo-menu-draft" data-testid="combo-menu-draft" spellcheck={false} rows={4} value={menuDraft()} invalid={parsedMenu() === undefined} onInput={(event) => setMenuDraft(event.currentTarget.value)} />
       </ProductField>
       <ProductActionFooter><ProductButton data-testid="combo-menu-cancel" onClick={props.close}>{message('comboAuthoring.cancel')}</ProductButton><ProductButton variant="primary" data-testid="combo-menu-apply" disabled={parsedMenu() === undefined} onClick={applyMenu}>{message('comboAuthoring.applyMenu')}</ProductButton></ProductActionFooter>
     </div></Show>
     <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">No selections</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={`Remove ${label(value)}`} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div></Show>
-    <ProductField controlId={multi ? 'multi-combo-search-control' : 'combo-search-control'} label="Search options" layout="compact"><input id={multi ? 'multi-combo-search-control' : 'combo-search-control'} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : 'Search options...'} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></ProductField>
+    <ProductField controlId={multi ? 'multi-combo-search-control' : 'combo-search-control'} label="Search options" layout="compact"><input id={multi ? 'multi-combo-search-control' : 'combo-search-control'} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : 'Search options...'} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></ProductField>
     <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><button type="button" aria-label="Back to parent folder" onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} /> Back</button><span>{folder().join(' / ')}</span></div></Show>
     <div class="combo-options" role="listbox" aria-label={`${ed.label} options`} aria-multiselectable={multi ? 'true' : undefined}>
       <Show when={remoteStatus()}>{(status) => <div class="combo-status">{status()}</div>}</Show>

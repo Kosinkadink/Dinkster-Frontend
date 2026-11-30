@@ -1,5 +1,127 @@
 import { expect, nativeTest as test } from './fixtures.js'
 
+test('imports independent project-owned blueprints without exposing foreign records in search', async ({ page }, testInfo) => {
+  const backend = process.env['DINKSTER_NATIVE_BACKEND']!
+  const suffix = Date.now().toString(36)
+  const sourceProject = `source-${suffix}`
+  const emptyProject = `empty-${suffix}`
+  const name = `Imported image tools ${suffix}`
+  for (const [id, title] of [[sourceProject, 'A source studio'], [emptyProject, 'Z empty studio']]) {
+    expect((await page.request.post(`${backend}/api/projects`, { data: { id, name: title } })).ok()).toBe(true)
+  }
+  const body = await page.request.get(`${backend}/api/packs/dinkster-nodes-dev/blueprints/node-features`)
+  expect(body.ok()).toBe(true)
+  const document = await body.json()
+  const uploaded = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  expect(uploaded.ok()).toBe(true)
+  const { digest } = await uploaded.json() as { digest: string }
+  const createdSource = await page.request.post(`${backend}/api/library`, { data: {
+    scope: 'local', project: sourceProject, name, digest, mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'],
+  } })
+  expect(createdSource.status()).toBe(201)
+  const source = await createdSource.json() as { id: string; revision: number }
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
+    .some((item) => item.registry.get()?.schemas.has('dev.features.slot')))).toBe(true)
+  const canvas = page.getByTestId('graph-canvas')
+  await expect(canvas).toBeVisible()
+  await page.getByTestId('library-toggle').click()
+  const library = page.getByTestId('library-overlay')
+  await library.locator('.dinkster-segment').filter({ hasText: /^Blueprints$/ }).click()
+  await expect(library.getByRole('radio', { name: 'Blueprints', exact: true })).toBeChecked()
+  const open = library.getByRole('button', { name: 'Add from another project', exact: true })
+  await expect(open).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('import-empty-library.png') })
+  await open.first().hover()
+  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
+  await page.screenshot({ path: testInfo.outputPath('import-toolbar-tooltip.png') })
+  await open.first().click()
+  const dialog = page.getByRole('dialog')
+  const row = dialog.locator('.dinkster-row').filter({ hasText: name })
+  await expect(row).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-dialog-list.png') })
+  await page.route('**/api/library', async (route) => {
+    if (route.request().method() === 'POST') await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"copy refused"}' })
+    else await route.continue()
+  })
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(row.getByRole('alert')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-copy-refused.png') })
+  await page.unroute('**/api/library')
+  const copyResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const firstResponse = await copyResponse
+  expect(firstResponse.status()).toBe(201)
+  const copy = await firstResponse.json() as { id: string; project: string; revision: number }
+  expect(copy.id).not.toBe(source.id)
+  expect(copy.project).toBe('default')
+  await expect(row).toContainText('Added')
+  await expect(row.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+  await expect(library.getByTestId('collection-entry').filter({ hasText: name })).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('import-dialog-added.png') })
+  await dialog.getByRole('combobox', { name: 'Source project' }).click()
+  await page.getByRole('option', { name: 'Z empty studio', exact: true }).click()
+  await expect(dialog).toContainText('No saved blueprints in Z empty studio')
+  await page.screenshot({ path: testInfo.outputPath('import-empty-project.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await open.first().click()
+  const secondResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const second = await (await secondResponse).json() as { id: string }
+  expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
+  await page.keyboard.press('Escape')
+  document.graphs[document.root].nodes.mirror.values.gain = 1.75
+  const edited = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  expect(edited.ok()).toBe(true)
+  const editedDigest = (await edited.json()).digest as string
+  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign tools only', digest: editedDigest } })
+  expect(patch.ok()).toBe(true)
+  const unchanged = await (await page.request.get(`${backend}/api/library/${copy.id}?scope=local`)).json()
+  expect(unchanged.name).toBe(name)
+  expect(unchanged.digest).toBe(digest)
+  const copiedBody = await (await page.request.get(`${backend}/api/assets/${unchanged.digest}`)).json()
+  expect(copiedBody.graphs[copiedBody.root].nodes.mirror.values.gain).toBe(0.5)
+  expect((await page.request.delete(`${backend}/api/library/${copy.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${backend}/api/library/${source.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${backend}/api/library/${second.id}?scope=local`)).ok()).toBe(true)
+  await page.reload()
+  await expect(canvas).toBeVisible()
+  if (await library.isVisible()) await page.getByTestId('library-toggle').click()
+  const pendingProvider = await page.evaluateHandle(() => {
+    let complete: (() => void) | undefined
+    const dispose = window.__dinksterTest!.app.searchRegistry.register({
+      id: 'test.pending', label: 'Pending search', priority: -1000,
+      query: () => new Promise<never[]>((resolve) => { complete = () => resolve([]) }),
+    })
+    return { complete: () => complete?.(), dispose }
+  })
+  await canvas.focus()
+  await page.keyboard.press('Control+k')
+  const search = page.getByTestId('universal-search-input')
+  await search.fill(name)
+  await expect(page.locator('[data-group="core.blueprints"]').getByRole('option', { name: new RegExp(name) })).toBeVisible()
+  await search.fill('Foreign tools only')
+  await expect(page.locator('[data-group="core.blueprints"]').getByRole('option')).toHaveCount(0)
+  await search.fill('Add blueprints from another project')
+  const command = page.locator('[data-group="core.commands"]').getByRole('option', { name: /Add blueprints from another project/ })
+  await command.hover()
+  await expect(page.locator('[data-group="test.pending"]')).toContainText('Searching')
+  await page.mouse.down()
+  await pendingProvider.evaluate((provider) => provider.complete())
+  await expect(page.locator('[data-group="test.pending"]')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(page.getByTestId('project-import')).toBeVisible()
+  await pendingProvider.evaluate((provider) => provider.dispose())
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -10000, y: -10000, scale: 1 }))
+  await canvas.dblclick({ position: { x: 100, y: 150 } })
+  await page.getByTestId('palette-search').fill(name)
+  await expect(page.getByTestId('node-palette').locator(`[data-key="entry:blueprint:saved/${second.id}"]`)).toBeVisible()
+  await page.getByTestId('palette-search').fill('Foreign tools only')
+  await expect(page.getByTestId('node-palette').locator(`[data-key="entry:blueprint:saved/${source.id}"]`)).toHaveCount(0)
+})
+
 test('served dev blueprint copies its graph independently and undoes as one insertion', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
@@ -54,4 +176,216 @@ test('served dev blueprint copies its graph independently and undoes as one inse
   await expect.poll(async () => Object.keys((await document()).graphs.root!.nodes).length).toBe(8)
   expect((await document()).graphs.root).toEqual(before.graphs.root)
   await page.screenshot({ path: testInfo.outputPath('blueprint-template-reopened.png') })
+})
+
+test('a saved blueprint is detached, placeable, renameable and removable without changing placed subgraphs', async ({ page, context }, testInfo) => {
+  const name = `Image helpers ${Date.now().toString(36)}`
+  const renamed = `${name} renamed`
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
+    .map((backend) => ({ state: backend.schemaState.get(), ready: backend.registry.get()?.schemas.has('dev.features.slot') }))))
+    .toEqual(expect.arrayContaining([expect.objectContaining({ ready: true })]))
+  const backendUrl = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
+  const fixtureResponse = await page.request.get(`${backendUrl}/api/packs/dinkster-nodes-dev/blueprints/node-features`)
+  expect(fixtureResponse.ok()).toBe(true)
+  const blueprint = await fixtureResponse.text()
+  expect(await page.evaluate(async ({ name, blueprint }) => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backends.get().find((item) => item.registry.get()?.schemas.has('dev.features.slot'))!
+    const doc = JSON.parse(blueprint) as import('@dinkster/core').WorkflowDocument
+    const body = doc.root
+    const root = 'saved-blueprint-test-root'
+    const diagnostics = await app.openDocument({
+      ...doc, root, lineage: `saved-${name}`,
+      graphs: {
+        ...doc.graphs,
+        [body]: { ...doc.graphs[body]!, name, boundary: { body: [] } },
+        [root]: {
+          id: root, name: 'Blueprint independence', nodes: { source: { id: 'source', type: `#${body}`, values: {} } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+        },
+      },
+      view: { ...doc.view, graphs: {
+        ...doc.view.graphs,
+        [root]: { nodes: { source: { position: { x: 160, y: 160 } } } },
+      } },
+    }, 'Blueprint independence')
+    app.setTabTarget(app.activeTab()!.id, backend.id)
+    return diagnostics
+  }, { name, blueprint })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'source'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const point = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'source')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + node.layout.headerHeight / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  const save = page.locator('[data-testid=context-menu-item][data-item-id="core.subgraph.saveBlueprint"]')
+  await expect(save).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-menu.png') })
+  const status = page.getByTestId('status-bar')
+  const statusBefore = await status.textContent()
+  const connectionBefore = await page.getByTestId('status-connection').boundingBox()
+  const created = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/library' && response.request().method() === 'POST')
+  await save.click()
+  const response = await Promise.race([
+    created,
+    page.waitForFunction(() => window.__dinksterTest!.app.problems.get().some((item) => item.severity === 'error')).then(async () => {
+      throw new Error(JSON.stringify(await page.evaluate(() => window.__dinksterTest!.app.problems.get())))
+    }),
+  ])
+  expect(response.status()).toBe(201)
+  const record = await response.json() as { id: string; digest: string; project: string }
+  expect(record.project).toBe('default')
+  const toast = page.locator('.dinkster-toast-message').filter({ hasText: name })
+  await expect(toast.locator('.dinkster-message-copy > span').first()).toHaveText('Saved')
+  await expect(toast.locator('.dinkster-toast-subject')).toHaveText(name)
+  await expect(toast.getByRole('button', { name: 'Show in Library', exact: true })).toBeVisible()
+  const toastBounds = await toast.boundingBox()
+  const statusBounds = await status.boundingBox()
+  expect(toastBounds).not.toBeNull()
+  expect(statusBounds).not.toBeNull()
+  expect(toastBounds!.y + toastBounds!.height).toBeLessThanOrEqual(statusBounds!.y)
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-saved.png') })
+  expect(await status.textContent()).toBe(statusBefore)
+  expect(await page.getByTestId('status-connection').boundingBox()).toEqual(connectionBefore)
+  await expect(status.locator('.transient-status')).toHaveCount(0)
+  await toast.getByRole('button', { name: 'Show in Library', exact: true }).click()
+  const savedLibrary = page.getByTestId('library-overlay')
+  await expect(savedLibrary).toHaveAttribute('data-source', 'blueprints')
+  await expect(savedLibrary.getByText(name, { exact: true })).toBeVisible()
+  await page.getByTestId('library-toggle').click()
+  const bodyResponse = await page.request.get(`${backendUrl}/api/assets/${record.digest}`)
+  expect(bodyResponse.ok()).toBe(true)
+  const saved = await bodyResponse.json()
+  expect(saved.graphs[saved.root].nodes.mirror.values.gain).toBe(0.5)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const body = tab.store.doc.graphs[tab.store.doc.root]!.nodes.source!.type.slice(1)
+    return (await app.dispatchTo(tab, { command: 'node.setValue', params: {
+      graphId: body, nodeId: 'mirror', inputId: 'gain', value: 1.75,
+    } })).ok
+  })).toBe(true)
+  expect(await (await page.request.get(`${backendUrl}/api/assets/${record.digest}`)).json()).toEqual(saved)
+
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.focus()
+  await page.keyboard.press('Control+k')
+  const search = page.getByTestId('universal-search-input')
+  const blueprints = page.locator('[data-group="core.blueprints"]')
+  await search.fill('Node Feature Examples')
+  await expect(blueprints.getByRole('option', { name: /Node Feature Examples/ })).toBeVisible()
+  await search.fill(name)
+  const savedResult = blueprints.getByRole('option', { name: new RegExp(name) })
+  await expect(savedResult).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-ctrl-k.png') })
+  await savedResult.click()
+  await canvas.click({ position: { x: 650, y: 400 } })
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.keys(doc.graphs[doc.root]!.nodes).length
+  })).toBe(2)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())).toBe(true)
+  await canvas.dblclick({ position: { x: 650, y: 400 } })
+  await page.getByTestId('palette-search').fill(name)
+  const result = page.getByTestId('node-palette').locator(`[role=option][data-key="entry:blueprint:saved/${record.id}"]`)
+  await expect(result).toContainText(name)
+  await expect(result).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-search.png') })
+  await result.click()
+  await canvas.click({ position: { x: 650, y: 400 } })
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.keys(doc.graphs[doc.root]!.nodes).length
+  })).toBe(2)
+  const placed = await page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    const root = doc.graphs[doc.root]!
+    const added = Object.values(root.nodes).find((node) => node.id !== 'source')!
+    return {
+      type: added.type,
+      original: doc.graphs[root.nodes.source!.type.slice(1)]!.nodes.mirror!.values!.gain,
+      inserted: doc.graphs[added.type.slice(1)]!.nodes.mirror!.values!.gain,
+    }
+  })
+  expect(placed.original).toBe(1.75)
+  expect(placed.inserted).toBe(0.5)
+
+  await page.keyboard.press('Control+c')
+  await page.mouse.move(point.x + 300, point.y + 300)
+  await page.keyboard.press('Control+v')
+  await expect.poll(() => page.evaluate((type) => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.graphs[doc.root]!.nodes).filter((node) => node.type === type).length
+  }, placed.type)).toBe(2)
+  expect(await page.evaluate(async (type) => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const nodeId = [...window.__dinksterTest!.controller!.getSelection()][0]!
+    const outcome = await app.dispatchTo(tab, { command: 'occurrence.localize', params: {
+      graphId: tab.store.doc.root, nodeId,
+    } })
+    const copy = tab.store.doc.graphs[tab.store.doc.root]!.nodes[nodeId]!
+    return { ok: outcome.ok, independent: copy.type !== type,
+      gain: tab.store.doc.graphs[copy.type.slice(1)]!.nodes.mirror!.values!.gain }
+  }, placed.type)).toEqual({ ok: true, independent: true, gain: 0.5 })
+
+  await page.getByTestId('library-toggle').click()
+  const library = page.getByTestId('library-overlay')
+  const source = library.getByRole('radio', { name: 'Blueprints', exact: true })
+  await source.check()
+  await library.getByTestId('collection-entry').filter({ hasText: name }).click()
+  await expect(library.getByTestId('collection-details')).toHaveCount(0)
+  const remove = library.getByRole('button', { name: 'Remove', exact: true })
+  await expect(remove).toHaveCSS('color', 'rgb(255, 116, 104)')
+  await expect.poll(() => remove.evaluate((button) => getComputedStyle(button).borderColor))
+    .toMatch(/^rgba?\(255, 116, 104(?:, 0\.\d+)?\)$/)
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-library.png') })
+  await library.getByRole('button', { name: 'Rename', exact: true }).click()
+  await page.getByTestId('library-rename-input').fill(renamed)
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-rename.png') })
+  await page.getByTestId('library-rename-input').press('Enter')
+  const row = library.getByTestId('collection-entry').filter({ hasText: renamed })
+  await expect(row).toHaveCount(1)
+  await page.getByTestId('library-toggle').click()
+  await expect(library).not.toBeVisible()
+  await canvas.dblclick({ position: { x: 650, y: 550 } })
+  await page.getByTestId('palette-search').fill(renamed)
+  await expect(result).toContainText(renamed)
+  await page.keyboard.press('Escape')
+  await canvas.focus()
+  await page.keyboard.press('Control+k')
+  await search.fill(renamed)
+  await expect(savedResult).toContainText(renamed)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('library-toggle').click()
+  await source.check()
+  await row.click()
+  await library.getByRole('button', { name: 'Remove', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Remove blueprint', exact: true })
+  await expect(confirm).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('saved-blueprint-remove.png') })
+  expect((await page.request.get(`${backendUrl}/api/library/${record.id}?scope=local`)).ok()).toBe(true)
+  await confirm.click()
+  await expect(row).toHaveCount(0)
+  await page.getByTestId('library-toggle').click()
+  await expect(library).not.toBeVisible()
+  await canvas.dblclick({ position: { x: 650, y: 550 } })
+  await page.getByTestId('palette-search').fill(renamed)
+  await expect(result).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await canvas.focus()
+  await page.keyboard.press('Control+k')
+  await search.fill(renamed)
+  await expect(savedResult).toHaveCount(0)
+  expect(await page.evaluate((type) => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.graphs[doc.root]!.nodes).some((node) => node.type === type)
+  }, placed.type)).toBe(true)
 })

@@ -31,6 +31,9 @@ export interface MeaningToken {
  */
 export const DIM_FILL_SHARE = 0.16
 
+/** Screen-pixel width shared by menus and refusal messages attached to nodes. */
+export const CANVAS_ATTACHED_MAX_WIDTH = 340
+
 /** `top` laid over `bottom` at `amount` (0 to 1), both #RRGGBB. */
 const mixHex = (top: string, bottom: string, amount: number): string =>
   '#' +
@@ -89,6 +92,8 @@ export interface SemanticDesignTokens {
     readonly selected: string
     /** A canvas row's field while it is open for editing. */
     readonly fieldOpen: string
+    /** Selected text in any field, with its normal text color. */
+    readonly textSelection: string
   }
   /** The two squares of the pattern drawn under a color with opacity; nothing is written on them. */
   readonly checker: {
@@ -214,6 +219,7 @@ export const semanticTokensForTheme = (
       quiet: colors.bg.quiet,
       selected: colors.bg.hover,
       fieldOpen: colors.bg.fieldOpen,
+      textSelection: mixHex(colors.text.secondary, colors.bg.field, theme === 'dark' ? 0.32 : DIM_FILL_SHARE),
     },
     checker: { dark: '#8D97A1', light: '#E8E8E8' },
     text: {
@@ -325,6 +331,10 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-action-primary-text': semanticDesignTokens.action.primaryText,
     '--dinkster-action-remove-text': semanticDesignTokens.action.removeText,
     '--dinkster-border-width': px(components.layout.borderWidth),
+    '--dinkster-canvas-attached-max-width': px(CANVAS_ATTACHED_MAX_WIDTH),
+    '--dinkster-field-value-padding-start': px(
+      components.layout.fieldValuePaddingStart,
+    ),
     '--dinkster-space-4': px(semanticDesignTokens.space[4]),
     '--dinkster-space-8': px(semanticDesignTokens.space[8]),
     '--dinkster-space-12': px(semanticDesignTokens.space[12]),
@@ -385,6 +395,7 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-surface-quiet': semanticDesignTokens.surface.quiet,
     '--dinkster-surface-selected': semanticDesignTokens.surface.selected,
     '--dinkster-surface-field-open': semanticDesignTokens.surface.fieldOpen,
+    '--dinkster-surface-text-selection': semanticDesignTokens.surface.textSelection,
     '--dinkster-checker-dark': semanticDesignTokens.checker.dark,
     '--dinkster-checker-light': semanticDesignTokens.checker.light,
     '--dinkster-text-primary': semanticDesignTokens.text.primary,

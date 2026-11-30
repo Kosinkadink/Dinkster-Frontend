@@ -53,6 +53,7 @@ export function AppWidgetPreview(props: {
       ...(props.row.item.spec.optional ? { optional: true } : {}),
       ...(props.row.item.readOnly ? { readOnly: true } : {}),
       ...(props.row.item.disabled ? { disabled: true } : {}),
+      ...(props.row.item.inert ? { inert: true } : {}),
       ...(props.row.item.derivedValue !== undefined ? { derivedValue: props.row.item.derivedValue } : {}),
     }
     createRegistryPainter(props.registry)({

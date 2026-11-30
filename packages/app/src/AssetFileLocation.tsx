@@ -3,7 +3,9 @@ import type { DinksterConnection } from '@dinkster/client'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 export function AssetFileLocation(props: {
   readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
@@ -11,6 +13,8 @@ export function AssetFileLocation(props: {
   readonly backendLabel?: string | undefined
   readonly digest: string
   readonly project: string
+  readonly compact?: boolean
+  readonly path?: string | undefined
   readonly isCurrent?: () => boolean
 }) {
   const message = useAppMessage()
@@ -18,9 +22,19 @@ export function AssetFileLocation(props: {
   const [canReveal, setCanReveal] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   let generation = 0
+  const load = async () => {
+    const request = generation
+    setLoadError(undefined)
+    try {
+      const locations = await props.connection.fetchAssetLocations(props.digest)
+      if (request === generation) setPaths(locations)
+    } catch (cause) {
+      if (request === generation) setLoadError(pageLoadFailure(cause, message('panel.assetsLoadFailed')))
+    }
+  }
   createEffect(() => {
-    const connection = props.connection
     const digest = props.digest
     const url = new URL(props.backendUrl || '/', window.location.href).href
     const project = props.project
@@ -30,12 +44,9 @@ export function AssetFileLocation(props: {
     setCanReveal(false)
     setBusy(false)
     setError('')
+    setLoadError(undefined)
     if (!/^blake3:[a-f0-9]{64}$/.test(digest) || !project) return
-    void connection.fetchAssetLocations(digest).then((locations) => {
-      if (request === generation) setPaths(locations)
-    }).catch((failure: unknown) => {
-      if (request === generation) setError(String(failure instanceof Error ? failure.message : failure))
-    })
+    void load()
     const bridge = desktopFileBridge()
     if (bridge?.fileCapabilities && bridge.revealFile) {
       void bridge.fileCapabilities(url).then((capabilities) => {
@@ -54,18 +65,24 @@ export function AssetFileLocation(props: {
       if (path !== undefined) await navigator.clipboard.writeText(path)
       else if (canReveal()) await desktopFileBridge()!.revealFile!(url, identity)
     } catch (failure) {
-      if (request === generation) setError(String(failure instanceof Error ? failure.message : failure))
+      if (request === generation) setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
       if (request === generation) setBusy(false)
     }
   }
   return <section class="runtime-settings-body asset-file-location" data-testid="asset-file-location">
-    <Show when={props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
+    <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
+    <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void load()} /> : undefined} />}</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-    <Show when={canReveal()}><ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton></Show>
-    <For each={paths()}>{(path) => <div class="asset-file-location-path">
-      <code>{path}</code>
-      <ProductButton type="button" disabled={busy()} onClick={() => void act(path)}>{message('assetLocation.copy')}</ProductButton>
+    <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
+      <ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act()} />
+    </Show></Show>
+    <For each={paths().length > 0 ? paths() : props.path ? [props.path] : []}>{(path) => <div class="asset-file-location-path">
+      <Show when={props.compact} fallback={<>
+        <code>{path}</code>
+        <ProductButton type="button" disabled={busy()} onClick={() => void act(path)}>{message('assetLocation.copy')}</ProductButton>
+      </>}><ProductTextButton label={message('assets.selection.copyPath')} title={path} disabled={busy()} onClick={() => void act(path)} /></Show>
     </div>}</For>
   </section>
 }

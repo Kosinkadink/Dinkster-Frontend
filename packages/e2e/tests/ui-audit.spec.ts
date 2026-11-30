@@ -228,9 +228,9 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await auditSurface(page, 'editor-asset-narrow', '[data-testid=widget-modal-surface]')
   })
 
-  test('MOUNT editor passes the layout audit', async ({ page }) => {
+  test('MOUNT list passes the layout audit', async ({ page }) => {
     await openEditor(page, 'mount')
-    await expect(page.getByTestId('mount-widget-editor')).toBeVisible()
-    await auditSurface(page, 'editor-mount', '[data-testid=mount-widget-editor]')
+    await expect(page.locator('[data-editor-surface="in-row-list"] input')).toBeVisible()
+    await auditSurface(page, 'editor-mount', '[data-editor-surface="in-row-list"]')
   })
 })

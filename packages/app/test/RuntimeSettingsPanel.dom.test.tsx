@@ -17,11 +17,11 @@ const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {})
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
-function mount(response: RuntimeSettings, update = vi.fn()) {
-  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update }
+function mount(response: RuntimeSettings, update = vi.fn(), settingsPage = false, clear = vi.fn()) {
+  const connection = { fetchRuntimeSettings: vi.fn(async () => response), updateRuntimeSetting: update, clearRuntimeSetting: clear }
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <RuntimeSettingsPanel connection={connection} />, root)
+  const unmount = render(() => <RuntimeSettingsPanel connection={connection} settingsPage={settingsPage} alwaysOpen={settingsPage} />, root)
   return { root, connection, unmount }
 }
 
@@ -31,6 +31,152 @@ afterEach(() => {
 })
 
 describe('RuntimeSettingsPanel', () => {
+
+  it('resets only the changed engine row to its reported default and restores refused resets', async () => {
+    const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
+    let stored = { diffusion: 'float16', textEncoder: 'bfloat16', vae: 'auto' }
+    let refuse = true
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const clear = vi.fn(async (_category: string, field?: string) => {
+      await pending
+      if (refuse) throw new RuntimeSettingsError(403, { error: 'settings-changes-disabled', category: 'dtype-policy', granted: [] })
+      stored = { ...stored, [field!]: defaults[field as keyof typeof defaults] }
+      return section(stored, { default: defaults, source: 'runtime' })
+    })
+    const { root } = mount({ categories: { granted: ['dtype-policy'], available: ['dtype-policy'] }, settings: {
+      'dtype-policy': section(stored, { default: defaults, source: 'persisted', mutability: 'on-worker-restart' }),
+    } }, undefined, true, clear)
+    await flush()
+    const row = (id: string) => root.querySelector<HTMLElement>(`[data-setting-id="dtype-policy.${id}"]`)!
+    expect(row('diffusion').dataset.modified).toBe('true')
+    expect(row('textEncoder').dataset.modified).toBe('true')
+    expect(row('vae').dataset.modified).toBe('false')
+    expect(row('vae').querySelector('button')?.textContent).not.toBe('Reset')
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').textContent).toContain('Auto')
+    for (const field of ['diffusion', 'textEncoder', 'vae']) {
+      expect(row(field).getAttribute('aria-disabled')).not.toBe('true')
+    }
+    expect(row('textEncoder').textContent).toContain('BF16')
+    release()
+    await flush()
+    expect(row('diffusion').textContent).toContain('FP16')
+    expect(row('diffusion').querySelector('[role="alert"]')).not.toBeNull()
+    refuse = false
+    row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').dataset.modified).toBe('false')
+    expect(row('diffusion').textContent).not.toContain('Reset')
+    expect(row('diffusion').textContent).toContain('Auto')
+    expect(row('textEncoder').textContent).toContain('BF16')
+    expect(row('textEncoder').textContent).toContain('Reset')
+    expect(stored).toEqual({ diffusion: 'auto', textEncoder: 'bfloat16', vae: 'auto' })
+  })
+
+  it.each([false, true])('says nothing when no engine settings are available (settings page: %s)', async (settingsPage) => {
+    const { root, unmount } = mount({ categories: { granted: [], available: [] }, settings: {} }, undefined, settingsPage)
+    if (!settingsPage) root.querySelector<HTMLButtonElement>('.runtime-settings-toggle')!.click()
+    await flush()
+    expect(root.querySelector('[role="note"]')).toBeNull()
+    expect(root.textContent).not.toContain('This backend did not report any runtime setting categories.')
+    if (settingsPage) expect(root.textContent).toBe('')
+    unmount()
+  })
+
+  it('keeps controls usable while saves finish and stores the last choice with sibling edits', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored: unknown = { diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }
+    const update = vi.fn(async (_category: string, value: unknown) => {
+      await held
+      stored = value
+      return section(value, { source: 'runtime' })
+    })
+    const { root } = mount({ categories: { granted: ['dtype-policy'], available: ['dtype-policy'] }, settings: {
+      'dtype-policy': section(stored),
+    } }, update, true)
+    await flush()
+    const choose = (label: string, option: string) => {
+      const control = root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+      expect(control.disabled).toBe(false)
+      control.click()
+      ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((item) => item.textContent === option)!.click()
+    }
+    choose('Diffusion model precision', 'BF16')
+    await flush()
+    choose('Text encoder precision', 'FP32')
+    choose('Diffusion model precision', 'FP16')
+    expect(root.querySelector('[aria-label="Diffusion model precision"]')?.textContent).toContain('FP16')
+    release()
+    await vi.waitFor(() => expect(stored).toEqual({ diffusion: 'float16', textEncoder: 'float32', vae: 'float32' }))
+    expect(root.querySelector('[aria-label="Diffusion model precision"]')?.textContent).toContain('FP16')
+    expect(root.querySelector('[aria-label="Text encoder precision"]')?.textContent).toContain('FP32')
+  })
+
+  it('saves page controls immediately, preserves sibling values, and restores a refused scalar', async () => {
+    const update = vi.fn(async (category: string, value: unknown) => {
+      if (category === 'jobs') throw new RuntimeSettingsError(400, { error: 'invalid-settings', category, message: 'Only two jobs are allowed' })
+      return section(value, { source: 'runtime', mutability: 'on-worker-restart' })
+    })
+    const categories = ['dtype-policy', 'jobs', 'fp8-matmul', 'engine-policy', 'logging']
+    const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
+      'dtype-policy': section({ diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }, { mutability: 'on-worker-restart' }),
+      jobs: section({ maxRunningJobs: 2 }),
+      'fp8-matmul': section(false, { writable: false }),
+      'engine-policy': section({ preview: 'latent2rgb' }, { writable: false }),
+      logging: section({ level: 'info', overrides: {} }, { writable: false }),
+    } }, update, true)
+    await flush()
+    root.querySelector<HTMLButtonElement>('[aria-label="Diffusion model precision"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((option) => option.textContent === 'BF16')!.click()
+    await flush()
+    expect(update).toHaveBeenCalledWith('dtype-policy', { diffusion: 'bfloat16', textEncoder: 'float16', vae: 'float32' })
+    expect(root.querySelector('[aria-label="Diffusion model precision"]')?.textContent).toContain('BF16')
+    const jobs = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
+    jobs.value = '4'; jobs.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    jobs.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flush()
+    expect(jobs.value).toBe('2')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
+    expect(root.querySelector('[role="switch"]')).toBeNull()
+    const locked = root.querySelector('output')!.closest('section')!
+    expect(locked.textContent).toContain('latent2rgb')
+    expect(locked.querySelectorAll('.dinkster-settings-note')).toHaveLength(1)
+    expect(locked.textContent).toContain('This engine does not allow changing these settings from here.')
+    expect([...locked.querySelectorAll('output')].map((item) => item.textContent)).toContain('Info')
+    expect(locked.querySelector('input, [role="combobox"], [role="switch"]')).toBeNull()
+    expect(root.textContent).not.toContain('Reset')
+    expect(root.textContent).not.toContain('Unsaved changes')
+    expect(root.textContent).toContain('Applies to workers started from now on.')
+  })
+
+  it('keeps page list edits until Done succeeds or Cancel discards them', async () => {
+    const update = vi.fn().mockRejectedValueOnce(new RuntimeSettingsError(400, { error: 'invalid-settings', category: 'worker-comfy-args', message: 'Argument refused' })).mockImplementation(async (_category: string, value: unknown) => section(value))
+    const { root } = mount({ categories: { granted: ['worker-comfy-args'], available: ['worker-comfy-args'] }, settings: {
+      'worker-comfy-args': section(['--preview-method', 'auto'], { mutability: 'on-worker-restart' }),
+    } }, update, true)
+    await flush()
+    const button = (label: string) => Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === label)!
+    button('Edit').click()
+    let input = root.querySelector<HTMLInputElement>('[aria-label="Worker argument 2"]')!
+    input.value = 'latent2rgb'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    expect(update).not.toHaveBeenCalled()
+    button('Cancel').click()
+    button('Edit').click()
+    input = root.querySelector<HTMLInputElement>('[aria-label="Worker argument 2"]')!
+    expect(input.value).toBe('auto')
+    input.value = 'latent2rgb'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    button('Done').click(); await flush()
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Argument refused')
+    expect(input.value).toBe('latent2rgb')
+    button('Done').click(); await flush()
+    expect(update).toHaveBeenLastCalledWith('worker-comfy-args', ['--preview-method', 'latent2rgb'])
+    expect(root.querySelector('[aria-label="Worker argument 2"]')).toBeNull()
+    button('Edit').click()
+    expect(root.querySelector<HTMLInputElement>('[aria-label="Worker argument 2"]')!.value).toBe('latent2rgb')
+  })
 
   it('updates mounted runtime settings from the active locale catalog', async () => {
     registerCatalog('de-DE', {
@@ -84,6 +230,7 @@ describe('RuntimeSettingsPanel', () => {
         .mockResolvedValueOnce(initial)
         .mockImplementationOnce(() => new Promise<RuntimeSettings>((resolve) => { resolveRefresh = resolve })),
       updateRuntimeSetting: vi.fn(async () => section({ maxRunningJobs: 4 }, { source: 'runtime' })),
+      clearRuntimeSetting: vi.fn(),
     }
     const root = document.createElement('div')
     document.body.append(root)
@@ -268,11 +415,11 @@ describe('RuntimeSettingsPanel', () => {
     const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
     input.value = '3'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     form.requestSubmit(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('must be at least 1')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved. must be at least 1')
     input.value = '4'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(root.querySelector('[role="alert"]')).toBeNull()
     form.requestSubmit(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Changes to jobs are not granted (granted: logging)')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved. You do not have access.')
   })
 
   it('renders worker deny-list details only when complete and clears them on edit or success', async () => {
@@ -288,17 +435,17 @@ describe('RuntimeSettingsPanel', () => {
 
     input.value = '--preview-size'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     form.requestSubmit(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('flag only')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved. flag only')
     input.value = '--owner-check'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(root.querySelector('[role="alert"]')).toBeNull()
 
     form.requestSubmit(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('owner only')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved. owner only')
     input.value = '--deny-check'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(root.querySelector('[role="alert"]')).toBeNull()
 
     form.requestSubmit(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Dinkster owns --portRejected flag: --port (owned by Dinkster server).')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Settings could not be saved. Dinkster owns --portRejected flag: --port (owned by Dinkster server).')
     input.value = '--server-value'; input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     form.requestSubmit(); await flush()
     expect(root.querySelector('[role="alert"]')).toBeNull()

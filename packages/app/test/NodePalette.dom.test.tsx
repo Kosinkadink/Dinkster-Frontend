@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { createSignal } from 'solid-js'
+import { createMemo, createSignal, type JSX } from 'solid-js'
+import { ProductRecoveryNotice } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, type WidgetRegistry } from '@dinkster/core'
+import { registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry } from '@dinkster/core'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from '../src/NodePalette.js'
 import '../src/locale.js'
 
@@ -22,25 +23,90 @@ const entry = (type: string, name: string, category = 'Image', input = 'IMAGE', 
 })
 const mount = (entries: () => PaletteEntry[], options: {
   anchor?: PaletteAnchor; recent?: readonly string[]; onCommit?: (entry: PaletteEntry) => void; onHelp?: (entry: PaletteEntry) => void
-  onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }
+  onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }; catalogRecovery?: () => JSX.Element
+  typeDisplayNames?: TypeDisplayNames
 } = {}) => {
   const root = document.createElement('div')
   document.body.append(root)
-  const dispose = render(() => <NodePalette entries={entries}
+  const dispose = render(() => {
+    const catalogRecovery = createMemo(() => options.catalogRecovery?.())
+    return <NodePalette entries={entries}
     anchor={options.anchor ?? { x: 80, y: 60, worldX: 10, worldY: 20 }}
     recentTypes={() => options.recent ?? []} widgetRegistry={{ kind: () => undefined, viewsFor: () => [] } as unknown as WidgetRegistry}
-    bounds={() => options.bounds ?? { width: 800, height: 600 }} onCommit={options.onCommit ?? (() => {})}
+    bounds={() => ({ left: 0, top: 0, ...(options.bounds ?? { width: 800, height: 600 }) })} onCommit={options.onCommit ?? (() => {})}
+    catalogRecovery={catalogRecovery()}
+    typeDisplayNames={options.typeDisplayNames}
     {...(options.onHelp === undefined ? {} : { onHelp: options.onHelp })}
-    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />, root)
-  const input = root.querySelector<HTMLInputElement>('[role="combobox"]')!
+    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />
+  }, root)
+  const surface = document.body.querySelector<HTMLElement>('[data-testid="node-palette"]')!
+  const input = surface.querySelector<HTMLInputElement>('[role="combobox"]')!
   const search = (query: string) => { input.value = query; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
-  return { root, input, search, dispose }
+  return { root: surface.parentElement!, input, search, dispose }
 }
 const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="option"]')]
 const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')]
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('keeps any-type wire utilities but not portless utilities for typed and picked requirements', async () => {
+    const reroute: PaletteEntry = {
+      type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility',
+      acceptsAnyType: true, givesAnyType: true,
+      fields: [{ text: 'Reroute', weight: 3 }],
+    }
+    const note: PaletteEntry = {
+      type: 'note', name: 'Note', category: 'Utility', kind: 'utility',
+      fields: [{ text: 'Note', weight: 3 }],
+    }
+    const inputOnly: PaletteEntry = { ...reroute, type: 'sink', name: 'Sink', givesAnyType: false }
+    const view = mount(() => [reroute, note, inputOnly, entry('image', 'Image node', 'Image', 'IMAGE', 'IMAGE')])
+    const results = () => rows(view.root).map((row) => row.dataset.key).sort()
+    try {
+      for (const [prefix, label, expected] of [
+        ['in', 'Takes', ['entry:image', 'entry:reroute', 'entry:sink']],
+        ['out', 'Gives', ['entry:image', 'entry:reroute']],
+      ] as const) {
+        view.search(`${prefix}:IMAGE`)
+        expect(results()).toEqual(expected)
+        view.search(`${prefix}:IMAGE `)
+        expect(button(view.root, `Remove ${label} IMAGE`)).toBeTruthy()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+        button(view.root, label).click()
+        await flush()
+        button(view.root, `${label} IMAGE`).click()
+        expect(results()).toEqual(expected)
+        button(view.root, `Remove ${label} IMAGE`).click()
+      }
+    } finally { view.dispose() }
+  })
+
+  it('orders pack types by shown names and finds both the shown name and canonical id', async () => {
+    const view = mount(() => [
+      entry('a', 'Other segments', 'Naming', 'IMAGE', 'other-pack.SEGS'),
+      entry('b', 'Mixed case', 'Naming', 'IMAGE', 'seg-pack.Mixed.Case'),
+      entry('c', 'Segments', 'Naming', 'IMAGE', 'seg-pack.SEGS'),
+    ], { typeDisplayNames: typeDisplayNamesForCatalog(new Map([
+      ['other-pack.SEGS', 'other-pack'], ['seg-pack.SEGS', 'seg-pack'], ['seg-pack.Mixed.Case', 'seg-pack'],
+    ]), new Set(['other-pack', 'seg-pack'])) })
+    try {
+      button(view.root, 'Gives').click()
+      await flush()
+      const labels = () => [...view.root.querySelectorAll('[role="menuitemcheckbox"]')].map(row => row.textContent)
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSother-pack', 'SEGSseg-pack'])
+      const field = view.root.querySelector<HTMLInputElement>('[placeholder="Find a type"]')!
+      const filter = (query: string) => {
+        field.value = query
+        field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      }
+      filter('seg-pack')
+      expect(labels()).toEqual(['Mixed.Case', 'SEGSseg-pack'])
+      filter('Mixed.Case')
+      expect(labels()).toEqual(['Mixed.Case'])
+    } finally { view.dispose() }
+  })
+
   it('browses recent entries and categories, then owns keyboard selection without an incidental commit', async () => {
     const commit = vi.fn()
     const alpha = entry('alpha', 'Alpha', 'Image/Loaders')
@@ -85,6 +151,37 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
+  it('offers catalog recovery without treating Enter as consent or losing the search query', async () => {
+    const [enabled, setEnabled] = createSignal(false)
+    const late = entry('late', 'Late arrival')
+    const view = mount(() => enabled() ? [late] : [], {
+      catalogRecovery: () => enabled() ? undefined : <ProductRecoveryNotice
+        message="No packs are enabled in this project"
+        action={{ label: 'Enable all installed packs', onSelect: () => setEnabled(true) }}
+      />,
+    })
+    try {
+      await flush()
+      view.search('Late arrival')
+      expect(view.root.textContent).toContain('No packs are enabled in this project')
+      expect(view.root.textContent).not.toContain('No matching nodes')
+      expect(view.root.querySelector('[role="status"]')?.textContent ?? '').not.toContain('No matches')
+      key(view.input, 'Enter')
+      expect(rows(view.root)).toHaveLength(0)
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      view.input.dispatchEvent(tab)
+      expect(tab.defaultPrevented).toBe(false)
+      button(view.root, 'Enable all installed packs').click()
+      await flush()
+      expect(view.input.isConnected).toBe(true)
+      expect(view.input.value).toBe('Late arrival')
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:late'])
+      expect(view.root.textContent).not.toContain('No packs are enabled in this project')
+      view.search('Absent node')
+      expect(view.root.textContent).toContain('No matching nodes')
+    } finally { view.dispose() }
+  })
+
   it('keeps ordered requirement chips, all-of matching and independent query/removal behavior', async () => {
     const both = entry('both', 'Both node')
     const multiInput = { ...both, schema: { ...both.schema!, body: [...both.schema!.body,
@@ -96,7 +193,7 @@ describe('NodePalette shared search', () => {
       button(view.root, 'Takes').click()
       await flush()
       button(view.root, 'Takes IMAGE').click()
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:both'])
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:image'])
       button(view.root, 'Gives').click()
       await flush()
       button(view.root, 'Gives LATENT').click()
@@ -115,13 +212,79 @@ describe('NodePalette shared search', () => {
       view.search('in:STRING node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both'])
       button(view.root, 'Remove Takes IMAGE').click()
-      expect(chips()).toEqual(['Gives LATENT'])
+      expect(chips()).toEqual(['Gives LATENT', 'Takes STRING'])
       expect(document.activeElement).toBe(view.input)
-      expect(view.input.value).toBe('in:STRING node')
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:mixed', 'entry:both'])
+      expect(view.input.value).toBe('node')
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:mixed'])
       const trigger = button(view.root, 'Gives')
-      expect(trigger.title).toBe('Gives')
+      expect(trigger.hasAttribute('title')).toBe(false)
       expect(trigger.textContent).toContain('Gives')
+    } finally { view.dispose() }
+  })
+
+  it('converts only whitespace-completed known requirements into picked chips without moving the remaining text or caret', async () => {
+    const commit = vi.fn()
+    const corpus: PaletteEntry[] = [entry('image', 'Image node'), entry('text', 'Text node', 'Text', 'STRING', 'STRING'),
+      entry('mixed', 'Mixed node', 'Text', 'STRING', 'LATENT'),
+      { type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility', fields: [{ text: 'Reroute', weight: 3 }] }]
+    const view = mount(() => corpus, { onCommit: commit })
+    const chips = () => [...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label'))
+    const results = () => rows(view.root).map((row) => row.dataset.key)
+    const edit = (text: string, start = text.length, end = start) => {
+      view.input.value = text
+      view.input.setSelectionRange(start, end)
+      view.input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }
+    try {
+      await flush()
+      edit('node in:iMaGe')
+      expect(chips()).toEqual([])
+      expect(results()).toEqual(['entry:image'])
+      key(view.input, 'ArrowDown')
+      key(view.input, 'Tab')
+      expect(chips()).toEqual([])
+      button(view.root, 'All').click()
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledExactlyOnceWith(corpus[0])
+      expect(view.input.value).toBe('node in:iMaGe')
+      edit('node in:iMaGe ')
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(view.input.value).toBe('node ')
+      expect(view.input.selectionStart).toBe(5)
+      expect(results()).toEqual(['entry:image'])
+      button(view.root, 'Remove Takes IMAGE').click()
+      expect(results().sort()).toEqual(['entry:image', 'entry:mixed', 'entry:text'])
+      button(view.root, 'Takes').click()
+      await flush()
+      button(view.root, 'Takes IMAGE').click()
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(results()).toEqual(['entry:image'])
+
+      edit('in:image node out:latent  tail', 9, 28)
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(view.input.value).toBe('node  tail')
+      expect([view.input.selectionStart, view.input.selectionEnd]).toEqual([0, 8])
+      edit('node in:IMAGE\tout:LATENT\t')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(view.input.value).toBe('node ')
+      expect(results()).toEqual(['entry:image'])
+      edit('in: in:IM in:unknown kind:node ordinary ')
+      expect(view.input.value).toBe('in: in:IM in:unknown kind:node ordinary ')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      edit('')
+      key(view.input, 'ArrowLeft')
+      key(view.input, 'ArrowRight')
+      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      key(view.input, 'Backspace')
+      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(view.input.value).toBe('')
+      key(view.input, 'Backspace')
+      expect(chips()).toEqual([])
+      edit('in:STRING out:LATENT ')
+      expect(results()).toEqual(['entry:mixed'])
+      button(view.root, 'Remove Takes STRING').click()
+      expect(results()).toEqual(['entry:image', 'entry:mixed'])
+      expect(document.activeElement).toBe(view.input)
     } finally { view.dispose() }
   })
 
@@ -147,6 +310,29 @@ describe('NodePalette shared search', () => {
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledExactlyOnceWith(image)
     } finally { view.dispose() }
+  })
+
+  it('names compatible grouped pins by their displayed labels in both wire directions', () => {
+    for (const seeking of ['in', 'out'] as const) {
+      const grouped = entry('grouped', 'Grouped node')
+      const candidate: PaletteEntry = { ...grouped, schema: { ...grouped.schema!, body: [{
+        kind: 'group', id: 'internal', grows: 'link', minMembers: 1,
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 },
+        memberLabel: 'Visible pin',
+        value: seeking === 'in'
+          ? { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false }
+          : { kind: 'output', id: 'value', type: { kind: 'wildcard' } },
+      }] } }
+      const view = mount(() => [candidate], {
+        anchor: { x: 10, y: 10, worldX: 0, worldY: 0,
+          linkDrop: { seeking, anchorType: { kind: 'wildcard' } } as PaletteAnchor['linkDrop'] & {} },
+      })
+      try {
+        expect(rows(view.root).map((row) => row.textContent)).toEqual([
+          `Grouped node${seeking === 'in' ? 'into' : 'from'} Visible pin`,
+        ])
+      } finally { view.dispose() }
+    }
   })
 
   it('keeps catalog-only activation distinct from ordinary placement', () => {

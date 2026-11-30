@@ -2,6 +2,7 @@ import { Show, type JSX } from 'solid-js'
 import { ProductShortcutText } from '@dinkster/ui'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { Icon } from './Icon.js'
+export { ProductNotice } from '@dinkster/ui'
 
 export interface ProductFieldIds {
   readonly label: string
@@ -69,25 +70,6 @@ export function ProductFieldMessage(props: {
     role={props.tone === 'status' ? 'status' : 'alert'}
     aria-live={props.tone === 'status' ? 'polite' : undefined}
   ><Show when={props.tone === 'warning'}><Icon icon={TriangleAlert} /></Show>{props.children}</p>
-}
-
-export function ProductNotice(props: {
-  readonly tone: 'info' | 'warning' | 'error' | 'status'
-  readonly class?: string
-  readonly testId?: string
-  readonly children: JSX.Element
-}) {
-  const role = (): 'alert' | 'status' | undefined =>
-    props.tone === 'error' || props.tone === 'warning' ? 'alert' : props.tone === 'status' ? 'status' : undefined
-  return (
-    <p
-      class={`product-notice${props.class ? ` ${props.class}` : ''}`}
-      data-testid={props.testId}
-      data-tone={props.tone}
-      role={role()}
-      aria-live={props.tone === 'status' ? 'polite' : undefined}
-    >{props.children}</p>
-  )
 }
 
 export function ProductActionFooter(props: {

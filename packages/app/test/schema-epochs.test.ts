@@ -70,7 +70,7 @@ describe('schema_changed epoch invalidation', () => {
       vi.spyOn(nativeConnection(), 'fetchSchemas').mockResolvedValue(reg(backend, 2))
       await app.refreshBackendSchemas(backend)
       expect(backend.registry.get()).toBeUndefined()
-      expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'registration unavailable' })
+      expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'Node definitions could not be loaded.' })
       expect(data.get('dinkster.projects')).toBe(source)
       register.mockImplementation(async (id, name) => ({ id, name, created: '2026-11-18T12:34:56Z', revision: 1, deleted: false }))
       await app.refreshBackendSchemas(backend)
@@ -419,7 +419,7 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.graphFeatures).toEqual(['typedLiteral'])
   })
 
-  it('a FAILED reconnect refresh leaves capabilities invalidated, never restored', async () => {
+  it('a refused catalog leaves capabilities invalidated without calling the engine disconnected', async () => {
     if (backend.protocol !== 'dinkster') throw new Error('expected native backend')
     const connection = backend.connection
     const oldPair = {
@@ -429,14 +429,16 @@ describe('reconnect capability invalidation', () => {
     const held = { ...reg(backend, 3), graphFeatures: ['typedLiteral'], extensionSnapshotPair: oldPair }
     backend.registry.set(held)
     ;(connection as unknown as { registry?: SchemaRegistry }).registry = held
-    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('offline'))
+    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('HTTP 409: project needs are unavailable'))
     setStatus('connected')
     await flush()
     expect(backend.registry.get()?.graphFeatures).toBeUndefined()
     expect(backend.registry.get()?.extensionSnapshotPair).toBeUndefined()
     expect(connection.currentRegistry?.extensionSnapshotPair).toBeUndefined()
     expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
-    expect(backend.schemaState.get()).toEqual({ status: 'error', message: 'offline' })
+    expect(backend.schemaState.get()).toEqual({ status: 'error', message: 'Node definitions could not be loaded.' })
+    expect(backendConnectionStatus(backend)).toBe('connected')
+    setStatus('disconnected')
     expect(backendConnectionStatus(backend)).toBe('disconnected')
   })
 

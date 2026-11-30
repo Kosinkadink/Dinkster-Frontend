@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AssetSelectionOption } from '@dinkster/client'
+import { RequestFailure, type AssetSelectionOption } from '@dinkster/client'
 import { AssetSelectionEditor } from '../src/editors/AssetSelectionEditor.js'
 
 afterEach(() => document.body.replaceChildren())
@@ -74,16 +74,19 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   await vi.waitFor(() => expect(button('Use selection').disabled).toBe(false))
   button('Refresh').click()
   expect(requests[0]!.signal.aborted).toBe(true)
-  expect(button('Use selection').disabled).toBe(true)
+  expect(button('Use selection')).toBeUndefined()
   button('Refresh').click()
   expect(requests[1]!.signal.aborted).toBe(true)
   requests[1]!.resolve([{ name: 'pixel_space', shape: 'literal' }])
-  requests[2]!.reject(new Error('selection service unavailable'))
-  await vi.waitFor(() => expect(root.textContent).toContain('selection service unavailable'))
-  expect(button('Use selection').disabled).toBe(true)
+  requests[2]!.reject(new RequestFailure('GET', '/api/assets/selections', 503, 'selection service unavailable'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load assets Try again'))
+  expect(root.textContent).not.toContain('selection service unavailable')
+  expect(button('Use selection')).toBeUndefined()
   expect(root.querySelector('[data-entry="pixel_space"]')).toBeNull()
   expect(commit).not.toHaveBeenCalled()
-  button('Refresh').click()
+  expect(button('Refresh')).toBeUndefined()
+  expect(root.querySelector('.asset-editor-body')).toBeNull()
+  button('Try again').click()
   unmount()
   expect(requests[3]!.signal.aborted).toBe(true)
 })

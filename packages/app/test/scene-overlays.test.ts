@@ -4,10 +4,12 @@ import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, co
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
+import '../src/locale.js'
 
-// The derivation reads scene.nodes (id/isSubgraph/node.type), execution
+// The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
@@ -18,6 +20,7 @@ const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionK
       isSubgraph: n.isSubgraph ?? false,
       regionKind: n.regionKind,
       node: { type: n.type ?? 'core.plain', values: {}, mode: n.mode },
+      layout: { rows: [] },
     })),
   }) as unknown as Scene
 
@@ -30,7 +33,7 @@ const runError = (node: string, instancePath: readonly string[] = [], over: Reco
 
 const schemaTable = (schemas: Record<string, { pack?: string; deprecation?: { message: string }; executionArms?: readonly ('native' | 'comfyui')[] }>) => {
   return (type: string): NodeSchema | undefined =>
-    schemas[type] ? ({ type, ...schemas[type] } as unknown as NodeSchema) : undefined
+    schemas[type] ? ({ type, body: [], ...schemas[type] } as unknown as NodeSchema) : undefined
 }
 
 const noLoader: PreviewLoader = {
@@ -476,6 +479,61 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('preserves every line of estimated and recorded formula text', () => {
+    const schema: NodeSchema = {
+      type: 'test.concatenate', displayName: 'Concatenate Text', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
+        { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, mirror: { formula: 'text' } },
+      ],
+    }
+    const text = 'A quiet forest\nunder the evening sky\n'
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { concatenate: { id: 'concatenate', type: schema.type, values: { text } } },
+    } as unknown as GraphDef
+    const textScene = scene([{ id: 'concatenate', type: schema.type }])
+    Object.assign(textScene.nodes[0]!, { node: def.nodes.concatenate })
+    const args = { ...base, scene: textScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.concatenate).toEqual({ text })
+    expect(def.nodes.concatenate!.values.text).toBe(text)
+    const recordedText = 'Recorded first line\nRecorded second line'
+    const recorded = exec({ nodes: { concatenate: { state: 'done', outputs: { text: { typeId: 'STRING', value: recordedText } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+  })
+
+  it('shows independent Formula results live and preserves recorded output when disabled or frozen', () => {
+    const schema: NodeSchema = {
+      type: 'test.formula', displayName: 'Formula', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'output', id: 'double', displayName: 'Double', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: 'value * 2' } },
+        { kind: 'output', id: 'absent', type: { kind: 'wildcard' }, mirror: { formula: 'None' } },
+        { kind: 'output', id: 'unknown', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: '1 / 0' } },
+      ],
+    }
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { formula: { id: 'formula', type: schema.type, values: { value: 7 } } },
+    } as unknown as GraphDef
+    const formulaScene = scene([{ id: 'formula', type: schema.type }])
+    Object.assign(formulaScene.nodes[0]!, { node: def.nodes.formula })
+    const args = { ...base, scene: formulaScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.formula).toEqual({ text: 'Double: 14\nabsent: null' })
+    expect(deriveSceneOverlays({ ...args, mirrorPreviews: false }).outputTexts.formula).toBeUndefined()
+    const recorded = exec({ nodes: { formula: { state: 'done', outputs: { double: { typeId: 'INT', value: 19 } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.formula?.text)
+      .toBe('Double: 19\nabsent: null')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.formula?.text).toBe('Double: 19')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => false }).outputTexts.formula?.text)
+      .toBe('Double: 14\nabsent: null')
+  })
+
   it('projects a string result and preserves stale truthfulness', () => {
     const model = deriveSceneOverlays({
       ...base,
@@ -500,7 +558,7 @@ describe('recorded text output overlay', () => {
     expect(model.outputTexts.n1).toBeUndefined()
   })
 
-  it('projects valid scalar expression mirrors and producer preview errors', () => {
+  it('projects producer preview errors', () => {
     const parsed = scalarExpressionRegistry()
     expect(parsed.diagnostics).toEqual([])
     const derive = (expression: string) => {
@@ -525,10 +583,6 @@ describe('recorded text output overlay', () => {
       })
     }
 
-    expect(derive('a + b if c else 0').outputTexts.math).toEqual({
-      text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true',
-      estimate: true,
-    })
     expect(derive('a +').outputTexts.math).toEqual({
       text: 'Preview error\nInvalid expression: unexpected token',
       error: true,
@@ -595,9 +649,6 @@ describe('scalar mirror propagation overlays', () => {
   it('renders an unordered three-deep chain and its downstream companions', () => {
     const model = derive(chain())
     expect(model.companions.first?.['values.a']).toEqual({ value: 2 })
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
-    expect(model.outputTexts.second?.text).toContain('float: 3.5')
-    expect(model.outputTexts.third?.text).toContain('boolean: false')
     expect(model.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
     expect(model.companions.third?.['values.a']).toEqual({ value: true, state: 'estimate' })
   })
@@ -615,7 +666,6 @@ describe('scalar mirror propagation overlays', () => {
       },
     } as GraphDef
     const model = derive(def)
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
     expect(model.outputTexts.second).toEqual({
       text: 'Preview error\nDivision by zero',
       error: true,
@@ -637,7 +687,6 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(exact.companions.second?.['values.a']).toEqual({ value: 9 })
     expect(exact.outputTexts.first).toBeUndefined()
-    expect(exact.outputTexts.second?.text).toContain('float: 10')
 
     const cached = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'cached', outputs: firstOutputs } } }),
@@ -645,15 +694,12 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(cached.companions.second?.['values.a']).toEqual({ value: 9, state: 'cached' })
     expect(cached.outputTexts.first).toBeUndefined()
-    expect(cached.outputTexts.second?.text).toContain('float: 10')
 
     const stale = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'done', outputs: firstOutputs } } }),
       exactProducer: () => false,
     })
     expect(stale.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
-    expect(stale.outputTexts.first?.text).toContain('float: 2.5')
-    expect(stale.outputTexts.second?.text).toContain('float: 3.5')
   })
 })
 
@@ -1316,6 +1362,25 @@ describe('deriveSceneOverlays', () => {
     expect(m.runLogsByNode.has('n3')).toBe(false)
   })
 
+  it('counts a coded warning only on Problems while preserving uncoded and captured warning tabs', () => {
+    const warning = { level: 'warning' as const, code: 'unpack_count_mismatch',
+      message: 'Expected 3 items; received 1', timestamp: 1, runtimeNodeId: 'n1', seq: 1 }
+    for (const other of [undefined, { ...warning, code: undefined, seq: 2 },
+      { ...warning, origin: 'stderr' as const, seq: 2 }]) {
+      const state = exec({
+        warnings: [warning], logs: [warning, ...(other === undefined ? [] : [other])],
+        artifact: { provenance: { toSource: { n1: 'n1' }, fromSource: { n1: ['n1'] } } },
+      })
+      const diagnostics = executionProblemDiagnostics(state)
+      const nodeProblems = deriveProblemProjection({ diagnostics, graphId: 'root', instancePath: [] }).nodes
+      const overlays = deriveSceneOverlays({ ...base, scene: scene([{ id: 'n1' }]), exec: state, nodeProblems })
+      expect(overlays.badges.n1).toEqual([
+        ...(other === undefined ? [] : [logWarningBadge(1)]), PROBLEM_WARNING_BADGE,
+      ])
+      expect(overlays.runLogsByNode.get('n1')).toEqual(state.logs)
+    }
+  })
+
   it('projects blocked and expanded runtime facts onto their canvas nodes', () => {
     const m = deriveSceneOverlays({
       ...base,
@@ -1783,51 +1848,6 @@ describe('glsl image estimate overlay', () => {
     expect(off.previews['a1']).toBeUndefined()
     const frozen = deriveSceneOverlays({ ...mirrorBase(), frozen: true, imageEstimator: estimator })
     expect(frozen.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override off suppresses that node alone when the setting is on', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: false } },
-    } as GraphDef
-    const m = deriveSceneOverlays({ ...mirrorBase(), def: overridden, imageEstimator: { estimate, dispose: () => {} } })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override on estimates that node alone when the setting is off', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      mirrorPreviews: false,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toEqual(expect.objectContaining({ state: 'estimate' }))
-    expect(estimate).toHaveBeenCalledTimes(1)
-    // a2 has no override: it follows the disabled setting.
-    expect(m.previews['a2']).toBeUndefined()
-  })
-
-  it('a node override never bypasses the frozen-tab rule', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      frozen: true,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toBeUndefined()
     expect(estimate).not.toHaveBeenCalled()
   })
 

@@ -27,6 +27,8 @@
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
+import { t } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
 import {
@@ -63,15 +65,18 @@ import type {
   OuterScope,
   OuterSource,
   OutputSpec,
+  RecordField,
   SectionSpec,
   TypeChoiceSpec,
   TypeExpr,
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
-import { isAssetRefValue, readWhenUnset, sentSpecOf, sentWhenUnset } from './widget-defaults.js'
-import { normalizeComboOption } from './combo-options.js'
+import { canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { typeExprFromDinksterWire } from './dinkster-wire.js'
+import { recordFieldTypeFits } from './type-relations.js'
+import { isAssetRefValue, primitiveWidgetFor, readWhenUnset, sentSpecOf, sentWhenUnset } from './widget-defaults.js'
+import { normalizeComboOption, normalizedComboOptions } from './combo-options.js'
 import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from './numeric-step.js'
 
 // ---------------------------------------------------------------------------
@@ -132,6 +137,10 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
       add(inputs, sink.node, portAddressKey(sink.port))
       add(inputPorts, sink.node, sink.port)
     }
+  }
+  for (const item of boundaryItems(def.boundary, 'outputs')) {
+    if (item.binds.kind === 'port') add(outputs, item.binds.node, producerKey('port', item.binds.port))
+    else if (item.binds.kind === 'widgetTap') add(outputs, item.binds.node, producerKey('tap', item.binds.tap))
   }
   const cache = new Map<NodeId, Connectivity>()
   return (node) => {
@@ -230,6 +239,14 @@ export interface ElaboratedInput {
   readonly ancestry?: readonly DynamicAncestor[]
   /** Value not stored in node.values (a choice's dropdown: the chosen key). */
   readonly derivedValue?: Json
+  /** Declared record a field selector reads, retained when its field alone is promoted. */
+  readonly recordSelectionSource?: TypeExpr
+  /** Per-level views of one saved record-field selection, never extra inputs. */
+  readonly recordSelectionRows?: readonly {
+    readonly record: string
+    readonly value: Json
+    readonly options: readonly { readonly value: Json; readonly label: string }[]
+  }[]
   /** Member state to persist before writing or wiring this row. */
   readonly materialize?: readonly MaterializeFrame[]
   /** A field that declares `automatic` with nothing stored and no wire: the value in use. */
@@ -243,6 +260,8 @@ export interface ElaboratedInput {
   /** Direct user value edits are blocked; wires and action writes are unchanged. */
   readonly readOnly?: true
   readonly disabled?: true
+  /** Display-only unavailable row: no focus, activation or hover explanation. */
+  readonly inert?: true
   readonly disabledReason?: string
   /** Keys of the boxes the node draws around this row, outermost first. */
   readonly boxes?: readonly string[]
@@ -264,6 +283,8 @@ export interface ElaboratedInput {
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   /** Hidden lookup sources read while working out this field's presentation. */
   readonly lookupDependencies?: readonly LookupSite[]
+  /** A declared numeric constraint has no usable answer yet; stored corrections must wait. */
+  readonly numericConstraintsPending?: true
   /**
    * Not drawn because of where it sits: its `visible` is false, or a hidden
    * choice or group holds it. Its `spec.hidden` is set, but the run is sent
@@ -337,12 +358,16 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** The declared scope of this output's presentation formula. */
+  readonly mirrorContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
   readonly ancestry?: readonly DynamicAncestor[]
   /** False when this output takes no part in wiring: a member the document does not store. */
   readonly wireable?: false
+  /** A wired output outside the current interface: drawn inactive and delivers nothing. */
+  readonly kept?: string
   readonly materialize?: readonly MaterializeFrame[]
   readonly boxes?: readonly string[]
   /** Inside its member's box: the row's own label, drawn in place of the full name. */
@@ -584,7 +609,7 @@ export interface ElaboratedFormulaValue {
 }
 
 export interface ElaboratedInterface {
-  /** Ordered as the body declares; members appear in their stored order at their group's place. */
+  /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
   /** Active formula references, including pending lookup provenance and non-rendered state. */
   readonly formulaValues: Readonly<Record<string, ElaboratedFormulaValue>>
@@ -592,11 +617,15 @@ export interface ElaboratedInterface {
   readonly lookupDependencies?: readonly LookupSite[]
   /** Lookup sources of a row's structural and presentation formulas, by flattened row id. */
   readonly rowLookupDependencies?: Readonly<Record<string, readonly LookupSite[]>>
+  /** Node menu labels worked out in the same scope as body labels. */
+  readonly menu?: readonly { readonly id: string; readonly label: string }[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
-  /** Stored member keys of each group that is not a count group, in order: the run's member lists. */
+  /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
+  /** Display-only member order; unresolved or over-cap counts have no entry. */
+  readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -604,6 +633,8 @@ export interface ElaboratedInterface {
    * leader, with the start key the node shows for each (view mode only).
    */
   readonly unstoredChoices?: Readonly<Record<string, string>>
+  /** Declared record selections whose missing or path-only value needs a saved snapshot. */
+  readonly unstoredRecordSelections?: Readonly<Record<string, string>>
   /**
    * Groups that grow by hand and take part in the node with fewer stored
    * members than their minimum, with the members that reach it (view mode only).
@@ -735,6 +766,14 @@ export interface ElaborateOptions {
    */
   readonly lookupAnswers?: (lookup: string, args: readonly Json[]) => LookupAnswerState | undefined
   /**
+   * Already-authorized decoded answers held for the node's target engine,
+   * keyed by digest. Reading here must not start requests; an absent answer
+   * leaves its facts unknown. The host owns loading and failure diagnostics.
+   * JSON numbers for dimensions and frame counts become formula integers;
+   * rates and durations stay decimals, including integral rates and durations.
+   */
+  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
    * when its `visible` is false.
@@ -820,6 +859,8 @@ interface Scope {
   /** Inside an option or variant that is not chosen (dormant census only). */
   readonly dormant: boolean
   readonly inactiveOption?: true
+  /** A parent count is unresolved or exceeds the visible member cap. */
+  readonly mirrorUnavailable?: true
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -842,7 +883,7 @@ interface Scope {
 }
 
 const scopeType = (type: TypeExpr, member: string): TypeExpr => {
-  if (type.kind === 'variable') return { ...type, templateId: `${member}:${type.templateId}` }
+  if (type.kind === 'variable' || type.kind === 'record' && type.templateId !== undefined) return { ...type, templateId: `${member}:${type.templateId}` }
   if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => scopeType(element, member)) }
   if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: scopeType(type.element, member) }
   return type
@@ -1029,8 +1070,10 @@ function elaboratePass(
   /** Flattened ids of state rows, which a formula reads but the user does not edit as fields. */
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
+  const mirrorMembers: Record<string, string[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
+  const unstoredRecordSelections: Record<string, string> = {}
   const unstoredMinimums: Record<string, MaterializeFrame> = {}
   const constructs = new Set<string>()
   const groupPaths = new Set<string>()
@@ -1486,7 +1529,7 @@ function elaboratePass(
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
     })
-    for (const name of names.assets) for (const fact of ['filename', 'kind']) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
       if (unknown.has(name)) return undefined
       const reference = fixed.get(name)
       const constant = reference === undefined ? undefined : readFixedValue(reference)
@@ -1496,6 +1539,14 @@ function elaboratePass(
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       if (!isAssetRefValue(value)) return undefined
       if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
+      if (fact !== 'kind') {
+        const numeric = options.fileFacts?.(value.digest)?.[fact]
+        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
+        if (fact === 'width' || fact === 'height' || fact === 'frames') {
+          return Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined
+        }
+        return numeric
+      }
       if (value.mediaType === '') return undefined
       const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
       return kind === 'model' ? '3d' : kind ?? 'file'
@@ -1611,13 +1662,20 @@ function elaboratePass(
     if (value === undefined || typeof value === type) return value as string | boolean | undefined
     if (!isFormulaSpec(value)) return undefined
     const outcome = evaluate(value.formula, scope)
-    return outcome.kind === 'value' && typeof outcome.value === type ? outcome.value as string | boolean : undefined
+    return outcome.kind === 'value' && typeof outcome.value === type
+      ? outcome.value as string | boolean
+      : type === 'string' ? value.fallback : undefined
   }
 
-  /** A label: its literal or its formula's answer, else the id. */
+  /** Explicit labels stay authored; raw names are lowercase words, not stored ids. */
   const labelOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
     const label = answer(value, scope, 'string')
-    return label === undefined || label === '' ? id : label
+    return label === undefined || label === '' ? id.replaceAll('_', ' ').toLowerCase() : label
+  }
+
+  const headingOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
+    const label = labelOf(value, id, scope)
+    return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
   /**
@@ -1705,8 +1763,10 @@ function elaboratePass(
   const lookedWidget = (widget: WidgetSpec & { readonly looked: NonNullable<WidgetSpec['looked']> }, scope: Scope): {
     readonly widget: WidgetSpec
     readonly states: Partial<Record<LookedWidgetField, LookedState>>
+    readonly numericConstraintsPending: boolean
   } => {
     const states: Partial<Record<LookedWidgetField, LookedState>> = {}
+    let numericConstraintsPending = false
     const fields: Record<string, unknown> = { ...widget.options }
     let completions = widget.textCompletions
     const worked = new Set<LookedNumberField>()
@@ -1723,6 +1783,7 @@ function elaboratePass(
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
+        if (field !== 'options' && field !== 'completions') numericConstraintsPending = true
         if (field === 'offset') fields[OFFSET_UNKNOWN] = true
         continue
       }
@@ -1744,6 +1805,7 @@ function elaboratePass(
     const min = limitOf(fields['min'])
     const max = limitOf(fields['max'])
     if (min !== undefined && max !== undefined && min > max) {
+      numericConstraintsPending = true
       for (const field of ['min', 'max'] as const) {
         if (!worked.has(field)) continue
         delete fields[field]
@@ -1758,6 +1820,7 @@ function elaboratePass(
         ...(completions !== undefined ? { textCompletions: completions } : {}),
       },
       states,
+      numericConstraintsPending,
     }
   }
 
@@ -1765,11 +1828,11 @@ function elaboratePass(
 
   /**
    * Walk rows that are no longer part of the node for the ones a wire on
-   * their output keeps (as drawn only). The walk settles nothing and reports
+   * their output keeps. The walk settles nothing and reports
    * nothing: what it reads is not the node's.
    */
-  const keep = (walk: () => void): void => {
-    if (!view || census) return
+  const keep = (walk: () => void, duringCompile = false): void => {
+    if ((!view && !duringCompile) || census) return
     const reported = diagnostics.length
     const settledBefore = new Map(chosen)
     const constructsBefore = new Set(constructs)
@@ -1824,9 +1887,24 @@ function elaboratePass(
     else if (patch) items[at] = { ...announce, ...patch }
   }
 
+  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => ({
+    ...widget,
+    ...(widget.placeholder === undefined ? {} : {
+      // Empty suppresses the multiline view's ordinary label-as-hint default.
+      options: { ...widget.options, placeholder: answer(widget.placeholder, scope, 'string') ?? '' },
+    }),
+    ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
+    ...(widget.representations === undefined ? {} : {
+      representations: {
+        ...widget.representations,
+        representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+      },
+    }),
+  })
+
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
@@ -1834,7 +1912,7 @@ function elaboratePass(
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>(readingLookups)
     readingLookups = dependencies
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,
@@ -1854,6 +1932,7 @@ function elaboratePass(
     const lookupScope = row.lookupScope === undefined ? scope : { ...scope, formulaFrames: outerFrames(row.lookupScope) }
     const looked = declared?.looked === undefined ? undefined : lookedWidget({ ...declared, looked: declared.looked }, lookupScope)
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
+    if (spec.widget !== undefined) spec = { ...spec, widget: hintedWidget(spec.widget, lookupScope) }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.
     const sent = !(scope.ghost || scope.dormant || row.sent === false || row.unavailable !== undefined)
@@ -1882,6 +1961,7 @@ function elaboratePass(
       ...(boxedLabel ? { ownLabel: own } : {}),
       ...(looked !== undefined && Object.keys(looked.states).length > 0 ? { looked: looked.states } : {}),
       ...(dependencies.size ? { lookupDependencies: [...dependencies] } : {}),
+      ...(looked?.numericConstraintsPending ? { numericConstraintsPending: true as const } : {}),
       ...(hiddenByScope ? { hiddenByScope: true as const } : {}),
       ...(scope.hiddenByDeclaration ? { hiddenByDeclaration: true as const } : {}),
       ...extra,
@@ -1895,12 +1975,13 @@ function elaboratePass(
   }
 
   const emitOutput = (row: OutputSpec, path: string, scope: Scope, label?: string): void => {
-    if (scope.kept !== undefined) return
+    if (scope.kept !== undefined &&
+      (emittedOutputs.has(path) || !connectivity.isOutputConnected(path))) return
     if (!claim(emittedOutputs, activeOutputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -1915,6 +1996,8 @@ function elaboratePass(
       },
       ...common(scope),
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
+      ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
   }
@@ -2087,7 +2170,7 @@ function elaboratePass(
       const reason = enabled === false ? answer(row.disabledReason, scope, 'string') : undefined
       const tooltip = answer(row.tooltip, scope, 'string')
       item = {
-        kind: 'button', id, label: row.label, spec: row, ...placed,
+        kind: 'button', id, label: labelOf(row.label, row.id, scope), spec: row, ...placed,
         ...(enabled === false ? { enabled: false as const } : {}),
         ...(reason ? { disabledReason: reason } : {}),
         ...(tooltip ? { tooltip } : {}),
@@ -2105,13 +2188,13 @@ function elaboratePass(
       depth--
       return
     }
-    const label = answer(row.displayName, scope, 'string') || undefined
+    const label = headingOf(row.displayName, row.id, scope)
     if (!scope.hidden) push({
       kind: 'section',
       spec: {
         kind: 'section',
         id,
-        ...(label !== undefined ? { displayName: label } : {}),
+        displayName: label,
         ...(row.collapsedByDefault ? { collapsedByDefault: true } : {}),
         ...(row.openName === false ? { openName: false as const } : {}),
       },
@@ -2153,9 +2236,9 @@ function elaboratePass(
       })
       if (outcome.kind === 'value' && typeof outcome.value === 'string' && outcome.value !== '') return outcome.value
     }
-    if (group.keys.kind === 'named') return key
+    if (group.keys.kind === 'named') return labelOf(undefined, key, scope)
     const number = String(position + 1)
-    return group.keys.prefix === '' ? number : `${group.keys.prefix} ${number}`
+    return group.keys.prefix === '' ? number : `${labelOf(undefined, group.keys.prefix, scope)} ${number}`
   }
 
   const group = (row: GroupSpec, path: string, scope: Scope): void => {
@@ -2168,7 +2251,7 @@ function elaboratePass(
         id: groupBoxKey(path),
         box: 'group',
         construct: path,
-        label: literalText(row.displayName) ?? row.id,
+        label: headingOf(row.displayName, row.id, scope),
         ...(row.grows === 'button' ? { byHand: true as const } : {}),
         ...(row.maxMembers !== undefined ? { maxMembers: row.maxMembers } : {}),
         ...(row.reorderable === true && typeof row.grows === 'string' ? { reorderable: true as const } : {}),
@@ -2189,6 +2272,7 @@ function elaboratePass(
     const grows = row.grows
     let keys: string[]
     let storedCount: number
+    let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
@@ -2196,6 +2280,7 @@ function elaboratePass(
     if (typeof grows === 'object' && 'count' in grows) {
       const outcome = evaluate(grows.count, scope)
       const value = outcome.kind === 'value' ? outcome.value : undefined
+      mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
       let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
       count = Math.min(count, limit)
       keys = []
@@ -2227,6 +2312,9 @@ function elaboratePass(
       exhaust('elab.budget.members', `group members exceed ${budget.maxMembers}; elaboration stopped`)
       return
     }
+    if (mirrorAvailable && !scope.ghost && !scope.dormant && scope.kept === undefined) {
+      mirrorMembers[path] = [...keys]
+    }
 
     const holdsOutput = memberRowsOf(row).some(function holds(item: OptionRow): boolean {
       switch (item.kind) {
@@ -2241,7 +2329,8 @@ function elaboratePass(
     })
     // The worker rechecks the interface without evaluating count formulas.
     // Record every active group's keys, including output-only counted members.
-    if (!scope.ghost && !scope.dormant && storedCount > 0) {
+    const countedOutputs = typeof grows === 'object' && 'count' in grows && holdsOutput
+    if (!scope.ghost && !scope.dormant && (countedOutputs || storedCount > 0)) {
       outputMembers[path] = [...keys]
     }
     if (!scope.ghost && !scope.dormant && scope.kept === undefined && typeof grows === 'string') {
@@ -2262,6 +2351,9 @@ function elaboratePass(
       ...(row.keys.kind === 'numbered' ? { seq: keyPosition(row.keys, members.at(-1)!)! + 1 } : {}),
     })
 
+    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string' && schema.selector?.group !== path
+      ? new Map<string, ElaboratedItem[]>() : undefined
+    const membersStart = items.length
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
     /** Emit one member; returns whether it is in use (a stored value or a wire). */
     const member = (position: number, key: string, ghost: boolean, dormant = false): boolean => {
@@ -2275,6 +2367,8 @@ function elaboratePass(
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
+        ...(!mirrorAvailable ? { mirrorUnavailable: true as const } : {}),
+        ...(dormant && !census ? { kept: 'Outside the current count. Its wire gives nothing.' } : {}),
         origin: { kind: 'member', construct: path, ordinal: position, key, ...(ghost ? { ghost: true } : {}) },
         ancestry: [...scope.ancestry, {
           construct: path,
@@ -2311,7 +2405,7 @@ function elaboratePass(
             id: `member:${path}.${key}`,
             box: 'member',
             construct: path,
-            label,
+            label: label.charAt(0).toUpperCase() + label.slice(1),
             member: key,
             ordinal: position,
             ...(ghost ? { ghost: true as const } : {}),
@@ -2333,6 +2427,7 @@ function elaboratePass(
           ...boxed(scope),
         })
       }
+      namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
         (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
@@ -2381,6 +2476,12 @@ function elaboratePass(
     for (const [index, key] of offered.entries()) {
       if (halted) return
       member(storedCount + index, key, true)
+    }
+    // Reorder complete member chunks only after emission, preserving stored
+    // ordinals, formula evaluation order and the spare's materialization frames.
+    if (namedItems && row.keys.kind === 'named') {
+      items.splice(membersStart, items.length - membersStart,
+        ...row.keys.names.flatMap((key) => namedItems.get(key) ?? []))
     }
     if (grows === 'button' && !scope.ghost && !scope.hidden && storedCount + offered.length < limit) {
       const key = fresh()
@@ -2447,7 +2548,7 @@ function elaboratePass(
         if (earlier === undefined || (earlier.dormant && !scope.dormant)) {
           report('elab.combo.removedOption',
             `option '${storedKey}' of '${literalText(row.displayName) ?? row.id}' is no longer in the pack. It is now ${key === undefined ? 'none' : `'${key}'`}. The old values are kept.`,
-            path, 'warning', { construct: path, selected: key ?? null })
+            path, 'warning', { construct: path, selected: key ?? null, removed: storedKey, row: literalText(row.displayName) ?? row.id })
           if (earlier !== undefined) diagnostics.splice(earlier.index, 1, diagnostics.pop()!)
           unknownChoices.set(path, { index: earlier?.index ?? diagnostics.length - 1, dormant: scope.dormant === true })
         }
@@ -2545,7 +2646,7 @@ function elaboratePass(
           id: `option:${path}`,
           box: 'option',
           construct: path,
-          label: option.label ?? option.key,
+          label: headingOf(option.label, option.key, scope),
           ...boxed(scope),
         }, fill)
       } else {
@@ -2620,7 +2721,7 @@ function elaboratePass(
       // A stored variant the pack no longer has is no pick; opening clears it.
       report('elab.slot.removedVariant',
         `variant '${key}' of '${literalText(row.displayName) ?? row.id}' is no longer in the pack. ${row.required ? 'Pick a variant before running.' : 'Nothing is selected now.'} The old values are kept.`,
-        path, 'warning', { construct: path, selected: null })
+        path, 'warning', { construct: path, selected: null, removed: key, row: literalText(row.displayName) ?? row.id })
     }
     if (variant === undefined && row.required && !view && !scope.ghost && !scope.dormant) {
       report('prompt.missing_dynamic_choice', `required type choice '${path}' has no stored variant`, path)
@@ -2812,7 +2913,142 @@ function elaboratePass(
     })
   }
 
-  const project = (type: TypeExpr): TypeExpr => {
+  const projectRecord = (inputId: string, source: TypeExpr | undefined, onRemoved?: (message?: string) => void): TypeExpr | undefined => {
+    let selector = items.find((item) => item.kind === 'input' && item.spec.id === inputId)
+    if (source?.kind === 'record' && selector?.kind === 'input') {
+      const index = items.indexOf(selector)
+      selector = { ...selector, recordSelectionSource: source }
+      items[index] = selector
+    }
+    const stored = Object.hasOwn(node.values, inputId) ? node.values[inputId]
+      : selector?.kind === 'input' ? readWhenUnset(selector.spec) : undefined
+    try {
+      if (source?.kind !== 'record' || typeof stored !== 'string' || linked(inputId)) throw new Error('Record selection requires a declared record and a stored field path.')
+      const selection: unknown = JSON.parse(stored)
+      const saved = typeof selection === 'object' && selection !== null && !Array.isArray(selection)
+        ? selection as Record<string, unknown> : undefined
+      const path = saved === undefined && Array.isArray(selection) && selection.length === 0 && source.fields.length > 0
+        ? [[...source.fields].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)[0]!.id]
+        : saved === undefined ? selection : saved['path']
+      if (saved === undefined && Array.isArray(path) && path.length === 0 && source.fields.length === 0) {
+        if (selector?.kind === 'input' && selector.spec.widget !== undefined) {
+          const options = { ...selector.spec.widget.options }
+          delete options['options']
+          items[items.indexOf(selector)] = { ...selector, disabled: true, inert: true, derivedValue: '', spec: {
+            ...selector.spec, widget: { ...selector.spec.widget, options: { ...options, placeholder: t('canvas.record.noFields') } },
+          } }
+        }
+        onRemoved?.()
+        return { kind: 'wildcard' }
+      }
+      if (!Array.isArray(path) || path.length === 0 || !path.every((key) => typeof key === 'string' && key !== '')) throw new Error('Record selection requires a nonempty path of stable field IDs.')
+      const oldType = saved === undefined ? undefined : typeExprFromDinksterWire(saved['type'])
+      if (oldType !== undefined && canonicalTypeIdOf(oldType) === undefined) throw new Error('Saved record selection requires a resolved type.')
+      if (saved !== undefined && typeof saved['name'] !== 'string') throw new Error('Saved record selection requires a field name.')
+      let current: TypeExpr | undefined = source
+      const names: string[] = []
+      for (const key of path) {
+        const field: RecordField | undefined = current?.kind === 'record' ? current.fields.find((field) => field.id === key) : undefined
+        if (field !== undefined) names.push(field.name)
+        current = field?.type
+      }
+      const fits = current !== undefined && (oldType === undefined || recordFieldTypeFits(current, oldType))
+      if (selector?.kind === 'input' && selector.spec.widget !== undefined) {
+        const widget = selector.spec.widget
+        const choices = normalizedComboOptions(widget)
+        const matching = choices.find((option) => {
+          if (typeof option.value !== 'string') return false
+          try {
+            const candidate = JSON.parse(option.value)
+            if (candidate === null || Array.isArray(candidate) || typeof candidate.name !== 'string' || !Array.isArray(candidate.path)) return false
+            const declared = typeExprFromDinksterWire(candidate.type)
+            return current !== undefined && recordFieldTypeFits(current, declared) && recordFieldTypeFits(declared, current) &&
+              candidate.path.length === path.length && candidate.path.every((key: unknown, index: number) => key === path[index])
+          } catch { return false }
+        })
+        if (!census && view && fits && (saved === undefined || !Object.hasOwn(node.values, inputId)) && typeof matching?.value === 'string') {
+          unstoredRecordSelections[inputId] = matching.value
+        }
+        if (fits || oldType !== undefined) {
+          const label = fits ? names.join(' / ') : `${saved!['name']} (removed)`
+          const shown = { value: stored, label }
+          const presented = fits && matching !== undefined
+            ? choices.map((option) => option === matching ? shown : option)
+            : [...choices.filter((option) => option.value !== stored), shown]
+          const candidates = choices.flatMap((option) => {
+            if (typeof option.value !== 'string') return []
+            try {
+              const candidate = JSON.parse(option.value)
+              return Array.isArray(candidate.path) && typeof candidate.name === 'string'
+                ? [{ ...option, path: candidate.path as string[] }] : []
+            } catch { return [] }
+          })
+          const rows: NonNullable<ElaboratedInput['recordSelectionRows']>[number][] = []
+          let record: TypeExpr = source
+          let recordName = source.name
+          let parent: Json = stored
+          for (let depth = 0; record.kind === 'record'; depth++) {
+            const prefix = path.slice(0, depth)
+            const options: { value: Json; label: string }[] = candidates.filter((candidate) => candidate.path.length === depth + 1 &&
+              prefix.every((key, index) => key === candidate.path[index]))
+              .map((candidate) => ({ value: candidate.value, label: record.kind === 'record'
+                ? record.fields.find((field) => field.id === candidate.path[depth])?.name ?? candidate.label : candidate.label }))
+            if (depth > 0) options.unshift({ value: parent, label: t('canvas.record.wholeRecord') })
+            const field: RecordField | undefined = record.fields.find((field) => field.id === path[depth])
+            const selected = options.find((option) => {
+              if (typeof option.value !== 'string') return false
+              try { return JSON.parse(option.value).path[depth] === path[depth] } catch { return false }
+            })
+            let value: Json = selected?.value ?? parent
+            if (depth < path.length && (field === undefined || field.type.kind !== 'record' || depth === path.length - 1)) {
+              const oldName = String(saved?.['name'] ?? names.join(' / ')).split(' / ').slice(depth).join(' / ')
+              const final = { value: stored, label: fits ? field!.name : `${oldName} (removed)` }
+              const at = options.findIndex((option) => fits ? option === selected : option.value === stored)
+              if (at >= 0) options[at] = final
+              else options.push(final)
+              value = stored
+            }
+            rows.push({ record: recordName, value, options })
+            if (field === undefined || depth >= path.length || field.type.kind !== 'record' || !fits && depth === path.length - 1) break
+            parent = value
+            record = field.type
+            recordName = field.name
+          }
+          const index = items.indexOf(selector)
+          const declaredDefault = readWhenUnset(selector.spec)
+          let defaultValue = declaredDefault
+          if (typeof declaredDefault === 'string') {
+            try {
+              const declared = JSON.parse(declaredDefault)
+              const defaultPath = Array.isArray(declared) ? declared : declared.path
+              defaultValue = candidates.find((candidate) => Array.isArray(defaultPath) &&
+                candidate.path.length === defaultPath.length && candidate.path.every((key, depth) => key === defaultPath[depth]))?.value ?? declaredDefault
+            } catch { /* A malformed declaration keeps its ordinary validation problem. */ }
+          }
+          items[index] = { ...selector, ...(Array.isArray(widget.options['options']) ? { recordSelectionRows: rows } : {}),
+            spec: { ...selector.spec, widget: { ...widget, default: defaultValue, options: { ...widget.options, options: presented } } } }
+        }
+      }
+      if (fits) return current!
+      if (oldType === undefined) throw new Error('The selected record field is no longer declared.')
+      const message = current === undefined ? `Record field '${saved!['name']}' was removed.`
+        : `Record field '${saved!['name']}' changed type from ${canonicalTypeIdOf(oldType)} to ${canonicalTypeIdOf(current)}.`
+      diagnostics.push(diag('warning', 'schema', 'record-field-removed', message, {
+        ...(options.nodeId === undefined ? {} : { anchor: { port: { node: options.nodeId, port: asPortId(inputId) } } }),
+        data: { input: inputId, oldType, ...(current === undefined ? {} : { newType: current }) },
+      }))
+      onRemoved?.(message)
+      return oldType
+    } catch (error) {
+      report('elab.record.selection', error instanceof Error ? error.message : 'Invalid record field selection.', inputId)
+      return undefined
+    }
+  }
+  const project = (type: TypeExpr, onRemoved?: (message?: string) => void): TypeExpr => {
+    if (type.kind === 'record_field') {
+      const source = items.find((item) => item.kind === 'input' && item.spec.id === type.input)
+      return projectRecord(type.index, source?.kind === 'input' ? source.spec.type : undefined, onRemoved) ?? type
+    }
     if (type.kind === 'tuple_element') {
       const input = items.find((item) => item.kind === 'input' && item.spec.id === type.input)
       const element = type.element ?? (input?.kind === 'input' ? input.spec.type : undefined)
@@ -2827,12 +3063,29 @@ function elaboratePass(
       }
       return { kind: 'tuple_element', element, index }
     }
-    if (type.kind === 'tuple') return { ...type, elements: type.elements.map(project) }
-    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: project(type.element) }
+    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => project(element, onRemoved)) }
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: project(type.element, onRemoved) }
     return type
   }
   for (const [index, item] of items.entries()) {
-    if (item.kind === 'output') items[index] = { ...item, spec: { ...item.spec, type: project(item.spec.type) } }
+    if (item.kind === 'output') {
+      let kept: string | undefined
+      const type = project(item.spec.type, (message) => { if (message !== undefined) kept = message })
+      items[index] = { ...item, spec: { ...item.spec, type,
+        ...(kept === undefined ? {} : { optional: true, ...(!connectivity.isOutputConnected(item.address.port) ? { hidden: true as const } : {}) }),
+      }, ...(kept === undefined ? {} : { kept }) }
+    }
+    else if (item.kind === 'input' && item.spec.type.kind === 'record_field') {
+      let removed = false
+      const type = project(item.spec.type, () => { removed = true })
+      const widget = item.spec.widget ?? primitiveWidgetFor(type, item.spec.ext?.['default'])
+      items[index] = { ...item, spec: { ...item.spec, type,
+        ...(widget === undefined ? {} : { widget }), ...(removed ? { optional: true } : {}),
+      } }
+    }
+    else if (item.kind === 'input' && item.spec.recordSelectionSource !== undefined) {
+      projectRecord(item.spec.id, item.spec.recordSelectionSource)
+    }
   }
 
   const chunkSafe = schema.chunkSafe
@@ -2880,7 +3133,7 @@ function elaboratePass(
     }
     useLookups(dependencies)
     if (outcome.state === 'default') {
-      const shown = typeof outcome.value === 'string' ? outcome.value : JSON.stringify(outcome.value)
+      const shown = formatReadOnlyValue(outcome.value)
       diagnostics.push(diag('warning', 'schema', 'automatic.default',
         `Could not work out ${item.spec.displayName ?? item.spec.id}. Using the default, ${shown}.`, {
           ...(options.nodeId !== undefined ? { anchor: { port: { node: options.nodeId, port: asPortId(item.address.port) } } } : {}),
@@ -2907,14 +3160,17 @@ function elaboratePass(
     formulaValues,
     ...(lookupDependencies.size ? { lookupDependencies: [...lookupDependencies] } : {}),
     ...(Object.keys(rowLookupDependencies).length ? { rowLookupDependencies } : {}),
+    ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
     ...(chunkSafe && covered ? { chunkSafe: {
       inputs: chunkSafe.inputs.filter((id) => items.some((item) => item.kind === 'input' && item.apiName === id)),
       outputs: chunkSafe.outputs,
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
+    ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
+    ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),
     ...(Object.keys(unstoredMinimums).length > 0 ? { unstoredMinimums } : {}),
     constructs: [...constructs],
     groups: [...constructs].filter((path) => groupPaths.has(path)),

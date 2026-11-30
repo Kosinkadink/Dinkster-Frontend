@@ -1,0 +1,322 @@
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { formatByteSize, uuidv4 } from '@dinkster/core'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { createFolderChooser } from './ChooseFolder.js'
+import { desktopBridge, type WslStatus } from './desktop-bridge.js'
+import { windowBarPlatform } from './ShellChrome.js'
+import { createWslJob, WslJobProgress } from './wsl-job.js'
+import { useAppMessage } from './locale.js'
+import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
+import './styles/setup.css'
+
+export type SetupStatus = 'not-set-up' | 'setting-up'
+
+/** The projects page and empty editor use the same process-owned setup job. */
+export function SetupForm(props: {
+  readonly surface: 'projects' | 'editor'
+  readonly onInstallation?: (installation: NonNullable<SetupJob['installation']>) => void
+  readonly onStatusChange?: ((status: SetupStatus | undefined) => void) | undefined
+}) {
+  const message = useAppMessage()
+  const setup = createSetupController({
+    onInstallation: (installation) => props.onInstallation?.(installation),
+  })
+  const bridge = desktopBridge()
+  const platform = windowBarPlatform(() => document.documentElement)
+  const wslSupported = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
+  const [host, setHost] = createSignal('windows')
+  const [wslStatus, setWslStatus] = createSignal<WslStatus>()
+  const [wslRoot, setWslRoot] = createSignal<string>()
+  const [hostChanging, setHostChanging] = createSignal(false)
+  const [hostError, setHostError] = createSignal(false)
+  let windowsQuery: SetupQuery = {}
+  let wslId: string | undefined
+  let disposed = false
+  onCleanup(() => { disposed = true })
+  const checkWsl = async () => {
+    if (hostChanging()) return
+    setHostChanging(true)
+    setHostError(false)
+    setWslRoot(undefined)
+    try {
+      const status = await bridge!.wslStatus!()
+      if (disposed) return
+      setWslStatus(status)
+      if (status.ready) {
+        wslId ??= uuidv4()
+        const root = await bridge!.wslProjectRoot!(wslId)
+        if (disposed) return
+        setWslRoot(root)
+        await setup.refresh({ root })
+      }
+    } catch {
+      if (!disposed) setHostError(true)
+    } finally {
+      if (!disposed) setHostChanging(false)
+    }
+  }
+  const preparation = createWslJob(bridge, 'prepare', () => { void checkWsl() })
+  const [startErrorDismissed, setStartErrorDismissed] = createSignal(false)
+  createEffect(() => { if (!preparation.failedRead()) setStartErrorDismissed(false) })
+  if (preparation.busy()) {
+    setHost('wsl')
+    void checkWsl()
+  }
+  const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
+  const isWsl = () => host() === 'wsl' || wslSetupJob()
+  const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)
+  const changeHost = async (next: string) => {
+    if (busy() || !canChange() || next === host()) return
+    if (next === 'wsl') {
+      const plan = setup.plan()!
+      windowsQuery = { root: plan.root, channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) }
+      setHost('wsl')
+      await checkWsl()
+    } else {
+      setHost('windows')
+      setHostChanging(true)
+      setHostError(false)
+      await setup.refresh(windowsQuery)
+      if (!disposed) setHostChanging(false)
+    }
+  }
+  createEffect(() => {
+    props.onStatusChange?.(setupJobActive(setup.job()) ? 'setting-up' : 'not-set-up')
+    onCleanup(() => props.onStatusChange?.(undefined))
+  })
+  const folderChooser = createFolderChooser()
+  const [typedRoot, setTypedRoot] = createSignal<string>()
+  createEffect(() => setTypedRoot(setup.plan()?.root))
+  const [folderBusy, setFolderBusy] = createSignal(false)
+  const [folderError, setFolderError] = createSignal<string>()
+  const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
+  const busy = () => setup.changing() || setup.planning() || setupJobActive(setup.job()) || folderBusy() || hostChanging() || preparation.busy()
+  const canChange = () => !setupJobActive(setup.job()) && setup.job()?.state !== 'completed'
+  const variant = () => setupJobActive(setup.job()) ? setup.job()!.variant : setup.plan()?.variant
+  const choice = () => setup.plan()?.choices?.find((choice) => choice.variant === variant())
+  const graphicsVendor = () => setupJobActive(setup.job()) ? choice()?.vendor : setup.plan()?.graphicsVendor
+  const buildLabel = () => {
+    const plan = setup.plan()
+    const job = setup.job()
+    return setupJobActive(job) && job!.variant !== plan?.variant
+      ? plan?.choices?.find((choice) => choice.variant === job!.variant)?.label
+      : plan?.buildLabel
+  }
+  const cardNames = () => {
+    const plan = setup.plan()
+    if (graphicsVendor() === null) return []
+    const assigned = choice()?.gpus ?? (variant() === plan?.variant ? plan?.gpus : undefined)
+    const counts = new Map<string, number>()
+    for (const card of plan?.detectedCards ?? []) {
+      if (!assigned?.includes(card.id) || (graphicsVendor() && (card.vendor ?? 'nvidia') !== graphicsVendor())) continue
+      counts.set(card.name, (counts.get(card.name) ?? 0) + 1)
+    }
+    return [...counts].map(([name, count]) => count > 1 ? `${count} x ${name}` : name)
+  }
+  const repairable = () => setup.plan()?.unusableCards?.some((card) =>
+    card.reason === 'driver-too-old' || card.reason === 'detection-tool-missing' || card.reason === 'detection-tool-failed') ?? false
+  const graphicsSelected = () => Boolean(graphicsVendor())
+  const graphicsWarning = () => !graphicsSelected() && Boolean(setup.plan()?.unusableCards?.length)
+  const cpuChoice = () => setup.plan()?.choices?.find((choice) => choice.vendor === null)
+  const cardLines = (description: boolean) => {
+    const groups = new Map<string, { card: UnusableGraphicsCard; count: number }>()
+    for (const card of setup.plan()?.unusableCards ?? []) {
+      if (description && card.reason === 'no-published-build') continue
+      const key = JSON.stringify([card.name, card.vendor, card.reason, card.minimumDriver, card.driver, card.tool])
+      const group = groups.get(key)
+      if (group) group.count++
+      else groups.set(key, { card, count: 1 })
+    }
+    return [...groups.values()].map(({ card, count }) => {
+      const vendor = card.vendor ? { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel' }[card.vendor] : ''
+      const name = card.name || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
+      const params = {
+        name: count > 1 ? `${count} x ${name}` : name,
+        vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
+        system: message(`setup.graphics.system.${setup.plan()?.system}`),
+      }
+      const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason
+      const suffix = !vendor && reason === 'no-published-build' ? '-unknown'
+        : !description && reason === 'driver-too-old' && card.driver ? '-known' : ''
+      return message(`setup.graphics.${description ? 'unused' : 'warning'}.${reason}${suffix}`, params)
+    })
+  }
+  const checkAgain = () => {
+    const plan = setup.plan()!
+    void setup.refresh(graphicsWarning() && repairable() ? { root: plan.root, channel: plan.channel } : undefined)
+  }
+  const download = () => {
+    const plan = setup.plan()!
+    return plan.downloadBytes !== null ? formatByteSize(plan.downloadBytes)
+      : plan.downloadEstimate ? message('setup.estimatedBytes', { size: formatByteSize(plan.downloadEstimate.bytes) })
+      : plan.runtimeDownloadBytes !== null ? message('setup.runtimeBytes', { size: formatByteSize(plan.runtimeDownloadBytes) })
+      : undefined
+  }
+  const replanRoot = async (root: string) => {
+    const plan = setup.plan()!
+    await setup.refresh({ root, channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) })
+  }
+  const chooseFolder = async () => {
+    setFolderError(undefined)
+    setFolderBusy(true)
+    try {
+      const selected = await folderChooser.choose(setup.plan()!.root)
+      if (selected) await replanRoot(selected)
+    } catch (failure) {
+      setFolderError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setFolderBusy(false)
+    }
+  }
+  const jobLine = () => {
+    const job = setup.job()!
+    return message(`setup.state.${job.state}`)
+  }
+  const progress = () => {
+    const value = setup.job()?.progress
+    if (!value) return undefined
+    const key = `setup.stage.${value.stage}`
+    const translated = message(key)
+    const stage = translated === key ? message('setup.stage.unknown') : translated
+    if (value.unit !== 'bytes') return stage
+    const completed = formatByteSize(value.completed)
+    return value.total === null ? message('setup.progressMeasured', { stage, completed })
+      : message('setup.progressTotal', { stage, completed, total: formatByteSize(value.total) })
+  }
+  const progressValue = () => {
+    const value = setup.job()?.progress
+    return value?.unit === 'bytes' && value.total !== null && value.total > 0
+      ? Math.min(1, Math.max(0, value.completed / value.total)) : undefined
+  }
+
+  return (
+    <div class="setup-host" data-surface={props.surface} data-testid="setup-form">
+      <ProductPageLoad page={setup.page} read={() => setup.readPlan()} loadingLabel={message('setup.loading')} arrival="fade">
+      <Show when={setup.plan()}>
+        {(plan) => <section class="setup-form">
+          <Show when={props.surface === 'editor'}><ProductBrandMark /></Show>
+          <Show when={props.surface === 'projects'} fallback={<h1 class="dinkster-title">{message('setup.editorTitle')}</h1>}>
+            <ProductProjectHeader title={message('projects.setup.title')} />
+          </Show>
+          <div class="setup-facts">
+          <ProductPanel fill="quiet">
+          <div class="dinkster-stack">
+          <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
+            <ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
+              { value: 'windows', label: 'Windows', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
+              { value: 'wsl', label: 'WSL2', disabled: busy() || !canChange() ? message('wsl.hostBusy') : undefined },
+            ]} onChange={(value) => { void changeHost(value) }} />
+          }</ProductField></Show>
+          <Show when={host() === 'wsl'}>
+            <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
+            <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
+              <Show when={wslStatus()!.available} fallback={<>
+                <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
+                <p class="dinkster-description">{wslStatus()!.detail}</p>
+                <div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div>
+              </>}>
+                <p>{message('wsl.prepareDescription')}</p>
+                <Show when={!preparation.busy()}><div class="dinkster-actions"><ProductButton disabled={busy()} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
+              </Show>
+            </Show>
+            <WslJobProgress control={preparation} />
+            <Show when={preparation.failedRead() && !preparation.job()} fallback={
+              <Show when={hostError() || preparation.failedRead()}><ProductPanelMessage tone="error" message={message('wsl.operationReadFailed')} action={
+                <ProductTextButton label={message('common.tryAgain')} disabled={hostChanging()} onClick={() => {
+                  if (preparation.failedRead() && preparation.job()) preparation.retry()
+                  else void checkWsl()
+                }} />
+              } /></Show>
+            }>
+              <Show when={!startErrorDismissed()}><ProductErrorBanner onDismiss={() => setStartErrorDismissed(true)}>
+                {message('wsl.readFailed')}
+                <ProductTextButton label={message('setup.retry')} disabled={hostChanging()} onClick={() => { void checkWsl() }} />
+              </ProductErrorBanner></Show>
+            </Show>
+          </Show>
+          <Show when={hostReady()}>
+          <ProductField label={message('setup.folder')} layout="responsive">{(attributes) =>
+            <div class="dinkster-stack"><ProductPathInput {...attributes} aria-label={message('setup.folder')} value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} disabled={busy()}
+              readOnly={isWsl() || folderChooser.available() || !canChange()}
+              onInput={(event) => setTypedRoot(event.currentTarget.value)}
+              onChange={(event) => {
+                const root = event.currentTarget.value.trim()
+                setTypedRoot(root)
+                if (!root || root === plan().root) return
+                setFolderBusy(true)
+                void replanRoot(root).finally(() => setFolderBusy(false))
+              }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /><Show when={!isWsl() && canChange() && folderChooser.available()}><ProductTextButton label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /></Show></div>
+          }</ProductField>
+          <Show when={isWsl()}><p class="dinkster-description">{message('wsl.folderDescription')}</p></Show>
+          </Show>
+          </div>
+          </ProductPanel>
+          <Show when={hostReady()}>
+          <ProductPanel fill="quiet">
+          <dl class="setup-facts-rows">
+            <Show when={plan().buildLabel || graphicsWarning() || setupJobActive(setup.job())}><dt>{message('setup.build')}</dt>
+            <dd><div>
+              <Show when={buildLabel()} fallback={<Show when={!variant()}><span class="dinkster-description">{message('setup.notChosen')}</span></Show>}>{(label) => <span>{label()}</span>}</Show>
+              <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
+              <Show when={graphicsSelected()}><For each={cardLines(true)}>{(line) => <p class="dinkster-description">{line}</p>}</For></Show>
+            </div>
+              <Show when={canChange() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
+                label: choice.label,
+                description: choice.reason,
+                checked: choice.variant === plan().variant,
+                disabled: busy(),
+                onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
+              }))} /></Show>
+            </dd></Show>
+            <Show when={download()}>{(size) => <><dt>{message('setup.download')}</dt><dd><span>{message('setup.downloadSpace', { size: size(), free: formatByteSize(plan().freeBytes) })}</span></dd></>}</Show>
+          </dl>
+          <Show when={variant() === plan().variant && plan().buildDetails}>{(details) =>
+            <ProductDisclosure title={message('setup.details')}>
+              <ProductFacts label={message('setup.buildVersions')} items={[
+                { label: message('setup.python'), value: details().python },
+                { label: message('setup.pytorch'), value: details().pytorch },
+                { label: message('setup.cuda'), value: details().cuda ?? message('setup.cudaNotUsed') },
+                { label: message('shell.applicationTitle'), value: details().dinkster },
+              ]} />
+            </ProductDisclosure>
+          }</Show>
+          </ProductPanel>
+          </Show>
+          </div>
+          <Show when={hostReady() && graphicsWarning()}><ProductNotice tone="warning" detail={
+            <For each={cardLines(false)}>{(line) => <span class="dinkster-message-detail">{line}</span>}</For>
+          }>
+            {message(repairable() ? plan().variant ? 'setup.graphics.cpuRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
+          </ProductNotice></Show>
+          <Show when={setup.job()}><div class="setup-job" role="status">
+            <strong>{jobLine()}</strong>
+            <Show when={setupJobActive(setup.job())}><ProductProgress label={progress() ?? jobLine()} value={progressValue()} /></Show>
+            <Show when={setupJobActive(setup.job()) && progress()}><p class="dinkster-description">{progress()}</p></Show>
+          </div></Show>
+          <Show when={hostReady() && plan().refusal}>{(refusal) => <ProductNotice tone="warning"
+            detail={refusal().code === 'library-held' ? message('setup.libraryHeldAction') : undefined}>
+            <Show when={refusal().code === 'library-held'} fallback={refusal().message}>
+              {message('setup.libraryHeld')}
+            </Show>
+          </ProductNotice>}</Show>
+          <Show when={hostReady() && !plan().refusal && !setupJobActive(setup.job()) && plan().downloadBytes === null && plan().downloadEstimate && plan().downloadEstimate!.bytes > plan().freeBytes}>
+            <ProductNotice tone="warning">{message('setup.estimatedSpaceWarning', { size: formatByteSize(plan().downloadEstimate!.bytes), free: formatByteSize(plan().freeBytes) })}</ProductNotice>
+          </Show>
+          <Show when={problem()}><ProductNotice tone="error">{problem()}</ProductNotice></Show>
+          <div class="dinkster-actions setup-actions">
+            <Show when={setupJobActive(setup.job())} fallback={
+              <>
+                <Show when={hostReady() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton disabled={busy()} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
+                <Show when={hostReady() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton disabled={busy()} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
+                <Show when={(host() === 'wsl' || plan().variant && !plan().refusal) && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!hostReady() || !setup.canStart() || busy() || typedRoot() !== plan().root} onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+              </>
+            }><ProductButton disabled={setup.changing() || setup.job()?.state === 'cancelling'} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show>
+          </div>
+          <Show when={props.surface === 'editor' && setup.job()?.state !== 'completed'}><p class="dinkster-description">{message('setup.editorNote')}</p></Show>
+        </section>}
+      </Show>
+      </ProductPageLoad>
+      <folderChooser.Dialog />
+    </div>
+  )
+}

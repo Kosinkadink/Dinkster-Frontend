@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { render } from 'solid-js/web'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Markdown } from '../src/help/Markdown.js'
 import { parseMarkdown } from '../src/help/markdownParser.js'
 
@@ -79,20 +79,12 @@ caption = "Valid video"
     expect(host.textContent).toContain('Valid video')
   })
 
-  it('renders a template action only when the host supplies one', () => {
+  it('renders example blocks as ordinary code', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const blocks = parseMarkdown('```dinkster-example\ntemplate = "map-and-gather"\ncaption = "Try the workflow"\n```')
     dispose = render(() => <Markdown blocks={blocks} />, host)
     expect(host.querySelector('button')).toBeNull()
     expect(host.textContent).toContain('template = "map-and-gather"')
-
-    dispose()
-    const open = vi.fn()
-    dispose = render(() => <Markdown blocks={blocks} templateAction={{ label: 'Open template', open }} />, host)
-    const button = host.querySelector('button')!
-    expect(host.textContent).toContain('Try the workflow')
-    button.click()
-    expect(open).toHaveBeenCalledWith('map-and-gather')
   })
 })
