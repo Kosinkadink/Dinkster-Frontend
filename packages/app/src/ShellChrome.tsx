@@ -57,8 +57,6 @@ export function ActivityBarButton(props: {
   readonly panelId?: string | undefined
   readonly testId?: string | undefined
   readonly class?: string | undefined
-  /** Drawn unavailable: it keeps its tooltip, which says why, and does nothing when pressed. */
-  readonly unavailable?: boolean | undefined
   readonly onActivate: () => void
 }) {
   const tooltip = () => props.tooltip !== props.label
@@ -74,8 +72,7 @@ export function ActivityBarButton(props: {
       data-tooltip-immediate="true"
       aria-label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
       aria-pressed={props.pressed}
-      aria-disabled={props.unavailable ? 'true' : undefined}
-      onClick={() => { if (!props.unavailable) props.onActivate() }}
+      onClick={props.onActivate}
     >
       <span class="sidebar-button-icon" aria-hidden="true"><Icon icon={props.icon ?? PanelLeft} /></span>
     </button>

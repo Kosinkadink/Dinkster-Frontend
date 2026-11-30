@@ -52,7 +52,7 @@ import {
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '@dinkster/ui'
-import { bindLocale, useAppMessage } from '../locale.js'
+import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
@@ -73,7 +73,6 @@ import { templateCollectionSource, type TemplateCollectionRef } from '../collect
 import { RemoteTemplateCatalog } from '../template-catalog.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../settings.js'
 import { registerAppSettings } from '../app-settings.js'
-import { bindTheme } from '../theme.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
@@ -357,8 +356,17 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   onMount(() => {
     const detach = attachDomTooltips(frame, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
-    const disposeTheme = bindTheme(settings)
-    const disposeLocale = bindLocale(settings, document.documentElement, navigator.language)
+    let locale = settings.get<string>('dinkster.locale')
+    let theme = settings.get<string>('dinkster.theme')
+    const publishAppearance = settings.changed.subscribe(() => {
+      const nextLocale = settings.get<string>('dinkster.locale')
+      const nextTheme = settings.get<string>('dinkster.theme')
+      if (nextLocale === locale && nextTheme === theme) return
+      locale = nextLocale
+      theme = nextTheme
+      // Boot owns appearance, including the desktop's automatic language.
+      window.dispatchEvent(new StorageEvent('storage', { key: SETTINGS_STORAGE_KEY }))
+    })
     const receiveStorage = (event: StorageEvent) => settings.refreshFromStorage(event.key)
     const shortcut = (event: KeyboardEvent): void => {
       if (props.shell.view().kind !== 'projects' || event.defaultPrevented || settingsOpen()) return
@@ -372,8 +380,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
     onCleanup(() => {
       detach()
       unsubscribe()
-      disposeTheme()
-      disposeLocale()
+      publishAppearance()
       window.removeEventListener('storage', receiveStorage)
       window.removeEventListener('keydown', shortcut)
     })
