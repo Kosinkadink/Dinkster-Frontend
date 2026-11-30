@@ -8,8 +8,7 @@ import Download from 'lucide-solid/icons/download'
 import Star from 'lucide-solid/icons/star'
 import Lock from 'lucide-solid/icons/lock'
 import Plus from 'lucide-solid/icons/plus'
-import CircleAlert from 'lucide-solid/icons/circle-alert'
-import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -365,7 +364,7 @@ export function StorageFolders(props: {
     actionLabel={message(leaving()?.saving ? 'storagePanel.stopSavingAction' : 'projectFolders.remove')} intent={leaving()?.saving ? 'remove' : 'neutral'} surface="inherit" pending={busy()}
     disabled={!model && id === settings()?.outputMount && !replacements(id).some((row) => row.id === replacement())}
     onCancel={() => { setError(''); setLeaving(undefined) }} onConfirm={leave}>
-    <Show when={!model && id === settings()?.outputMount} fallback={<Show when={error()}><p class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{message(leaving()?.saving ? 'storagePanel.accessFailed' : 'storagePanel.stopFailed', { folder: id, reason: error() })}</p></Show>}>
+    <Show when={!model && id === settings()?.outputMount} fallback={<Show when={error()}><ProductFieldError>{message(leaving()?.saving ? 'storagePanel.accessFailed' : 'storagePanel.stopFailed', { folder: id, reason: error() })}</ProductFieldError></Show>}>
       <Show when={replacements(id).length > 0} fallback={<p class="dinkster-description">{message('storagePanel.noReplacement')}</p>}>
         <ProductField label={message('storagePanel.replacement')} error={error() ? message(leaving()?.saving ? 'storagePanel.accessFailed' : 'storagePanel.stopFailed', { folder: id, reason: error() }) : ''}>
           {(attributes) => <ProductSelect {...attributes} value={replacement()} disabled={busy()}

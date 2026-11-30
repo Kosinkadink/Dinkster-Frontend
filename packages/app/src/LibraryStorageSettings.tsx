@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
-import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
@@ -213,7 +213,7 @@ export function LibraryStorageSettings(props: {
             </dd>
           </div>}</For></dl>
           <For each={loaded().blocked}>{(reason) => <p class="dinkster-settings-note">{blockedReason(reason)}</p>}</For>
-          <Show when={clearError()}>{(reason) => <p class="dinkster-field-error" role="alert">{reason()}</p>}</Show>
+          <Show when={clearError()}>{(reason) => <ProductFieldError>{reason()}</ProductFieldError>}</Show>
         </ProductSettingsSection>
         <ProductSettingsSection title={message('storageSettings.limitSection')}>
           <For each={['library-storage-limited', ...(limit() !== null && loaded().policyAvailable ? ['library-storage-limit'] : [])]}>{(id) => {
