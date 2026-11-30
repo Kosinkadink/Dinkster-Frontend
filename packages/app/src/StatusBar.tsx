@@ -172,10 +172,11 @@ export function StatusBar(props: {
       case 'no-engine': return message('shell.engine.notRunning')
       case 'starting': return message('shell.engine.starting')
       case 'failed': return message('shell.engine.failed')
-      default: return connection()
+      default: return message(`shell.status.connection.${connection()}`)
     }
   }
-  const connectionLabel = () => `${props.backend().label}: ${connectionWords()}`
+  const backendName = () => props.backend().id === 'local' ? message('shell.status.local') : props.backend().label
+  const connectionLabel = () => `${backendName()}: ${connectionWords()}`
   const backgroundLabel = () => allTasks().map((task) => `${task.backend}: ${task.text}`).join('; ')
   let footer!: HTMLElement
   let row!: HTMLDivElement
@@ -201,7 +202,7 @@ export function StatusBar(props: {
         <Show when={props.placement()}>{(value) => <span class="placement-status" data-testid="placement-status">{value()}</span>}</Show>
         <ProductButton variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
           data-state={connection()} aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
-          <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{props.backend().label}</span>
+          <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
           <Show when={props.setupStatus?.() !== undefined || connection() !== 'connected'}><span>{connectionWords()}</span></Show>
         </ProductButton>
         <Show when={workflowTab()}>
