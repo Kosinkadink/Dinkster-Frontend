@@ -418,55 +418,63 @@ export function ProductSearch(props: {
             </span>
           )}
         </Show>
-        <span class="dinkster-search-row-title">
-          <Show when={kind() === 'result'} fallback={row.title}>
-            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
-          </Show>
-          <Show when={row.note}>
-            {(note) => <span class="dinkster-search-row-note"> <ProductSearchText text={note()} query={props.markQuery ?? props.query} /></span>}
-          </Show>
-        </span>
-        <div class="dinkster-search-row-end">
-          <Show when={row.status}>
-            {(status) => <span class="dinkster-search-row-status">{status()}</span>}
-          </Show>
-          <Show when={row.detail}>
-            {(detail) => (
-              <span class="dinkster-search-row-detail">
-                <Show when={row.detailIcon}>
-                  {(icon) => <ProductIcon icon={icon()} />}
-                </Show>
-                <span><ProductSearchText text={detail()} query={props.markQuery ?? props.query} /></span>
-              </span>
-            )}
-          </Show>
-          <Show when={row.keys}>
-            {(chips) => (
-              <span class="dinkster-search-row-keys">
-                <ProductShortcut keys={chips()} />
-              </span>
-            )}
-          </Show>
-          <Show when={row.toggle}>
-            {(toggle) => (
-              <ProductSwitch
-                checked={toggle().checked}
-                label={toggle().label}
-                onChange={toggle().onChange}
-              />
-            )}
-          </Show>
-          <Show when={row.control}><div class="dinkster-search-row-control"
-            onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
-            onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
-          <Show when={kind() === 'folder'}>
-            <Show when={row.count !== undefined}>
-              <span class="dinkster-search-row-detail">{row.count}</span>
+        <div class="dinkster-search-row-content">
+          <span class="dinkster-search-row-title">
+            <Show when={kind() === 'result'} fallback={row.title}>
+              <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
             </Show>
-            <span class="dinkster-search-row-icon" aria-hidden="true">
-              <ProductIcon icon={ChevronRight} />
-            </span>
-          </Show>
+            <Show when={row.note}>
+              {(note) => (
+                <span class="dinkster-search-row-note">
+                  {' '}
+                  <ProductSearchText text={note()} query={props.markQuery ?? props.query} />
+                </span>
+              )}
+            </Show>
+          </span>
+          <div class="dinkster-search-row-end">
+            <Show when={row.status}>{(status) => <span class="dinkster-search-row-status">{status()}</span>}</Show>
+            <Show when={row.detail}>
+              {(detail) => (
+                <span class="dinkster-search-row-detail">
+                  <Show when={row.detailIcon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+                  <span>
+                    <ProductSearchText text={detail()} query={props.markQuery ?? props.query} />
+                  </span>
+                </span>
+              )}
+            </Show>
+            <Show when={row.keys}>
+              {(chips) => (
+                <span class="dinkster-search-row-keys">
+                  <ProductShortcut keys={chips()} />
+                </span>
+              )}
+            </Show>
+            <Show when={row.toggle}>
+              {(toggle) => <ProductSwitch checked={toggle().checked} label={toggle().label} onChange={toggle().onChange} />}
+            </Show>
+            <Show when={row.control}>
+              <div
+                class="dinkster-search-row-control"
+                onPointerDown={(event) => {
+                  if (event.button === 2) event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {row.control}
+              </div>
+            </Show>
+            <Show when={kind() === 'folder'}>
+              <Show when={row.count !== undefined}>
+                <span class="dinkster-search-row-detail">{row.count}</span>
+              </Show>
+              <span class="dinkster-search-row-icon" aria-hidden="true">
+                <ProductIcon icon={ChevronRight} />
+              </span>
+            </Show>
+          </div>
         </div>
       </div>
     )
@@ -530,8 +538,8 @@ export function ProductSearch(props: {
     </div>
   }
   const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => (
-    // Editor rows may wrap or expand; only uniform one-line lists window.
-    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth)}
+    // Editors and result statuses may wrap; only uniform one-line lists window.
+    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth || row.status !== undefined)}
       fallback={<For each={groupProps.rows}>{(row) => <Row row={row} />}</For>}>
       <WindowedRows rows={groupProps.rows} />
     </Show>
@@ -757,10 +765,10 @@ export function ProductSearchNodePreview(props: {
         </p>
       </Show>
       <Show when={props.losses !== undefined && lines().length > 0 ? props.losses : undefined}>
-        {(losses) => <div class="dinkster-search-node-losses">
+        {(losses) => <div class="dinkster-search-node-losses" data-has-wires={losses().wires.length > 0}>
           <p class="dinkster-search-node-loss-heading">{losses().label}</p>
           <For each={lines().length > 4 ? lines().slice(0, 3) : lines()}>
-            {(line) => <p class="dinkster-search-node-loss-wire">{line.kind === 'row' ? line.label : <ProductSearchTypeLabel
+            {(line) => <p class="dinkster-search-node-loss-wire" data-kind={line.kind}>{line.kind === 'row' ? line.label : <ProductSearchTypeLabel
               label={line.wire.label} direction="takes" color={line.wire.color} shape={line.wire.shape} />}</p>}
           </For>
           <Show when={lines().length > 4}>

@@ -2337,7 +2337,10 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-row:hover:not([aria-selected='true']) { background: transparent; }
 .dinkster-search-row[data-kind='more'] { color: var(--dinkster-text-secondary); }
 .dinkster-search-row-icon { display: inline-flex; flex: none; width: var(--dinkster-icon-size); color: var(--dinkster-text-secondary); }
+.dinkster-search-row-content { display: contents; }
+.dinkster-search-row-content:has(.dinkster-search-row-status) { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; column-gap: var(--dinkster-space-12); row-gap: var(--dinkster-space-4); }
 .dinkster-search-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dinkster-search-row-content:has(.dinkster-search-row-status) > .dinkster-search-row-title { max-width: 100%; }
 .dinkster-search-row-note { color: var(--dinkster-text-muted); }
 .dinkster-search-match { color: var(--dinkster-accent-foreground); background: transparent; }
 .dinkster-search-row-end { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 50%; align-items: center; gap: var(--dinkster-space-8); }
@@ -2371,6 +2374,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-node-losses > p { margin: 0; overflow-wrap: anywhere; }
 .dinkster-search-node-loss-heading, .dinkster-search-node-loss-more { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-search-node-loss-wire .dinkster-search-type-label { white-space: normal; }
+.dinkster-search-node-losses[data-has-wires='true'] > [data-kind='row'] { padding-inline-start: calc(var(--dinkster-search-pin-size) + var(--dinkster-space-8)); }
 .dinkster-search-node-description { margin: 0; color: var(--dinkster-text-secondary); }
 .dinkster-search-node-place { display: flex; flex-wrap: wrap; gap: var(--dinkster-space-8); margin: var(--dinkster-space-4) 0 0; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-search-node-flag { color: var(--dinkster-warning-foreground); }
