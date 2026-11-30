@@ -165,6 +165,8 @@ describe('static schemas', () => {
     ])]), noState)
     expect(choice.items.find((i) => i.kind === 'box' && i.box === 'option')).toMatchObject({ label: 'Body mesh' })
     expect(elabInputsOf(choice)[0]).toMatchObject({ spec: { displayName: 'output mode', widget: { options: { options: ['body_mesh'] } } } })
+    const unnamed = parseDinksterSchema('example.raw_node', { body: [] } as never)
+    expect(unnamed.schema).toMatchObject({ type: 'example.raw_node', displayName: 'Example.raw_node' })
   })
 
   it('elaborates a static schema unchanged, in declared order', () => {
