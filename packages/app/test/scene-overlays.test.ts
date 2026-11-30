@@ -424,6 +424,33 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('preserves every line of estimated and recorded formula text', () => {
+    const schema: NodeSchema = {
+      type: 'test.concatenate', displayName: 'Concatenate Text', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
+        { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, mirror: { formula: 'text' } },
+      ],
+    }
+    const text = 'A quiet forest\nunder the evening sky\n'
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { concatenate: { id: 'concatenate', type: schema.type, values: { text } } },
+    } as unknown as GraphDef
+    const textScene = scene([{ id: 'concatenate', type: schema.type }])
+    Object.assign(textScene.nodes[0]!, { node: def.nodes.concatenate })
+    const args = { ...base, scene: textScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.concatenate).toEqual({ text })
+    expect(def.nodes.concatenate!.values.text).toBe(text)
+    const recordedText = 'Recorded first line\nRecorded second line'
+    const recorded = exec({ nodes: { concatenate: { state: 'done', outputs: { text: { typeId: 'STRING', value: recordedText } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+  })
+
   it('shows independent Formula results live and preserves recorded output when disabled or frozen', () => {
     const schema: NodeSchema = {
       type: 'test.formula', displayName: 'Formula', category: 'test', source: 'v3', isOutputNode: false,

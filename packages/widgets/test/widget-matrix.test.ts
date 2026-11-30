@@ -202,7 +202,7 @@ describe('compact display through the real registered views', () => {
 
   it.each([
     ['core.number', 'INT', 7, {}, '7'],
-    ['core.number', 'FLOAT', 1.25, {}, '1.3'],
+    ['core.number', 'FLOAT', 1.25, {}, '1.25'],
     ['core.line', 'STRING', 'hello', {}, 'hello'],
     ['core.markdown', 'MARKDOWN', '## Heading\nsecond line', {}, '## Heading (2 lines)'],
     ['core.text', 'STRING', 'first\nsecond', {}, ['first', 'second']],
@@ -230,13 +230,15 @@ describe('compact display through the real registered views', () => {
     expect(rec.actions).toEqual(viewId === 'core.compositor' ? [] : ['widget.edit'])
   })
 
-  it('summarizes list numbers independently of the element editor step', () => {
+  it('shows list numbers with the element step as minimum precision without changing stored values', () => {
     const view = registry.viewsFor('LIST').find((candidate) => candidate.id === 'core.list')!
     const rec = recordingBuilder()
-    view.drawCompact(rec.builder, [0.125, 1, 0.1 + 0.2], {
+    const values = [0.5019607843137255, 1, -0.0000102, 0.1 + 0.2]
+    view.drawCompact(rec.builder, values, {
       widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { step: 0.1 } },
     }, editable)
-    expect(displayed(rec.texts)).toEqual(['0.125, 1, 0.3'])
+    expect(displayed(rec.texts)).toEqual(['0.502, 1.0, -0.0000102, 0.3'])
+    expect(values).toEqual([0.5019607843137255, 1, -0.0000102, 0.30000000000000004])
   })
 
   it('marks only the empty ASSET compact value as a placeholder', () => {

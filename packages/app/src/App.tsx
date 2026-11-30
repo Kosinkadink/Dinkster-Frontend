@@ -3366,7 +3366,7 @@ export function App(props: {
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
-                          onRestart={() => app.restartEngine(app.backendForTab(tab()))}>{runButton()}</EngineRunControl>}
+                          onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
                       </Show>}
                       hideRunList={engineGate(tab())?.state === 'failed'}
                       onQueue={tab().execution === undefined ? () => { void app.queue(tab()) } : undefined}

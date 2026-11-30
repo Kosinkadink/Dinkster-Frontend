@@ -323,6 +323,8 @@ export interface WidgetDescriptorSpec {
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
+  /** A text hint worked out in the field's scope, never a stored value. */
+  readonly placeholder?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of
@@ -494,6 +496,7 @@ export interface RemoteSourceSpec {
 /** A formula over the node's own rows (mirror/formula.ts evaluates it). */
 export interface FormulaSpec {
   readonly formula: string
+  readonly fallback?: string
 }
 
 /**
@@ -519,7 +522,9 @@ export type Looked<T> = T | FormulaSpec | LookupSpec
 
 export const isFormulaSpec = (value: unknown): value is FormulaSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
-  typeof (value as { formula?: unknown }).formula === 'string' && Object.keys(value).length === 1
+  typeof (value as { formula?: unknown }).formula === 'string' &&
+  Object.keys(value).every((key) => key === 'formula' || key === 'fallback') &&
+  (!Object.hasOwn(value, 'fallback') || typeof (value as { fallback?: unknown }).fallback === 'string')
 
 export const isLookupSpec = (value: unknown): value is LookupSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
@@ -781,7 +786,7 @@ export interface NoteSpec {
 export interface ButtonSpec {
   readonly kind: 'button'
   readonly id: string
-  readonly label: string
+  readonly label: Formulated<string>
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
   readonly steps: readonly StepSpec[]

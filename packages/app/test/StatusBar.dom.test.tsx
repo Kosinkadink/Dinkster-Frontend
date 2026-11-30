@@ -161,13 +161,13 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   const jobs: ModelDownloadJob[] = []
   const selection = { ...requirements[0]!, project: 'studio', provider: 'huggingface' as const,
     source: 'https://huggingface.co/example/model', repo: 'example/model', revision: 'a'.repeat(40),
-    file: 'weights.safetensors', sha256: 'b'.repeat(64), size: 311, license: 'test',
+    file: 'weights.safetensors', sha256: 'b'.repeat(64), size: 8192, license: 'test',
     destination: '/models/vae/first.safetensors', mount: 'models' }
   vi.mocked(backend.connection.fetchModelDownloads).mockImplementation(async () => ({ instance: 'test', jobs: [...jobs] }))
   vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) => ({ ...selection,
     ...requirement, status: 'consent-required', planId: requirement.name }))
   vi.spyOn(backend.connection, 'startModelDownload').mockImplementation(async () => {
-    const job: ModelDownloadJob = { ...selection, jobId: 'download', status: 'downloading', received: 73 }
+    const job: ModelDownloadJob = { ...selection, jobId: 'download', status: 'downloading', received: 1536 }
     jobs.push(job)
     return job
   })
@@ -182,24 +182,25 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   await app.assetConsent.get()!.reviewModel!(1)
   await app.assetConsent.get()!.downloadModels!([0, 1])
   expect(background()?.textContent).toContain('4 tasks')
-  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors: 73 B / 311 B')
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 1.5 of 8 KB')
   expect(background()?.getAttribute('aria-label')).toContain('Waiting to download second.safetensors')
-  expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(73)
+  expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(1536)
   app.assetConsent.set(undefined)
   expect(background()?.textContent).toContain('4 tasks')
-  jobs[0] = { ...jobs[0]!, received: 113 }
+  jobs[0] = { ...jobs[0]!, received: 3072 }
   await controller.refresh()
-  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors: 113 B / 311 B')
-  expect(controller.rows.get()[0]?.job?.received).toBe(113)
-  jobs[0] = { ...jobs[0]!, received: 181 }
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 3 of 8 KB')
+  expect(controller.rows.get()[0]?.job?.received).toBe(3072)
+  jobs[0] = { ...jobs[0]!, received: 8192 }
   await app.modelDownloadsFor(backend, 'another-project').refresh()
-  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors: 181 B / 311 B')
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 8 of 8 KB')
   await controller.cancel(requirements[1]!)
   expect(background()?.textContent).toContain('3 tasks')
   expect(background()?.getAttribute('aria-label')).not.toContain('second.safetensors')
-  jobs.push({ ...selection, name: 'external.safetensors', jobId: 'external', received: 41, status: 'downloading' })
+  jobs.push({ ...selection, name: 'external.safetensors', jobId: 'external', size: 0, received: 0, status: 'downloading' })
   await controller.refresh()
-  expect(background()?.getAttribute('aria-label')).toContain('Downloading external.safetensors: 41 B / 311 B')
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading external.safetensors, 0 B')
+  expect(background()?.getAttribute('aria-label')).not.toMatch(/of 0 B|0 B \/ 0 B/)
   await controller.cancel(requirements[0]!)
   expect(background()?.textContent).toContain('3 tasks')
   expect(background()?.getAttribute('aria-label')).not.toContain('first.safetensors')
@@ -207,7 +208,7 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   expect(background()?.textContent).toContain('2 tasks')
   expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')
   expect(background()?.getAttribute('aria-label')).not.toContain('Other backend')
-  jobs[1] = { ...jobs[1]!, status: 'completed', received: 311 }
+  jobs[1] = { ...jobs[1]!, status: 'completed' }
   await app.modelDownloadsFor(backend, 'another-project').refresh()
   expect(background()?.getAttribute('aria-label')).not.toContain('external.safetensors')
   expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')

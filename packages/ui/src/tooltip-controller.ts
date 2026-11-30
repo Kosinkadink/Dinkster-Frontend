@@ -145,6 +145,8 @@ const isDomTooltipTarget = (target: unknown): target is DomTooltipTarget =>
 
 /** Event-delegated opt-in for chrome: data-tooltip-label plus optional data-tooltip-detail. */
 export function attachDomTooltips(root: HTMLElement, controller: TooltipController): () => void {
+  const previousRoot = root.getAttribute('data-tooltip-root')
+  root.setAttribute('data-tooltip-root', '')
   let sessionGrace: ReturnType<typeof setTimeout> | undefined
   let hovered: HTMLElement | undefined
   let shown: HTMLElement | undefined
@@ -195,8 +197,11 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
       controller.hideMatching(isDomTooltipTarget)
     }
   }
-  const tooltipTargetOf = (target: EventTarget | null) =>
-    (target instanceof Element ? target : undefined)?.closest<HTMLElement>('[data-tooltip-label]')
+  const tooltipTargetOf = (target: EventTarget | null) => {
+    const element = (target instanceof Element ? target : undefined)?.closest<HTMLElement>('[data-tooltip-label]')
+    // Portable chrome can own an identity inside another application's host.
+    return element?.closest('[data-tooltip-root]') === root ? element : undefined
+  }
   const elementAt = (event: Event) => tooltipTargetOf(event.target)
   const focusedElement = () => document.activeElement === keyboardFocused ? keyboardFocused : undefined
   const hasOpenSurface = (element: HTMLElement) => element.matches('[aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]')
@@ -298,5 +303,5 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   window.addEventListener('keydown', keydown, true)
   window.addEventListener('keyup', keyup)
   window.addEventListener('resize', refreshShown)
-  return () => { clearSessionGrace(); releaseShown(); controller.hideMatching(isDomTooltipTarget); root.removeEventListener('pointerover', enter); root.removeEventListener('pointerout', leave); root.removeEventListener('focusin', focusIn); root.removeEventListener('focusout', focusOut); window.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', keydown, true); window.removeEventListener('keyup', keyup); window.removeEventListener('resize', refreshShown) }
+  return () => { clearSessionGrace(); releaseShown(); controller.hideMatching(isDomTooltipTarget); root.removeEventListener('pointerover', enter); root.removeEventListener('pointerout', leave); root.removeEventListener('focusin', focusIn); root.removeEventListener('focusout', focusOut); window.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', keydown, true); window.removeEventListener('keyup', keyup); window.removeEventListener('resize', refreshShown); if (previousRoot === null) root.removeAttribute('data-tooltip-root'); else root.setAttribute('data-tooltip-root', previousRoot) }
 }
