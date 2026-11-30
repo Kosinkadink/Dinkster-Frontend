@@ -422,6 +422,8 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
           renderer.setOverlay({})
           now += 40
           expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          renderer.setScene({ ...source }, true)
+          expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
           renderer.setScene(scene, true)
           renderer.setPlacementWire(arriving, undefined)
           const placed = now
@@ -437,6 +439,17 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
               expect(arrival.opacity).toBeLessThan(1)
             } else if (reduced) expect(arrival.opacity).toBe(1)
           }
+          renderer.setScene(source)
+          renderer.setPlacementWire(arriving, wire)
+          renderer.setPlacementWire(arriving, undefined)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          renderer.setPlacementWire(arriving, wire)
+          renderer.setScene(source)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
         } finally { renderer.dispose() }
       }
     }

@@ -1112,7 +1112,7 @@ export class CanvasRenderer {
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
-      this.placementWires.clear()
+      if (!animate) this.placementWires.clear()
       this.folds.clear()
       this.foldPaint.clear()
     } else {
@@ -1144,8 +1144,8 @@ export class CanvasRenderer {
       }
       const newLinks = new Set(this.scene.links.map((link) => link.id))
       for (const id of this.wirePlacements.keys()) if (!newLinks.has(id)) this.wirePlacements.delete(id)
-      for (const id of this.placementWires.keys()) if (newNodes.has(id)) this.placementWires.delete(id)
     }
+    for (const node of this.scene.nodes) this.placementWires.delete(node.id)
     this.updatePresentation()
     this.refreshDetailMinScale()
     this.refreshConnectivity()
@@ -3217,10 +3217,10 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
-    for (const [nodeId, wire] of this.placementWires) {
-      if (!this.scene.nodes.some((node) => node.id === nodeId)) {
-        this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
-      }
+    for (const wire of this.placementWires.values()) {
+      ctx.save()
+      this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
+      ctx.restore()
     }
 
     this.drawLineList(ctx)
