@@ -9,13 +9,14 @@ import {
   type BodyRow,
   type InputSpec,
   type NodeSchema,
+  type OutputSpec,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from '../src/replacement-selection.js'
 
 const input = (id: string, name: string): InputSpec => ({ kind: 'input', id, type: { kind: 'concrete', name }, optional: false })
-const output = (id: string, name: string): BodyRow => ({ kind: 'output', id, type: { kind: 'concrete', name } })
+const output = (id: string, name: string): OutputSpec => ({ kind: 'output', id, type: { kind: 'concrete', name } })
 const schema = (type: string, body: readonly BodyRow[]): NodeSchema => ({
   type,
   displayName: type,
@@ -378,6 +379,60 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.graphs.g0!.links.mask!.to).toEqual({ node: 'n100', port: 'any' })
     test.undo()
   })
+
+  it.each(['input', 'output', 'both', 'dynamic'] as const)(
+    'reassigns earlier MatchType pins to retain every wire, interface=%s',
+    (sides) => {
+      const variable = { kind: 'variable' as const, templateId: 'T' }
+      const row = (id: string, type: string): InputSpec | OutputSpec =>
+        sides === 'output' || (sides === 'both' && (id === 'y' || id === 'z')) ? output(id, type) : input(id, type)
+      const old = schema('old', [row('x', 'MASK'), row('y', 'IMAGE'), row('z', 'IMAGE')])
+      const target = schema('target', [
+        { ...row('x', 'MASK'), type: variable },
+        ...(sides === 'dynamic'
+          ? [
+              {
+                kind: 'group' as const,
+                id: 'images',
+                value: { ...input('image', 'IMAGE'), type: variable },
+                keys: { kind: 'numbered' as const, prefix: 'image', start: 0, pad: 0 },
+                grows: 'link' as const,
+                minMembers: 0,
+              },
+            ]
+          : [{ ...row('y', 'IMAGE'), type: variable }, row('z', 'IMAGE')]),
+        row('w', 'MASK'),
+      ])
+      const remote = schema('remote', [
+        input('x', 'MASK'),
+        input('y', 'IMAGE'),
+        input('z', 'IMAGE'),
+        output('image', 'IMAGE'),
+        output('mask', 'MASK'),
+      ])
+      const test = fixture(
+        [old, target, remote],
+        { old: 'old', source: 'remote', sink: 'remote' },
+        ['x', 'y', 'z'].map((port) =>
+          row(port, 'IMAGE').kind === 'input'
+            ? link(port, 'source', port === 'x' ? 'mask' : 'image', 'old', port)
+            : link(port, 'old', port, 'sink', port),
+        ),
+      )
+      expect(test.replace(['old'], target).losses).toEqual([])
+      const graph = test.store.doc.graphs.g0!
+      for (const [port, targetPort] of [
+        ['x', 'w'],
+        ['y', sides === 'dynamic' ? 'images.image0' : 'y'],
+        ['z', sides === 'dynamic' ? 'images.image1' : 'z'],
+      ] as const) {
+        expect(graph.links[port]![row(port, 'IMAGE').kind === 'input' ? 'to' : 'from']).toEqual({ node: 'n100', port: targetPort })
+      }
+      const resolve = (type: string) => [old, target, remote].find((item) => item.type === type)
+      expect([...solveGraphTypes(graph, resolve).linkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+    },
+  )
 
   it.each([false, true])(
     'replaces a selection using only boundary wires and restores its values and internal wires, rerouted=%s',

@@ -97,8 +97,16 @@ interface ReplacementConstructMapping {
   readonly target: string
 }
 
-function materializeReplacementPin(dynamic: Record<string, DynamicPortState>, target: ElaboratedInput | ElaboratedOutput): void {
-  for (const frame of target.materialize ?? []) {
+function materializeReplacementPin(
+  dynamic: Record<string, DynamicPortState>,
+  target: ElaboratedInput | ElaboratedOutput,
+  stored: Readonly<Record<string, DynamicPortState>>,
+): void {
+  const frames = (target.ancestry ?? []).flatMap(({ construct, member }) => {
+    const state = stored[construct]
+    return state?.members?.includes(member) ? [{ construct, members: [member], seq: state.seq }] : []
+  })
+  for (const frame of [...frames, ...(target.materialize ?? [])]) {
     const state = dynamic[frame.construct] ?? {}
     const members = [...new Set([...(state.members ?? []), ...frame.members])]
     dynamic[frame.construct] = { ...state, members, seq: Math.max(state.seq ?? 0, frame.seq ?? 0) }
@@ -204,12 +212,13 @@ export function replacementSlotMappings(
       }
     }
   }
-  const needsSolving = [
+  const affectedSchemas = [
     schema,
     ...Object.values(graph.nodes)
       .filter((node) => affected.has(node.id) && !selection.has(node.id))
       .map((node) => resolve(node.type)),
-  ].some(
+  ]
+  const needsSolving = affectedSchemas.some(
     (item) =>
       item !== undefined &&
       allRowsOf(item.body).some(
@@ -261,11 +270,14 @@ export function replacementSlotMappings(
   const trialResolve: SchemaResolver = Object.assign((type: string) => (type === schema.type ? schema : resolve(type)), resolve)
   const baselineGraph = trialGraph([])
   const baseline = needsSolving ? solveGraphTypes(baselineGraph, trialResolve) : undefined
-  const acceptsMapping = (
-    mapping: ReplacementSlotMapping,
-    accepted: readonly ReplacementSlotMapping[],
-    target: ElaboratedInput | ElaboratedOutput,
-  ): boolean | undefined => {
+  const targetPins = new Map<string, { target: ElaboratedInput | ElaboratedOutput; stored: Readonly<Record<string, DynamicPortState>> }>()
+  const hasChoices = affectedSchemas.some(
+    (item) => item !== undefined && allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice'),
+  )
+  const hasRemoteChoices = affectedSchemas
+    .slice(1)
+    .some((item) => item !== undefined && allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice'))
+  const acceptsMapping = (mapping: ReplacementSlotMapping, accepted: readonly ReplacementSlotMapping[]): boolean | undefined => {
     if (baseline === undefined) return undefined
     if (
       !mapping.wires.every(
@@ -273,10 +285,15 @@ export function replacementSlotMappings(
       )
     )
       return undefined
-    const trialDynamic = { ...dynamic }
-    materializeReplacementPin(trialDynamic, target)
+    const trialDynamic = structuredClone(preservedDynamic)
+    for (const item of [...accepted, mapping]) {
+      const pin = targetPins.get(`${item.direction}:${item.target}`)
+      if (pin !== undefined) materializeReplacementPin(trialDynamic, pin.target, pin.stored)
+    }
     const trial = trialGraph([...accepted, mapping], trialDynamic)
     const solved = solveGraphTypes(trial, trialResolve)
+    if (![...accepted, mapping].every((item) => solved.portTypeOf(asNodeId([...selection][0]!), item.direction, item.target) !== undefined))
+      return hasChoices ? undefined : false
     // A structural reroute leg has no verdict of its own. Check every
     // delivery, including surviving wires constrained through MatchType.
     return (
@@ -321,6 +338,8 @@ export function replacementSlotMappings(
     visited.add(before)
     mappings.length = 0
     losses.length = 0
+    targetPins.clear()
+    const matchedOptions: { mapping: ReplacementSlotMapping; targets: readonly (ElaboratedInput | ElaboratedOutput)[] }[] = []
     for (const direction of ['input', 'output'] as const) {
       const groups = new Map<string, { node: string; port: string; name: string; order: number; wires: SceneLink[] }>()
       for (const wire of wires) {
@@ -376,6 +395,8 @@ export function replacementSlotMappings(
               (item.kind !== 'input' || (item.spec.hidden !== true && item.spec.socketless !== true)) &&
               (item.kind !== 'output' || item.wireable !== false),
           )
+      const stored = structuredClone(dynamic)
+      for (const target of targets) targetPins.set(`${direction}:${target.address.port}`, { target, stored })
       const candidates = ordered.map((group) =>
         targets
           .map((target, index) => ({ target, index }))
@@ -388,13 +409,17 @@ export function replacementSlotMappings(
               (mapping) => target.address.port === mapping.target || target.address.port.startsWith(`${mapping.target}.`),
             )
           })
-          .filter(
-            ({ target }) =>
-              acceptsMapping(
-                { direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires },
-                mappings,
-                target,
-              ) ??
+          .filter(({ target }) => {
+            if (
+              (hasRemoteChoices ||
+                (hasChoices && (target.origin.kind !== 'static' || canonicalTypeIdOf(target.spec.type) === undefined))) &&
+              group.wires.every(
+                (wire) => graph.links[wire.id] !== undefined || (wire.netId !== undefined && graph.nets[wire.netId] !== undefined),
+              )
+            )
+              return true
+            return (
+              acceptsMapping({ direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires }, []) ??
               group.wires.every((wire) => {
                 const remoteType = (direction === 'input' ? wire.fromType : (wire.toType ?? wire.fromType)) ?? { kind: 'wildcard' as const }
                 return target.kind === 'input'
@@ -403,8 +428,9 @@ export function replacementSlotMappings(
                       admittedInputType(target.spec.type, target.spec.acceptsList === true, cardinalityOf(remoteType)),
                     )
                   : feeds(wire, target.spec.type)
-              }),
-          )
+              })
+            )
+          })
           .sort(
             (a, b) =>
               Number((b.target.spec.displayName ?? b.target.spec.id) === group.name) -
@@ -449,24 +475,93 @@ export function replacementSlotMappings(
         const targetIndex = assigned.get(source)
         const available =
           targetIndex === undefined ? candidates[source]! : [targetIndex, ...candidates[source]!.filter((index) => index !== targetIndex)]
+        const option = {
+          mapping: { direction, node: group.node, port: group.port, target: '', wires: group.wires },
+          targets: available.map((index) => targets[index]!),
+        }
         let matched = false
         for (const index of available) {
           const target = targets[index]!
           if (connected.has(target.address.port)) continue
           const mapping = { direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires }
-          if (acceptsMapping(mapping, mappings, target) !== false) {
+          if (acceptsMapping(mapping, mappings) !== false) {
             mappings.push(mapping)
             connected.add(target.address.port)
-            materializeReplacementPin(dynamic, target)
+            materializeReplacementPin(dynamic, target, stored)
+            option.mapping = mapping
             matched = true
             break
           }
         }
+        if (!matched && baseline !== undefined && matchedOptions.length > 0) {
+          // A shared type can make an earlier pin choice incompatible without
+          // occupying the pin this wire needs. Reconsider both sides together.
+          const options = [option, ...matchedOptions]
+          const owners = new Map<string, number>()
+          const fits = (source: number, visited: Set<string>): boolean =>
+            options[source]!.targets.some((target) => {
+              const key = `${options[source]!.mapping.direction}:${target.address.port}`
+              if (visited.has(key)) return false
+              visited.add(key)
+              const owner = owners.get(key)
+              if (owner !== undefined && !fits(owner, visited)) return false
+              owners.set(key, source)
+              return true
+            })
+          const repair = (index: number, proposed: readonly ReplacementSlotMapping[]): readonly ReplacementSlotMapping[] | undefined => {
+            if (index === options.length)
+              return acceptsMapping(proposed[proposed.length - 1]!, proposed.slice(0, -1)) === false ? undefined : proposed
+            const next = options[index]!
+            const tried = new Set<string>()
+            for (const target of next.targets) {
+              if (proposed.some((item) => item.direction === next.mapping.direction && item.target === target.address.port)) continue
+              if (!hasChoices && (target.materialize?.length ?? 0) === 0) {
+                const key = canonicalJson([
+                  target.spec.type as unknown as Json,
+                  target.kind === 'input' && target.spec.acceptsList === true,
+                  options.slice(index + 1).map((item) => item.targets.includes(target)),
+                ])
+                if (tried.has(key)) continue
+                tried.add(key)
+              }
+              const mapping = { ...next.mapping, target: target.address.port }
+              if (!hasChoices && acceptsMapping(mapping, proposed) === false) continue
+              const result = repair(index + 1, [...proposed, mapping])
+              if (result !== undefined) return result
+            }
+            return undefined
+          }
+          const repaired = options.every((_, index) => fits(index, new Set())) ? repair(0, []) : undefined
+          if (repaired !== undefined) {
+            mappings.splice(0, mappings.length, ...repaired)
+            connectedInputs.clear()
+            connectedOutputs.clear()
+            for (const path of Object.keys(dynamic)) delete dynamic[path]
+            Object.assign(dynamic, structuredClone(preservedDynamic))
+            for (const mapping of mappings) {
+              ;(mapping.direction === 'input' ? connectedInputs : connectedOutputs).add(mapping.target)
+              const pin = targetPins.get(`${mapping.direction}:${mapping.target}`)!
+              materializeReplacementPin(dynamic, pin.target, pin.stored)
+            }
+            matched = true
+          }
+        }
+        if (matched) matchedOptions.push(option)
         if (!matched) losses.push(...group.wires)
       }
     }
     if (connectivityKey() === before) {
-      stable = true
+      const final = elaborateInterface(
+        schema,
+        { values, dynamic },
+        {
+          isInputConnected: (port: string) => connectedInputs.has(port),
+          isOutputConnected: (port: string) => connectedOutputs.has(port),
+        },
+      )
+      stable =
+        !final.diagnostics.some((item) => item.severity === 'error') &&
+        mappings.every((mapping) => final.items.some((item) => item.kind === mapping.direction && item.address.port === mapping.target))
       break
     }
   }
