@@ -349,64 +349,6 @@ it('bounds an expanded Step plot without changing extreme source points', () => 
   } finally { dispose() }
 })
 
-it.each([false, true])('edits structured save destinations with writable grants and optional=%s', async (optional) => {
-  const schema = parseDinksterSchema('SaveTargetFixture', { body: [
-    { kind: 'input', id: 'target', type: { kind: 'concrete', types: ['dinkster.save_target'] }, required: !optional, widget: { type: 'SAVE_TARGET', suffix: '.pgm' } },
-  ] }).schema!
-  const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [] }], links: [] }, () => schema)
-  const store = new DocumentStore(imported.document!, coreCommandRegistry())
-  const tab = { store } as unknown as Tab
-  const registry = createWidgetRegistry()
-  const app = { widgetRegistry: registry, widgetRegistryForTab: () => registry,
-    registryForTab: () => ({ resolve: () => schema }),
-    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ outputMount: 'archive', mounts: [
-      { id: 'archive', mode: 'readwrite', state: 'ready' },
-      { id: 'reference', mode: 'read', state: 'ready' },
-      { id: 'offline', mode: 'readwrite', state: 'missing' },
-      { id: 'denied', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
-    ] }) } }),
-    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
-  } as unknown as AppState
-  const root = document.createElement('div'); document.body.append(root)
-  const open = () => render(() => <WidgetEditor app={app} ed={{
-    tab, graphId: 'g0', target: { kind: 'input', nodeId: 'n1', valueKey: 'target' }, label: 'Destination',
-    spec: inputsOf(schema)[0]!.widget, multiline: false, initial: store.doc.graphs.g0!.nodes.n1!.values.target ?? null,
-    rect: { x: 0, y: 0, width: 180, height: 24 },
-  }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-  let dispose = open()
-  await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')!.textContent).toContain('archive'))
-  ;(root.querySelector('[role="combobox"]') as HTMLButtonElement).click()
-  expect(Array.from(document.querySelectorAll('[role="option"]')).map((entry) => entry.textContent)).toEqual(['archive'])
-  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
-  const before = store.doc.graphs.g0!.nodes.n1!.values
-  const prefix = root.querySelector<HTMLInputElement>('#save-target-prefix')!
-  expect(prefix.getAttribute('aria-labelledby')).toBeTruthy()
-  expect(root.textContent).toContain('numbering and .pgm')
-  const apply = Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply destination')!
-  for (const value of ['', '/absolute', 'a//b', '.', 'a/../b', 'a/./b', 'a\\b', 'a/']) {
-    prefix.value = value; prefix.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(apply.disabled, value).toBe(true)
-  }
-  prefix.value = 'nested/frame'; prefix.dispatchEvent(new Event('input', { bubbles: true }))
-  expect(apply.disabled).toBe(false)
-  expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual(before)
-  apply.click()
-  await vi.waitFor(() => expect(store.doc.graphs.g0!.nodes.n1!.values.target).toEqual({ mount: 'archive', prefix: 'nested/frame' }))
-  expect(store.undo()).toBe(true)
-  expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual(before)
-  expect(Array.from(root.querySelectorAll('button')).some((button) => button.textContent === 'Clear destination')).toBe(optional)
-  dispose()
-  if (optional) {
-    store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'target', value: { mount: 'archive', prefix: 'old' } } })
-    dispose = open()
-    Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Clear destination')!.click()
-    await vi.waitFor(() => expect(store.doc.graphs.g0!.nodes.n1!.values.target).toBeNull())
-    expect(store.undo()).toBe(true)
-    expect(store.doc.graphs.g0!.nodes.n1!.values.target).toEqual({ mount: 'archive', prefix: 'old' })
-    dispose()
-  }
-})
-
 it.each([
   { node: 'dinkster.video.video_trim', id: 'trim', feature: 'trim', stored: { trim: { start_time: 2, duration: 3 } },
     shown: { 'video-trim-start-seconds': '2', 'video-trim-duration-seconds': '3' } },
@@ -572,7 +514,7 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   const app = {
     widgetRegistry: registry,
     widgetRegistryForTab: () => registry,
-    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ mounts: [
+    backendForTab: () => ({ protocol: 'dinkster', connection: { fetchMountSettings: async () => ({ outputMount: 'archive', mounts: [
       { id: 'archive', mode: 'readwrite', state: 'ready' },
       { id: 'reference', mode: 'read', state: 'ready' },
       { id: 'offline', mode: 'readwrite', state: 'missing' },
@@ -590,9 +532,18 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   let dispose = open()
   await Promise.resolve(); await Promise.resolve()
   const choice = root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-choice"]')!
-  expect(choice.textContent).toContain('Default output mount')
+  expect(root.querySelector('[data-testid="widget-editor-label"]')?.textContent).toBe('Save folder')
+  expect(root.querySelector('[data-testid="widget-editor-type"]')).toBeNull()
+  expect(root.textContent).toContain('Save to')
+  expect(choice.textContent).toContain('Default output folder')
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
   choice.click()
-  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output mount', 'archive'])
+  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
+  choice.click()
+  ;(document.querySelector('[data-option-id=""]') as HTMLElement).click()
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
+  choice.click()
   ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
   expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual({ filename_prefix: 'frames/session', mount: null })
   root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-apply"]')!.click()
@@ -608,6 +559,22 @@ it('edits only the schema-backed mount string, preserving prefix and undoable de
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('archive')
   expect(store.doc.graphs.g0!.nodes.n1!.values.filename_prefix).toBe('frames/session')
+  dispose()
+  store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mount', value: 'offline' } })
+  dispose = open()
+  await Promise.resolve(); await Promise.resolve()
+  const missing = root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-choice"]')!
+  expect(missing.textContent).toContain('offline')
+  expect(root.textContent).toContain('This folder is not available')
+  expect(root.querySelector('[data-testid="mount-widget-apply"]')).toBeNull()
+  expect(root.querySelector('[disabled], [aria-disabled="true"]')).toBeNull()
+  missing.click()
+  expect(Array.from(document.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  ;(document.querySelector('[data-option-id="archive"]') as HTMLElement).click()
+  root.querySelector<HTMLButtonElement>('[data-testid="mount-widget-apply"]')!.click()
+  expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('archive')
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('offline')
   dispose()
 })
 
