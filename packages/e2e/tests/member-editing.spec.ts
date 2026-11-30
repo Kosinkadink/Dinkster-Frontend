@@ -1,18 +1,23 @@
 import type { SchemaRegistry } from '@dinkster/client'
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-async function openMembers(page: Page, kept: boolean): Promise<void> {
+async function openMembers(page: Page, kept: boolean, named = false): Promise<void> {
+  await mockProjectPacks(page)
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async (kept) => {
+  await page.evaluate(async ({ kept, named }) => {
     const app = window.__dinksterTest!.app
     const type = { kind: 'concrete' as const, name: 'INT' }
+    const construct = named ? 'values' : 'branch'
+    const members = named ? ['a', 'b', 'c'] : ['branch1', 'branch2', 'branch3']
     app.registerSchemas([
       {
-        type: 'MemberSwitch', displayName: 'Switch', category: 'test', source: 'v3', isOutputNode: false,
+        type: 'MemberSwitch', displayName: named ? 'Math Expression' : 'Switch', category: 'test', source: 'v3', isOutputNode: false,
         body: [
-          { kind: 'group', id: 'branch', value: { kind: 'input', id: 'branch', type, optional: true },
-            keys: { kind: 'numbered', prefix: 'branch', start: 1, pad: 0 }, grows: 'button', minMembers: 1, reorderable: true },
+          { kind: 'group', id: construct, value: { kind: 'input', id: named ? 'value' : 'branch', type, optional: true },
+            keys: named ? { kind: 'named', names: 'abcdefghijklmnopqrstuvwxyz'.split('') }
+              : { kind: 'numbered', prefix: 'branch', start: 1, pad: 0 },
+            grows: named ? 'link' : 'button', minMembers: 1, reorderable: !named },
           { kind: 'output', id: 'value', type },
         ],
       },
@@ -24,15 +29,15 @@ async function openMembers(page: Page, kept: boolean): Promise<void> {
       graphs: { g0: {
         id: 'g0', name: 'root', nextOrdinal: 100, nets: {}, reroutes: {},
         nodes: {
-          sw: { id: 'sw', type: 'MemberSwitch', values: {}, dynamic: { branch: { members: ['branch1', 'branch2', 'branch3'], seq: 4 } } },
+          sw: { id: 'sw', type: 'MemberSwitch', values: {}, dynamic: { [construct]: { members, seq: 4 } } },
           a: { id: 'a', type: 'MemberSource', values: {} },
           b: { id: 'b', type: 'MemberSource', values: {} },
           c: { id: 'c', type: 'MemberSource', values: {} },
         },
         links: {
-          l1: { id: 'l1', from: { node: 'a', port: 'value' }, to: { node: 'sw', port: 'branch.branch1' } },
-          l2: { id: 'l2', from: { node: 'b', port: 'value' }, to: { node: 'sw', port: 'branch.branch2' } },
-          l3: { id: 'l3', from: { node: 'c', port: 'value' }, to: { node: 'sw', port: 'branch.branch3' } },
+          l1: { id: 'l1', from: { node: 'a', port: 'value' }, to: { node: 'sw', port: `${construct}.${members[0]}` } },
+          l2: { id: 'l2', from: { node: 'b', port: 'value' }, to: { node: 'sw', port: `${construct}.${members[1]}` } },
+          l3: { id: 'l3', from: { node: 'c', port: 'value' }, to: { node: 'sw', port: `${construct}.${members[2]}` } },
         },
       } },
       view: { graphs: { g0: { nodes: {
@@ -46,7 +51,8 @@ async function openMembers(page: Page, kept: boolean): Promise<void> {
       backend.registry.set(undefined)
     }
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, kept)
+  }, { kept, named })
+  await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'sw'))).toBe(true)
 }
 
@@ -99,3 +105,38 @@ for (const kept of [false, true]) {
     await expect.poll(() => graph(page)).toEqual(before)
   })
 }
+
+test('remove a wired named value with kept schemas, without offering reorder handles', async ({ page }) => {
+  await openMembers(page, true, true)
+  const before = await graph(page)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sw')!.layout.rows
+    .some((row) => row.reorder !== undefined))).toBe(false)
+  const point = await memberPoint(page, 'b', 'remove')
+  await page.mouse.click(point.x, point.y)
+  await expect.poll(async () => (await graph(page)).nodes.sw!.dynamic!.values!.members).toEqual(['a', 'c'])
+  expect((await graph(page)).links).toEqual({ l1: before.links.l1, l3: before.links.l3 })
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => graph(page)).toEqual(before)
+})
+
+test('a stale reorder handle refuses through the shared toast', async ({ page }) => {
+  await openMembers(page, false)
+  const before = await graph(page)
+  const start = await memberPoint(page, 'branch3', 'grip')
+  const end = await memberPoint(page, 'branch1', 'grip')
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(end.x, end.y - 12, { steps: 10 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const schema = app.backendForTab(app.activeTab()!).registry.get()!.schemas.get('MemberSwitch') as import('@dinkster/core').NodeSchema
+    // Leave the drawn handle in place to exercise the command's refusal path.
+    Reflect.set(schema.body.find((item) => item.kind === 'group')!, 'reorderable', false)
+  })
+  await page.mouse.up()
+  const toast = page.locator('.dinkster-toast-message[data-kind="error"]')
+  await expect(toast).toContainText('These items cannot be reordered.')
+  await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+  expect(await graph(page)).toEqual(before)
+})
