@@ -194,7 +194,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? 'WSL2' : message('resources.thisComputer'), detail: facts.host.distribution },
         ...(facts.host.kind === 'wsl' && copyModels ? [{
           label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
-          action: copyModels,
+          note: copyModels,
         }] : []),
         { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
       ],
