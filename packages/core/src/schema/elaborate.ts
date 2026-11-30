@@ -1396,6 +1396,7 @@ function elaboratePass(
    * under options not chosen, and the names a forwarded construct fixes to a
    * definition's value instead of a row.
    */
+  const scopeNames = new WeakMap<readonly OptionRow[], ReturnType<typeof framesNamesOf>>()
   const namesAt = (scope: Scope): {
     readonly where: Map<string, string>
     readonly unknown: Set<string>
@@ -1408,7 +1409,7 @@ function elaboratePass(
       if (frame.outer !== undefined) {
         // A name outside a forwarded construct: a row of this node, or the
         // definition's fixed value, or unknown when the inner scope cannot say.
-        for (const name of framesNamesOf([frame.rows]).names.keys()) {
+        for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
           const meaning = frame.outer[name]
           fixed.delete(name)
           if (meaning === undefined) unknown.add(name)
@@ -1424,7 +1425,7 @@ function elaboratePass(
       }
       const hidden = unchosen(frame.rows, frame.prefix)
       for (const name of frame.hidden ?? []) hidden.add(name)
-      for (const name of framesNamesOf([frame.rows]).names.keys()) {
+      for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
         where.set(name, frame.prefix + name)
         fixed.delete(name)
         if (hidden.has(name)) unknown.add(name)
@@ -1505,7 +1506,7 @@ function elaboratePass(
 
   /** Exported contexts materialize group maps for callers that copy them; evaluation reads groups on demand. */
   const contextOf = (scope: Scope, eagerGroups = true): FormulaContext => {
-    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows))
+    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     const { where, unknown, fixed } = namesAt(scope)
     const defaults = new Map<string, unknown>()
     defaultsUnder(schema.body, '', defaults)
@@ -1644,7 +1645,7 @@ function elaboratePass(
   const fileArgument = (argument: LookupSpec['args'][number], scope: Scope): { readonly value: Json | Unknown; readonly path?: string } | undefined => {
     if (typeof argument !== 'string') return undefined
     const name = argument
-    if (!framesNamesOf(scope.formulaFrames.map((frame) => frame.rows)).assets.has(name)) return undefined
+    if (!framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames).assets.has(name)) return undefined
     const { where, unknown, fixed } = namesAt(scope)
     const reference = fixed.get(name)
     if (reference !== undefined) {
@@ -1688,7 +1689,7 @@ function elaboratePass(
    * that is unknown or wired, by flattened id. Its text when none resolves.
    */
   const waitingFor = (text: string, scope: Scope): string => {
-    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows))
+    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     const { where, unknown } = namesAt(scope)
     let reads: readonly string[] = []
     try {

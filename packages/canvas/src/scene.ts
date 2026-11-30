@@ -1842,6 +1842,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       const innerView = viewNodes[inner.id]
       const source = layoutNode(schema, inner.node, input.tokens, measure, input.widgetMeasure, {
         ...(inner.elaborated !== undefined ? { elaborated: inner.elaborated } : {}),
+        fieldStatus: Object.fromEntries(Object.entries(input.fieldStatus?.[boundarySceneId('inputs')] ?? {})
+          .map(([key, height]) => [rekey(key, item.id, binding.port), height])),
         ...(innerView?.views !== undefined ? { widgetRepresentations: innerView.views } : {}),
         ...(innerView?.textLines !== undefined ? { textBoxLines: innerView.textLines } : {}),
         sectionOverrides: Object.fromEntries(Object.entries(panelView?.sections ?? {}).map(([key, state]) => [
@@ -1855,6 +1857,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       const belongs = (row: LayoutRow): boolean => {
         switch (row.kind) {
           case 'widget': case 'editorSpace': return under(row.inputId)
+          case 'fieldStatus': return under(row.valueKey)
           case 'section': return under(row.sectionId.replace(/^(group|member|option):/, ''))
           case 'growth': case 'member': return under(row.construct)
           case 'ports': return under(row.input?.portId ?? '') || under(row.output?.portId ?? '')
@@ -1953,6 +1956,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           sectionId: rekey(row.sectionId, binding.port, item.id),
         }
         if (row.kind === 'editorSpace') return { ...row, y: row.y - top, inputId: panelKey(row.inputId), valueKey: panelKey(row.valueKey) }
+        if (row.kind === 'fieldStatus') return { ...row, y: row.y - top, valueKey: panelKey(row.valueKey) }
         if (row.kind === 'ports') return { ...row, ...reorder, y: row.y - top,
           editOwner: { graphId: def.id, nodeId: inner.id, construct: binding.port },
           ...(row.input !== undefined ? { input: { ...row.input, portId: panelKey(row.input.portId) } } : {}),

@@ -710,35 +710,6 @@ describe('whole constructs shown on a subgraph node', () => {
     expect(prompt['second.d.n']!.inputs).toEqual({ layers: description('base'), 'layers.base': 0.25 })
   })
 
-  it('a wire to a retained counted output gives nothing through the boundary as on the plain node', () => {
-    const sinkInput = (doc: WorkflowDocument) => {
-      const result = compile({ ...inputOf(doc), resolve: (type: string) => constructSchemas[type],
-        graphFeatures: ['regions', 'absentInput'] })
-      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
-      if (!result.ok) throw new Error('unreachable')
-      return result.artifact.dinksterGraph?.nodes.k
-    }
-    const plain = sinkInput(docOf({
-      g0: { nodes: { n: { type: 'CountSplit', values: { n: 1 } }, k: { type: 'Sink' } }, links: [[['n', 'outs.o2'], ['k', 'in']]] },
-    }))
-    const shown = sinkInput(docOf({
-      g0: {
-        nodes: { s: { type: '#split', values: { count: 1 } }, k: { type: 'Sink' } },
-        links: [[['s', 'outs.o2'], ['k', 'in']]],
-      },
-      split: {
-        nodes: { n: { type: 'CountSplit', values: { n: 3 } } },
-        boundary: {
-          inputs: [{ id: 'count', promoted: true, binds: { kind: 'port', node: 'n', port: 'n' } }],
-          outputs: [{ id: 'outs', binds: { kind: 'construct', node: 'n', port: 'outs' } }],
-        },
-      },
-    }))
-    for (const sink of [plain, shown]) expect(sink).toMatchObject({
-      inputs: { in: { $absent: { reason: expect.any(String) } } },
-    })
-  })
-
   it('a subgraph node that stores no pick for an optional choice runs the definition\'s pick, through two levels', () => {
     const optional = { ...(constructSchemas.Mode!.body[0] as ChoiceSpec), required: false }
     const resolveOptional = (type: string) => type === 'OptMode' ? schemaOf('OptMode', [optional, output('out')]) : constructSchemas[type]

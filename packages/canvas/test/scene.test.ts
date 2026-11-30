@@ -2863,12 +2863,15 @@ describe('an editor on the Inputs panel', () => {
     const document = loaded.document
     const resolve = documentResolver(document, (type) => type === 'Grouped' ? schema : type === 'Source' ? source : undefined)
     const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      fieldStatus: { '@boundary:inputs': { 'exposed.item0.amount': 23, 'exposed.item1.amount': 41 } },
       occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
       occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId('first')]),
     })
     const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
     expect(panel.fields!.wired['exposed.item0.amount']).toEqual({ value: 0.9 })
     expect(panel.fields!.wired['exposed.item1.amount']).toEqual({ value: 10 })
+    expect(panel.layout.rows.filter((row) => row.kind === 'fieldStatus').map((row) => [row.valueKey, row.height]))
+      .toEqual([['exposed.item0.amount', 23], ['exposed.item1.amount', 41]])
     expect(document.graphs.root!.nodes.first!.values).toEqual({})
   })
 
