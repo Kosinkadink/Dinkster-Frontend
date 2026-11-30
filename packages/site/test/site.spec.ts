@@ -718,7 +718,7 @@ for (const width of [1280, 1440, 1920, 390])
       for (const sentence of [
         'See your name, picture and email address.',
         'Stay signed in between visits.',
-        'Register machines as signed in to your account and revoke your registered machines. Registered machines can receive your secrets.',
+        'Trust machines with your account and stop trusting them. A trusted machine can receive your secrets.',
         "See your projects and use Dinkster's online services with the access you have in each project.",
         'Use the permission api:read.',
       ])

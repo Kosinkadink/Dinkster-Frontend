@@ -20,7 +20,7 @@ const permissionDescriptions = new Map([
   ['offline_access', 'Stay signed in between visits.'],
   [
     'machines:manage',
-    'Register machines as signed in to your account and revoke your registered machines. Registered machines can receive your secrets.',
+    'Trust machines with your account and stop trusting them. A trusted machine can receive your secrets.',
   ],
   [
     'projects:gateway',
