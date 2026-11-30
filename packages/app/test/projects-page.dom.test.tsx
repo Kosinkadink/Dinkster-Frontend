@@ -66,9 +66,10 @@ const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'mai
 const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
 
 it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
+  const retainedRoot = `${stable.root}/retained`
   vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
     const path = new URL(String(input), 'http://localhost').pathname
-    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: stable.root, engine: 'worker' } })
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'worker', name: 'Feature branch' } })
     if (path === '/supervisor/installations') return Response.json({ installations: [
       { root: stable.root, name: 'Feature branch' }, { root: nightly.root },
     ] })
@@ -88,7 +89,7 @@ it.each(['projects', 'installations'] as const)('shows saved installation names 
       expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
     }
     expect(button('Stable')).toBeUndefined()
-    expect((await data.installations()).open).toEqual({ root: stable.root, engine: 'worker', name: 'Feature branch' })
+    expect((await data.installations()).open).toEqual({ root: retainedRoot, engine: 'worker', name: 'Feature branch' })
   } finally { dispose() }
 })
 
