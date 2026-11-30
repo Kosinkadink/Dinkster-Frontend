@@ -821,7 +821,7 @@ describe('shared model management', () => {
     expect(await connection.listMountEntries(undefined, { mountIds: [] })).toEqual({ entries: [], total: 0 })
     expect(calls).toHaveLength(3)
     status = 400
-    await expect(connection.listMountEntries(undefined, { cursor: page.cursor! })).rejects.toThrow('GET mount entries failed: 400')
+    await expect(connection.listMountEntries(undefined, { cursor: page.cursor! })).rejects.toMatchObject({ method: 'GET', path: '/api/mounts/entries', status: 400 })
   })
 })
 
