@@ -324,8 +324,8 @@ export class BoardWorkspace {
     return snapshot
   }
 
-  /** The source defaults stay separate from overrides so undo can restore them without another fetch. */
-  async loadCardSource(id: string, cardId: string, resolve: (type: string) => NodeSchema | undefined,
+  /** Read the original document without card overrides or an executable Blueprint wrapper. */
+  async loadCardDocument(id: string, cardId: string,
     stillWanted: () => boolean = () => true,
   ): Promise<WorkflowDocument> {
     const entry = this.mediaEntry(id)
@@ -341,7 +341,17 @@ export class BoardWorkspace {
     }
     const loaded = await this.cardSource(connection, card.kind, card.source, current)
     if (!current()) throw new Error('Card changed while loading')
-    let document = loaded.document
+    return loaded.document
+  }
+
+  /** The source defaults stay separate from overrides so undo can restore them without another fetch. */
+  async loadCardSource(id: string, cardId: string, resolve: (type: string) => NodeSchema | undefined,
+    stillWanted: () => boolean = () => true,
+  ): Promise<WorkflowDocument> {
+    const entry = this.mediaEntry(id)
+    const card = entry.session.doc.items[cardId]
+    if (!card || (card.kind !== 'workflow' && card.kind !== 'blueprint')) throw new Error('Card is no longer on this Board')
+    let document = await this.loadCardDocument(id, cardId, stillWanted)
     if (card.kind === 'blueprint') {
       let root = 'board-root'
       while (document.graphs[root]) root += '-copy'
