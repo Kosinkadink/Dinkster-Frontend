@@ -5,6 +5,7 @@ import {
   documentResolver,
   DocumentStore,
   loadDocument,
+  solveGraphTypes,
   type BodyRow,
   type InputSpec,
   type NodeSchema,
@@ -95,6 +96,72 @@ function fixture(
 }
 
 describe('replace a node or selection', () => {
+  it.each(
+    (['input', 'output'] as const).flatMap((direction) =>
+      [false, true].flatMap((constrained) =>
+        (['direct', 'reroute', 'net'] as const).map((transport) => ({ direction, constrained, transport })),
+      ),
+    ),
+  )('respecializes a remote MatchType $direction through $transport, constrained=$constrained', ({ direction, constrained, transport }) => {
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const remote = schema('remote', [
+      { ...input('in', 'IMAGE'), type: variable },
+      { kind: 'output', id: 'out', type: variable },
+    ])
+    const fixed = schema('fixed', [input('in', 'IMAGE'), output('out', 'IMAGE')])
+    const old = schema('old', [direction === 'input' ? input('value', 'IMAGE') : output('value', 'IMAGE')])
+    const target = schema('target', [direction === 'input' ? input('value', 'MASK') : output('value', 'MASK')])
+    const crossing =
+      direction === 'input' ? link('crossing', 'remote', 'out', 'old', 'value') : link('crossing', 'old', 'value', 'remote', 'in')
+    const surviving =
+      direction === 'input' ? link('surviving', 'fixed', 'out', 'remote', 'in') : link('surviving', 'remote', 'out', 'fixed', 'in')
+    const resolve = (type: string) => [remote, fixed, old, target].find((item) => item.type === type)
+    const links =
+      transport === 'direct'
+        ? [crossing]
+        : transport === 'net'
+          ? []
+          : [
+              { id: 'head', from: crossing.from, to: { reroute: 'r1' } },
+              { id: 'tail', from: { reroute: 'r1' }, to: crossing.to },
+            ]
+    const test = fixture(
+      [remote, fixed, old, target],
+      { remote: 'remote', fixed: 'fixed', old: 'old' },
+      [...links, ...(constrained ? [surviving] : [])],
+      transport === 'net'
+        ? { nets: { crossing: { id: 'crossing', name: 'Crossing', source: crossing.from, sinks: [crossing.to] } } }
+        : transport === 'reroute'
+          ? { reroutes: { r1: { id: 'r1' } } }
+          : {},
+    )
+    const before = test
+      .scene(test.document)
+      .links.find((wire) =>
+        direction === 'input' ? wire.to.kind === 'port' && wire.to.node === 'old' : wire.from.kind === 'port' && wire.from.node === 'old',
+      )!
+    expect(direction === 'input' ? before.fromType : before.toType).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    const plan = test.replace(['old'], target)
+    expect(plan.losses.map((wire) => wire.id)).toEqual(constrained ? [before.id] : [])
+    const after = test.store.doc.graphs.g0!
+    const end = { node: 'n100', port: 'value' }
+    if (transport === 'net') {
+      if (direction === 'input') expect(after.nets.crossing!.sinks).toEqual(constrained ? [] : [end])
+      else
+        expect(after.nets.crossing).toEqual(
+          constrained ? undefined : { id: 'crossing', name: 'Crossing', source: end, sinks: [crossing.to] },
+        )
+    } else {
+      const local = links.find((wire) => wire.id === before.id)!
+      expect(after.links[before.id]).toEqual(constrained ? undefined : { ...local, [direction === 'input' ? 'to' : 'from']: end })
+    }
+    expect(after.links.surviving).toEqual(constrained ? surviving : undefined)
+    const solved = solveGraphTypes(after, resolve)
+    expect(solved.resolutionOf(after.nodes.remote!.id, 'T')).toEqual({ kind: 'resolved', name: constrained ? 'IMAGE' : 'MASK' })
+    expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+    test.undo()
+  })
+
   it('refuses an occurrence-owned node atomically without leaving a fresh node or an undo step', () => {
     const source = schema('source', [output('image', 'IMAGE')])
     const old = schema('old', [input('image', 'IMAGE'), output('image', 'IMAGE')])
