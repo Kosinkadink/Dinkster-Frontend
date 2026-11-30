@@ -27,6 +27,8 @@ const colorLiteral =
   /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/iu
 const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
+const sharedFontShorthand =
+  /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
 const memberName = (node) =>
   ts.isPropertyAccessExpression(node)
     ? node.name.text
@@ -100,7 +102,8 @@ export async function checkDesignSystem(args = []) {
         if (
           !/^(?:var\(--dinkster-[\w-]+\)|inherit|initial|unset|revert)$/u.test(
             value,
-          )
+          ) &&
+          !(property === 'font' && sharedFontShorthand.test(value))
         )
           report(path, line, 'Literal font size; use a shared type token')
       }
