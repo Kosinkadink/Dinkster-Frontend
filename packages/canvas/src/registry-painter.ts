@@ -269,7 +269,10 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // has in use, after the word "auto". A kept row shows its own word before
     // its value instead, and then no "auto".
     const automatic = value === undefined ? row.automatic : undefined
-    const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value : (kind.defaultValue(row.spec) as Json)
+    const unsetNumber = row.optional === true && row.spec.default === undefined
+      && (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT')
+    const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
+      : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
@@ -344,6 +347,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ? compactSummary(view, resolved, row.spec)?.text
       : row.viewId === 'core.toggle' && row.spec.widgetType === 'BOOLEAN'
         ? compactBooleanValue(resolved, row.spec.options)
+      : unsetNumber && resolved === null
+        ? ''
       : resolved === null || typeof resolved === 'object'
         ? undefined
         : formatWidgetValue(resolved, row.spec)
