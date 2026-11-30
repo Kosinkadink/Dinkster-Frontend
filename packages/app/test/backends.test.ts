@@ -922,13 +922,18 @@ describe('execution output routing', () => {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
         requests.push(String(url))
         transportSignal = init?.signal
-        return { ok: true, status: 200, arrayBuffer: () => {
-          bodyStarted()
-          return new Promise<ArrayBuffer>((resolve, reject) => {
-            finish = () => resolve(new Uint8Array([1, 7, 3]).buffer)
-            transportSignal?.addEventListener('abort', () => reject(transportSignal!.reason), { once: true })
-          })
-        } } as Response
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            bodyStarted()
+            finish = () => {
+              if (!transportSignal?.aborted) {
+                controller.enqueue(new Uint8Array([1, 7, 3]))
+                controller.close()
+              }
+            }
+            transportSignal?.addEventListener('abort', () => controller.error(transportSignal!.reason), { once: true })
+          },
+        }))
       })
       const abort = new AbortController()
       const pending = app.readFile3dAssetForExecution(ref, local

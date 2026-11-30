@@ -127,16 +127,16 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await controls.getByRole('slider', { name: 'Video position' }).focus()
   await page.keyboard.press('Home')
   await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 2 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 2 - 24 frames')
   await page.keyboard.press(',')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
   const slider = controls.getByRole('slider', { name: 'Video position' })
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 12 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 12 - 24 frames')
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
   const downloaded = await controls.getByRole('link', { name: 'Download preview' }).evaluate(async (element) =>
     Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
@@ -161,7 +161,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
       await expect(controls.locator('video')).toHaveJSProperty('muted', scale < 0.75)
       await expect(controls.locator('video')).toHaveJSProperty('loop', false)
       await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-      await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ of 24/)
+      await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
       await expect(controls.getByTestId('video-timing')).not.toContainText('unknown')
       const panel = (await controls.boundingBox())!
       const download = (await controls.getByRole('link', { name: 'Download preview' }).boundingBox())!
@@ -205,7 +205,7 @@ test('VIDEO download stays outside scrolling controls in a narrow half-zoom node
   const scrolling = controls.locator('.video-preview-controls')
   await expect.poll(() => scrolling.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
   await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 of 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
   const download = controls.getByRole('link', { name: 'Download preview' })
   const panel = (await controls.boundingBox())!
   await page.screenshot({ path: testInfo.outputPath('canvas-video-narrow.png'), clip: {
@@ -263,15 +263,15 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await slider.focus()
     await page.keyboard.press('End')
-    await expect(readout).toContainText('Frame 23 of about 1')
+    await expect(readout).toContainText('Frame 23 - about 1 frame')
     await expect(readout).toContainText('24 fps')
     await expect(readout.locator('[title], [data-tooltip-label]')).toHaveCount(0)
     await page.keyboard.press('Home')
-    await expect(readout).toContainText('Frame 0 of about 1')
+    await expect(readout).toContainText('Frame 0 - about 1 frame')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 1 of about 1')
+    await expect(readout).toContainText('Frame 1 - about 1 frame')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 2 of about 1')
+    await expect(readout).toContainText('Frame 2 - about 1 frame')
     await expect(readout).not.toContainText('unknown')
   }
   expect(requests.map((url) => url.searchParams.get('frame')).filter((frame) => frame !== null && !frame.endsWith('s')))
@@ -316,10 +316,10 @@ test('frame stepping waits for the current indexed rendition before advancing', 
   } finally {
     release()
   }
-  await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ of 24/)
+  await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
   const selected = Number((await controls.getByTestId('video-timing').innerText()).match(/Frame (\d+)/)![1])
   await next.click()
-  await expect(controls.getByTestId('video-timing')).toContainText(`Frame ${Math.min(23, selected + 1)} of 24`)
+  await expect(controls.getByTestId('video-timing')).toContainText(`Frame ${Math.min(23, selected + 1)} - 24 frames`)
 })
 
 test('unshipped bounded renditions stay unavailable without original or disassemble requests', async ({ page }) => {

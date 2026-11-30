@@ -56,9 +56,8 @@ export function VideoPreview(props: {
   const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
   const frameReadout = () => {
     const count = inspection()?.frameCount
-    if (indexedFrame() !== undefined) return count === undefined ? frameLabel()
-      : message(approximateCount() ? 'videoPreview.frameOfAbout' : 'videoPreview.frameOf', { frame: indexedFrame()!, count })
-    return count === undefined ? '' : message(approximateCount() ? 'videoPreview.aboutFrames' : 'videoPreview.frames', { count })
+    const countLabel = count === undefined ? '' : message(approximateCount() ? 'videoPreview.aboutFrames' : 'videoPreview.frames', { count })
+    return [indexedFrame() === undefined ? '' : frameLabel(), countLabel].filter(Boolean).join(' - ')
   }
   const clock = (seconds: number) => {
     const whole = Math.max(0, Math.floor(seconds))

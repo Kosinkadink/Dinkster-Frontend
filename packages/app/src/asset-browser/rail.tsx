@@ -15,6 +15,7 @@ import { ProductDisclosure } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
+import { FolderPath } from '../FolderPath.js'
 import { activeProjectId } from '../projects.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
@@ -28,6 +29,8 @@ import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter
 import { AssetModifiedTime, DigestValue } from './presentation.js'
 import {
   logicalModelVariantName,
+  modelOtherNames,
+  modelVersionFile,
   type LogicalModelPickDetail,
 } from './logical-model-collection-source.js'
 
@@ -294,43 +297,19 @@ export function LogicalModelVariantFacts(props: {
 }) {
   const message = useAppMessage()
   const variant = () => props.detail.variant
+  const file = () => modelVersionFile(variant())
+  const aliases = () => modelOtherNames(props.detail.aliases, variant(), props.detail.modelName, file())
   return (
     <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
       <ProductDisclosure title={message('assets.details.title')} ariaLabel={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>
+      <Show when={!variant().localRef}><p>{message('assets.logicalModel.notDownloaded')}</p></Show>
       <dl class="logical-model-variant-facts">
-        <div><dt>{message('assets.logicalModel.model')}</dt><dd>{props.detail.modelName}</dd></div>
-        <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
-        <div><dt>{message('assets.logicalModel.availability')}</dt><dd>{variant().availability}</dd></div>
-        <Show when={props.detail.aliases.length > 0}>
-          <div class="logical-model-alias-fact"><dt>{message('assets.logicalModel.aliases')}</dt><dd>{props.detail.aliases.join(', ')}</dd></div>
+        <Show when={variant().localRef}><div><dt>{message('library.models.file')}</dt><dd><FolderPath value={file()} /></dd></div></Show>
+        <div><dt>{message('library.models.folder')}</dt><dd>{[...new Set(variant().providers.map((provider) => provider.label))].join(', ')}</dd></div>
+        <Show when={aliases().length > 0}>
+          <div class="logical-model-alias-fact"><dt>{message('library.models.aliases')}</dt><dd><For each={aliases()}>{(alias) => <FolderPath value={alias} />}</For></dd></div>
         </Show>
-        <Show when={variant().dtype}>{(value) => <div><dt>{message('assets.logicalModel.dtype')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().precision}>{(value) => <div><dt>{message('assets.logicalModel.precision')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().quantization}>{(value) => <div><dt>{message('assets.logicalModel.quantization')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().format}>{(value) => <div><dt>{message('assets.logicalModel.format')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().digest}>{(value) => <div class="logical-model-digest"><dt>{message('assets.fact.digest')}</dt><dd><DigestValue digest={value()} /></dd></div>}</Show>
       </dl>
-      <Show when={variant().providers.length > 0}>
-        <div class="logical-model-providers" aria-label={message('assets.logicalModel.providers')}>
-          <For each={variant().providers}>{(provider) => <span>{provider.label}</span>}</For>
-        </div>
-      </Show>
-      <Show when={variant().compatibility.status === 'incompatible'}>
-        <ProductNotice tone="warning">
-          <strong>{message('assets.logicalModel.incompatible')}</strong>
-          <Show when={variant().compatibility.reason}>{(reason) => `: ${reason()}`}</Show>
-        </ProductNotice>
-      </Show>
-      <Show when={variant().conflicts.length > 0}>
-        <ProductNotice tone="warning" testId="logical-model-conflict">
-          {message('assets.logicalModel.nameConflict')}
-        </ProductNotice>
-      </Show>
-      <Show when={variant().localRef === undefined}>
-        <ProductNotice tone="info" testId="logical-model-not-on-disk">
-          {message('assets.logicalModel.notOnDisk')}
-        </ProductNotice>
-      </Show>
       </ProductDisclosure>
     </div>
   )
