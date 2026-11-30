@@ -19,7 +19,7 @@ export type PanelPlacement = 'dock' | 'rail' | 'bottom' | 'modal' | 'floating' |
 export const HOSTED_PLACEMENTS: readonly PanelPlacement[] = ['dock', 'rail', 'bottom', 'modal', 'floating', 'window']
 
 /** Removed core panels are dropped; extension-owned ids remain restorable. */
-export const REMOVED_CORE_PANEL_IDS: ReadonlySet<string> = new Set(['queue', 'outputs', 'context', 'execution-log'])
+export const REMOVED_CORE_PANEL_IDS: ReadonlySet<string> = new Set(['queue', 'outputs', 'context', 'execution-log', 'learn'])
 // Floating placement is shell layout, so it is scoped to the active project.
 const floatingPanelsKey = (): string => scopedStorageKey('dinkster.floatingPanels')
 
