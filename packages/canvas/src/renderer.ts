@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   LAST_RUN_BADGE,
@@ -77,9 +77,9 @@ export interface PinSlice {
   readonly color: string
 }
 
-/** Generic one-line JSON display used by non-widget data panels. */
+/** Read-only values; string companions keep their first line, flat lists keep one line per item. */
 export const companionText = (value: Json): string =>
-  (typeof value === 'string' ? value : JSON.stringify(value)).split('\n')[0] ?? ''
+  typeof value === 'string' ? value.split('\n')[0] ?? '' : formatReadOnlyValue(value)
 
 /**
  * The first MultiType divider sits perpendicular to the node border,
@@ -326,7 +326,7 @@ export const companionWords = (companion: CompanionDisplay): string | undefined 
  * what a run brought, rather than in the shared read-only style of a field.
  * In the raised look an editor shown in the node does when the value is
  * known exactly, so its look does not depend on how the value became known;
- * an estimated, unproven or cached value keeps the shared style and its cue.
+ * an unproven or cached value keeps the shared style and its cue.
  */
 export function drawsPassedValueAsEditor(
   row: Extract<LayoutRow, { kind: 'widget' }>,
@@ -334,7 +334,7 @@ export function drawsPassedValueAsEditor(
   tokens: DesignTokens,
 ): boolean {
   return tokens.widgetRowLook === 'raised-editors' && IN_NODE_EDITORS[row.viewId] !== undefined &&
-    companion.stale !== true && (companion.state === undefined || companion.state === 'expected')
+    companion.stale !== true && (companion.state === undefined || companion.state === 'expected' || companion.state === 'estimate')
 }
 
 /** node id -> widget row valueKey -> companion. Derived, never stored. */
@@ -481,7 +481,7 @@ type TypeAdornmentDescriptor = Readonly<{
   bounds: AdornmentBounds
 }> & (
   | { readonly anchor: 'link-midpoint'; readonly link: Scene['links'][number] }
-  | { readonly anchor: 'node'; readonly node: SceneNode }
+  | { readonly anchor: 'node'; readonly node: SceneNode; readonly row: Extract<LayoutRow, { kind: 'ports' }> }
 )
 
 /**
@@ -563,20 +563,22 @@ const typeAdornmentsOf = (scene: Scene, tokens: DesignTokens): readonly TypeAdor
       const solvedPin = node.layout.pins.find((pin) =>
         pin.direction === 'out' && pin.widgetTap !== true && pin.portId === row.output!.portId)
       const text = boundedAdornmentText(presentedType(tokens, solvedPin?.type ?? row.output.type).label)
-      const fontSize = Math.max(canvasPaintTokens.type.adornmentMinSize, tokens.fontSize - canvasPaintTokens.type.adornmentReduction)
-      const x = node.layout.width - tokens.padX - tokens.pinRadius - canvasPaintTokens.adornment.outputPinGap
-      const y = row.y + row.height / 2 + canvasPaintTokens.adornment.outputOffsetY
+      const x = row.crossInset === undefined
+        ? node.layout.width - tokens.rowGeometry.portLabelInset - (row.nameInset ?? 0)
+        : node.layout.width - row.crossInset - canvasPaintTokens.node.box.cross.size - canvasPaintTokens.node.box.cross.fieldGap
+      const y = row.y + row.height / 2
       descriptors.push({
         id: `core.types:node-output:${node.id}:${row.output.portId}`,
         phase: 'over-scene',
         anchor: 'node',
         node,
+        row,
         text,
         textRole: 'primary',
         fontRole: 'compact-small-semibold',
         x,
         y,
-        bounds: conservativeTextBounds(text, fontSize, x, y, 'right-middle'),
+        bounds: { x: tokens.padX, y: row.y, width: node.layout.width - tokens.padX * 2, height: row.height },
       })
     }
   }
@@ -1943,6 +1945,7 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
     const nodes = scene.nodes.map((node) => {
+      if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
@@ -3233,11 +3236,22 @@ export class CanvasRenderer {
       const fontSize = descriptor.fontRole === 'compact-semibold'
         ? this.tokens.fontSize
         : Math.max(canvasPaintTokens.type.adornmentMinSize, this.tokens.fontSize - canvasPaintTokens.type.adornmentReduction)
+      let textX = anchorX + descriptor.x
+      let availableWidth: number | undefined
+      if (descriptor.anchor === 'node') {
+        const { row } = descriptor
+        ctx.font = `${this.tokens.fontSize}px ${this.tokens.fontFamily}`
+        // Pin names keep their space; only the type gives way on a narrow row.
+        textX -= measureWidth(ctx, row.output!.label) + canvasPaintTokens.adornment.outputPinGap
+        const left = anchorX + (row.input === undefined ? this.tokens.padX
+          : this.tokens.rowGeometry.portLabelInset + (row.nameInset ?? 0) + measureWidth(ctx, row.input.label) + canvasPaintTokens.adornment.outputPinGap)
+        availableWidth = Math.max(0, textX - left)
+      }
       ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${fontSize}px ${this.tokens.fontFamily}`
       ctx.fillStyle = adornmentTextColor(this.tokens, descriptor.textRole)
       ctx.textAlign = descriptor.anchor === 'link-midpoint' ? 'center' : 'right'
       ctx.textBaseline = descriptor.anchor === 'link-midpoint' ? 'bottom' : 'middle'
-      ctx.fillText(descriptor.text, anchorX + descriptor.x, anchorY + descriptor.y)
+      ctx.fillText(availableWidth === undefined ? descriptor.text : fitText(ctx, descriptor.text, availableWidth), textX, anchorY + descriptor.y)
       ctx.restore()
     }
   }
@@ -4334,16 +4348,19 @@ export class CanvasRenderer {
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
           ctx.globalAlpha = rowAlpha * paint.fallback.opacity
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
+          const lines = row.text.split('\n')
           const labelZone = shareRowWidth(usable, measureWidth(ctx, row.label) + paint.labelWidthPadding,
-            measureWidth(ctx, row.text) + paint.fallbackValueWidthPadding, true)
+            Math.max(...lines.map((line) => measureWidth(ctx, line))) + paint.fallbackValueWidthPadding, true)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           ctx.fillText(fitText(ctx, row.label, Math.max(0, labelZone - paint.labelClipPadding)),
             node.x + t.padX + paint.fallback.textInset, rowY + row.height / 2)
           ctx.fillStyle = t.colors.value
           ctx.textAlign = 'right'
-          ctx.fillText(fitText(ctx, row.text, Math.max(0, usable - labelZone)),
-            node.x + l.width - t.padX - paint.fallback.textInset, rowY + row.height / 2)
+          for (const [index, line] of lines.entries()) {
+            ctx.fillText(fitText(ctx, line, Math.max(0, usable - labelZone)),
+              node.x + l.width - t.padX - paint.fallback.textInset, rowY + t.rowHeight * (index + 0.5))
+          }
           ctx.textAlign = 'left'
           ctx.globalAlpha = rowAlpha
           // A problem on this stored value outlines its row.
@@ -4462,7 +4479,7 @@ export class CanvasRenderer {
         // from real imagery even without color.
         const stateLabel = preview.state === 'cached'
           ? 'last resolved'
-          : preview.state === 'estimate' ? '\u2248 estimated' : undefined
+          : preview.state === 'estimate' ? '\u2248 before running' : undefined
         const countLabel = (preview.count ?? 0) > 1
           ? `${(preview.index ?? 0) + 1}/${preview.count}`
           : undefined
@@ -4501,9 +4518,7 @@ export class CanvasRenderer {
         ? t.colors.companionUnproven
         : outputText.error === true
           ? t.colors.error
-          : outputText.estimate === true
-            ? t.colors.companionEstimate
-            : t.colors.companionValue
+          : t.colors.companionValue
       const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
@@ -4564,13 +4579,13 @@ export class CanvasRenderer {
         })
       }
     } else if (l.preview?.compact === true && contentDetail) {
-      // A node that can show a preview always says so, before its first picture too.
+      // A node that can show a preview always says so, before its first result too.
       this.paintPreviewCaption(ctx, {
         x: node.x + l.preview.x,
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
@@ -5574,8 +5589,9 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   }
   if (args.companion !== undefined) {
     const words = companionWords(args.companion)
-    const formatted = words ?? formatWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? ''
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
+      : formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? '')
     const field = widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
     const companionZone = shareRowWidth(field.right - field.left, lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + paint.labelWidthPadding)
     ctx.fillStyle = tokens.colors.label
@@ -5857,15 +5873,12 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
-  const estimate = companion.state === 'estimate'
   const words = companionWords(companion)
-  // The approx prefix keeps a mirror-computed estimate distinguishable from
-  // an execution-recorded value even without color.
-  const prefix = estimate ? '\u2248 ' : ''
-  const text = words ?? prefix + (summary?.text ?? formatWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
+  const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+  const text = words ?? (numeric ? formatWidgetValue(companion.value, row.spec)
+    : summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap
-  const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
   const field = bounds ?? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
   // The subgraph mark before the name widens the name's share, as the painter lays it out.
   const mark = (row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap)
@@ -5883,13 +5896,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
     ? tokens.colors.label
     : unproven
       ? tokens.colors.companionUnproven
-      : estimate ? tokens.colors.companionEstimate : tokens.colors.companionValue
+      : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right
   const parts = summary === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
-    : [{ text: prefix }, ...fitSummaryParts(ctx, summary, Math.max(0, availableWidth - measureWidth(ctx, prefix)))]
+    : fitSummaryParts(ctx, summary, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
   paintSummaryParts(ctx, parts, textRight, textY, tokens)

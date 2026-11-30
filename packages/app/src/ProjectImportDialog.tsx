@@ -1,11 +1,12 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { Check, Folder, Search, type LucideIcon } from 'lucide-solid'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { ProductButton, ProductErrorBanner, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
 import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 export interface ProjectImportKind {
   readonly title: string
@@ -43,7 +44,7 @@ export function ProjectImportDialog(props: {
   const [query, setQuery] = createSignal('')
   const [records, setRecords] = createSignal<readonly LibraryRecord[]>([])
   const [loading, setLoading] = createSignal(true)
-  const [error, setError] = createSignal(false)
+  const [error, setError] = createSignal<PageLoadError>()
   const [retry, setRetry] = createSignal(0)
   const [added, setAdded] = createSignal<ReadonlySet<string>>(new Set())
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
@@ -58,14 +59,14 @@ export function ProjectImportDialog(props: {
     onCleanup(() => controller.abort())
     setProjectsReady(false)
     setLoading(true)
-    setError(false)
+    setError(undefined)
     void listImportProjects(connection, props.project, controller.signal).then((items) => {
       if (controller.signal.aborted) return
       setProjects(items)
       setSelected((previous) => items.some((item) => item.id === previous) ? previous : items[0]?.id ?? '')
       setProjectsReady(true)
-    }, () => {
-      if (!controller.signal.aborted) { setError(true); setLoading(false) }
+    }, (cause: unknown) => {
+      if (!controller.signal.aborted) { setError(pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project'))); setLoading(false) }
     })
   })
 
@@ -80,7 +81,7 @@ export function ProjectImportDialog(props: {
     setRecords([])
     if (project === '') { setLoading(false); return }
     setLoading(true)
-    setError(false)
+    setError(undefined)
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -96,8 +97,8 @@ export function ProjectImportDialog(props: {
             if (cursor !== undefined) cursors.add(cursor)
           } while (cursor !== undefined)
           setRecords(items)
-        } catch {
-          if (current) setError(true)
+        } catch (cause) {
+          if (current) setError(pageLoadFailure(cause, message('projectImport.readFailed'), message('request.access.project')))
         } finally {
           if (current) setLoading(false)
         }
@@ -121,6 +122,7 @@ export function ProjectImportDialog(props: {
   }
 
   return <div class="project-import" data-testid="project-import">
+    <Show when={projectsReady()}>
     <div class="project-import-controls">
       <ProductSelect options={projects().map((project) => ({ id: project.id, label: project.name, value: project.id }))}
         selectedId={selected()} ariaLabel={message('projectImport.project')}
@@ -132,10 +134,10 @@ export function ProjectImportDialog(props: {
           onInput={(event) => setQuery(event.currentTarget.value)} />
       </div>
     </div>
+    </Show>
     <div class="project-import-results" aria-busy={loading()}>
-      <Show when={!error()} fallback={<ProductErrorBanner onDismiss={() => setError(false)}>{message('projectImport.readFailed')}{' '}
-        <ProductButton onClick={() => setRetry((value) => value + 1)}>{message('projectImport.retry')}</ProductButton>
-      </ProductErrorBanner>}>
+      <Show when={!error()} fallback={<ProductPanelMessage tone="error" message={error()?.message}
+        action={error()?.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setRetry((value) => value + 1)} /> : undefined} />}>
         <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('projectImport.loading')} />}>
           <Show when={records().length > 0} fallback={<ProductEmptyState title={props.kind.emptyLabel(projects().find((project) => project.id === selected())?.name ?? '')} />}>
             <ProductList label={props.kind.title} variant="grouped">

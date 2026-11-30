@@ -147,13 +147,13 @@ export function ProductWindowIdentity(props: {
           <Show when={service() === 'custom'}>
             <span
               class="dinkster-window-identity-custom"
-              title={strings.customServices}
+              data-tooltip-label={strings.customServices}
             >
               {strings.customServiceShort}
             </span>
           </Show>
           <Show when={props.development}>
-            <span title={strings.developmentProject}>
+            <span data-tooltip-label={strings.developmentProject}>
               {strings.development}
             </span>
           </Show>
@@ -161,7 +161,7 @@ export function ProductWindowIdentity(props: {
         <span
           class="dinkster-window-identity-compact"
           role="note"
-          title={description()}
+          data-tooltip-label={description()}
           aria-label={description()}
         >
           {marking()}
@@ -650,12 +650,12 @@ export function ProductTable<T>(props: {
   )
 }
 
-export function ProductEmptyState(props: {
+export function ProductDialogEmptyState(props: {
   message: string
   action?: JSX.Element
 }) {
   return (
-    <div class="dinkster-empty">
+    <div class="dinkster-dialog-empty">
       <p class="dinkster-description">{props.message}</p>
       {props.action}
     </div>

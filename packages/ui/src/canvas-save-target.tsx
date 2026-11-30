@@ -237,7 +237,7 @@ export function CanvasTargetBox(props: {
       <Show when={props.mountProblem}>
         {props.mountProblem}
       </Show>
-      <div class="dinkster-canvas-target-name" data-save-target-part="name" data-wired={props.prefixWired === true} data-disabled={props.prefixDisabled === true} title={props.help}>
+      <div class="dinkster-canvas-target-name" data-save-target-part="name" data-wired={props.prefixWired === true} data-disabled={props.prefixDisabled === true} data-tooltip-label={props.help}>
         <label class="dinkster-canvas-target-caption" for={prefixId}>
           {props.words.prefix}
         </label>

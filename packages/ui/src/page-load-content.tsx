@@ -6,16 +6,16 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { ProductButton } from './controls.js'
+import { ProductTextButton } from './controls.js'
 import { ProductLoading } from './layout.js'
-import { ProductNotice } from './messages.js'
-import { createPageLoad } from './page-load.js'
+import { ProductPanelMessage } from './messages.js'
+import { createPageLoad, PageLoadError } from './page-load.js'
 import { useProductStrings } from './strings.js'
 
 /** An additional region shares its main region's read, without duplicate feedback. */
 export function ProductPageAnswer<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
-  arrival?: 'fade' | 'rise'
+  arrival?: 'fade' | 'rise' | 'none'
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
   const content = props.children
@@ -54,7 +54,9 @@ export function ProductPageLoad<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
   read: () => Promise<T>
   loadingLabel: string
-  arrival?: 'fade' | 'rise'
+  arrival?: 'fade' | 'rise' | 'none'
+  /** Retained content stays visually unchanged but cannot be activated. */
+  inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
   known?: JSX.Element
   children: JSX.Element | ((value: T) => JSX.Element)
@@ -82,6 +84,16 @@ export function ProductPageLoad<T>(props: {
     region.style.right = padding.paddingRight
   }
   onMount(() => {
+    const guard = (event: Event) => {
+      if (!props.inert) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    const events = ['click', 'keydown', 'submit']
+    for (const event of events) host.addEventListener(event, guard, true)
+    onCleanup(() => {
+      for (const event of events) host.removeEventListener(event, guard, true)
+    })
     if (!known) return
     observer = new ResizeObserver(placeLoading)
     observer.observe(host)
@@ -93,7 +105,9 @@ export function ProductPageLoad<T>(props: {
     <div
       ref={host}
       class="dinkster-page-load"
+      data-arrival={props.arrival}
       data-known={knownContent() ? '' : undefined}
+      inert={props.inert}
       aria-busy={props.page.pending()}
     >
       <Show when={knownContent()}>
@@ -119,17 +133,13 @@ export function ProductPageLoad<T>(props: {
         </div>
       </Show>
       <div class="dinkster-page-load-content">
-        <Show when={props.page.error()}>
+        <Show when={props.page.error()} keyed>
           {(error) => (
-            <div class="dinkster-stack">
-              <ProductNotice tone="error">{error().message}</ProductNotice>
-              <ProductButton
-                disabled={props.page.pending()}
-                onClick={() => void props.page.load(props.read)}
-              >
-                {strings.tryAgain}
-              </ProductButton>
-            </div>
+            <ProductPanelMessage tone="error" message={error.message}
+              action={!(error instanceof PageLoadError) || error.retryable ?
+                <ProductTextButton label={strings.tryAgain} disabled={props.page.pending()}
+                  onClick={() => void props.page.load(props.read)} />
+              : undefined} />
           )}
         </Show>
         <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>

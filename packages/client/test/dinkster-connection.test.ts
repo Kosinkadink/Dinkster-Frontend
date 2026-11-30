@@ -15,6 +15,10 @@ import {
   asPortId,
   asPromptId,
   compile,
+  canonicalTypeIdOf,
+  documentResolver,
+  solveGraphTypes,
+  solveOccurrenceTypes,
   importLitegraph,
   resolveImportedNodePacks,
   loadDocument,
@@ -115,11 +119,14 @@ it('retires account caches and the event stream on verified identity changes, ne
     signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }
   let status = signedOut
   let delayed: Promise<Response> | undefined
+  let requestSignal: AbortSignal | null | undefined
   const sockets: WebSocketLike[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
-    fetchFn: async (url) => url.includes('/docs/pages/')
-      ? new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
-      : delayed ?? jsonResponse(200, status),
+    fetchFn: async (url, init) => {
+      if (url.includes('/docs/pages/')) return new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
+      if (url.endsWith('/needs')) requestSignal = init?.signal
+      return delayed ?? jsonResponse(200, url.endsWith('/needs') ? { packs: [], extra: [], unknown: [] } : status)
+    },
     webSocketFactory: () => {
       const socket: WebSocketLike = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
         send() {}, close() {} }
@@ -139,8 +146,18 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.onEvent((event) => events.push(event))
   const oldMessage = sockets.at(-1)!.onmessage!
   const oldValues = connection.values()
+  let finishNeeds!: (value: Response) => void
+  delayed = new Promise((resolve) => { finishNeeds = resolve })
+  const oldNeeds = connection.projectNeeds('default')
+  const needsRefused = expect(oldNeeds).rejects.toMatchObject({ name: 'AbortError', message: 'Account changed' })
+  expect(requestSignal?.aborted).toBe(false)
+  delayed = undefined
   status = { ...signedOut, signedIn: true, principalRevision: 'verified-a' }
   await connection.accountStatus()
+  expect(requestSignal?.aborted).toBe(true)
+  finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }))
+  await needsRefused
+  expect(await connection.projectNeeds('default')).toEqual({ packs: [], extra: [], unknown: [] })
   expect(connection.principalGeneration.get()).toBe(localGeneration + 1)
   expect(await connection.fetchDocsPage('test', 'digest')).toBe('verified-a')
   const query = { jobId: 'job-local', nodeId: 'n1', outputId: 'out' }
@@ -788,6 +805,63 @@ describe('shared model management', () => {
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
     revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
 
+  it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
+    let payload: unknown = fixtures['available']
+    let status = 200
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: state.project,
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(status, payload)
+      } })
+    const read = () => connection.fetchModelLocationChildren('studio / models', 'shared:7')
+    const available = await read()
+    expect(requested?.url).toBe('/engine/api/models/locations/studio%20%2F%20models/children?project=work+%2F+client&revision=shared%3A7')
+    expect(requested?.init?.cache).toBe('no-store')
+    expect(available.children.status).toBe('available')
+    if (available.children.status === 'unavailable') throw new Error('Expected discovered entries')
+    expect(available.children.entries.find((row) => row.name === 'upscale_models')?.kinds).toEqual(['model/upscale', 'model/upscaler'])
+    expect(available.children.entries.find((row) => row.name === 'not_a_known_kind')).toEqual({ name: 'not_a_known_kind', kinds: [], state: 'available' })
+    expect(available.children.entries.find((row) => row.name === 'linked')?.state).toBe('symlink')
+    for (const key of ['truncated', 'unavailable']) {
+      payload = fixtures[key]
+      expect((await read()).children.status).toBe(key)
+    }
+    payload = { ...available, children: { status: 'unavailable', reason: 'unsupported' } }
+    expect((await read()).children).toEqual({ status: 'unavailable', reason: 'unsupported' })
+    for (const invalid of [
+      { ...available, location: 'another-root' },
+      { ...available, revision: 'shared:6' },
+      { ...available, children: { status: 'available' } },
+      { ...available, children: { status: 'available', entries: [...available.children.entries, available.children.entries[0]] } },
+      { ...available, children: { status: 'unavailable', reason: 'unknown' } },
+      { ...available, children: { status: 'available', entries: [{ name: 'linked', kinds: [], state: 'available-ish' }] } },
+      { ...available, children: { status: 'available', entries: [{ name: 'models', kinds: ['media/image'], state: 'available' }] } },
+    ]) {
+      payload = invalid
+      await expect(read()).rejects.toThrow('Malformed model folder children')
+    }
+    status = 409
+    payload = { error: 'model settings changed; refresh' }
+    await expect(read()).rejects.toMatchObject({ status: 409 })
+    const cancel = new AbortController()
+    cancel.abort(new Error('Panel closed'))
+    await expect(connection.fetchModelLocationChildren('studio / models', 'shared:7', cancel.signal)).rejects.toThrow('Panel closed')
+    let transportSignal: AbortSignal | undefined
+    const waiting = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_, init) => {
+        transportSignal = init?.signal ?? undefined
+        return new Promise((_, reject) => transportSignal?.addEventListener('abort', () => reject(transportSignal?.reason), { once: true }))
+      } })
+    const closing = new AbortController()
+    const pending = waiting.fetchModelLocationChildren('studio / models', 'shared:7', closing.signal)
+    const canceled = expect(pending).rejects.toThrow('Panel closed')
+    closing.abort(new Error('Panel closed'))
+    await canceled
+    expect(transportSignal?.aborted).toBe(true)
+  })
+
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {
     const calls: { url: string; body: unknown }[] = []
     let status = 200
@@ -816,7 +890,7 @@ describe('shared model management', () => {
     await expect(connection.setModelLocationEnabled('studio / second', true)).resolves.toMatchObject({ restartRequired: true, locations: [{ enabled: true }] })
     expect(calls.at(-1)).toEqual({ url: '/engine/api/models/locations/studio%20%2F%20second/projects/work%20%2F%20client', body: { enabled: true } })
     status = 409
-    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toThrow('Refresh before saving')
+    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 409 })
     status = 400
     payload = { error: 'not a directory: /archive/models' }
     await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 400, serverMessage: 'not a directory: /archive/models' })
@@ -1420,6 +1494,135 @@ function chainArtifact(): CompileArtifact {
 }
 
 describe('promptToDinksterGraph', () => {
+  it.each([
+    ['native.value', 'native.value', [], [], true],
+    ['incoming.value', 'native.value', [], [], true],
+    ['native.value', 'incoming.value', [], [], false],
+    ['other.value', 'native.value', [], [], false],
+    ['list<incoming.value>', 'list<native.value>', [], [], false],
+    ['asset<incoming.value>', 'asset<native.value>', [], [], false],
+    ['asset<native.value>', 'native.value', [], [], false],
+    ['asset<native.value>', 'native.value', ['native.value'], [], true],
+    ['asset<incoming.value>', 'native.value', ['incoming.value'], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], ['native.value'], true],
+    ['list<asset<native.value>>', 'list<native.value>', ['native.value'], [], true],
+  ] as const)('uses catalog acceptance for %s -> %s and refuses only affected runs', async (source, destination, assetDecoders, batchMerges, accepted) => {
+    const payload = {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { typeAcceptance: {
+        atoms: { 'native.value': ['native.value', 'incoming.value'], 'incoming.value': ['incoming.value'], 'other.value': ['other.value'] },
+        assetDecoders, batchMerges,
+      } },
+      nodes: {
+        Source: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Source', body: [
+          { kind: 'output', id: 'value', type: concrete(source) },
+        ] },
+        Sink: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Sink', body: [
+          { kind: 'input', id: 'value', required: true, type: concrete(destination) },
+        ] },
+      },
+    }
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'catalog-acceptance',
+      fetchFn: async (url) => {
+        if (url !== '/selected/api/nodes') throw new Error(`Unexpected request ${url}`)
+        return jsonResponse(200, payload)
+      },
+    })
+    const effective = await connection.fetchSchemas()
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'catalog-acceptance', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        sink: { id: 'sink', type: 'Sink', values: {} },
+        independent: { id: 'independent', type: 'Source', values: {} },
+      }, links: { wire: { id: 'wire', from: { node: 'source', port: 'value' }, to: { node: 'sink', port: 'value' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 3 } }, view: { graphs: { g0: { nodes: {} } } },
+    })
+    expect(loaded.document).toBeDefined()
+    const document = loaded.document!
+    const resolve = documentResolver(document, effective.resolve)
+    const solved = solveGraphTypes(document.graphs[document.root]!, resolve)
+    expect([...solved.linkVerdicts.values()]).toEqual([accepted ? 'ok' : 'mismatch'])
+    expect(solved.diagnostics.filter((problem) => problem.code === 'solve.linkMismatch').map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
+    for (const graphFeatures of [[], ['regions']]) {
+      const run = (target: string) => compile({
+        document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
+        scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId(target) }] },
+        graphFeatures,
+      })
+      const affected = run('sink')
+      expect(affected.ok, JSON.stringify(affected)).toBe(accepted)
+      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === 'compile.inputTypeMismatch')).toBe(true)
+      expect(run('independent').ok).toBe(true)
+      expect(compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
+        scope: { kind: 'full' }, graphFeatures }).ok).toBe(accepted)
+    }
+  })
+
+  it.each([
+    ['incoming.value', 'native.value', [], [], true],
+    ['native.value', 'native.value', [], [], true],
+    ['native.value', 'incoming.value', [], [], false],
+    ['list<incoming.value>', 'list<native.value>', [], [], false],
+    ['asset<incoming.value>', 'asset<native.value>', [], [], false],
+    ['asset<native.value>', 'native.value', ['native.value'], [], true],
+    ['asset<native.value>', 'native.value', [], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], ['native.value'], false],
+    ['list<asset<native.value>>', 'list<native.value>', ['native.value'], [], true],
+    ['list<asset<native.value>>', 'list<native.value>', [], [], false],
+    ['list<incoming.value>', 'list<incoming.value>', [], [], true],
+  ] as const)('keeps generic admission directional for %s -> %s and isolates nested refusals', async (sourceType, admittedType, assetDecoders, batchMerges, permitted) => {
+    const variable = { kind: 'variable', templateId: 'T' }
+    const constrained = admittedType.startsWith('list<')
+      ? { kind: 'list', element: { ...variable, allowed: [admittedType.slice(5, -1)] } }
+      : { ...variable, allowed: [admittedType] }
+    const schema = (nodeType: string, body: unknown[]) => ({ schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType, body })
+    const input = (type: unknown) => ({ kind: 'input', id: 'value', required: true, type })
+    const output = (type: unknown) => ({ kind: 'output', id: 'value', type })
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'generic-acceptance', fetchFn: async () => jsonResponse(200, {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { typeAcceptance: { atoms: { 'native.value': ['native.value', 'incoming.value'], 'incoming.value': ['incoming.value'], 'other.value': ['other.value'] }, assetDecoders, batchMerges } },
+      nodes: {
+        Source: schema('Source', [output(concrete(sourceType))]),
+        Other: schema('Other', [output(concrete('other.value'))]),
+        Relay: schema('Relay', [input(variable), output(variable)]),
+        Admit: schema('Admit', [input(constrained), output(constrained)]),
+      },
+    }) })
+    const effective = await connection.fetchSchemas()
+    const node = (id: string, type: string) => ({ id, type, values: {} })
+    const wire = (id: string, from: string, to: string) => ({ id, from: { node: from, port: 'value' }, to: { node: to, port: 'value' } })
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'generic-acceptance', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'root', nodes: { source: node('source', 'Source'), other: node('other', 'Other'), accepted: node('accepted', '#outer'), refused: node('refused', '#outer') },
+          links: { acceptWire: wire('acceptWire', 'source', 'accepted'), refuseWire: wire('refuseWire', 'other', 'refused') }, nets: {}, reroutes: {}, nextOrdinal: 4 },
+        outer: { id: 'outer', name: 'outer', nodes: { nested: node('nested', '#inner') }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'nested', port: 'value' } }] } },
+        inner: { id: 'inner', name: 'inner', nodes: { relay: node('relay', 'Relay'), admit: node('admit', 'Admit') },
+          links: { internal: wire('internal', 'relay', 'admit') }, nets: {}, reroutes: {}, nextOrdinal: 2,
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'relay', port: 'value' } }] } },
+      }, view: { graphs: { g0: { nodes: {} }, outer: { nodes: {} }, inner: { nodes: {} } } },
+    })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const resolve = documentResolver(document, effective.resolve)
+    for (const accepted of [true, false]) {
+      const admitted = accepted && permitted
+      const instancePath = [asNodeId(accepted ? 'accepted' : 'refused'), asNodeId('nested')]
+      const solved = solveOccurrenceTypes(document, resolve, 'inner', instancePath)!
+      expect(canonicalTypeIdOf(solved.portTypeOf(asNodeId('relay'), 'output', 'value')!)).toBe(accepted ? sourceType : 'other.value')
+      expect([...solved.linkVerdicts.values()]).toEqual([admitted ? 'ok' : 'mismatch'])
+      if (admitted) expect(canonicalTypeIdOf(solved.portTypeOf(asNodeId('admit'), 'output', 'value')!)).toBe(admittedType)
+      for (const graphFeatures of [[], ['regions']]) {
+        const result = compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash, graphFeatures,
+          scope: { kind: 'partial', targets: [{ instancePath, node: asNodeId('admit') }] } })
+        expect(result.ok, JSON.stringify(result)).toBe(admitted)
+        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === 'compile.inputTypeMismatch').map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
+      }
+    }
+  })
+
   it('lowers heterogeneous compiler outputs without reconstructing the static catalog order', () => {
     const output = (id: string, type: string) => ({
       kind: 'output', id, type: { kind: 'concrete', types: [type] },

@@ -254,7 +254,7 @@ describe('companion value painting', () => {
     ['current expected', { companion: { value: 1.3, state: 'expected' as const }, connected: true }],
     ['recipe-proven cached', { companion: { value: 1.3, state: 'cached' as const }, connected: true }],
     ['stale/unproven', { companion: { value: 1.3, state: 'stale' as const }, connected: true }],
-  ])('formats %s FLOAT values with descriptor precision', (_name, extra) => {
+  ])('formats %s FLOAT values with the row step precision', (_name, extra) => {
     const { ctx, calls, measured } = fakeCtx()
     createRegistryPainter(registry)({ ...argsWith(ctx, extra), row: floatRow })
     expect(calls.some((call) => call.text === '1.30')).toBe(true)

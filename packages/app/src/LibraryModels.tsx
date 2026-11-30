@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -16,6 +16,7 @@ import type { LogicalModel, LogicalModelVariant } from './asset-browser/logical-
 import type { AssetBrowserItem } from './asset-browser/types.js'
 import { FolderPath } from './FolderPath.js'
 import { useSignal } from './solid-adapter.js'
+import { pageLoadFailure } from './request-failure.js'
 
 export function LibraryModels(props: {
   readonly connection: DinksterConnection
@@ -37,7 +38,8 @@ export function LibraryModels(props: {
   const [folder, setFolder] = createSignal('')
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
-  const [loadFailed, setLoadFailed] = createSignal(false)
+  const [partialError, setPartialError] = createSignal<PageLoadError>()
+  const [loadFailed, setLoadFailed] = createSignal<PageLoadError>()
   const [busy, setBusy] = createSignal(false)
   const [confirmation, setConfirmation] = createSignal<{
     readonly modelId: string
@@ -69,6 +71,7 @@ export function LibraryModels(props: {
     controller?.abort()
     const abort = new AbortController()
     controller = abort
+    setPartialError(undefined)
     const current = () => owner === generation && sequence === request && !abort.signal.aborted
     try {
       const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
@@ -78,7 +81,7 @@ export function LibraryModels(props: {
       const allowed = new Set(nextSettings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
       const sources = discovered.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
         .map((mount) => mountAssetSource(connection, mount.id))
-      const errors: string[] = []
+      const errors: unknown[] = []
       const cached = await Promise.all(sources.map(async (source) => {
         const items: AssetBrowserItem[] = []
         let cursor: string | undefined
@@ -91,7 +94,7 @@ export function LibraryModels(props: {
           } while (cursor !== undefined)
         } catch (cause) {
           abort.signal.throwIfAborted()
-          errors.push(`${source.label}: ${cause instanceof Error ? cause.message : String(cause)}`)
+          errors.push(cause)
         }
         return { ...source, page: async () => ({ items }) }
       }))
@@ -101,10 +104,10 @@ export function LibraryModels(props: {
       if (!current()) return
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
-      setError(errors.join('\n'))
-      setLoadFailed(false)
-    } catch {
-      if (current()) setLoadFailed(true)
+      setPartialError(errors.length ? pageLoadFailure(errors[0], message('panel.modelsLoadFailed')) : undefined)
+      setLoadFailed(undefined)
+    } catch (cause) {
+      if (current()) setLoadFailed(pageLoadFailure(cause, message('panel.modelsLoadFailed')))
     } finally {
       if (current()) setLoading(false)
     }
@@ -123,7 +126,8 @@ export function LibraryModels(props: {
     setFolder('')
     setLoading(true)
     setError('')
-    setLoadFailed(false)
+    setPartialError(undefined)
+    setLoadFailed(undefined)
     cancelHide()
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
@@ -296,8 +300,8 @@ export function LibraryModels(props: {
   const folderCount = () => new Set(visible().flatMap((model) => model.variants.flatMap((variant) => providersFor(variant).map((location) => location.id)))).size
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
-    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.modelsLoadFailed')} action={
-      <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} />
+    <Show when={!loadFailed()} fallback={<ProductPanelMessage tone="error" message={loadFailed()!.message} action={
+      loadFailed()!.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined
     } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
@@ -333,7 +337,9 @@ export function LibraryModels(props: {
           </div>}
         </Show>
         <div class="library-model-items">
-          <Show when={rows().length > 0} fallback={<Show when={!reading()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
+          <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
+          <Show when={rows().length > 0} fallback={<Show when={!reading() && !partialError()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
             <ProductModelList label={message('library.models.title')} models={rows()}
               onDownload={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)
@@ -362,10 +368,10 @@ export function LibraryModels(props: {
               }} />
           </Show>
         </div>
-        <footer class="library-model-footer">{message('library.models.count', {
+        <Show when={!partialError()}><footer class="library-model-footer">{message('library.models.count', {
           models: message(visible().length === 1 ? 'library.models.oneModel' : 'library.models.manyModels', { count: visible().length }),
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
-        })}</footer>
+        })}</footer></Show>
       </Show>
     </Show>
     </Show>

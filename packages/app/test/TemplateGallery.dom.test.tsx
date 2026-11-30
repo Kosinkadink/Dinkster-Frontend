@@ -346,7 +346,7 @@ describe('TemplatesPage', () => {
     }, host)
     try {
       for (const next of ['settings', undefined] as const) {
-        await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load templates. The engine reported an error.'))
+        await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Try again'))
         expect(host.textContent).not.toContain('GET /api/')
         expect(host.textContent).not.toContain('No templates yet')
         expect(host.querySelector('.dinkster-template-filter')).toBeNull()
@@ -361,7 +361,7 @@ describe('TemplatesPage', () => {
       ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Open Storage')!.click()
       expect(host.querySelector('output')?.textContent).toBe('Storage')
       ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Reload empty')!.click()
-      await vi.waitFor(() => expect(host.textContent).toContain('No templates yet. Packs you add can bring their own.'))
+      await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toBe('No templates yet'))
       expect(host.querySelector('.dinkster-template-detail')).toBeNull()
       ;[...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Blank workflow')!.click()
       expect(host.querySelector('output')?.textContent).toBe('Blank workflow')

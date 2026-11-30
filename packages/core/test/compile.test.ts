@@ -595,7 +595,7 @@ describe('value handling', () => {
     }
     const answer = (state: LookupAnswerState): CompileInput['lookupAnswers'] => (lookup, args) =>
       lookup === 'sizes.batch' && JSON.stringify(args) === '[24]' ? state : undefined
-    const batchDefault = [['Could not work out batch_size. Retime 2 gets the default, 1.', { node: 'n0', port: 'batch_size' }]]
+    const batchDefault = [['Could not work out batch size. Retime 2 gets the default, 1.', { node: 'n0', port: 'batch_size' }]]
     // Every value passed on is kept with the run, keyed as the run records the field's own node.
     const tapOf = (inputId: string, value: Json) => [{ runtimeNodeId: 'n0', inputId, value, receiverRuntimeId: 'n2', receiver: 'Retime 2' }]
     expect(tapped('color')).toEqual({ width: 48, warnings: [], taps: tapOf('color', 48) })

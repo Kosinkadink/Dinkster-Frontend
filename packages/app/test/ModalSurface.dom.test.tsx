@@ -268,6 +268,10 @@ describe('ModalSurface', () => {
     })
     dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }))
     expect(mounted.close).not.toHaveBeenCalled()
+    const menuAction = document.createElement('button')
+    dialog.append(menuAction)
+    menuAction.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20 }))
+    expect(mounted.close).not.toHaveBeenCalled()
     const backdrop = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
     expect(dialog.dispatchEvent(backdrop)).toBe(false)
     expect(backdrop.defaultPrevented).toBe(true)
@@ -313,7 +317,10 @@ describe('ASSET widget modal integration', () => {
       const names = [...root.querySelectorAll('[data-testid="collection-entry"]')].map((entry) => entry.textContent)
       expect(names.some((name) => name?.includes('local.png'))).toBe(true)
       expect(names.some((name) => name?.includes('mounted.png'))).toBe(!offline)
-      if (offline) expect(root.textContent).toContain('Mount discovery offline')
+      if (offline) {
+        expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load folders')
+        expect(root.textContent).not.toContain('Mount discovery offline')
+      }
       const pick = [...root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((entry) => entry.textContent?.includes(offline ? 'local.png' : 'mounted.png'))!
       pick.click()
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))

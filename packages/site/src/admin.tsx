@@ -15,12 +15,15 @@ import {
   ProductLoading,
   ProductNotice,
   ProductPage,
+  ProductPanelMessage,
   ProductPanel,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextInput,
+  ProductTextButton,
   ProductToast,
+  PageLoadError,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 
@@ -96,6 +99,7 @@ export function adminView(options: AdminOptions) {
   const [section, setSection] = createSignal<Section>('accounts')
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [fieldErrors, setFieldErrors] = createSignal<Record<string, string>>({})
   const [toast, setToast] = createSignal<{ message: string }>()
   const [accounts, setAccounts] = createSignal<Account[]>([])
@@ -115,6 +119,7 @@ export function adminView(options: AdminOptions) {
     const current = section()
     setLoading(true)
     setError('')
+    setLoadError(undefined)
     setFieldErrors({})
     setEditing(undefined)
     setAdding(false)
@@ -132,9 +137,12 @@ export function adminView(options: AdminOptions) {
       if (current === 'invitations') setInvitations(data as Invitation[])
       if (current === 'settings') setLimits(data as Limits)
       if (current === 'history') setChanges(data as Change[])
-    } catch {
-      if (version === generation)
-        setError('Could not load this page. Try again or sign in again.')
+    } catch (cause) {
+      if (version === generation) {
+        const accessDenied = cause instanceof Error && 'status' in cause && (cause.status === 401 || cause.status === 403)
+        setLoadError(new PageLoadError(accessDenied
+          ? 'Could not load this page. You do not have access.' : 'Could not load this page', !accessDenied))
+      }
     } finally {
       if (version === generation) setLoading(false)
     }
@@ -389,10 +397,17 @@ export function adminView(options: AdminOptions) {
                 {error()}
               </ProductErrorBanner>
             </Show>
+            <Show when={loadError()} keyed>{(failure) =>
+              <ProductPanelMessage tone="error" message={failure.message} action={
+                failure.retryable ?
+                  <ProductTextButton label="Try again" disabled={loading()} onClick={() => void load()} />
+                : undefined
+              } />
+            }</Show>
             <Show
               when={loading()}
               fallback={
-                <>
+                <Show when={!loadError()}>
                   <Show when={section() === 'accounts'}>
                     <Show
                       when={editing()}
@@ -619,7 +634,7 @@ export function adminView(options: AdminOptions) {
                       Retry
                     </ProductButton>
                   </Show>
-                </>
+                </Show>
               }
             >
               <ProductLoading label="Loading administration" />

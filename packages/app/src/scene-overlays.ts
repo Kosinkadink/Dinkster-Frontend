@@ -47,12 +47,15 @@ import {
   deriveMirrorEstimates,
   documentPrimitiveResolver,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
+  formatReadOnlyValue,
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
   parseOccurrenceKey,
   primitiveOf,
+  supportsFormulaMirror,
   supportsOutputRepresentation,
   withPrimitiveValue,
   effectiveWidgetDefault,
@@ -207,8 +210,6 @@ function eachRecordedAutomaticRow(
   }
 }
 
-const shownValue = (value: Json): string => typeof value === 'string' ? value : JSON.stringify(value)
-
 /**
  * The fields the viewed graph's last run filled with their default because
  * it could not work out their automatic value, while the editor works one
@@ -227,7 +228,7 @@ export function lastRunAutomaticDiagnostics(args: {
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => !record.workedOut, (node, row, record) => {
     if (row.automatic?.state !== 'worked-out') return
     out.push(diag('warning', 'runtime', 'automatic.lastRunDefault',
-      `The last run could not work out ${row.label} and used the default, ${shownValue(record.value)}.`, {
+      `The last run could not work out ${row.label} and used the default, ${formatReadOnlyValue(record.value)}.`, {
         anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
         data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
       }))
@@ -251,7 +252,7 @@ export function lastRunAutomaticDiagnostics(args: {
       const names = [...receivers.values()]
       const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} nodes`
       out.push(diag('warning', 'runtime', 'automatic.lastRunTapDiffers',
-        `The last run used ${shownValue(record.value)} for ${row.label}, but ${who} got ${shownValue(JSON.parse(key) as Json)}.`, {
+        `The last run used ${formatReadOnlyValue(record.value)} for ${row.label}, but ${who} got ${formatReadOnlyValue(JSON.parse(key) as Json)}.`, {
           anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
           data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
         }))
@@ -296,7 +297,7 @@ export function withRecordedAutomaticValues(
           if (record === undefined || row.kind !== 'widget') return row
           if (!record.workedOut) {
             diagnostics.push(diag('warning', 'runtime', 'automatic.default',
-              `Could not work out ${row.label}. Using the default, ${shownValue(record.value)}.`, {
+              `Could not work out ${row.label}. Using the default, ${formatReadOnlyValue(record.value)}.`, {
                 anchor: { port: { node: asNodeId(node.id), port: asPortId(row.inputId) } },
                 data: { input: row.valueKey, runtimeId: record.runtimeNodeId },
               }))
@@ -715,7 +716,6 @@ export function deriveSceneOverlays(args: {
   /**
    * Locally evaluate schema-declared expression mirrors and display the
    * results as companion estimates (execution.mirrorPreviews setting).
-   * A stored node.mirrorPreviews override wins over this for that node.
    * Frozen tabs never estimate: their document is the run's snapshot.
    */
   readonly mirrorPreviews?: boolean
@@ -954,13 +954,7 @@ export function deriveSceneOverlays(args: {
 
   // Mirror estimates: locally computed per-output scalars for nodes whose
   // schema declares a supported expression mirror (display only, fail-soft).
-  // The global setting is the default; a stored node.mirrorPreviews override
-  // wins for that node, so derivation runs when anything can estimate and
-  // each node's effective value gates its own estimate.
-  const nodeMirrorsOn = (nodeId: string): boolean =>
-    args.def?.nodes[nodeId]?.mirrorPreviews ?? args.mirrorPreviews === true
-  const anyMirrorsOn = args.mirrorPreviews === true ||
-    (args.def !== undefined && Object.values(args.def.nodes).some((n) => n.mirrorPreviews === true))
+  const mirrorsOn = args.mirrorPreviews === true
   const draftAffected = args.def !== undefined && args.draftNodes !== undefined && args.draftNodes.size > 0
     ? analyzeSelectionExecution(args.def, args.draftNodes).downstream
     : new Set<string>()
@@ -979,9 +973,8 @@ export function deriveSceneOverlays(args: {
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
-    anyMirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
-          enabled: nodeMirrorsOn,
           producerValue: currentProducerValue,
         })
       : undefined
@@ -1071,7 +1064,7 @@ export function deriveSceneOverlays(args: {
   for (const n of scene.nodes) {
     const runtimeIds = occ ? runtimeIdsFor(occ, n.id) : []
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
-    const representedAsset = schema !== undefined && !args.frozen && nodeMirrorsOn(n.id)
+    const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
       : undefined
     const surface = deriveNodePreviewSurface({
@@ -1103,6 +1096,13 @@ export function deriveSceneOverlays(args: {
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
     const estimate = estimates?.get(n.id)
+    const textOutputs = schema === undefined ? [] : outputsOf(schema).filter((output) =>
+      output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+    if (textOutputs.length > 0) {
+      const text = textOutputs.length === 1 ? estimate?.outputs[textOutputs[0]!.id] : undefined
+      if (surface.text === undefined && typeof text === 'string') outputTexts[n.id] = { text }
+      continue
+    }
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
       const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
@@ -1112,9 +1112,25 @@ export function deriveSceneOverlays(args: {
       outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
       continue
     }
+    if (schema !== undefined && supportsFormulaMirror(schema)) {
+      const nodeInterface = n.elaborated ?? (args.def === undefined ? undefined : elaborateInterface(
+        schema, n.node, buildGraphConnectivity(args.def)(asNodeId(n.id)), { promoteGhosts: false, nodeId: asNodeId(n.id) },
+      ))
+      const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
+        .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const lines = outputs.flatMap((output) => {
+        const recorded = currentProducerValue(n.id, output.address.port)
+        const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
+        if (value === undefined) return []
+        const text = typeof value === 'string' ? value : companionText(value)
+        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+      })
+      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
+      continue
+    }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
       currentProducerValue(n.id, output.id) !== undefined)
-    const replacesText = !args.frozen && nodeMirrorsOn(n.id) && schema?.mirror?.kind === 'expression' &&
+    const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
       draftAffected.has(n.id)
     if (replacesText) delete outputTexts[n.id]
     if (
@@ -1123,14 +1139,6 @@ export function deriveSceneOverlays(args: {
     ) {
       if (estimate.error !== undefined) {
         outputTexts[n.id] = { text: `Preview error\n${estimate.error}`, error: true }
-      } else {
-        const lines = (schema === undefined ? [] : outputsOf(schema)).flatMap((output) => {
-          const value = estimate.outputs[output.id]
-          return value === undefined ? [] : [`${output.id}: ${companionText(value)}`]
-        })
-        if (lines.length > 0) {
-          outputTexts[n.id] = { text: ['Estimated locally', ...lines].join('\n'), estimate: true }
-        }
       }
     }
   }
@@ -1143,7 +1151,7 @@ export function deriveSceneOverlays(args: {
   // estimate applies only where no current-proof preview exists (absent or
   // retained-'cached' panels).
   if (
-    args.imageEstimator !== undefined && anyMirrorsOn && !args.frozen &&
+    args.imageEstimator !== undefined && mirrorsOn && !args.frozen &&
     args.def !== undefined && args.resolveSchema !== undefined
   ) {
     const bindings = deriveGlslMirrorBindings(args.def, args.resolveSchema)
@@ -1152,7 +1160,6 @@ export function deriveSceneOverlays(args: {
       const n = sceneNodes.get(nodeId)
       if (n === undefined) continue
       if (n.isSubgraph) continue
-      if (!nodeMirrorsOn(n.id)) continue
       const existing = previews[n.id]
       if (existing !== undefined && existing.state !== 'cached') continue
       const binding = bindings.get(n.id)

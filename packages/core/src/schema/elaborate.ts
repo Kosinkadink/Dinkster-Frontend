@@ -26,6 +26,7 @@
 
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { t } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import type { DynamicPortState, GraphDef, Json, NodeData } from '../format/document.js'
 import { boundaryItems } from '../format/document.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
@@ -350,6 +351,8 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** The declared scope of this output's presentation formula. */
+  readonly mirrorContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -588,11 +591,15 @@ export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSect
 export interface ElaboratedInterface {
   /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
+  /** Node menu labels worked out in the same scope as body labels. */
+  readonly menu?: readonly { readonly id: string; readonly label: string }[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
   /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
+  /** Display-only member order; unresolved or over-cap counts have no entry. */
+  readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -818,6 +825,8 @@ interface Scope {
   readonly ghost: boolean
   /** Inside an option or variant that is not chosen (dormant census only). */
   readonly dormant: boolean
+  /** A parent count is unresolved or exceeds the visible member cap. */
+  readonly mirrorUnavailable?: true
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1023,6 +1032,7 @@ function elaboratePass(
   /** Flattened ids of state rows, which a formula reads but the user does not edit as fields. */
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
+  const mirrorMembers: Record<string, string[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1501,13 +1511,20 @@ function elaboratePass(
     if (value === undefined || typeof value === type) return value as string | boolean | undefined
     if (!isFormulaSpec(value)) return undefined
     const outcome = evaluate(value.formula, scope)
-    return outcome.kind === 'value' && typeof outcome.value === type ? outcome.value as string | boolean : undefined
+    return outcome.kind === 'value' && typeof outcome.value === type
+      ? outcome.value as string | boolean
+      : type === 'string' ? value.fallback : undefined
   }
 
-  /** A label: its literal or its formula's answer, else the id. */
+  /** Explicit labels stay authored; raw names are lowercase words, not stored ids. */
   const labelOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
     const label = answer(value, scope, 'string')
-    return label === undefined || label === '' ? id : label
+    return label === undefined || label === '' ? id.replaceAll('_', ' ').toLowerCase() : label
+  }
+
+  const headingOf = (value: Formulated<string> | undefined, id: string, scope: Scope): string => {
+    const label = labelOf(value, id, scope)
+    return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
   /**
@@ -1719,6 +1736,21 @@ function elaboratePass(
     else if (patch) items[at] = { ...announce, ...patch }
   }
 
+  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => ({
+    ...widget,
+    ...(widget.placeholder === undefined ? {} : {
+      // Empty suppresses the multiline view's ordinary label-as-hint default.
+      options: { ...widget.options, placeholder: answer(widget.placeholder, scope, 'string') ?? '' },
+    }),
+    ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
+    ...(widget.representations === undefined ? {} : {
+      representations: {
+        ...widget.representations,
+        representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+      },
+    }),
+  })
+
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
       (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
@@ -1726,7 +1758,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,
@@ -1746,6 +1778,7 @@ function elaboratePass(
     const lookupScope = row.lookupScope === undefined ? scope : { ...scope, formulaFrames: outerFrames(row.lookupScope) }
     const looked = declared?.looked === undefined ? undefined : lookedWidget({ ...declared, looked: declared.looked }, lookupScope)
     if (looked !== undefined) spec = { ...spec, widget: looked.widget }
+    if (spec.widget !== undefined) spec = { ...spec, widget: hintedWidget(spec.widget, lookupScope) }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.
     const sent = !(scope.ghost || scope.dormant || row.sent === false)
@@ -1788,7 +1821,7 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected output namespace collision at '${path}'`)
       return
     }
-    const own = row.labelFormula !== undefined ? labelOf(row.labelFormula, row.id, scope) : row.displayName ?? row.id
+    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -1802,6 +1835,7 @@ function elaboratePass(
         ...(scope.typeMember !== undefined ? { type: scopeType(row.type, scope.typeMember) } : {}),
       },
       ...common(scope),
+      ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
@@ -1941,7 +1975,7 @@ function elaboratePass(
       const reason = enabled === false ? answer(row.disabledReason, scope, 'string') : undefined
       const tooltip = answer(row.tooltip, scope, 'string')
       item = {
-        kind: 'button', id, label: row.label, spec: row, ...placed,
+        kind: 'button', id, label: labelOf(row.label, row.id, scope), spec: row, ...placed,
         ...(enabled === false ? { enabled: false as const } : {}),
         ...(reason ? { disabledReason: reason } : {}),
         ...(tooltip ? { tooltip } : {}),
@@ -1959,13 +1993,13 @@ function elaboratePass(
       depth--
       return
     }
-    const label = answer(row.displayName, scope, 'string') || undefined
+    const label = headingOf(row.displayName, row.id, scope)
     if (!scope.hidden) push({
       kind: 'section',
       spec: {
         kind: 'section',
         id,
-        ...(label !== undefined ? { displayName: label } : {}),
+        displayName: label,
         ...(row.collapsedByDefault ? { collapsedByDefault: true } : {}),
         ...(row.openName === false ? { openName: false as const } : {}),
       },
@@ -2007,9 +2041,9 @@ function elaboratePass(
       })
       if (outcome.kind === 'value' && typeof outcome.value === 'string' && outcome.value !== '') return outcome.value
     }
-    if (group.keys.kind === 'named') return key
+    if (group.keys.kind === 'named') return labelOf(undefined, key, scope)
     const number = String(position + 1)
-    return group.keys.prefix === '' ? number : `${group.keys.prefix} ${number}`
+    return group.keys.prefix === '' ? number : `${labelOf(undefined, group.keys.prefix, scope)} ${number}`
   }
 
   const group = (row: GroupSpec, path: string, scope: Scope): void => {
@@ -2022,7 +2056,7 @@ function elaboratePass(
         id: groupBoxKey(path),
         box: 'group',
         construct: path,
-        label: literalText(row.displayName) ?? row.id,
+        label: headingOf(row.displayName, row.id, scope),
         ...(row.grows === 'button' ? { byHand: true as const } : {}),
         ...(row.maxMembers !== undefined ? { maxMembers: row.maxMembers } : {}),
         ...(row.reorderable === true && typeof row.grows === 'string' ? { reorderable: true as const } : {}),
@@ -2043,6 +2077,7 @@ function elaboratePass(
     const grows = row.grows
     let keys: string[]
     let storedCount: number
+    let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
@@ -2050,6 +2085,7 @@ function elaboratePass(
     if (typeof grows === 'object' && 'count' in grows) {
       const outcome = evaluate(grows.count, scope)
       const value = outcome.kind === 'value' ? outcome.value : undefined
+      mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
       let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
       count = Math.min(count, limit)
       keys = []
@@ -2080,6 +2116,9 @@ function elaboratePass(
     if (membersVisited + keys.length > budget.maxMembers) {
       exhaust('elab.budget.members', `group members exceed ${budget.maxMembers}; elaboration stopped`)
       return
+    }
+    if (mirrorAvailable && !scope.ghost && !scope.dormant && scope.kept === undefined) {
+      mirrorMembers[path] = [...keys]
     }
 
     const holdsOutput = memberRowsOf(row).some(function holds(item: OptionRow): boolean {
@@ -2129,6 +2168,7 @@ function elaboratePass(
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
+        ...(!mirrorAvailable ? { mirrorUnavailable: true as const } : {}),
         ...(dormant && !census ? { kept: 'Outside the current count. Its wire gives nothing.' } : {}),
         origin: { kind: 'member', construct: path, ordinal: position, key, ...(ghost ? { ghost: true } : {}) },
         ancestry: [...scope.ancestry, {
@@ -2166,7 +2206,7 @@ function elaboratePass(
             id: `member:${path}.${key}`,
             box: 'member',
             construct: path,
-            label,
+            label: label.charAt(0).toUpperCase() + label.slice(1),
             member: key,
             ordinal: position,
             ...(ghost ? { ghost: true as const } : {}),
@@ -2405,7 +2445,7 @@ function elaboratePass(
           id: `option:${path}`,
           box: 'option',
           construct: path,
-          label: option.label ?? option.key,
+          label: headingOf(option.label, option.key, scope),
           ...boxed(scope),
         }, fill)
       } else {
@@ -2881,7 +2921,7 @@ function elaboratePass(
     const outcome = labelled(found)
     items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope) }
     if (outcome.state === 'default') {
-      const shown = typeof outcome.value === 'string' ? outcome.value : JSON.stringify(outcome.value)
+      const shown = formatReadOnlyValue(outcome.value)
       diagnostics.push(diag('warning', 'schema', 'automatic.default',
         `Could not work out ${item.spec.displayName ?? item.spec.id}. Using the default, ${shown}.`, {
           ...(options.nodeId !== undefined ? { anchor: { port: { node: options.nodeId, port: asPortId(item.address.port) } } } : {}),
@@ -2891,12 +2931,14 @@ function elaboratePass(
   }
   const elaborated: ElaboratedInterface = {
     items,
+    ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
     ...(chunkSafe && covered ? { chunkSafe: {
       inputs: chunkSafe.inputs.filter((id) => items.some((item) => item.kind === 'input' && item.apiName === id)),
       outputs: chunkSafe.outputs,
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
+    ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

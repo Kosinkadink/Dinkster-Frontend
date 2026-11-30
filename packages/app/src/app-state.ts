@@ -2690,7 +2690,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(globalThis.localStorage, scopedStorageKey(SETTINGS_STORAGE_KEY))
   readonly commands = new CommandRegistry()
-  readonly keybindings = new KeybindingRegistry(this.settings)
+  readonly keybindings = new KeybindingRegistry(this.settings, this.commands)
   readonly hostUiContributions = new HostUiContributionRegistry()
   /**
    * The open modal panel id ('' = none). Session-only view state,
@@ -2872,6 +2872,7 @@ export class AppState {
       resolver = Object.assign(
         (type: string) => this.virtualNodeSchema(type) ?? fallback(type),
         {
+          typeAcceptance: () => fallback.typeAcceptance?.(),
           forEditorRole: (role: string) =>
             schemaForEditorRole(
               [...this.virtualNodeKinds.values()].map((kind) => kind.schema),
@@ -3418,6 +3419,7 @@ export class AppState {
     ;(this.workspaceEvents as WorkspaceEventChannel & { unref?: () => void } | undefined)?.unref?.()
     this.workspaceEvents?.addEventListener('message', this.receiveWorkspaceEvent)
     this.settings.register({ id: 'canvas.grid.visible', get name() { return t('settings.canvas.grid.visible') }, type: 'boolean', defaultValue: true })
+    this.settings.register({ id: 'canvas.textSpellcheck', get name() { return t('settings.canvas.textSpellcheck') }, type: 'boolean', defaultValue: true })
     this.settings.register({
       id: 'canvas.detailMode',
       get name() { return t('settings.canvas.detailMinPercent.name') },
@@ -3555,9 +3557,9 @@ export class AppState {
       if (id !== '' && this.panels.placementOf(id) !== 'modal') this.modalPanel.set('')
     })
     const activeTabNow = () => this.activeTab()
-    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean) => {
+    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean, additionalCombos?: readonly string[]) => {
       this.frontendDoors.command(id, { get label() { return t(labelKey) }, run, ...(enabled ? { enabled } : {}) })
-      this.keybindings.register({ command: id, combo })
+      this.keybindings.register({ command: id, combo, ...(additionalCombos ? { additionalCombos } : {}) })
     }
     register('workflow.queue', 'command.workflow.queue', 'Ctrl+Enter', () => { const tab = activeTabNow(); if (tab) void this.queue(tab) })
     this.frontendDoors.command('workflow.cancel', {
@@ -3602,14 +3604,12 @@ export class AppState {
       },
     })
     register('edit.selectAll', 'command.edit.selectAll', 'Ctrl+A', () => this.canvasBridge.get()?.selectAll(), () => this.canvasBridge.get() !== undefined)
-    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
-    register('edit.deleteBackspace', 'command.edit.deleteBackspace', 'Backspace', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
+    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined, ['Backspace'])
     register('edit.undo', 'command.edit.undo', 'Ctrl+Z', () => {
       const tab = activeTabNow()
       if (tab?.store.undo()) reconcileGraphNavigation(tab)
     }, () => activeTabNow()?.store.canUndo === true)
-    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
-    register('edit.redoLegacy', 'command.edit.redoLegacy', 'Ctrl+Y', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
+    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true, ['Ctrl+Y'])
     register('node.bypass', 'command.node.bypass', 'Ctrl+B', () => this.canvasBridge.get()?.setSelectedMode('bypassed'), () => this.canvasBridge.get() !== undefined)
     register('node.mute', 'command.node.mute', 'Ctrl+M', () => this.canvasBridge.get()?.setSelectedMode('muted'), () => this.canvasBridge.get() !== undefined)
     register('node.minimize', 'command.node.minimize', 'Alt+C', () => this.canvasBridge.get()?.toggleSelectedCollapsed(), () => this.canvasBridge.get() !== undefined)
@@ -4433,6 +4433,7 @@ export class AppState {
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
+        typeAcceptance: () => registry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => registry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
@@ -5552,6 +5553,7 @@ export class AppState {
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
         this.releaseModelDownloads(nativeBackend)
+        this.schemaRequests.delete(nativeBackend)
         handleStatusChange('disconnected')
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()
@@ -7016,7 +7018,7 @@ export class AppState {
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
         tab !== undefined && this.backendForTab(tab).protocol !== 'dinkster')
       const path = tab?.graphStack.get().at(-1) === graphId ? tab.instancePath.get() : []
-      const resolver = documentResolver(document, (type) => this.virtualNodeSchema(type) ?? resolve(type))
+      const resolver = documentResolver(document, this.resolverWithVirtualNodes(resolve))
       return {
         document, graphId, resolve: resolver,
         tokens: defaultTokens, ...measurements,
@@ -7063,6 +7065,7 @@ export class AppState {
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
+        typeAcceptance: () => registry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => registry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
@@ -7608,6 +7611,7 @@ export class AppState {
     }
     const sessionResolver = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => sessionRegistry()?.resolve(type), {
+        typeAcceptance: () => sessionRegistry()?.resolve.typeAcceptance?.(),
         forEditorRole: (role: string) => sessionRegistry()?.resolve.forEditorRole?.(role),
       }), 'typeDisplayNames', { get: () => sessionRegistry()?.typeDisplayNames }),
     )
@@ -8981,7 +8985,10 @@ export class AppState {
     if (!source || !source.project || source.project !== record.project || source.project === project || source.mediaType !== WORKFLOW_MEDIA_TYPE || !source.labels.includes(label)) throw new Error('Source document is unavailable')
     if (!stillCurrent()) throw new Error('Import destination changed')
     await backend.connection.createLibraryRecord({ scope: LIBRARY_SCOPE, project, name: source.name, digest: source.digest, mediaType: source.mediaType, labels: source.labels })
-    if (stillCurrent()) this.savedBlueprintsChanged()
+    if (stillCurrent()) {
+      if (label === BLUEPRINT_LABEL) this.savedBlueprintsChanged()
+      else this.backendsTick.update((v) => v + 1)
+    }
   }
 
   /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
@@ -9367,6 +9374,7 @@ export class AppState {
     const extras = new Map(this.extraSchemas)
     const schemas = new Map([...reg.schemas, ...extras])
     const resolve = Object.assign((type: string) => extras.get(type) ?? reg.resolve(type), {
+      typeAcceptance: () => reg.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
       ...(reg.typeDisplayNames === undefined ? {} : { typeDisplayNames: reg.typeDisplayNames }),
     })
@@ -9421,10 +9429,12 @@ export class AppState {
       if (catalogs.length > 0) catalogsByPack.set(packId, catalogs)
     }))
     if (!current() || activeLocale.get().tag !== locale) return
-    if (catalogsByPack.size === 0) return
     const localized = overlayPackLocales(source, catalogsByPack)
     this.packLocaleSources.set(localized, source)
+    const ruleOffers = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
+      .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
     backend.registry.set(localized)
+    for (const { tab, before } of ruleOffers) this.problemFixes.refreshRulePresentation(tab, before)
     backend.invalidateRemoteChoices()
   }
 
@@ -9812,24 +9822,25 @@ export class AppState {
   }
 
   /**
-   * POST /supervisor/engine/restart for a failed/stopped engine, then
+   * POST /supervisor/engine/restart for the selected engine, then
    * resume polling so the starting -> ready transition is narrated.
    */
-  async restartEngine(backend: Backend): Promise<void> {
-    if (backend.protocol !== 'dinkster') return
+  async restartEngine(backend: Backend): Promise<boolean> {
+    if (backend.protocol !== 'dinkster') return false
     this.log('info', backend.label, 'requesting engine restart')
     const result = await restartSupervisorEngine(backend.baseUrl, globalThis.fetch)
     // Removal and re-addition can reuse a ConnectionId. Exact object liveness
     // prevents the retired request from cancelling or polling the new backend.
-    if (!this.backends.get().includes(backend)) return
+    if (!this.backends.get().includes(backend)) return false
     if (!result.ok) {
       this.log('error', backend.label, `engine restart failed: ${result.error}`)
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'runtime', 'supervisor.restartFailed', `[${backend.label}] engine restart failed: ${result.error}`),
       ])
-      return
+      return false
     }
     this.superviseBackend(backend)
+    return true
   }
 
   /**

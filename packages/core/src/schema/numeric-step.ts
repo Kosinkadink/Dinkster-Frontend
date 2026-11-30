@@ -1,7 +1,8 @@
 /** Shared numeric stepping keeps canvas controls and queue-time advancement identical. */
 import { formatNumber } from '../i18n/index.js'
+import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
-import type { WidgetSpec } from './model.js'
+import { isNumberWidget, type WidgetSpec } from './model.js'
 
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER)
@@ -318,6 +319,14 @@ export function randomNumericValue(
   return Math.min(max, Math.max(min, value))
 }
 
+/** Read-only numeric rows do not inherit an editor's step precision. */
+export function formatReadOnlyWidgetValue(value: unknown, spec: WidgetSpec): string {
+  if (spec.element !== undefined && Array.isArray(value)) return formatReadOnlyValue(value).replace(/\n/g, ', ')
+  return specialValueLabel(value, spec)
+    ?? (typeof value === 'number' && isNumberWidget(spec)
+      ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
+}
+
 export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
   const special = specialValueLabel(value, spec)
   if (special !== undefined) return special
@@ -328,6 +337,9 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
     const precision = spec.options['precision']
     const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
       ? precision : Math.max(1, numericStepPrecision(constraints.step))
+    const shown = formatReadOnlyValue(value)
+    if ((digits <= 4 || Number(value.toFixed(digits)) === 0)
+      && (shown.split('.')[1]?.length ?? 0) >= digits) return shown
     return formatNumber(value === 0 ? 0 : value, {
       useGrouping: false,
       minimumFractionDigits: digits,

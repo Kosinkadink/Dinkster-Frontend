@@ -323,6 +323,8 @@ export interface WidgetDescriptorSpec {
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
   readonly textCompletions?: TextCompletionsSpec
+  /** A text hint worked out in the field's scope, never a stored value. */
+  readonly placeholder?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of
@@ -494,6 +496,7 @@ export interface RemoteSourceSpec {
 /** A formula over the node's own rows (mirror/formula.ts evaluates it). */
 export interface FormulaSpec {
   readonly formula: string
+  readonly fallback?: string
 }
 
 /**
@@ -519,7 +522,9 @@ export type Looked<T> = T | FormulaSpec | LookupSpec
 
 export const isFormulaSpec = (value: unknown): value is FormulaSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
-  typeof (value as { formula?: unknown }).formula === 'string' && Object.keys(value).length === 1
+  typeof (value as { formula?: unknown }).formula === 'string' &&
+  Object.keys(value).every((key) => key === 'formula' || key === 'fallback') &&
+  (!Object.hasOwn(value, 'fallback') || typeof (value as { fallback?: unknown }).fallback === 'string')
 
 export const isLookupSpec = (value: unknown): value is LookupSpec =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
@@ -717,7 +722,10 @@ export interface OutputSpec extends PortSpecBase {
   /** Presentation-only pre-execution estimate sourced from a selected asset. */
   readonly represents?: OutputRepresents
   /** Exact pre-execution value sourced from a typed primitive identity input. */
-  readonly knownValue?: OutputKnownValue  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  readonly knownValue?: OutputKnownValue
+  /** Display-only estimate over held inputs, never an exact known value. */
+  readonly mirror?: FormulaSpec
+  /** Layout only: on a subgraph node, never share the line of the input pin above. */
   readonly ownRow?: true
 }
 
@@ -778,7 +786,7 @@ export interface NoteSpec {
 export interface ButtonSpec {
   readonly kind: 'button'
   readonly id: string
-  readonly label: string
+  readonly label: Formulated<string>
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
   readonly steps: readonly StepSpec[]
@@ -1161,6 +1169,14 @@ export interface MirrorTolerance {
   readonly perChannel?: number
 }
 
+/** A declared input path visible only to a presentation Formula. */
+export interface MirrorBinding {
+  readonly input: string
+  readonly shape: 'scalar' | 'list'
+  /** Collect a group's scalar input row in instantiated member order. */
+  readonly members: boolean
+}
+
 /**
  * Backend-declared recipe for locally recomputing a node's output for
  * display (wire 29). Presentation only: never part of interface signatures,
@@ -1251,6 +1267,8 @@ export interface NodeSchema {
    * affordances available rather than hide them all).
    */
   readonly emitsPreviews?: boolean
+  /** False suppresses the separate canvas Preview section, not output data. Absent means true. */
+  readonly previewSection?: boolean
   /** Execution may request unsupported runtime graph expansion (wire 46). */
   readonly mayExpandGraph?: boolean
   /** Full help content is available from the paged docs catalog (wire 42). */
@@ -1261,6 +1279,8 @@ export interface NodeSchema {
    * by the backend, and absent on nodes without a declared mirror.
    */
   readonly mirror?: MirrorSpec
+  /** Aliases visible only to output mirrors and their reachable derived formulas. */
+  readonly mirrorBindings?: Readonly<Record<string, MirrorBinding>>
   readonly chunkSafe?: {
     readonly inputs: readonly string[]
     readonly outputs: readonly string[]

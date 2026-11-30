@@ -199,7 +199,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'fixes-notice':
     'The one quiet line that reports the small fixes the editor made by itself, with Review, one Undo and a cross, and the status bar count after it is dismissed. Every card works: Review, Undo, Redo adjustments, the cross and the count can be used.',
   previews:
-    'Every node that can show a preview has a "Preview" caption row: before a picture, with one (open, and folded with the caption under the pointer), loading, failed, cached and estimated, and a text result open and folded. A minimized node keeps the caption folded while it has a picture or a text result; its caption opens the picture at its open height.',
+    'Every node that can show a preview has a "Preview" caption row: before a picture, with one (open, and folded with the caption under the pointer), loading, failed, cached and worked out before running, and a text result open and folded. A minimized node keeps the caption folded while it has a picture or a text result; its caption opens the picture at its open height.',
   badges: 'Every badge on a node, and the toolbar above a selected node.',
   tabs: 'Tabs above a node say what it is and tabs below say what happened, 3 px off the node and flush with its edges, drawn at 75 percent zoom; only the subgraph mark stays in the title bar. Icons: Queued clock, Running play, Finished check, Cached database, Skipped ban, Failed and Error circle-x, Unavailable unplug, Warning triangle-alert, Blocked lock, children list-tree, Log scroll-text, iteration repeat, Muted volume-x, Bypassed forward, Deprecated archive, subgraph framed workflow.',
   'tabs-content': 'The same tabs at 50 percent zoom.',
@@ -248,7 +248,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'widget-offered':
     'Rows a node offers but does not have yet are dimmed until they are added.',
   'widget-companions':
-    'A value passed down a wire shows in italics: grey when known, teal when unproven, green when estimated.',
+    'A value passed down a wire has the same look before and after a run. Teal marks a recorded value that is no longer proven current.',
   'widget-taps':
     'A field feeds another node through a pin at the right end of its row: at rest, pointed at, with a wire dragged toward it and wired, beside each kind of row, and a row kept dimmed for its wire when it is no longer part of the node.',
   'widget-states':
@@ -452,7 +452,7 @@ function ExampleCard(props: {
             Image: { image, width: 320, height: 160 },
             Folded: { image, width: 320, height: 160 },
             Cached: { image, width: 320, height: 160, state: 'cached' },
-            Estimate: { image, width: 320, height: 160, state: 'estimate' },
+            'Before running': { image, width: 320, height: 160, state: 'estimate' },
             'Minimized image': { image, width: 320, height: 160 },
             'Minimized opened': { image, width: 320, height: 160 },
           }

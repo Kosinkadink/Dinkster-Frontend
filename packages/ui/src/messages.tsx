@@ -12,7 +12,7 @@ import { useProductStrings } from './strings.js'
 
 export function ProductPanelMessage(props: {
   message: JSX.Element
-  tone?: 'warning' | 'error' | 'loading' | undefined
+  tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
   action?: JSX.Element
   testId?: string | undefined
 }) {
@@ -20,10 +20,10 @@ export function ProductPanelMessage(props: {
     data-kind={props.tone} data-testid={props.testId}
     aria-live={props.tone === 'loading' ? 'polite' : undefined}
     role={props.tone === 'error' ? 'alert' : 'status'}>
-    <Show when={props.tone === 'warning' || props.tone === 'error'}>
-      <ProductIcon icon={props.tone === 'error' ? CircleAlert : TriangleAlert} />
+    <Show when={props.tone === 'info' || props.tone === 'warning' || props.tone === 'error'}>
+      <ProductIcon icon={props.tone === 'info' ? Info : props.tone === 'error' ? CircleAlert : TriangleAlert} />
     </Show>
-    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}{props.action}</Show></span>
+    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}><span class="dinkster-panel-message-gap">{' '}</span>{props.action}</Show></span>
   </div>
 }
 

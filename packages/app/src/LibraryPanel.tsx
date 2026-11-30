@@ -28,6 +28,7 @@ export interface LibraryPanelProps {
   readonly modelsFocus?: object | undefined
   readonly blueprintsFocus?: object | undefined
   readonly onImportBlueprints?: (() => void) | undefined
+  readonly onImportWorkflows?: (() => void) | undefined
   readonly onSourceChange?: (id: string) => void
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
@@ -213,7 +214,7 @@ function LibraryDetailRail(props: {
   )
 }
 
-function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage; readonly onImportBlueprints?: (() => void) | undefined }) {
+function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage; readonly onImportBlueprints?: (() => void) | undefined; readonly onImportWorkflows?: (() => void) | undefined }) {
   const source = () => props.state.sourceLabel.toLocaleLowerCase()
   if (props.state.kind === 'loading') {
     return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} />
@@ -242,7 +243,8 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   if (props.backend.protocol === 'v1') {
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
   }
-  return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} />
+  return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} action={props.onImportWorkflows
+    ? <ProductTextButton label={props.message('projectImport.open')} onClick={props.onImportWorkflows} /> : undefined} />
 }
 
 function ActivityState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
@@ -479,15 +481,17 @@ export function LibraryPanel(props: LibraryPanelProps) {
           message={message}
         /></Show>
         }}
-        sourceToolbarActions={(id) => id === 'blueprints' && props.onImportBlueprints
-          ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined}
+        toolbarActions={(id) => {
+          const onImport = id === 'blueprints' ? props.onImportBlueprints : id === 'workflows' ? props.onImportWorkflows : undefined
+          return onImport ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={onImport} /> : undefined
+        }}
         modeKey="dinkster.library.view.v1"
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         searchPlaceholder={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
           ? props.catalogRecovery
           : directSource()
-          ? <DirectLibraryState state={state} backend={props.backend()} message={message} onImportBlueprints={props.onImportBlueprints} />
+          ? <DirectLibraryState state={state} backend={props.backend()} message={message} onImportBlueprints={props.onImportBlueprints} onImportWorkflows={props.onImportWorkflows} />
           : activitySource()
             ? <ActivityState state={state} backend={props.backend()} message={message} />
             : inheritedState(state, message)}

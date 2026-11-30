@@ -11,8 +11,8 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
-import { ProjectImportDialog, listImportProjects } from './ProjectImportDialog.js'
-import { BlueprintIcon } from '@dinkster/ui'
+import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
@@ -29,7 +29,7 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductImageUnavailable } from '@dinkster/ui'
+import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
@@ -366,7 +366,7 @@ export function dispatchAppCommandKey(
   if (
     hasActiveTab &&
     save?.enabled?.() === false &&
-    app.keybindings.combo('workflow.save') === comboFromEvent(event)
+    app.keybindings.combos('workflow.save').includes(comboFromEvent(event))
   ) {
     // An unavailable Save is the one shortcut that must cross input/modal
     // suppression: otherwise the browser handles Ctrl+S as "save page" and
@@ -414,6 +414,7 @@ export function App(props: {
     props.desktopWindow?.layout ?? { windows: [browserWindowContext] },
   )
   onMount(() => {
+    reportProductEvent({ type: 'page-viewed', route: 'app' })
     const desktop = desktopBridge()
     if (desktop) {
       onCleanup(desktop.onWindowLayout(setManagedLayout))
@@ -525,6 +526,10 @@ export function App(props: {
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
   const settingsTick = useSignal(app.settings.changed)
+  const textSpellcheck = (): boolean => {
+    settingsTick()
+    return app.settings.get<boolean>('canvas.textSpellcheck')
+  }
   const defaultRegistry = useSignal(app.registry)
   const searchShortcut = (): string | undefined => {
     settingsTick()
@@ -634,13 +639,20 @@ export function App(props: {
     return app.libraryBackend()?.id
   })
   const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
-  const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string }>()
+  const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
     icon: BlueprintIcon,
     label: 'blueprint',
     get searchLabel() { return message('projectImport.blueprints.search') },
     emptyLabel: (project: string) => message('projectImport.blueprints.empty', { project }),
+  }
+  const workflowImportKind = {
+    get title() { return message('projectImport.workflows.title') },
+    icon: Workflow,
+    label: 'workflow',
+    get searchLabel() { return message('projectImport.workflows.search') },
+    emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
   createEffect(() => {
     libraryOwner()
@@ -654,12 +666,14 @@ export function App(props: {
       if (!controller.signal.aborted) setImportProjects(projects)
     }, () => {})
   })
-  const openBlueprintImport = (): void => {
+  const openProjectImport = (kind: ProjectImportKind): void => {
     const backend = app.libraryBackend()
     if (backend?.protocol !== 'dinkster') return
-    setImportTarget({ backend, project: activeProjectId() })
+    setImportTarget({ backend, project: activeProjectId(), kind })
     app.modalPanel.set('project-import')
   }
+  const openBlueprintImport = () => openProjectImport(blueprintImportKind)
+  const openWorkflowImport = () => openProjectImport(workflowImportKind)
   createEffect(() => {
     libraryOwner()
     backends()
@@ -672,6 +686,11 @@ export function App(props: {
   onCleanup(app.frontendDoors.command('blueprint.importProject', {
     get label() { return message('projectImport.blueprints.title') },
     run: openBlueprintImport,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+  }))
+  onCleanup(app.frontendDoors.command('workflow.importProject', {
+    get label() { return message('projectImport.workflows.title') },
+    run: openWorkflowImport,
     enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
   }))
   // Re-page the open library when the corpus behind it moves: backends
@@ -1504,6 +1523,7 @@ export function App(props: {
       modelsFocus={libraryModelsFocus()}
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
+      onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
       onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
       models={libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined}
       backend={() => {
@@ -2081,11 +2101,11 @@ export function App(props: {
       component: () => <SettingsContent modal />,
     }),
     registerBuiltinPanel({
-      id: 'project-import', get title() { return blueprintImportKind.title },
+      id: 'project-import', get title() { return importTarget()?.kind.title ?? '' },
       placement: 'modal', allowedPlacements: ['modal'], order: 18,
       component: () => <Show when={importTarget()} keyed>{(target) => <ProjectImportDialog
-        connection={target.backend.connection} project={target.project} kind={blueprintImportKind}
-        onCopy={(record) => app.copyProjectLibraryRecord(record, target.backend.id, target.project, blueprintImportKind.label)}
+        connection={target.backend.connection} project={target.project} kind={target.kind}
+        onCopy={(record) => app.copyProjectLibraryRecord(record, target.backend.id, target.project, target.kind.label)}
       />}</Show>,
     }),
     registerBuiltinPanel({
@@ -3349,7 +3369,9 @@ export function App(props: {
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
                       runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
-                          onRestart={() => app.restartEngine(app.backendForTab(tab()))}>{runButton()}</EngineRunControl>}
+                          onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
+                            ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
+                          onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
                       </Show>}
                       hideRunList={engineGate(tab())?.state === 'failed'}
                       onQueue={tab().execution === undefined ? () => { void app.queue(tab()) } : undefined}
@@ -3398,7 +3420,7 @@ export function App(props: {
   )
 
   return (
-    <>
+    <ProductSpellcheckProvider enabled={textSpellcheck()}>
       <Show
         when={nativePanelDescriptor()}
         keyed
@@ -3807,7 +3829,7 @@ export function App(props: {
         />
       )}</For>
       </Show>
-    </>
+    </ProductSpellcheckProvider>
   )
 }
 

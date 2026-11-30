@@ -84,6 +84,7 @@ test('browse projects and separately paged workflows and files without network a
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
   await page.goto('/desktop-library.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toContainText('Local studio')
@@ -160,10 +161,10 @@ test('browse projects and separately paged workflows and files without network a
     .getByRole('button')
     .click()
   await expect(
-    page.getByText('No saved workflows in this project.', { exact: true }),
+    page.getByRole('status').filter({ hasText: /^No workflows yet$/ }),
   ).toBeVisible()
   await expect(
-    page.getByText('No recorded files in this project.', { exact: true }),
+    page.getByRole('status').filter({ hasText: /^No files yet$/ }),
   ).toBeVisible()
   await expect(page.getByText('Portrait.png', { exact: true })).toHaveCount(0)
   await page.screenshot({
@@ -285,7 +286,7 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   )
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(
-    history.getByText('No recorded software snapshots.', { exact: true }),
+    history.getByRole('status').filter({ hasText: /^No snapshots yet$/ }),
   ).toBeVisible()
   await expect(history.getByRole('listitem')).toHaveCount(0)
   await page.screenshot({
@@ -300,11 +301,11 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   )
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(
-    'Software history could not be read.',
+    'Could not load software history',
   )
-  await expect(
-    page.getByText('No recorded software snapshots.', { exact: true }),
-  ).toHaveCount(0)
+  await expect(page.getByText('No snapshots yet', { exact: true })).toHaveCount(
+    0,
+  )
   await expect(
     page.getByText('private recovery path must not be displayed', {
       exact: true,
@@ -603,9 +604,11 @@ for (const scope of ['every-project', 'only-project']) {
     await apply.click()
     await finishRestore(true)
     await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('status')).toContainText(
-      'Software restored and project opened.',
-    )
+    await expect(
+      page
+        .getByRole('status')
+        .filter({ hasText: 'Software restored and project opened.' }),
+    ).toContainText('Software restored and project opened.')
     await expect(
       page.getByRole('region', {
         name: 'Environment software history',
@@ -693,25 +696,30 @@ test('leaving software history ignores its late rejection', async ({
   ).toHaveCount(0)
 })
 
-test('an unreadable library is one plain notice, not an empty library or a storage prompt', async ({
+test('an unreadable library offers a plain load failure, not an empty library or a storage prompt', async ({
   page,
 }) => {
   await page.addInitScript(() => {
+    let unreadable = true
     Object.assign(window, {
+      recoverLibrary: () => {
+        unreadable = false
+      },
       dinksterLibrary: {
         installations: async () => [{ id: 'studio', name: 'Local studio' }],
         projects: async () => {
-          throw new Error('records.sqlite format 9000')
+          if (unreadable) throw new Error('records.sqlite format 9000')
+          return { items: [], cursor: null }
         },
       },
     })
   })
   await page.goto('/desktop-library.html')
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
-  await expect(page.getByRole('note')).toHaveText(
-    'By the way, these projects and files cannot be shown with the installed tools.',
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load projects Try again',
   )
-  await expect(page.getByText('No projects yet.', { exact: true })).toHaveCount(
+  await expect(page.getByText('No projects yet', { exact: true })).toHaveCount(
     0,
   )
   await expect(page.getByText(/records.sqlite|format 9000/)).toHaveCount(0)
@@ -720,6 +728,14 @@ test('an unreadable library is one plain notice, not an empty library or a stora
     path: 'test-results/captures/desktop-library-unreadable.png',
     fullPage: true,
   })
+  await page.evaluate(() =>
+    (window as unknown as { recoverLibrary(): void }).recoverLibrary(),
+  )
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(
+    page.getByRole('status').filter({ hasText: /^No projects yet$/ }),
+  ).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('leaving a slow project list immediately ignores its late failure', async ({
@@ -858,7 +874,9 @@ test('open the selected project once, retain failures and allow a successful ret
   )
   await finish(true)
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText('Project opened.')
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Project opened\.$/ }),
+  ).toHaveText('Project opened.')
   await expect
     .poll(() =>
       page.evaluate(

@@ -2,7 +2,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
+import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { asConnectionId, registerCatalog, setLocale } from '@dinkster/core'
 import { DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../src/CollectionPanel.js'
@@ -14,7 +14,7 @@ const folder = (path: string): CollectionEntry => ({ id: `folder:${path}`, title
 const file = (id: string): CollectionEntry => ({ id, title: `${id}.png`, ref: { id } })
 
 const settle = async (): Promise<void> => {
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="collection-empty"]')?.textContent).not.toBe('Loading...'))
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-busy')).toBe('false'))
 }
 
 afterEach(() => {
@@ -24,6 +24,59 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('shows loading for a new source after an empty result and retains rows during refresh', async () => {
+    vi.useFakeTimers()
+    const [refresh, setRefresh] = createSignal(0)
+    let finish!: (page: CollectionPage) => void
+    const sources: CollectionSource[] = [
+      { id: 'empty', label: 'Empty', page: async () => ({ items: [] }) },
+      { id: 'files', label: 'Files', page: () => new Promise((resolve) => { finish = resolve }) },
+    ]
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={sources} refreshTick={refresh} />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-collection-state="empty"]')).not.toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-source="files"]')!.click()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(root.querySelector('[data-collection-state="loading"]')).not.toBeNull()
+      finish({ items: [file('portrait')] })
+      await vi.advanceTimersByTimeAsync(300)
+      expect(root.querySelector('[data-entry="portrait"]')).not.toBeNull()
+      setRefresh(1)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(root.querySelector('[data-entry="portrait"]')).not.toBeNull()
+      expect(root.querySelector('[data-collection-state="loading"]')).toBeNull()
+      finish({ items: [file('landscape')] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-entry="landscape"]')).not.toBeNull()
+      expect(root.querySelector('[data-entry="portrait"]')).toBeNull()
+    } finally {
+      dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows one host toolbar action bound to the selected source', async () => {
+    const sources: CollectionSource[] = ['first', 'second'].map((id) => ({
+      id, label: id, page: async () => ({ items: [file(id)], total: 1 }),
+    }))
+    const activated: string[] = []
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={sources}
+      toolbarActions={(id) => <button data-testid="host-action" onClick={() => activated.push(id)}>{id}</button>} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelectorAll('.collection-title')).toHaveLength(1))
+      expect(root.querySelectorAll('[data-testid="host-action"]')).toHaveLength(1)
+      root.querySelector<HTMLButtonElement>('[data-testid="host-action"]')!.click()
+      root.querySelector<HTMLButtonElement>('[data-source="second"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="host-action"]')?.textContent).toBe('second'))
+      expect(root.querySelectorAll('[data-testid="host-action"]')).toHaveLength(1)
+      root.querySelector<HTMLButtonElement>('[data-testid="host-action"]')!.click()
+      expect(activated).toEqual(['first', 'second'])
+    } finally { dispose() }
+  })
+
   it('keeps selected mount scope and order through scroll pages and explicit shallow search', async () => {
     const requests: URL[] = []
     const connection = new DinksterConnection({
@@ -165,13 +218,14 @@ describe('CollectionPanel folder navigation', () => {
   it('keeps recovery inside one error banner and retains rows only for a failed reload of that list', async () => {
     let failed = true
     let complete = false
+    let status = 503
     const [tick, refresh] = createSignal(0)
     const [recursive, setRecursive] = createSignal(true)
     const [sort, setSort] = createSignal<CollectionPageRequest['sort']>('newest')
     const source: CollectionSource = {
       id: 'runs', label: 'Runs',
       page: async () => {
-        if (failed) throw new Error('private engine failure')
+        if (failed) throw new RequestFailure('GET', '/api/runs', status, 'private engine failure')
         if (complete) return { items: [file('complete')], total: 1 }
         return { items: [file('first')], total: 3, cursor: 'more' }
       },
@@ -221,6 +275,13 @@ describe('CollectionPanel folder navigation', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="collection-retry"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-entry="complete"]')).not.toBeNull())
     expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+    failed = true
+    status = 403
+    refresh(2)
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('You do not have access'))
+    expect(root.querySelector('[data-testid="collection-retry"]')).toBeNull()
+    expect(root.querySelector('[data-entry="complete"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('private engine failure')
     unmount()
   })
 

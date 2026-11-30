@@ -93,12 +93,47 @@ export interface RowExample {
   readonly representation?: 'closed' | 'expanded'
   /** Room below the side part for the shared list's ordinary placement. */
   readonly listRoom?: number
+  /** Preview of a multiline value kept in a single-line row. */
+  readonly textLines?: boolean
 }
 
 export const NODE_WIDTH = 280
 export const MARGIN = 16
 export const SIDE_ROOM = 272
 const NARROW_NODE_WIDTH = 180
+
+const textLinesSchema: NodeSchema = {
+  type: 'Text',
+  displayName: 'Text',
+  category: 'gallery',
+  source: 'v3',
+  isOutputNode: false,
+  body: [
+    {
+      kind: 'input',
+      id: 'text',
+      type: { kind: 'concrete', name: 'STRING' },
+      optional: false,
+      widget: {
+        widgetType: 'STRING',
+        options: {},
+        default: 'a quiet lake\nat dawn\nmist',
+      },
+    },
+  ],
+}
+const textLinesBuild: NonNullable<RowExample['build']> = {
+  schema: textLinesSchema,
+  scene: (tokens, measure, widgetMeasure, position, width) =>
+    createRowFocusScene(
+      tokens,
+      measure,
+      widgetMeasure,
+      position,
+      width,
+      textLinesSchema,
+    ),
+}
 
 const besideRight = (
   id: string,
@@ -205,6 +240,31 @@ const groups: readonly {
         'At 50 percent: the field at normal size, the help under it.',
         'filename_prefix',
       ),
+    ],
+  },
+  {
+    title: 'Several lines in a single-line row',
+    examples: [
+      {
+        id: 'text-lines-closed',
+        caption:
+          'Three short lines, closed. The first line ends with an ellipsis even though it fits.',
+        scale: 1,
+        width: MARGIN * 2 + NODE_WIDTH,
+        node: { x: MARGIN, y: MARGIN },
+        textLines: true,
+        build: textLinesBuild,
+      },
+      {
+        ...besideRight(
+          'text-lines-open',
+          'The same text, open in one row. Its side part says how much is hidden and offers Display. No scrollbar is drawn; arrows and the wheel still move through the lines.',
+          'text',
+        ),
+        textLines: true,
+        build: textLinesBuild,
+        representation: 'closed',
+      },
     ],
   },
   {
@@ -447,7 +507,8 @@ export function RowEditingExample(props: {
         renderer.setScene(built)
         // In a proposed look the canvas leaves the open row unpainted.
         renderer.setOpenRow(
-          example.open !== undefined && proposal()
+          example.open !== undefined &&
+            (proposal() || example.textLines === true)
             ? { nodeId: node.id, valueKey: example.open }
             : undefined,
         )
@@ -534,11 +595,17 @@ export function RowEditingExample(props: {
         />
       )
     }
-    if (facts.length === 0 && help === undefined && looks === undefined)
+    if (
+      facts.length === 0 &&
+      help === undefined &&
+      looks === undefined &&
+      !props.example.textLines
+    )
       return undefined
     return (
       <CanvasSidePart
         {...representation}
+        {...(props.example.textLines ? { result: '3 lines' } : {})}
         {...(row.controllerMode !== undefined
           ? {
               children: (
@@ -642,12 +709,17 @@ export function RowEditingExample(props: {
           {(current) => (
             <CanvasRowField
               ref={(element) => (field = element)}
-              {...(proposal() ? { look: 'flat-title' as const } : {})}
+              {...(proposal() || props.example.textLines
+                ? { look: 'flat-title' as const }
+                : {})}
               rowWidth={current().width}
               label={current().row.label}
               value={fieldText(current().value)}
               onInput={() => undefined}
               inputLabel={current().row.label}
+              {...(props.example.textLines
+                ? { textareaRef: () => undefined }
+                : {})}
               {...(current().numeric ? { onStep: () => undefined } : {})}
               {...(sliderFill(current().row.spec, current().value) !== undefined
                 ? { fill: sliderFill(current().row.spec, current().value)! }

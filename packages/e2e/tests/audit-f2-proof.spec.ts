@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, nativeAppViewTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseOption } from '../choices.js'
 
 const proofDir = '/tmp/audit-f2-proof'
 
@@ -99,20 +100,18 @@ test('proves product select semantics across the five replacement sites', async 
   await waitForWorkspacePromotion(page)
   const point = await widgetPoint(page, 'save', 'mount')
   await page.mouse.click(point.x, point.y)
-  const mount = page.getByTestId('mount-widget-choice')
-  await expect(mount).toHaveText(/legacy \(unavailable\)/)
+  const mount = page.getByTestId('widget-editor')
+  await expect(page.getByRole('option', { name: /legacy Not available/ })).toBeVisible()
   const beforeMount = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await mount.click()
-  await mount.press('Escape')
-  await expect(mount).toBeFocused()
-  await expect(page.getByTestId('mount-widget-editor')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(mount).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(beforeMount)
-  await mount.click()
+  await page.mouse.click(point.x, point.y)
   await page.getByRole('option', { name: 'renders' }).click()
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(beforeMount)
-  await page.getByTestId('mount-widget-apply').click()
+  await expect(mount).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(beforeMount + 1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.mount)).toBe('renders')
-  await page.screenshot({ path: `${proofDir}/02-mount-staged-unavailable.png`, animations: 'disabled' })
+  await page.screenshot({ path: `${proofDir}/02-mount-direct-choice.png`, animations: 'disabled' })
 
   await page.evaluate(() => {
     ;(window.__dinksterTest!.app as any).settings.register({
@@ -124,8 +123,7 @@ test('proves product select semantics across the five replacement sites', async 
   const proofCategory = page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Packs', exact: true })
   await proofCategory.click()
   const setting = page.locator('[data-setting-id="proof.quality"]').getByRole('combobox')
-  await setting.focus()
-  await setting.selectOption({ label: 'Quality' })
+  await chooseOption(setting, 'Quality')
   expect(await page.evaluate(() => (window.__dinksterTest!.app as any).settings.get('proof.quality'))).toBe('quality')
   await expect(setting).toBeFocused()
   await page.screenshot({ path: `${proofDir}/03-settings-immediate-focus.png`, animations: 'disabled' })

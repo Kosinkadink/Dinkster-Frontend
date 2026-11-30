@@ -131,6 +131,120 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('evaluates each output lazily over held primitives and the current member order', () => {
+    const schema: NodeSchema = {
+      ...intSchema,
+      type: 'FormulaNode',
+      mirrorBindings: {
+        held: { input: 'value', shape: 'scalar', members: false },
+        items: { input: 'values', shape: 'list', members: true },
+        missing: { input: 'unknown', shape: 'scalar', members: false },
+      },
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+        { kind: 'input', id: 'unknown', type: { kind: 'wildcard' }, optional: true },
+        { kind: 'group', id: 'values',
+          value: { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+          keys: { kind: 'named', names: ['a', 'b', 'c'] }, grows: 'button', minMembers: 0,
+        },
+        { ...output('held', 'STRING'), mirror: { formula: 'held' } },
+        { ...output('list', 'STRING'), mirror: { formula: 'items' } },
+        { ...output('unknown', 'STRING'), mirror: { formula: 'missing' } },
+        { ...output('lazy', 'INT'), mirror: { formula: '42 if True else missing' } },
+      ],
+    }
+    const preview = (value: unknown, keys: string[] = ['b', 'a']) => deriveMirrorEstimates(graph({
+      id: 'g0', nodes: { f: node('f', schema.type, { value, 'values.a': false, 'values.b': 7, 'values.c': 'removed' }, keys) },
+    }), () => schema).get('f')?.outputs
+    expect(preview(null)).toEqual({ held: null, list: [7, false], lazy: 42 })
+    expect(preview('text', ['a', 'b'])).toEqual({ held: 'text', list: [false, 7], lazy: 42 })
+    expect(preview([1, null, true], [])).toEqual({ list: [], lazy: 42 })
+    expect(preview({ asset: 'opaque' })).toEqual({ list: [7, false], lazy: 42 })
+    const linked = graph({ id: 'g0', nodes: {
+      f: node('f', schema.type), producer: node('producer', 'IntNode'),
+    }, links: { l: link('l', port('producer', 'out'), port('f', 'value')) } })
+    const resolve = (type: string) => type === schema.type ? schema : intSchema
+    expect(deriveMirrorEstimates(linked, resolve).get('f')?.outputs).toEqual({ list: [], lazy: 42 })
+    expect(deriveMirrorEstimates(linked, resolve, { producerValue: () => null }).get('f')?.outputs).toEqual({ held: null, list: [], lazy: 42 })
+
+    const memberSchema: NodeSchema = { ...schema,
+      mirrorBindings: { held: { input: 'values.value', shape: 'scalar', members: false } },
+      body: [{ kind: 'group', id: 'values',
+        keys: { kind: 'named', names: ['a', 'b', 'c'] }, grows: 'button', minMembers: 0,
+        member: [
+          { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+          { ...output('result', 'STRING'), mirror: { formula: 'str(held) + ":" + key() + ":" + str(index())' } },
+        ],
+      }],
+    }
+    expect(deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+      f: node('f', memberSchema.type, { 'values.a.value': false, 'values.b.value': 7, 'values.c.value': 'removed' }, ['b', 'a']),
+    } }), () => memberSchema).get('f')?.outputs).toEqual({
+      'values.b.result': '7:b:0', 'values.a.result': 'False:a:1',
+    })
+
+    const producer: NodeSchema = { ...intSchema, type: 'GroupedProducer', body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a'] },
+      grows: 'button', minMembers: 0,
+      member: [output('float', 'FLOAT'), output('int', 'INT')],
+    }] }
+    const consumer: NodeSchema = { ...intSchema, type: 'Consumer',
+      mirrorBindings: { held: { input: 'steps', shape: 'scalar', members: false } },
+      body: [intSchema.body[0]!,
+        { ...output('ordinary', 'INT'), mirror: { formula: 'steps * 2' } },
+        { ...output('text', 'STRING'), mirror: { formula: 'str(held)' } },
+      ],
+    }
+    const driven = graph({ id: 'g0', nodes: {
+      producer: node('producer', producer.type, {}, ['a']), f: node('f', consumer.type, { steps: 9 }),
+    }, links: { l: link('l', port('producer', 'values.a.float'), port('f', 'steps')) } })
+    const resolveDriven = (type: string) => type === producer.type ? producer : consumer
+    expect(deriveMirrorEstimates(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14 })
+    const integerDriven = { ...driven, links: { l: link('l', port('producer', 'values.a.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14, text: '7' })
+    const removedDriven = { ...driven, links: { l: link('l', port('producer', 'values.removed.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
+    const floatIdentity: NodeSchema = { ...knownIntSchema, type: 'KnownFloatNode', body: [
+      { ...intSchema.body[0]!, type: { kind: 'concrete', name: 'FLOAT' } } as NodeSchema['body'][number],
+      { ...output('out', 'FLOAT'), knownValue: { input: 'steps' } },
+    ] }
+    for (const from of [port('literal', 'out'), tap('literal', 'steps')]) {
+      const literalDriven = graph({ id: 'g0', nodes: {
+        literal: node('literal', floatIdentity.type, { steps: 7 }), f: node('f', consumer.type),
+      }, links: { l: link('l', from, port('f', 'steps')) } })
+      expect(deriveMirrorEstimates(literalDriven, (type) => type === floatIdentity.type ? floatIdentity : consumer)
+        .get('f')?.outputs).toEqual({ ordinary: 14 })
+    }
+
+    const counted: NodeSchema = { ...intSchema, type: 'Counted',
+      mirrorBindings: {
+        held: { input: 'values.value', shape: 'scalar', members: false },
+        items: { input: 'values.value', shape: 'list', members: true },
+      },
+      body: [
+        { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] },
+          grows: { count: 'count' }, minMembers: 1, maxMembers: 2,
+          member: [
+            { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: true },
+            { ...output('result', 'INT'), mirror: { formula: 'held' } },
+          ],
+        },
+        { ...output('list', 'STRING'), mirror: { formula: 'items' } },
+        { ...output('lazy', 'INT'), mirror: { formula: '42' } },
+      ],
+    }
+    const countPreview = (count?: number) => deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+      f: node('f', counted.type, { ...(count === undefined ? {} : { count }), 'values.a.value': 5, 'values.b.value': 11 }),
+    } }), () => counted).get('f')?.outputs
+    expect(countPreview(0)).toEqual({ list: [], lazy: 42 })
+    expect(countPreview(1)).toEqual({ 'values.a.result': 5, list: [5], lazy: 42 })
+    expect(countPreview(2)).toEqual({ 'values.a.result': 5, 'values.b.result': 11, list: [5, 11], lazy: 42 })
+    for (const count of [undefined, -1, 1.5, 3]) expect(countPreview(count)).toEqual({ lazy: 42 })
+  })
+
   it('keeps portable arithmetic previews but abstains only for evaluated floating-point sums', () => {
     const schema = mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 3 })
     const preview = (expression: string, a: number | boolean = 7) => deriveMirrorEstimates(graph({
@@ -424,22 +538,6 @@ describe('deriveMirrorEstimates', () => {
       },
     })
     expect(deriveMirrorEstimates(cyclic, resolve).size).toBe(0)
-  })
-
-  it('does not let a disabled upstream mirror feed a downstream mirror', () => {
-    const def = graph({
-      id: 'g0',
-      nodes: {
-        first: node('first', 'dinkster.math.expression', { expression: 'a + 1' }, ['a']),
-        second: node('second', 'dinkster.math.expression', { expression: 'a + 1' }, ['a']),
-      },
-      sources: { v1: source('v1', 2) },
-      links: {
-        l1: link('l1', vsrc('v1'), member('first', 'a')),
-        l2: link('l2', port('first', 'float'), member('second', 'a')),
-      },
-    })
-    expect(deriveMirrorEstimates(def, resolve, { enabled: (nodeId) => nodeId !== 'first' }).size).toBe(0)
   })
 
   it('yields no estimate for non-scalar or non-numeric resident values', () => {

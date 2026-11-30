@@ -37,6 +37,7 @@ import {
   ProductTextInput,
   ProductToast,
   createPageLoad,
+  PageLoadError,
   reportProductEvent,
   type ProductRole,
 } from '@dinkster/ui'
@@ -678,8 +679,17 @@ export function accountView(options: AccountViewOptions) {
           draw(next)
         })
       }
-      readPage = read
-      return page()!.load(read)
+      readPage = async () => {
+        try {
+          return await read()
+        } catch (cause) {
+          const accessDenied = cause instanceof Error && 'status' in cause &&
+            (cause.status === 401 || cause.status === 403)
+          throw new PageLoadError(accessDenied
+            ? 'Could not load account. You do not have access.' : 'Could not load account', !accessDenied)
+        }
+      }
+      return page()!.load(readPage)
     },
     clear() {
       disposePage()

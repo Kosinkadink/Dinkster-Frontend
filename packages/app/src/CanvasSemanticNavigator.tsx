@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { formatWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
 import { ProductShortcutText } from '@dinkster/ui'
 import {
   boundarySceneId,
@@ -123,10 +123,6 @@ const nodeOutputStatus = (output: NodeOutputText | undefined): string | undefine
     if (text[0]?.toLowerCase() === 'preview error') text.shift()
     return `preview error: ${text.join(', ')}`
   }
-  if (output.estimate === true) {
-    if (text[0]?.toLowerCase() === 'estimated locally') text.shift()
-    return `live result estimated locally: ${text.join(', ')}`
-  }
   return `${output.stale === true ? 'stale ' : ''}recorded result: ${text.join(', ')}`
 }
 
@@ -162,9 +158,9 @@ const endpointConnectionKey = (end: SceneLinkEnd, direction: 'in' | 'out'): stri
 const WIDGET_VALUE_TEXT_LIMIT = 80
 
 /** A row's value on one line, cut short when long. */
-const widgetValueText = (value: unknown, spec: Parameters<typeof formatWidgetValue>[1]): string => {
+const widgetValueText = (value: unknown, spec: Parameters<typeof formatReadOnlyWidgetValue>[1]): string => {
   if (value === undefined || value === null) return 'no value'
-  const text = formatWidgetValue(value, spec).replace(/\s+/g, ' ').trim()
+  const text = formatReadOnlyWidgetValue(value, spec).replace(/\s+/g, ' ').trim()
   if (text === '') return 'empty'
   return text.length > WIDGET_VALUE_TEXT_LIMIT ? `${text.slice(0, WIDGET_VALUE_TEXT_LIMIT)}...` : text
 }

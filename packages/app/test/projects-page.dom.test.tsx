@@ -159,7 +159,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = true
@@ -171,7 +172,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
@@ -256,6 +258,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   let stableUsage = new Promise<Response>((resolve) => { finishStableUsage = resolve })
   let count: number | null = 23
   let usageUnavailable = false
+  let usageDenied = false
   let size: number | null = 3 * 1024 ** 3
   let sizeUnavailable = false
   let nightlyUnavailable = false
@@ -266,7 +269,7 @@ it('keeps recorded facts with their selected installation through late replies, 
       expect([...url.searchParams.keys()]).toEqual(['root'])
       if (url.searchParams.get('root') === stable.root) return stableUsage
       return usageUnavailable
-        ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: 503 })
+        ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, projects: count })
     }
     if (url.pathname.endsWith('/space')) {
@@ -331,7 +334,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Selected snapshot cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+  expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
   expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
   nightlyUnavailable = false
   noBuild = true
@@ -352,18 +356,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(facts().textContent).toContain('Could not measure installation size.')
-  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
   expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
     && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
-  expect(facts().textContent).not.toContain('Not known')
+  expect(facts().textContent).toContain('Not known')
   sizeUnavailable = false
   size = 2 * 1024 ** 3
-  ;[...facts().querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
@@ -375,7 +378,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage.')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage')
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
   const replayed: RequestFailure[] = []
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
@@ -384,16 +387,21 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
-  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   usageUnavailable = false
   count = 1
-  ;[...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(summary().textContent).toContain('Used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
   expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
+  usageUnavailable = true
+  usageDenied = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+  expect(document.querySelector('[role="alert"] button')).toBeNull()
+  expect(facts().textContent).toContain('2 GB')
   dispose()
 })
 
@@ -446,6 +454,13 @@ it('offers setup only after a failed installations read recovers to a known empt
   await settle()
   expect(document.body.textContent).not.toContain('Registry is unavailable')
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No installations yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent).not.toContain('No installation yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
+  expect(document.body.textContent).not.toContain('No installations yet')
   dispose()
 })
 
@@ -592,7 +607,8 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Snapshot cannot report pack requests')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read installed pack requests')
+  expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -609,12 +625,10 @@ it.each([
   { required: [], extra: [], unknown: 0, text: 'None needed', names: null },
   { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked', names: null },
   { required: [], extra: ['c'], unknown: 0, text: 'None needed, 1 added', names: 'c' },
-  { required: [], extra: [], unknown: -1, text: 'Not known yet', names: null },
 ])('shows project pack facts, not installation state: $text', async ({ required, extra, unknown, text, names }) => {
   render(() => <ProjectsView shell={shell()} source={{
     ...source(projects),
     needs: async () => {
-      if (unknown < 0) throw new Error('unavailable')
       return { packs: required.map((pack) => ({ pack, version: null })), extra,
         unknown: Array.from({ length: unknown }, (_, i) => ({ scope: 'local', id: `w${i}` })),
         installed: [{ pack: 'unrelated', version: null }] }
@@ -676,67 +690,113 @@ it('shows slow loading at 200 ms and retains it for at least 300 ms', async () =
   expect(loading('Loading projects')).toBeUndefined()
 })
 
-it('shows known headings and actions before slow project facts arrive', async () => {
+it('shows only the known project name before slow project facts arrive', async () => {
   vi.useFakeTimers({ now: NOW })
   const workflows = deferred<readonly never[]>()
   render(() => <ProjectsView shell={shell()} source={{
     ...source(projects), listWorkflows: () => workflows.promise,
   }} />, document.body)
   await vi.advanceTimersByTimeAsync(199)
-  expect(loading('Loading project')).toBeUndefined()
+  expect(loading('Loading project...')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(loading('Loading project')).toBeDefined()
+  expect(loading('Loading project...')).toBeDefined()
   expect(loading('Loading projects')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('h3')?.textContent).toBe('Workflows')
+  expect(document.querySelector('h3')).toBeNull()
   expect(document.body.textContent).not.toContain('Latest outputs')
-  expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
-  expect(document.body.textContent).not.toContain('No workflows yet.')
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('No workflows yet')
   workflows.resolve([])
   await vi.advanceTimersByTimeAsync(300)
-  expect(loading('Loading project')).toBeUndefined()
+  expect(loading('Loading project...')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.body.textContent).toContain('No workflows yet.')
+  expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('keeps the first painted elements unchanged as detail arrives, and keeps old detail until a project switch settles', async () => {
-  const film = deferred<readonly never[]>()
-  const valley = deferred<readonly never[]>()
-  render(() => <ProjectsView shell={shell()} source={{
-    ...source(projects), listProjects: async () => projects.map((project) => ({ ...project })),
-    listWorkflows: (id) => id === 'p-film' ? film.promise : valley.promise,
+it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
+  vi.useFakeTimers({ now: NOW })
+  let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
+  let reject!: (error: Error) => void
+  const pending = () => new Promise<Awaited<ReturnType<ProjectsSource['needs']>>>((resolve, fail) => { finish = resolve; reject = fail })
+  let answer = pending()
+  const navigation = shell()
+  const openFolder = vi.fn(async () => {})
+  const dispose = render(() => <ProjectsView shell={navigation} source={{
+    ...source(projects.map((entry) => ({ ...entry, filesFolder: `/projects/${entry.id}` }))),
+    needs: (id) => id === 'p-valley' ? answer : Promise.resolve({ packs: [], extra: [], unknown: [] }),
     usage: async (id) => ({ outputs: 12, bytes: id === 'p-film' ? 0 : 1536 }),
+    openFolder,
   }} />, document.body)
-  await settle()
-  expect(document.querySelector('.dinkster-skeleton')).toBeNull()
-  expect(document.body.textContent).not.toContain('No workflows yet.')
-  const painted = [...document.querySelectorAll('*')].filter((element) => !element.children.length && element.textContent?.trim()).map((element) => [element, element.textContent] as const)
-  expect(painted.length).toBeGreaterThan(0)
-  film.resolve([])
-  await settle()
-  for (const [element, text] of painted) {
-    expect(element.isConnected).toBe(true)
-    expect(element.textContent).toBe(text)
-  }
-  const detail = document.querySelector('.dinkster-projects-detail')!
-  expect(detail.textContent).toContain('0 B')
-  const original = detail.textContent
-  const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
-  row.focus()
-  globalThis.dispatchEvent(new Event('focus'))
-  await settle()
-  expect(document.activeElement).toBe(row)
-  expect(row.isConnected).toBe(true)
-  row.click()
-  await settle()
-  expect(detail.isConnected).toBe(true)
-  expect(detail.textContent).toBe(original)
-  valley.resolve([])
-  await settle()
-  expect(document.querySelector('h2')?.textContent).toBe('Valley matte paintings')
-  expect(detail.textContent).toContain('1.5 KB')
-  expect(document.querySelector('[aria-label="valley.png"]')).not.toBeNull()
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    const detail = () => document.querySelector('.dinkster-projects-detail')!
+    expect(detail().textContent).toContain('0 B')
+    const oldOpen = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
+    row.click()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
+    expect(oldOpen.isConnected).toBe(true)
+    expect(oldOpen.disabled).toBe(false)
+    oldOpen.click()
+    button('Show in folder')!.click()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(navigation.openProject).not.toHaveBeenCalled()
+    expect(openFolder).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(loading('Loading project...')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(loading('Loading project...')).toBeDefined()
+    expect(detail().textContent).not.toContain('Film grain tests')
+    expect(detail().textContent).not.toContain('/projects/p-film')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(detail().querySelector('form')).toBeNull()
+    expect(detail().textContent).not.toContain('Workflows')
+    expect(detail().textContent).not.toContain('Latest outputs')
+    await vi.advanceTimersByTimeAsync(300)
+    reject(new Error('Private needs failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading('Loading project...')).toBeUndefined()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().textContent).not.toContain('Private needs failure')
+    answer = pending()
+    button('Try again')!.click()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(loading('Loading project...')).toBeDefined()
+    finish({ packs: [{ pack: 'valley-tools', version: null }], extra: [], unknown: [] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading('Loading project...')).toBeUndefined()
+    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('[aria-label="valley.png"]')).not.toBeNull()
+    expect(detail().querySelector('[role="alert"]')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('p-valley', stable, 'Valley matte paintings')
+    button('Show in folder')!.click()
+    expect(openFolder).toHaveBeenCalledWith('p-valley')
+    const painted = detail().textContent
+    await vi.advanceTimersByTimeAsync(500)
+    expect(detail().textContent).toBe(painted)
+    const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
+    film.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).toContain('1.5 KB')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
+    expect(detail().textContent).not.toContain('1.5 KB')
+    expect(loading('Loading project...')).toBeUndefined()
+    answer = pending()
+    row.click()
+    await vi.advanceTimersByTimeAsync(50)
+    reject(new Error('Fast failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().textContent).not.toContain('0 B')
+  } finally { dispose() }
 })
 
 it('lists projects by opening time, with never-opened projects last regardless of creation or runs', async () => {
@@ -746,7 +806,7 @@ it('lists projects by opening time, with never-opened projects last regardless o
     { ...projects[1]!, lastOpenedAt: hoursAgo(2), environment: { id: 'env', lastSnapshot: 's1', lastRunAt: hoursAgo(48) } },
     { ...projects[2]!, lastOpenedAt: hoursAgo(26), environment: { id: 'env', lastSnapshot: 's2', lastRunAt: hoursAgo(1) } },
   ]
-  render(() => <ProjectsView shell={shell()} source={source(opened)} />, document.body)
+  render(() => <ProjectsView shell={{ ...shell(), selectedProjectId: () => 'removed-project' }} source={source(opened)} />, document.body)
   await settle()
   expect(rows()).toEqual([
     'Film grain tests' + 'Opened 2 hours ago',
@@ -755,7 +815,8 @@ it('lists projects by opening time, with never-opened projects last regardless o
   ])
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Opened 2 hours ago')
-  expect(document.body.textContent).toContain('No workflows yet. Open the project to make one.')
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.querySelector('.dinkster-project-section-header')?.textContent).toBe('Workflows')
   document.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click()
   await settle()
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Never opened')
@@ -775,8 +836,47 @@ it('shows the opening line on the opening row and cancels through the shell', as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce()
 })
 
-it('uses the live opening line in the footer until opening ends, even with a stopped engine read', async () => {
+it('loads Default details without retry when the initial account status arrives during the detail read', async () => {
+  let finishAccount!: (response: Response) => void
+  let finishNeeds!: (response: Response) => void
+  const account = new Promise<Response>((resolve) => { finishAccount = resolve })
+  const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
+  let needsReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = new URL(url, 'http://localhost').pathname
+    if (path === '/api/account') return account
+    if (path === '/api/projects/default/needs') { needsReads++; return needs }
+    return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
+      : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
+      : path === '/supervisor/setup/active' ? { activeJob: null }
+      : path === '/api/projects' ? { items: [project('default', 'Default', hoursAgo(1))], cursor: null }
+      : path === '/api/library' ? { records: [] }
+      : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
+      : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
+      : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
+  }))
+  const navigation = shell()
+  const dispose = render(() => <ProjectsPage shell={navigation} />, document.body)
+  try {
+    await vi.waitFor(() => expect(needsReads).toBe(1))
+    finishAccount(Response.json({ available: false, signedIn: false, canStartSignIn: false,
+      signInUnavailableReason: 'account-unavailable', profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }))
+    await settle()
+    finishNeeds(Response.json({ packs: [], extra: [], unknown: [] }))
+    await vi.waitFor(() => expect(button('Open')?.disabled).toBe(false))
+    expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Default')
+    expect(document.body.textContent).not.toContain('Could not load project')
+    expect(button('Try again')).toBeUndefined()
+    expect(needsReads).toBe(1)
+    button('Open')!.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
+  } finally { dispose() }
+})
+
+it('keeps search absent on project pages and shows live opening status even with a stopped engine read', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const facts = installationFactsReply(url)
+    if (facts) return facts
     const path = new URL(url, 'http://localhost').pathname
     const body = path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
@@ -788,6 +888,12 @@ it('uses the live opening line in the footer until opening ends, even with a sto
   const dispose = render(() => <ProjectsPage shell={{ ...shell(), opening }} />, document.body)
   try {
     await settle()
+    for (const place of ['projects', 'installations']) {
+      document.querySelector<HTMLButtonElement>(`[data-testid="projects-place-${place}"]`)!.click()
+      await settle()
+      expect(document.querySelector('[data-testid="topbar-search"]')).toBeNull()
+      expect(document.body.textContent).not.toContain('Search is not available on this page yet.')
+    }
     const status = () => document.querySelector('[data-testid="projects-engine-status"]')?.textContent
     expect(status()).toBe('No engine is running')
     for (const end of [undefined, { projectId: 'p-bookshop', line: 'Starting Nightly', failed: '' }]) {
@@ -815,7 +921,7 @@ it('explains a failed open with the project name and tries again on the installa
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
-  expect(row.querySelector('[title="port 3639 is taken"]')).not.toBeNull()
+  expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
   const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
   again.click()
   expect(navigation.openProject).toHaveBeenCalledWith('p-valley', nightly, 'Valley matte paintings')
@@ -1066,12 +1172,41 @@ it('does not open a project when the process cannot say which installation it ru
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
-  const open = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
-  expect(open.getAttribute('aria-disabled')).toBe('true')
-  expect(open.getAttribute('data-tooltip-label')).toBe('Could not read installations')
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   expect(document.body.textContent).not.toContain('No installation')
-  open.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
+})
+
+it('offers setup for each selected project and offers Open only after setup completes', async () => {
+  let found: readonly PageInstallation[] = []
+  let settingUp = false
+  const navigation = shell()
+  const data = {
+    ...source(projects.slice(0, 2)),
+    installations: async () => ({ all: found, settingUp }),
+  }
+  render(() => <ProjectsView shell={navigation} source={data} />, document.body)
+  await settle()
+  for (const row of document.querySelectorAll<HTMLElement>('[data-project-selection]')) {
+    row.click()
+    await settle()
+    expect(document.querySelector('h2')?.textContent).toBe(row.textContent?.split(/Opened|Never opened/)[0])
+    expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('Set up Dinkster')
+    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+    expect(document.querySelector('[aria-label="Project actions"]')).not.toBeNull()
+  }
+  found = [stable]
+  settingUp = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  settingUp = false
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+  expect(navigation.openProject).toHaveBeenCalledWith('p-bookshop', stable, 'Bookshop diorama')
 })
 
 it.each([
@@ -1107,7 +1242,7 @@ it.each([
 it('does not suggest opening a project to create workflows without an installation', async () => {
   render(() => <ProjectsView shell={shell()} source={{ ...source(projects), installations: async () => ({ all: [] }) }} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('No workflows yet.')
+  expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('Open the project to make one.')
 })
 
@@ -1151,7 +1286,7 @@ it('keeps projects readable and restorable without an installation, but cannot o
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
-  expect(document.querySelector('[data-testid="projects-open"]')?.getAttribute('aria-disabled')).toBe('true')
+  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   const tile = document.querySelector<HTMLButtonElement>('.dinkster-tile')!
   expect(tile.disabled).toBe(true)
   expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
@@ -1163,22 +1298,65 @@ it('keeps projects readable and restorable without an installation, but cannot o
   expect(rows()).toHaveLength(4)
 })
 
+it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {
+  let unavailable = true
+  let records: readonly LibraryProject[] = []
+  render(() => <ProjectsView shell={shell()} source={{
+    ...source([]),
+    listProjects: async () => {
+      if (unavailable) throw new Error('Project list unavailable')
+      return records
+    },
+  }} />, document.body)
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load projects')
+  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+  unavailable = false
+  button('Try again')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+  records = [{ ...projects[0]!, deleted: true }]
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Deleted projects (1)')
+  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+})
+
 it('keeps selection working when the process cannot list workflows or outputs', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  let unavailable = true
   const data = {
     ...source(projects),
-    listWorkflows: async () => Promise.reject(new Error('GET /api/library failed: 404')),
-    listOutputs: async (id: string) => Promise.reject(new Error(`GET /api/projects/${id}/outputs failed: 404`)),
+    listWorkflows: async () => {
+      if (unavailable) throw new Error('GET /api/library failed: 404')
+      return []
+    },
+    listOutputs: async (id: string) => {
+      if (unavailable) throw new Error(`GET /api/projects/${id}/outputs failed: 404`)
+      return []
+    },
   }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain("Could not read this project's workflows.")
-  expect(document.body.textContent).toContain("Could not read this project's latest outputs.")
+  expect(document.body.textContent).toContain('Could not load workflows')
+  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).not.toContain('No workflows yet')
+  expect(document.body.textContent).not.toContain('No outputs yet')
   ;[...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.startsWith('Bookshop'))!
     .dispatchEvent(new MouseEvent('click', { bubbles: true }))
   await settle()
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
+  unavailable = false
+  button('Try again')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.body.textContent).toContain('No outputs yet')
 })
 
 it('shows the Files parent with an output fallback and offers local folder reveal only when available', async () => {
@@ -1456,7 +1634,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     expect(button('Apply restore')!.disabled).toBe(true)
     if (terminal === 'failed') expect(document.querySelector('dialog')!.textContent).toContain('The installation job start is still unconfirmed.')
     discoverable = true
-    if (terminal === 'failed') [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((entry) => entry.textContent === 'Check again')!.click()
+    if (terminal === 'failed') [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((entry) => entry.textContent === 'Try again')!.click()
     await vi.advanceTimersByTimeAsync(750)
     document.querySelector<HTMLDialogElement>('dialog')!.close()
     await vi.advanceTimersByTimeAsync(0)
@@ -1507,11 +1685,14 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(document.querySelector('dialog')!.textContent).toContain('History cannot be read.')
-    expect(button('Apply restore')!.disabled).toBe(true)
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Could not load restore alternatives')
+    expect(document.querySelector('dialog')!.textContent).not.toContain('History cannot be read.')
+    expect(button('Apply restore')).toBeUndefined()
+    expect(button('Cancel')).toBeDefined()
     mode = 'empty'; button('Try again')!.click(); await settle()
     expect(document.querySelector('dialog')!.textContent).toContain('Nothing can be applied.')
-    expect(button('Apply restore')!.disabled).toBe(true)
+    expect(button('Apply restore')).toBeUndefined()
+    expect(button('Cancel')).toBeDefined()
     document.querySelector<HTMLDialogElement>('dialog')!.close(); await settle()
     mode = 'available'; button('Restore')!.click(); await settle()
     document.querySelector<HTMLElement>('dialog [role="combobox"]')!.click()

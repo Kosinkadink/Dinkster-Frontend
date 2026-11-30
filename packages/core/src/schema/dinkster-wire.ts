@@ -13,6 +13,7 @@ import { allRowsOf, canonicalTypeIdOf, inputsOf, KNOWN_VALUE_LIMITS, outputsOf, 
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
+import type { TypeAcceptance } from './type-relations.js'
 import type {
   AbsentPolicy,
   AlphaPolicy,
@@ -31,6 +32,7 @@ import type {
   LookedNumberField,
   MaskPolarity,
   MaskSemantic,
+  MirrorBinding,
   MirrorSpec,
   MirrorTolerance,
   NodeSelectorSpec,
@@ -105,6 +107,7 @@ interface WireEntry {
   readonly represents?: unknown
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
+  readonly mirror?: unknown
   /** Compatibility-only presentation marker. */
   readonly hidden?: unknown
   /** Execution-affecting media policies. */
@@ -214,6 +217,7 @@ export interface DinksterWireSchema {
   readonly outputNode?: unknown
   /** Live-preview capability flag (true only, omitted when false). */
   readonly emitsPreviews?: unknown
+  readonly previewSection?: unknown
   /** Runtime graph-expansion capability flag (true only, omitted when false). */
   readonly mayExpandGraph?: unknown
   /** Full help page availability flag (true only, omitted when false). */
@@ -221,6 +225,7 @@ export interface DinksterWireSchema {
   readonly widgetGroups?: unknown
   /** Frontend-renderable mirror declaration (presentation only). */
   readonly mirror?: unknown
+  readonly mirrorBindings?: unknown
   readonly chunkSafe?: unknown
 }
 
@@ -620,8 +625,13 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         const pair = (item: unknown): boolean => Array.isArray(item) && item.length === 2 &&
           ((typeof item[0] === 'number' && Number.isFinite(item[0])) || isCanonicalUnsafeInteger(item[0])) &&
           typeof item[1] === 'string' && item[1] !== ''
-        if (!Array.isArray(special) || !special.every(pair)) {
-          throw new Error(`${where}.special must be a list of [number, label] pairs`)
+        if (!Array.isArray(special) || special.length === 0 || !special.every(pair)) {
+          throw new Error(`${where}.special must be a non-empty list of [number, label] pairs`)
+        }
+        const values = special.map(([value]: [number | string, string]) =>
+          typeof value === 'string' || Number.isInteger(value) ? BigInt(value) : value)
+        if (new Set(values).size !== special.length) {
+          throw new Error(`${where}.special must have unique values`)
         }
       }
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
@@ -1183,13 +1193,9 @@ function widgetFor(
       } else if (descriptor.multiline === true || descriptor.multiline === false || descriptor.multiline === undefined) {
         const options: Record<string, unknown> = {}
         if (descriptor.multiline !== undefined) options['multiline'] = descriptor.multiline
-        if (descriptor.placeholder !== undefined) {
-          if (typeof descriptor.placeholder === 'string') options['placeholder'] = descriptor.placeholder
-          else
-            diags.push(
-              diag('warning', 'schema', 'schema.dinkster.badStringPlaceholder', `${nodeType}.${id}: STRING placeholder must be a string`),
-            )
-        }
+        const placeholder = descriptor.placeholder === undefined ? undefined
+          : wireFormulated<string>(descriptor.placeholder, `${nodeType}.${id} widget.placeholder`, 'string')
+        if (typeof placeholder === 'string') options['placeholder'] = placeholder
         if (descriptor.dynamicPrompts !== undefined) options['dynamicPrompts'] = descriptor.dynamicPrompts
         const lookedCompletions = isLookedWire(descriptor.completions)
           ? wireLookedValue(descriptor.completions, `${nodeType}.${id} widget.completions`)
@@ -1201,6 +1207,7 @@ function widgetFor(
         return {
           widgetType: 'STRING',
           options,
+          ...(typeof placeholder === 'object' ? { placeholder } : {}),
           ...(textCompletions === undefined ? {} : { textCompletions }),
           ...(lookedCompletions !== undefined ? { looked: { completions: lookedCompletions } } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
@@ -1369,6 +1376,10 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
 
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
+  const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
+  if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
+    throw new Error(`output '${id}' mirror cannot overlap another estimate`)
+  }
   return {
     kind: 'output',
     id,
@@ -1377,6 +1388,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(typeof entry.doc === 'string' && entry.doc !== '' ? { tooltip: entry.doc } : {}),
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
+    ...(mirror !== undefined ? { mirror } : {}),
   }
 }
 
@@ -1561,10 +1573,13 @@ function wireList(value: unknown, where: string): readonly unknown[] {
   return value
 }
 
-function wireFormula(value: unknown, where: string): FormulaSpec {
+function wireFormula(value: unknown, where: string, text = false): FormulaSpec {
   const data = wireObject(value, where)
-  rejectUnknownFields(data, ['formula'], where)
-  return { formula: wireString(data['formula'], `${where}.formula`) }
+  rejectUnknownFields(data, text ? ['formula', 'fallback'] : ['formula'], where)
+  return {
+    formula: wireString(data['formula'], `${where}.formula`),
+    ...(Object.hasOwn(data, 'fallback') ? { fallback: wireString(data['fallback'], `${where}.fallback`) } : {}),
+  }
 }
 
 function wireLookup(data: Record<string, unknown>, where: string): LookupSpec {
@@ -1577,7 +1592,7 @@ function wireLookup(data: Record<string, unknown>, where: string): LookupSpec {
 /** Text or a flag as itself, a formula or a lookup as an object (engine `_formula_to_wire`). */
 function wireFormulated<T extends string | boolean>(value: unknown, where: string, literal: 'string' | 'boolean'): Formulated<T> {
   if (typeof value === literal) return value as T
-  return wireFormula(value, where)
+  return wireFormula(value, where, literal === 'string')
 }
 
 /** A widget field written as a formula or a lookup instead of its literal. */
@@ -1589,11 +1604,11 @@ function wireLookedValue(value: Record<string, unknown>, where: string): Formula
   return 'lookup' in value ? wireLookup(value, where) : wireFormula(value, where)
 }
 
-function wireLooked(value: unknown, where: string): Looked<string> {
+function wireLooked(value: unknown, where: string, text = false): Looked<string> {
   if (typeof value === 'string') return value
   const data = wireObject(value, where)
   if ('lookup' in data) return wireLookup(data, where)
-  return wireFormula(data, where)
+  return wireFormula(data, where, text)
 }
 
 function wireSteps(value: unknown, where: string): readonly StepSpec[] {
@@ -1745,7 +1760,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
@@ -1890,7 +1905,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       return {
         kind: 'note',
         id: wireLayoutId(entry['id'], `${where}.id`),
-        text: wireLooked(entry['text'], `${where}.text`),
+        text: wireLooked(entry['text'], `${where}.text`, true),
         ...(unknown !== undefined ? { unknown } : {}),
         ...(entry['visible'] !== undefined ? { visible: wireFormulated<boolean>(entry['visible'], `${where}.visible`, 'boolean') } : {}),
       }
@@ -1915,7 +1930,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
     case 'button': {
       rejectUnknownFields(entry, ['kind', 'id', 'steps', 'enabled', 'disabledReason', 'icon', ...COMMON_FIELDS], where)
       const common = wireCommon(entry, where)
-      if (typeof common.displayName !== 'string' || common.displayName === '') throw new Error(`${where}.label is required text`)
+      if (common.displayName === undefined || common.displayName === '') throw new Error(`${where}.label is required text`)
       const { displayName: label, ...rest } = common
       return {
         kind: 'button',
@@ -2117,7 +2132,7 @@ function decodeTable(value: unknown, where: string): unknown {
 }
 
 /** The body and the node-level formula fields of a version 2 schema, checked as the engine checks them. */
-function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[]): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu'> {
+function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Diagnostic[]): Pick<NodeSchema, 'body' | 'tables' | 'derived' | 'validate' | 'titleSuffix' | 'menu' | 'mirrorBindings'> {
   const body = decodeRows(nodeType, wire.body, 'body', diags)
   const tables = wire.tables === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.tables, 'tables')).map(([name, value]) => [wireRowId(name, `tables.${name}`), decodeTable(value, `tables.${name}`)]),
@@ -2131,8 +2146,10 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
     return row
   })
   const titleSuffix = wire.titleSuffix !== undefined && wire.titleSuffix !== '' ? wireFormulated<string>(wire.titleSuffix, 'titleSuffix', 'string') : undefined
+  const mirrorBindings = decodeMirrorBindings(wire.mirrorBindings)
   checkBody(body, { tables: formulaTablesOf(tables), derived: new Map(Object.entries(derived)) }, {
     validate, menu, ...(titleSuffix === undefined ? {} : { titleSuffix }),
+    ...(mirrorBindings === undefined ? {} : { mirrorBindings }),
   })
   return {
     body,
@@ -2141,6 +2158,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
     ...(validate.length > 0 ? { validate } : {}),
     ...(titleSuffix === undefined ? {} : { titleSuffix }),
     ...(menu.length > 0 ? { menu } : {}),
+    ...(mirrorBindings === undefined ? {} : { mirrorBindings }),
   }
 }
 
@@ -2184,7 +2202,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     const baseSchema: NodeSchema = {
       type: nodeType,
-      displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType,
+      displayName: typeof wire.displayName === 'string' && wire.displayName !== '' ? wire.displayName : nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
       category: typeof wire.category === 'string' ? wire.category : '',
       ...(typeof wire.editorRole === 'string' && wire.editorRole !== '' ? { editorRole: wire.editorRole } : {}),
       ...(typeof wire.pack === 'string' && wire.pack !== '' ? { pack: wire.pack } : {}),
@@ -2199,6 +2217,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
       ...(additionalInputs !== undefined ? { additionalInputs } : {}),
       isOutputNode: wire.outputNode === true || !idempotent,
       ...(wire.emitsPreviews === true ? { emitsPreviews: true } : {}),
+      ...(!wireBoolean(wire.previewSection, 'previewSection', true) ? { previewSection: false } : {}),
       ...(wire.mayExpandGraph === true ? { mayExpandGraph: true } : {}),
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),
@@ -2277,6 +2296,9 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     const selector = decodeWireSelector(wire.selector, decodedInputs, baseSchema.body, decodedOutputs)
     if (wire.widgetGroups !== undefined) throw new Error('widgetGroups is not part of a body node; a Choice or a visible formula shows and hides rows')
     const mirror = decodeMirror(wire.mirror)
+    if (mirror !== undefined && [...allRowsOf(baseSchema.body)].some((row) => row.kind === 'output' && row.mirror !== undefined)) {
+      throw new Error('node and output mirrors cannot overlap')
+    }
     const topChoices = new Map(scopeRowsOf(baseSchema.body).filter((row): row is ChoiceSpec => row.kind === 'choice').map((row) => [row.id, row]))
     const chunkSafe = decodeChunkSafe(wire, decodedInputs, decodedOutputs, topChoices)
     if (mirror?.applies !== undefined) checkAppliesChoices(mirror.applies, topChoices, 'mirror')
@@ -2303,6 +2325,22 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
       ],
     }
   }
+}
+
+function decodeMirrorBindings(raw: unknown): Readonly<Record<string, MirrorBinding>> | undefined {
+  if (raw === undefined) return undefined
+  return Object.fromEntries(Object.entries(wireObject(raw, 'mirrorBindings')).map(([alias, rawBinding]) => {
+    wireRowId(alias, 'mirror alias')
+    const binding = wireObject(rawBinding, `mirrorBindings.${alias}`)
+    rejectUnknownFields(binding, ['input', 'shape', 'members'], `mirrorBindings.${alias}`)
+    const input = wireString(binding['input'], `mirrorBindings.${alias}.input`)
+    for (const part of input.split('.')) wireRowId(part, `mirrorBindings.${alias}.input`)
+    const shape = binding['shape'] ?? 'scalar'
+    if (shape !== 'scalar' && shape !== 'list') throw new Error('mirror binding shape must be scalar or list')
+    const members = wireBoolean(binding['members'], `mirrorBindings.${alias}.members`, false)
+    if (members && shape !== 'list') throw new Error('mirror binding members needs list shape')
+    return [alias, { input, shape, members }]
+  }))
 }
 
 const MIRROR_KINDS: ReadonlySet<string> = new Set(['expression', 'glsl'])
@@ -2878,4 +2916,19 @@ export function mergeableTypesFromDinksterWire(payload: DinksterNodesPayload): r
   const raw = (d as { mergeableTypes?: unknown }).mergeableTypes
   if (!Array.isArray(raw)) return undefined
   return raw.filter((f): f is string => typeof f === 'string')
+}
+
+/** Reject an incomplete authority rather than turning missing facts into refusals. */
+export function typeAcceptanceFromDinksterWire(payload: DinksterNodesPayload): TypeAcceptance | undefined {
+  const header = payload.dinkster
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) return undefined
+  const raw = (header as { typeAcceptance?: unknown }).typeAcceptance
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const { atoms, assetDecoders, batchMerges } = raw as Record<string, unknown>
+  const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
+  if (typeof atoms !== 'object' || atoms === null || Array.isArray(atoms) || !Object.values(atoms).every(strings) || !strings(assetDecoders) || !strings(batchMerges)) return undefined
+  return {
+    atoms: Object.fromEntries(Object.entries(atoms).map(([name, sources]) => [name, [...sources as string[]]])),
+    assetDecoders: [...assetDecoders], batchMerges: [...batchMerges],
+  }
 }

@@ -1,12 +1,12 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import {
-  createPageLoad, ProductButton, ProductCodeBlock, ProductDialog, ProductDisclosure,
-  ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductSelect,
+  createPageLoad, PageLoadError, ProductButton, ProductCodeBlock, ProductDialog, ProductDisclosure,
+  ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTextButton,
 } from '@dinkster/ui'
 import { RequestFailure, requestFailure, requestFetch } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
-import { failureMessage } from '../request-failure.js'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -89,7 +89,14 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     return setupJobActive(activeJob)
       ? request<SetupJob>(`installations/jobs/${encodeURIComponent(activeJob!.id)}`) : activeJob
   }
-  const refresh = () => page.load(read)
+  const refresh = () => page.load(async () => {
+    try {
+      return await read()
+    } catch (failure) {
+      if (unresolved()) throw failure
+      throw pageLoadFailure((failure as Error).cause ?? failure, message('installations.jobs.readFailed'))
+    }
+  })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
   async function start(target: { readonly operation: 'restore' | 'remove'; readonly planId: string } | {
     readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
@@ -212,11 +219,11 @@ export function InstallationRestore(props: {
   const page = createPageLoad<RestorePlan>()
   const [choice, setChoice] = createSignal('')
   const [invalid, setInvalid] = createSignal(false)
-  const [dismissedJobRead, setDismissedJobRead] = createSignal<Error>()
   const read = async () => {
     setChoice('')
     setInvalid(false)
     const result = await request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`)
+      .catch((failure: Error) => { throw pageLoadFailure(failure.cause ?? failure, message('installations.restore.readFailed')) })
     return result.plan
   }
   const selected = () => page.value()?.alternatives.find((row) => row.planId === choice())
@@ -228,14 +235,13 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   return <ProductDialog title={message('installations.restore.title')} pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={<ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
-      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton>}>
+    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
+      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton> : undefined}>
     <ProductNotice>{message('installations.restore.explanation', { root: props.root })}</ProductNotice>
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
-    <Show when={props.jobs.page.error()}>{(error) => <>
-      <Show when={error() !== dismissedJobRead()}><ProductErrorBanner onDismiss={() => setDismissedJobRead(error())}>{error().message}</ProductErrorBanner></Show>
-      <ProductButton disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('setup.retry')}</ProductButton>
-    </>}</Show>
+    <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
+      action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
+        ? <ProductTextButton label={message('common.tryAgain')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
     <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
       <ProductButton disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
@@ -257,5 +263,8 @@ export function InstallationRestore(props: {
         </Show>
       </>}
     </ProductPageLoad>
+    <Show when={!page.value()?.alternatives.length}>
+      <div class="dinkster-dialog-actions"><ProductButton disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
+    </Show>
   </ProductDialog>
 }

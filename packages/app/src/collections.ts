@@ -362,7 +362,7 @@ export function workflowsSource(app: AppState,
         query: req.query,
         label: WORKFLOW_LABEL,
         limit: req.limit,
-        ...(project === undefined ? {} : { project }),
+        project: project ?? activeProjectId(),
         ...(cursor !== undefined ? { cursor } : {}),
       })
       const nextCursor = encodeOwnedCursor(backend.id, page.cursor)
