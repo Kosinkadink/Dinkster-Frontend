@@ -815,6 +815,8 @@ describe('shared model management', () => {
       payload = fixtures[key]
       expect((await read()).children.status).toBe(key)
     }
+    payload = { ...available, children: { status: 'unavailable', reason: 'unsupported' } }
+    expect((await read()).children).toEqual({ status: 'unavailable', reason: 'unsupported' })
     for (const invalid of [
       { ...available, location: 'another-root' },
       { ...available, revision: 'shared:6' },

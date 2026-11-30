@@ -1059,7 +1059,7 @@ export interface ModelLocationChildren {
       readonly kinds: readonly string[]
       readonly state: 'available' | 'unavailable' | 'symlink'
     }[] }
-    | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' }
+    | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
 }
 
 function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
@@ -1069,7 +1069,7 @@ function decodeModelLocationChildren(value: unknown, location: string, revision:
   const knownKinds = [...new Set(value['knownKinds'] as string[])]
   const children = value['children']
   if (children['status'] === 'unavailable') {
-    if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed'])) return invalid()
+    if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed', 'unsupported'])) return invalid()
     return { location, revision, knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
   }
   if (!oneOf(children['status'], ['available', 'truncated']) || !Array.isArray(children['entries'])) return invalid()
