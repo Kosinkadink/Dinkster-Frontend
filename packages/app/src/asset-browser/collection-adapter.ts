@@ -55,7 +55,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     // instead of a URL.
     ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
       ? { thumbRender: async (signal?: AbortSignal) => {
-          const response = await fetch(assetUrl(item.digest!), signal === undefined ? undefined : { signal })
+          const response = await fetch(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
           if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
           const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType! })
           if (signal?.aborted || activeProjectId() !== project) throw new Error('Asset preview changed during load')
@@ -69,7 +69,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
               signal?.throwIfAborted()
               const viewer = await import('../model3d-viewer.js')
               signal?.throwIfAborted()
-              const response = await fetch(assetUrl(item.digest!), signal === undefined ? undefined : { signal })
+              const response = await fetch(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
               if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
               const url = URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: item.mediaType! }))
               try {
