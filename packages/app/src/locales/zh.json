@@ -2874,8 +2874,6 @@
   "canvas.members.cannotReorder": "无法重新排序：此列表的顺序是固定的。",
   "canvas.editRefused": "无法进行此更改：此处不支持该操作。",
   "videoPreview.frame": "第 {frame} 帧",
-  "videoPreview.frameOf": "第 {frame} 帧，共 {count} 帧",
-  "videoPreview.frameOfAbout": "第 {frame} 帧，约 {count} 帧",
   "videoPreview.frames": "{count} 帧",
   "videoPreview.aboutFrames": "约 {count} 帧",
   "videoPreview.fps": "{rate} 帧/秒"
