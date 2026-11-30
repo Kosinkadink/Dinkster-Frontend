@@ -7934,7 +7934,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
               <Show when={compare()?.owner} keyed>
-                {() => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />}
+                {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />}
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>
