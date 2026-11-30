@@ -568,7 +568,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'disconnected')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
+  await expect(page.locator('.status-catalog')).toHaveText('Node types unavailable')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status

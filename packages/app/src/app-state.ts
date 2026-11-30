@@ -2583,11 +2583,9 @@ export interface ProjectNeedsReview {
   readonly owned: () => boolean
 }
 
-/** A live socket alone does not make the backend's required HTTP metadata usable. */
+/** Metadata availability is reported separately from transport connectivity. */
 export function backendConnectionStatus(backend: Backend): ConnectionStatus {
-  const status = backend.connection.status.get()
-  if (status === 'connected' && backendMetadataError(backend) !== undefined) return 'disconnected'
-  return status
+  return backend.connection.status.get()
 }
 
 export function backendMetadataError(backend: Backend): string | undefined {

@@ -1,6 +1,8 @@
-import { createSignal } from 'solid-js'
+import { Show, createSignal } from 'solid-js'
 import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
+import { ProductSelect as AppProductSelect } from '../../app/src/ProductSelect.js'
 import {
+  CanvasRowList,
   ProductButton,
   ProductDialog,
   ProductField,
@@ -22,6 +24,12 @@ export function SelectGallery() {
   const [value, setValue] = createSignal('auto')
   const [dialog, setDialog] = createSignal(false)
   const [submitted, setSubmitted] = createSignal('')
+  const [appValue, setAppValue] = createSignal('0')
+  const [highlight, setHighlight] = createSignal(0)
+  const [canvasOpen, setCanvasOpen] = createSignal(false)
+  const longOptions = Array.from({ length: 80 }, (_, index) => ({
+    value: String(index), label: `Environment ${String(index + 1).padStart(2, '0')}`,
+  }))
   return (
     <>
       <ProductSection title="Dropdowns">
@@ -76,6 +84,26 @@ export function SelectGallery() {
           Open dropdown dialog
         </ProductButton>
         <ProductLink href="#field-alignment">Compare field alignment</ProductLink>
+      </ProductSection>
+      <ProductSection title="Scrollable candidates">
+        <ProductField label="App environment">
+          {(attributes) => <AppProductSelect id={attributes.id}
+            selectedId={appValue()} onSelect={(option) => setAppValue(option.id)}
+            options={longOptions.map((option) => ({ ...option, id: option.value }))} />}
+        </ProductField>
+        <ProductButton onClick={() => setCanvasOpen(!canvasOpen())}>Toggle canvas list</ProductButton>
+        <Show when={canvasOpen()}>
+        <CanvasRowList rowWidth={300} place="right" label="Canvas environment" inputLabel="Canvas environment"
+          query="" onQuery={() => undefined}
+          options={longOptions.map((option) => ({ key: option.value, label: option.label }))}
+          highlight={highlight()} onHighlight={setHighlight}
+          onKeyDown={(event) => {
+            if (event.key === 'End') { event.preventDefault(); setHighlight(longOptions.length - 1) }
+            else if (event.key === 'Home') { event.preventDefault(); setHighlight(0) }
+            else if (event.key === 'ArrowDown') { event.preventDefault(); setHighlight((index) => Math.min(index + 1, longOptions.length - 1)) }
+            else if (event.key === 'ArrowUp') { event.preventDefault(); setHighlight((index) => Math.max(index - 1, 0)) }
+          }} />
+        </Show>
       </ProductSection>
       {dialog() && (
         <ProductDialog

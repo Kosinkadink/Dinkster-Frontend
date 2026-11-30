@@ -2093,6 +2093,7 @@
   "shell.status.frameRate": "{fps} FPS / slowest {slowest} ms",
   "shell.status.frameRateMeasuring": "Measuring frame rate...",
   "shell.status.loadingSchemas": "Loading schemas...",
+  "shell.status.nodeTypesUnavailable": "Node types unavailable",
   "shell.status.idle": "Idle",
   "shell.status.noEngine": "no engine",
   "shell.status.notSetUp": "not set up",

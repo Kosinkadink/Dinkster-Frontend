@@ -256,6 +256,42 @@ test('product dropdowns keep candidates separate from saved values and work insi
   await expect(page.locator('select')).toHaveCount(0)
 })
 
+test('scrolling dropdown candidates follows the pointer without revealing pointer rows, while keys still reveal rows', async ({ page }, testInfo) => {
+  for (const name of ['Long list', 'App environment', 'Canvas environment']) {
+    await page.goto(`/?theme=dark&list=${encodeURIComponent(name)}#dropdowns`)
+    await page.evaluate(() => document.fonts.ready)
+    if (name === 'Canvas environment') await page.getByRole('button', { name: 'Toggle canvas list', exact: true }).click()
+    const trigger = page.getByRole('combobox', { name, exact: true })
+    await trigger.scrollIntoViewIfNeeded()
+    if (name !== 'Canvas environment') await trigger.click()
+    const list = name === 'Canvas environment'
+      ? page.getByRole('listbox', { name: 'Canvas environment options', exact: true })
+      : page.locator(`#${await trigger.getAttribute('aria-controls')}`)
+    const box = (await list.boundingBox())!
+    // A clipped row must not be scrolled fully into view just because it is hovered.
+    const point = { x: box.x + box.width / 2, y: box.y + box.height - 9 }
+    await page.mouse.move(point.x, point.y)
+    const before = await list.evaluate((element) => element.scrollTop)
+    await page.mouse.wheel(0, box.height * 3 + 7)
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(before)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const scrollTop = await list.evaluate((element) => element.scrollTop)
+    const underPointer = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.id, point)
+    await expect(list.locator('[data-active="true"]')).toHaveAttribute('id', (await underPointer())!)
+    await page.mouse.move(point.x + 1, point.y)
+    await expect(list.locator('[data-active="true"]')).toHaveAttribute('id', (await underPointer())!)
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop)
+    await page.screenshot({ path: testInfo.outputPath(`${name}-scrolled-dark.png`) })
+    await page.mouse.move(0, 0)
+    await trigger.press('Home')
+    await expect(list.getByRole('option').first()).toBeInViewport()
+    await trigger.press('End')
+    await expect(list.getByRole('option').last()).toBeInViewport()
+    await expect(trigger).toHaveAttribute('aria-activedescendant', (await list.getByRole('option').last().getAttribute('id'))!)
+  }
+})
+
 test('multiline fields grow, scroll at their height cap, and shrink after deletion', async ({ page }) => {
   await page.goto('/#controls')
   const notes = page.getByRole('textbox', { name: 'Notes', exact: true })

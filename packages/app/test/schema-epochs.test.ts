@@ -419,7 +419,7 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.graphFeatures).toEqual(['typedLiteral'])
   })
 
-  it('a FAILED reconnect refresh leaves capabilities invalidated, never restored', async () => {
+  it('a refused catalog leaves capabilities invalidated without calling the engine disconnected', async () => {
     if (backend.protocol !== 'dinkster') throw new Error('expected native backend')
     const connection = backend.connection
     const oldPair = {
@@ -429,7 +429,7 @@ describe('reconnect capability invalidation', () => {
     const held = { ...reg(backend, 3), graphFeatures: ['typedLiteral'], extensionSnapshotPair: oldPair }
     backend.registry.set(held)
     ;(connection as unknown as { registry?: SchemaRegistry }).registry = held
-    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('offline'))
+    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('HTTP 409: project needs are unavailable'))
     setStatus('connected')
     await flush()
     expect(backend.registry.get()?.graphFeatures).toBeUndefined()
@@ -437,6 +437,8 @@ describe('reconnect capability invalidation', () => {
     expect(connection.currentRegistry?.extensionSnapshotPair).toBeUndefined()
     expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
     expect(backend.schemaState.get()).toEqual({ status: 'error', message: 'Node definitions could not be loaded.' })
+    expect(backendConnectionStatus(backend)).toBe('connected')
+    setStatus('disconnected')
     expect(backendConnectionStatus(backend)).toBe('disconnected')
   })
 
