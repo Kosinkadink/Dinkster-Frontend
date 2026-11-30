@@ -374,7 +374,7 @@ it('keeps a folding editor behind the moving row below it in both directions', (
   }
 })
 
-it('keeps a dropped wire complete through pending placement and every arrival frame in either direction', () => {
+it('keeps a dropped wire and preview until arrival, then fades the node and toolbar together', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
   const offscreen = globalThis.OffscreenCanvas
@@ -431,14 +431,21 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
             return length
           }
           let drawn = drawnLength()
-          renderer.setPlacementWire(arriving, wire)
+          const ghost = { x: 700, y: 450, width: 180, height: 88, title: 'Pending target' }
+          const previewTitle = () => calls.find((call) => call.method === 'fillText' && call.args[0] === ghost.title)
+          renderer.setPlacementWire(arriving, wire, ghost)
           renderer.setOverlay({})
           now += 40
           expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          expect(previewTitle()?.globalAlpha).toBeCloseTo(0.6)
           renderer.setScene({ ...source }, true)
           expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          expect(previewTitle()?.globalAlpha).toBeCloseTo(0.6)
           renderer.setScene(scene, true)
           renderer.setPlacementWire(arriving, undefined)
+          renderer.setToolbox([[{ kind: 'button', button: { id: 'test.action', label: 'Action', glyph: 'Action' } },
+            { kind: 'button', button: { id: 'test.disabled', label: 'Disabled', glyph: 'Disabled', disabled: true } }]])
+          renderer.setOverlay({ selection: new Set([arriving]) })
           const placed = now
           for (const elapsed of [0, 16, 40, 80, 100, 140, 200, 300]) {
             now = placed + elapsed
@@ -446,6 +453,9 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
             expect(next).toBeGreaterThanOrEqual(drawn)
             drawn = next
             const arrival = renderer.nodePresentationForPaint(arriving)
+            expect(previewTitle()).toBeUndefined()
+            expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Action')?.globalAlpha).toBeCloseTo(arrival.opacity)
+            expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Disabled')?.globalAlpha).toBeCloseTo(arrival.opacity * canvasPaintTokens.toolbox.disabledOpacity)
             expect(arrival.scale).toBe(1)
             if (elapsed === 40 && !reduced) {
               expect(arrival.opacity).toBeGreaterThan(0)
@@ -453,19 +463,22 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
             } else if (reduced) expect(arrival.opacity).toBe(1)
           }
           renderer.setScene(source)
-          renderer.setPlacementWire(arriving, wire)
+          renderer.setPlacementWire(arriving, wire, ghost)
           expect(drawnLength()).toBeGreaterThan(0)
+          expect(previewTitle()).toBeDefined()
           renderer.setPlacementWire(arriving, undefined)
           calls.length = 0
           renderer.renderNow()
           expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          expect(previewTitle()).toBeUndefined()
           renderer.setOverlay({ selection: new Set([source.nodes[0]!.id]) })
-          renderer.setPlacementWire(arriving, wire)
+          renderer.setPlacementWire(arriving, wire, ghost)
           expect(drawnLength()).toBeGreaterThan(0)
           renderer.setScene(source)
           calls.length = 0
           renderer.renderNow()
           expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          expect(previewTitle()).toBeUndefined()
         } finally { renderer.dispose() }
       }
     }
