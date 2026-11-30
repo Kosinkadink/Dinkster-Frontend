@@ -3965,7 +3965,6 @@ export class CanvasRenderer {
   ): void {
     const t = this.tokens
     const l: NodeLayout = sceneNode.layout
-    const fold = this.foldPaint.get(sceneNode.id)
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = decoration?.status === undefined ? l.title : `${l.title} (${decoration.status})`
@@ -4204,6 +4203,7 @@ export class CanvasRenderer {
   ): void {
     const t = this.tokens
     const l = node.layout
+    const fold = this.foldPaint.get(sceneNode.id)
     const scale = this.viewport.scale
     const contentDetail = detailLevel !== 'overview'
     const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)

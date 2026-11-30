@@ -8892,7 +8892,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             menu={m}
             closing={menuPresence.closing()}
             onInvoke={(item) => menuInvoke(item)}
-            onClose={() => { if (menu() === m) setMenu(undefined) }}
+            onClose={(reason) => {
+              if (menu() !== m) return
+              setMenu(undefined)
+              if (reason === 'escape') canvasEl.focus()
+            }}
           />
         )}
       </Show>
