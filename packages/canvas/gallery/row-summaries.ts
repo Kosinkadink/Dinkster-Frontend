@@ -343,7 +343,7 @@ export function rowSummariesGallery(
   }
 
   // A value that arrives down a wire is drawn with the same summary, grey
-  // when known and green when estimated. Stored values are not shown.
+  // when known and green when worked out before running. Stored values are not shown.
   const incoming = schema('Incoming values', [
     field('images', 'ASSET', null, imageAccept),
     field('selection', 'MULTI_COMBO', [], { options: samplers }),
@@ -353,7 +353,7 @@ export function rowSummariesGallery(
     { kind: 'output', id: 'selection', type: concrete('MULTI_COMBO') },
   ])
   card(
-    'Known and estimated incoming values',
+    'Incoming values known from a run or before running',
     [
       { id: 'incoming source', schema: source, x: 0, width: SOURCE_WIDTH },
       {

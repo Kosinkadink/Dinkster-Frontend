@@ -5,7 +5,6 @@ import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { ComboWidgetEditor } from './ComboWidgetEditor.js'
 import { MultiComboWidgetEditor } from './MultiComboWidgetEditor.js'
 import { MarkdownWidgetEditor } from './MarkdownWidgetEditor.js'
-import { MountWidgetEditor } from './MountWidgetEditor.js'
 import { PainterWidgetEditor } from './PainterWidgetEditor.js'
 import { ScalarWidgetEditor } from './ScalarWidgetEditor.js'
 import { VideoEditWidgetEditor } from './VideoEditWidgetEditor.js'
@@ -20,7 +19,6 @@ const coreWidgetEditors = new Map<string, unknown>([
   ['COMBO', ComboWidgetEditor],
   ['MULTI_COMBO', MultiComboWidgetEditor],
   ['ASSET', AssetWidgetEditor],
-  ['MOUNT', MountWidgetEditor],
   ['VIDEO_EDIT', VideoEditWidgetEditor],
   ['BOUNDING_BOX', BoundingBoxWidgetEditor],
   ['PAINTER', PainterWidgetEditor],

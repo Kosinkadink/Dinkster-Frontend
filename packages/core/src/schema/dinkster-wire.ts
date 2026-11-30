@@ -217,6 +217,7 @@ export interface DinksterWireSchema {
   readonly outputNode?: unknown
   /** Live-preview capability flag (true only, omitted when false). */
   readonly emitsPreviews?: unknown
+  readonly previewSection?: unknown
   /** Runtime graph-expansion capability flag (true only, omitted when false). */
   readonly mayExpandGraph?: unknown
   /** Full help page availability flag (true only, omitted when false). */
@@ -2216,6 +2217,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
       ...(additionalInputs !== undefined ? { additionalInputs } : {}),
       isOutputNode: wire.outputNode === true || !idempotent,
       ...(wire.emitsPreviews === true ? { emitsPreviews: true } : {}),
+      ...(!wireBoolean(wire.previewSection, 'previewSection', true) ? { previewSection: false } : {}),
       ...(wire.mayExpandGraph === true ? { mayExpandGraph: true } : {}),
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),

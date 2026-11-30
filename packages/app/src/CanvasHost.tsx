@@ -188,7 +188,7 @@ import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from '.
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, mirrorCapabilityOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -2981,27 +2981,42 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return tab === undefined ? undefined : props.app.backendForTab(tab)
     })
     const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
+    const [mountsKnown, setMountsKnown] = createSolidSignal(false)
+    const [mountReadFailed, setMountReadFailed] = createSolidSignal(false)
     createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), SECRET: secretFacts() }))
     createEffect(() => {
       const backend = factsBackend()
       setMountFacts({})
+      setMountsKnown(false)
+      setMountReadFailed(false)
       if (backend?.protocol !== 'dinkster') return
       const connection = backend.connection
       let live = true
+      let request = 0
       const read = (): void => {
+        const current = ++request
+        setMountsKnown(false)
         void connection.fetchMountSettings().then((settings) => {
-          if (!live) return
+          if (!live || current !== request) return
           // A run saves to the project's output mount and never falls back to the machine's.
           const projectMount = settings.activeOutputMount
           setMountFacts({ SAVE_TARGET: {
             ready: settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id),
             ...(projectMount === undefined ? {} : { projectMount }),
           } })
-        }).catch(() => { if (live) setMountFacts({}) })
+          setMountsKnown(true)
+        }).catch(() => { if (live && current === request) setMountFacts({}) })
       }
+      setMountReadFailed(connection.mountError.get() !== undefined)
       read()
       const stop = connection.onMountsChanged(read)
-      onCleanup(() => { live = false; stop() })
+      const stopPrincipal = connection.principalGeneration.subscribe(read)
+      const stopError = connection.mountError.subscribe((error) => {
+        const recovered = mountReadFailed() && error === undefined
+        setMountReadFailed(error !== undefined)
+        if (recovered) read()
+      })
+      onCleanup(() => { live = false; stop(); stopPrincipal(); stopError() })
     })
     const secretNames = createMemo(() => {
       sceneVersion()
@@ -3347,14 +3362,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const menuResolve = menuRegistry ? documentResolver(tab.store.doc, menuRegistry.resolve) : undefined
       const targetSchema = targetNode ? menuResolve?.(targetNode.type) : undefined
       const previewCapable = previewCapabilityOf(menuResolve)
-      const mirrorCapable = mirrorCapabilityOf(menuResolve)
       const ctx = canvasMenuContext({
         doc: tab.store.doc,
         namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
         ...(targetNode ? { nodeDisplayName: targetSchema?.displayName ?? targetNode.type } : {}),
         ...(targetSchema?.hasDocs === true ? { nodeHasDocs: true } : {}),
         ...(previewCapable !== undefined ? { previewCapable } : {}),
-        ...(mirrorCapable !== undefined ? { mirrorCapable } : {}),
         ...(menuResolve !== undefined ? { resolve: menuResolve } : {}),
         shortcuts: Object.fromEntries([
           'edit.delete',
@@ -5403,6 +5416,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             problem.data?.['rule'] === d.data?.['rule']) ??
             { ...d, origin: 'compile', message: `${node.title || reg?.resolve(node.type)?.displayName || node.type}: ${d.message}`,
               refs: ruleProblemRefs(d, scene.graphId, node.id), data: { ...d.data, nodeMessage: d.message } }))
+      const folders = mountFacts()['SAVE_TARGET']
+      const readyFolders = folders !== null && typeof folders === 'object' && 'ready' in folders ? folders.ready : undefined
+      const mountDiags = tab.execution || !mountsKnown() || mountReadFailed() || !Array.isArray(readyFolders) ? [] : scene.nodes.flatMap((node) =>
+        node.layout.rows.flatMap((row): Diagnostic[] => {
+          if (row.kind !== 'widget' || row.viewId !== 'core.mount' || companionInputs.get(node.id)?.has(row.valueKey)) return []
+          const name = row.derivedValue ?? node.node.values[row.valueKey] ?? effectiveWidgetDefault(row.spec)
+          if (typeof name !== 'string' || name === '' || readyFolders.includes(name)) return []
+          const text = message('mountWidget.missingWarning', { name, engine: props.app.backendForTab(tab).label })
+          return [diag('warning', 'validation', 'mount.unavailable', `${node.layout.title}: ${text}`, {
+            refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
+            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            data: { input: row.valueKey, nodeMessage: text },
+          })]
+        }))
       const secretDiags = tab.execution ? [] : scene.nodes.flatMap((node) =>
         (node.fieldRows ?? node.layout.rows).flatMap((row): Diagnostic[] => {
           if (row.kind !== 'widget' || row.secret !== true || row.optional === true) return []
@@ -5416,7 +5443,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })]
         }))
       const instancePath = viewInstancePath(tab)
-      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...secretDiags, ...lastRunAutomatic].map((diagnostic) => {
+      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...mountDiags, ...secretDiags, ...lastRunAutomatic].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
         return instancePath !== undefined && node !== undefined && diagnostic.anchor?.occurrence === undefined &&
           (diagnostic.code === 'solve.varConflict' || diagnostic.code === 'node.rule.failed')
@@ -5432,6 +5459,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
     createEffect(on(secretFacts, () => {
+      const tab = activeTab()
+      if (tab) untrack(() => refreshSceneDiagnostics(tab))
+    }, { defer: true }))
+
+    createEffect(on(() => [mountFacts(), mountsKnown(), mountReadFailed()], () => {
       const tab = activeTab()
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
@@ -6247,7 +6279,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // The select view belongs to COMBO alone.
       const choice = row.viewId === 'core.select' && row.spec.remote === undefined
       const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
-      if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget'].includes(row.viewId) && !choice && !file) return false
+      if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
       // Single-line text that holds a line break opens in the multiline editor,

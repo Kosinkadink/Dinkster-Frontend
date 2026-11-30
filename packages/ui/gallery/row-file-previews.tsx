@@ -45,7 +45,7 @@ const examples: readonly FileExample[] = [
   { title: 'Only the count fits', value: files, accept: mixed, width: 150 },
   { title: 'The first name is cut', value: [asset('a-very-long-checkpoint-name.png'), video], accept: mixed, width: 300 },
   { title: 'Files brought by a wire', value: [video, picture], accept: mixed, mode: 'expected' },
-  { title: 'Estimated incoming files', value: [picture, video], accept: mixed, mode: 'estimate' },
+  { title: 'Incoming files known before running', value: [picture, video], accept: mixed, mode: 'estimate' },
   { title: 'Earlier incoming files', value: [video, picture], accept: mixed, mode: 'stale' },
   { title: 'Incoming value not known', value: picture, accept: ['image/*'], mode: 'unknown' },
   { title: 'Sound has no picture', value: sound, accept: ['audio/*'] },

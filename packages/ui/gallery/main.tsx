@@ -59,7 +59,6 @@ import {
   ProductConfirmation,
   ProductConfirmationDialog,
   ProductDialog,
-  ProductEmptyState,
   ProductErrorBanner,
   ProductField,
   ProductForm,
@@ -290,7 +289,7 @@ function Gallery() {
           fallback={<ProductLoading label="Loading selected page" />}
         >
           <Switch
-            fallback={<ProductEmptyState message="Choose a gallery page." />}
+            fallback={<ProductPanelMessage message="Choose a gallery page" />}
           >
             <Match when={route() === '#color-input'}>
               <Section title="Color chooser" components="ProductColorInput, CanvasColorPicker, CanvasColorSquare">
@@ -1195,9 +1194,9 @@ function Gallery() {
               </Section>
               <Section
                 title="Empty and loading"
-                components="ProductEmptyState, ProductLoading"
+                components="ProductPanelMessage, ProductLoading"
               >
-                <ProductEmptyState
+                <ProductPanelMessage
                   message="No API keys yet."
                   action={
                     <ProductButton
@@ -1209,7 +1208,7 @@ function Gallery() {
                   }
                 />
                 <ProductLoading label="Loading packages" />
-                <ProductEmptyState message="No matching packages." />
+                <ProductPanelMessage message="No matching packages." />
                 <ProductTable
                   label="Empty package table"
                   columns={[{ label: 'Package', cell: (row: string) => row }]}
