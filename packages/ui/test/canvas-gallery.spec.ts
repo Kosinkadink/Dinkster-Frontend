@@ -62,7 +62,7 @@ test('import wording follows phase changes without resizing the node', async ({ 
     await state('waiting')
     await expect(page.getByText('Waiting', { exact: true })).toBeVisible()
     await expect(page.getByRole('progressbar')).toHaveAccessibleName('Waiting for another file')
-    await expect(page.locator('[title="Waiting for another file"]')).toBeVisible()
+    await expect(page.locator('[data-tooltip-label="Waiting for another file"]')).toBeVisible()
     await state('checking')
     await expect(page.getByText('Checking the file', { exact: true })).toBeVisible()
   }
@@ -86,6 +86,13 @@ test('copy amounts and Stop stay readable without widening the node', async ({ p
     const stop = card.getByRole('button', { name: 'Stop', exact: true })
     await expect(amount).toBeVisible()
     await expect(stop).toBeVisible()
+    const heading = card.locator('.dinkster-canvas-file-copy-heading')
+    await expect(heading).not.toHaveAttribute('title')
+    await heading.hover()
+    const help = page.getByRole('tooltip')
+    await expect(help).toContainText('Copying to input, 210 of 512 MB')
+    await page.keyboard.press('Escape')
+    await expect(help).toHaveCount(0)
     expect(await amount.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     const amountBox = (await amount.boundingBox())!
     const stopBox = (await stop.boundingBox())!
