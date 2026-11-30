@@ -83,10 +83,12 @@ it('assigns an observed child inside its parent and refuses stale undo without l
   unavailable = true
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
   parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
-  await vi.waitFor(() => expect(parentRow().textContent).toContain('This folder cannot be reached'))
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
+  expect(parentRow().textContent).toContain('7 models')
+  expect(parentRow().textContent).not.toContain('This folder cannot be reached')
   expect(root.querySelector('[data-model-child="portraits"]')).toBeNull()
   button('Try again').click()
-  await vi.waitFor(() => expect(parentRow().textContent).toContain('This folder cannot be reached'))
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
 it('loads the current account folders when account discovery supersedes the startup read', async () => {
@@ -165,7 +167,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
-  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached.')
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
   const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
@@ -177,7 +179,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(studioWarnings[0]!.textContent).toContain('Dinkster is not allowed to read these folders.')
   expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
-  expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached.')
+  expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached')
   registerCatalog('zh', chinese)
   setLocale('zh')
   try {
@@ -189,8 +191,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
         ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
         : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
       expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
-        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939\u3002'
-        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939'
+        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939')
     }
   } finally {
     setLocale('en')
@@ -211,7 +213,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.textContent).not.toContain('Folder settings saved.')
   expect(root.querySelector('[data-mount-id="archive"]')).not.toBeNull()
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
-  expect(root.textContent).toContain('This folder cannot be reached.')
+  expect(root.textContent).toContain('This folder cannot be reached')
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
   expect(root.querySelector('[data-model-location="models"] [aria-expanded="true"]')).not.toBeNull()
@@ -260,7 +262,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   if (download) toggle.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached.'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
   expect(folder.value).toBe('/archive/models')
   expect(usedBy.textContent).toContain('Opt in - projects must enable')
   expect(toggle.getAttribute('aria-checked')).toBe(String(download))
@@ -299,7 +301,7 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   expect(saving.getAttribute('aria-checked')).toBe('true')
   if (!writable) saving.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached.'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
   expect(folder.value).toBe('/archive/plates')
   expect(name.value).toBe('footage')
   expect(saving.getAttribute('aria-checked')).toBe(String(writable))

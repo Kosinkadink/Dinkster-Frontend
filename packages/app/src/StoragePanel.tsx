@@ -400,8 +400,10 @@ export function StorageFolders(props: {
         <Show when={kinds(modelMounts()).length === 0 && location.readError === undefined && failures().length === 0}><p class="dinkster-metadata">{message('storagePanel.noKinds')}</p></Show>
         <Show when={!location.kind}>
           <Show when={location.readError === undefined && failures().length === 0 && (childrenError() || children()?.children.status === 'unavailable')}>
-            <ProductPanelMessage tone="warning" message={message('storagePanel.childrenUnavailable')}
-              action={<ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }} />} />
+            <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
+              <ProductPanelMessage tone="warning" message={message('storagePanel.childrenUnavailable')}
+                action={<ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }} />} />
+            </section>
           </Show>
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>

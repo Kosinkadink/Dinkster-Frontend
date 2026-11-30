@@ -87,6 +87,7 @@
 .storage-folder-description { display: grid; min-width: 0; gap: var(--dinkster-space-4); }
 .storage-other-children { min-width: 0; }
 .storage-other-children > p { margin: 0 0 var(--dinkster-space-4); }
+.storage-other-children > .dinkster-panel-message { margin-inline-start: calc(-1 * (var(--dinkster-space-12) + var(--dinkster-icon-size) + var(--dinkster-space-8))); }
 .storage-child-row { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); min-height: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8) * 2 + var(--dinkster-border-width)); padding-block: var(--dinkster-space-8); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
 .storage-child-row > .dinkster-mono { min-width: 0; overflow-wrap: anywhere; }
 .storage-child-row > :last-child { flex: none; }
