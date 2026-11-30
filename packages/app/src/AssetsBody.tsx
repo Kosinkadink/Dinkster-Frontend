@@ -181,11 +181,10 @@ function AssetSourceControl(props: {
 }
 
 function assetState(state: CollectionPanelState, message: AssetMessage) {
-  const source = state.sourceLabel === 'All assets' ? message('assets.source.all') : state.sourceLabel
-  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} hint={message('assets.state.loading.detail', { source })} />
-  if (state.kind === 'no-compatible') return <ProductEmptyState title={message('assets.state.noCompatible.title')} hint={message('assets.state.noCompatible.detail')} />
-  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')} />
-  return <ProductEmptyState title={message('assets.state.empty.title')} hint={message('assets.state.empty.detail', { source })} />
+  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} />
+  if (state.kind === 'no-compatible') return <ProductEmptyState title={message('assets.state.noCompatible.title')} />
+  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} />
+  return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
 
 export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined }) {

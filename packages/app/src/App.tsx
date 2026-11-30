@@ -1379,6 +1379,10 @@ export function App(props: {
   // state.
   const BackendMetadataState = (props: { readonly children: JSX.Element; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
     const [retrying, setRetrying] = createSolidSignal(false)
+    const disconnected = () => {
+      backendsTick()
+      return (props.backend?.() ?? activeBackend()).connection.status.get() !== 'connected'
+    }
     const error = () => {
       backendsTick()
       const backend = props.backend?.() ?? activeBackend()
@@ -1390,6 +1394,10 @@ export function App(props: {
       const backend = props.backend?.() ?? activeBackend()
       setRetrying(true)
       try {
+        if (disconnected()) {
+          await app.startBackend(backend)
+          return
+        }
         await Promise.all([
           backend.schemaState.get().status === 'error' ? app.refreshBackendSchemas(backend) : undefined,
           backend.protocol === 'dinkster' && backend.connection.mountError.get() !== undefined
@@ -1397,10 +1405,10 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={error()} fallback={props.children}>
-      {(detail) => <ProductEmptyState tone="error" title={message('shell.backend.metadataUnavailable')} hint={detail()} action={
-        <ProductButton type="button" disabled={retrying()} onClick={() => void retry()}>{message('templateGallery.retry')}</ProductButton>
-      } />}
+    return <Show when={disconnected() || error()} fallback={props.children}>
+      <ProductEmptyState tone={disconnected() ? 'warning' : 'error'} title={message(disconnected() ? 'panel.engineNotConnected' : 'panel.loadFailed')} action={
+        <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
+      } />
     </Show>
   }
   const [libraryModelsFocus, setLibraryModelsFocus] = createSolidSignal<{ readonly backend: Backend; readonly modelLocationId: string }>()

@@ -3,6 +3,7 @@ import { createMemo, Index, Show } from 'solid-js'
 import { useAppMessage } from './locale.js'
 import { ProductCheckbox } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
+import { ProductPanelMessage } from '@dinkster/ui'
 import { useSignal } from './solid-adapter.js'
 
 interface ExtensionManagementHost {
@@ -76,10 +77,9 @@ export function ExtensionsPanel(props: { readonly host: ExtensionManagementHost 
     <div class="rail-panel-body extensions-panel" data-testid="extensions-panel">
       <header class="extensions-panel-intro">
         <h2>{message('extensions.title')}</h2>
-        <p>{message('extensions.description')}</p>
       </header>
       <Show when={packs().length > 0} fallback={
-        <ProductNotice tone="info" testId="extensions-empty">{message('extensions.empty')}</ProductNotice>
+        <ProductPanelMessage testId="extensions-empty" message={message('extensions.empty')} />
       }>
         <div class="extension-pack-list">
           <Index each={packs()}>{(pack, packIndex) => {
@@ -112,7 +112,7 @@ export function ExtensionsPanel(props: { readonly host: ExtensionManagementHost 
                 </div>
                 <Show when={packReason()}>{(reason) => <p id={packReasonId} class="extension-control-reason">{reason()}</p>}</Show>
                 <Show when={pack().categories.length > 0} fallback={
-                  <ProductNotice tone="info">{message('extensions.emptyContributions')}</ProductNotice>
+                  <ProductPanelMessage message={message('extensions.emptyContributions')} />
                 }>
                   <div class="extension-category-list">
                     <Index each={pack().categories}>{(category, categoryIndex) => {
