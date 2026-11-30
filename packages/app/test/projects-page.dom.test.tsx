@@ -836,6 +836,43 @@ it('shows the opening line on the opening row and cancels through the shell', as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce()
 })
 
+it('loads Default details without retry when the initial account status arrives during the detail read', async () => {
+  let finishAccount!: (response: Response) => void
+  let finishNeeds!: (response: Response) => void
+  const account = new Promise<Response>((resolve) => { finishAccount = resolve })
+  const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
+  let needsReads = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = new URL(url, 'http://localhost').pathname
+    if (path === '/api/account') return account
+    if (path === '/api/projects/default/needs') { needsReads++; return needs }
+    return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
+      : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
+      : path === '/supervisor/setup/active' ? { activeJob: null }
+      : path === '/api/projects' ? { items: [project('default', 'Default', hoursAgo(1))], cursor: null }
+      : path === '/api/library' ? { records: [] }
+      : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
+      : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
+      : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
+  }))
+  const navigation = shell()
+  const dispose = render(() => <ProjectsPage shell={navigation} />, document.body)
+  try {
+    await vi.waitFor(() => expect(needsReads).toBe(1))
+    finishAccount(Response.json({ available: false, signedIn: false, canStartSignIn: false,
+      signInUnavailableReason: 'account-unavailable', profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }))
+    await settle()
+    finishNeeds(Response.json({ packs: [], extra: [], unknown: [] }))
+    await vi.waitFor(() => expect(button('Open')?.disabled).toBe(false))
+    expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Default')
+    expect(document.body.textContent).not.toContain('Could not load project')
+    expect(button('Try again')).toBeUndefined()
+    expect(needsReads).toBe(1)
+    button('Open')!.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
+  } finally { dispose() }
+})
+
 it('keeps search absent on project pages and shows live opening status even with a stopped engine read', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const facts = installationFactsReply(url)
