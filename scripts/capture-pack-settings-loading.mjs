@@ -72,7 +72,7 @@ try {
       await expect(settings.getByText('Loading pack settings...', { exact: true })).toHaveCount(1)
       await expect(settings.locator('[data-pack-id]')).toHaveCount(0)
       await expect(settings.locator('.dinkster-settings-section')).toHaveCount(0)
-      await settings.screenshot({ path: `${out}/${state}-loading.png` })
+      await page.screenshot({ path: `${out}/${state}-loading.png` })
     }
     if (failed) {
       await expect(settings.getByRole('alert')).toContainText(state === 'failure' ? 'Could not load pack settings' : 'You do not have access to pack settings')
@@ -95,7 +95,7 @@ try {
       if (state === 'empty') await expect(settings.getByText('No settings', { exact: true })).toBeVisible()
     }
     await page.evaluate(() => document.fonts.ready)
-    await settings.screenshot({ path: `${out}/${state}-answer.png` })
+    await page.screenshot({ path: `${out}/${state}-answer.png` })
     await page.waitForTimeout(500)
     const frames = await page.evaluate(() => { window.stopPackFrames = true; return window.packFrames })
     if (failed) expect(frames).toHaveLength(0)
@@ -109,13 +109,13 @@ try {
       await expect(settings.locator('[data-pack-id]')).toHaveCount(2)
       expect(await first.evaluate((node) => node === window.firstPackInput)).toBe(true)
       expect(reads).toEqual({ 'first.pack': 1, 'middle.pack': 2, 'last.pack': 1 })
-      await settings.screenshot({ path: `${out}/mixed-retry.png` })
+      await page.screenshot({ path: `${out}/mixed-retry.png` })
     }
     if (state === 'failure') {
       failed = false
       await settings.getByRole('button', { name: 'Try again', exact: true }).click()
       await expect(settings.getByRole('spinbutton', { name: 'Quality level' })).toHaveValue('2')
-      await settings.screenshot({ path: `${out}/failure-retry.png` })
+      await page.screenshot({ path: `${out}/failure-retry.png` })
     }
     if (state === 'ready') {
       const input = settings.getByRole('spinbutton', { name: 'Quality level' })
