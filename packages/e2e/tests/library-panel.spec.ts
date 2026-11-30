@@ -275,14 +275,6 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await selectSource(page, 'packs')
   await selectSource(page, 'templates')
   await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
-    app.connection.disconnect()
-  })
-  await expect(library.locator('.library-backend-context')).toContainText('disconnected')
-  await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.locator('[data-testid="collection-source"][data-source="templates"]')).toHaveCount(0)
-  await expect(library.locator('[data-testid="collection-source"][data-source="packs"]')).toHaveAttribute('aria-pressed', 'true')
   await page.setViewportSize({ width: 390, height: 844 })
   const compactSource = library.locator('.library-source-segmented')
   await expect(compactSource).toBeVisible()
@@ -291,9 +283,9 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await expect(library).toHaveAttribute('data-source', 'models')
   await compactSource.locator('label').filter({ hasText: /^Packs$/ }).click()
   await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.locator('.library-backend-context')).toContainText('Dinkster - disconnected')
+  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await capture(page, 'after-library-disconnected-narrow-390x844')
+  await capture(page, 'after-library-connected-narrow-390x844')
 
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.getByTestId('dock-resize').focus()
@@ -302,4 +294,18 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await expect(compactSource).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await capture(page, 'after-library-zoom-200-1366x768')
+
+  await page.evaluate(() => { document.documentElement.style.zoom = '' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
+    app.connection.disconnect()
+  })
+  const libraryPanel = page.getByRole('tabpanel', { name: 'Library', exact: true })
+  await expect(libraryPanel.getByRole('status')).toContainText('Engine not connected')
+  await expect(libraryPanel.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  await expect(library).toBeHidden()
+  await expect(page.getByRole('contentinfo', { name: 'Application status' }).getByRole('button', { name: 'Local: disconnected', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  await capture(page, 'after-library-disconnected-narrow-390x844')
 })
