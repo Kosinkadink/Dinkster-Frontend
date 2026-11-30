@@ -3,9 +3,25 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProductCheckbox, ProductRadio } from '../src/ProductControls.js'
+import { ProductTextArea as SharedTextArea, ProductTextInput as SharedTextInput } from '@dinkster/ui'
+import { ProductCheckbox, ProductRadio, ProductTextArea, ProductTextInput } from '../src/ProductControls.js'
+import { NamePrompt } from '../src/NamePrompt.js'
 
 afterEach(() => document.body.replaceChildren())
+
+it('checks spelling only in multiline typing fields, independent of browser defaults', () => {
+  const dispose = render(() => <>
+    <ProductTextInput aria-label="Name" />
+    <ProductTextArea aria-label="Description" />
+    <SharedTextInput aria-label="Path" />
+    <SharedTextArea aria-label="Note" />
+    <NamePrompt x={0} y={0} testid="name" placeholder="Name" initial="sdxl_base" onCommit={() => undefined} onCancel={() => {}} />
+  </>, document.body)
+  try {
+    for (const field of document.querySelectorAll('input')) expect(field.getAttribute('spellcheck')).toBe('false')
+    for (const field of document.querySelectorAll('textarea')) expect(field.getAttribute('spellcheck')).toBe('true')
+  } finally { dispose() }
+})
 
 describe('ProductCheckbox', () => {
   it('exposes controlled boolean and mixed state with one activation callback', () => {
