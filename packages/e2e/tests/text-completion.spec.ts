@@ -196,7 +196,7 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   await expect(compactEditor.locator('input')).toHaveAttribute('spellcheck', 'false')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
   await expect(compactEditor.locator('input')).toHaveJSProperty('spellcheck', false)
-  await page.evaluate(() => window.__dinksterTest!.app.settings.reset('canvas.textSpellcheck'))
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
   await expect(compactEditor.locator('textarea')).toHaveCount(0)
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-in-row.png`,
@@ -234,7 +234,7 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   await expect(fullBox).toHaveAttribute('spellcheck', 'true')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
   await expect(fullBox).toHaveJSProperty('spellcheck', false)
-  await page.evaluate(() => window.__dinksterTest!.app.settings.reset('canvas.textSpellcheck'))
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
   await expect(fullBox).toHaveJSProperty('spellcheck', true)
   await page.keyboard.press('Escape')
 
