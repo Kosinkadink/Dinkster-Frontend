@@ -14,7 +14,7 @@ const agent = (overrides: Partial<PrincipalSummary> = {}): PrincipalSummary => (
   ...overrides,
 })
 
-function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, updatePrincipalPermissions = vi.fn()) {
+function mount(fetchPrincipals: () => Promise<readonly PrincipalSummary[]>, updatePrincipalPermissions = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => ({ ...agent().categories, ...changes }))) {
   const connection = {
     fetchPrincipals: vi.fn(fetchPrincipals), updatePrincipalPermissions,
     mintDelegation: vi.fn(async () => ({ token: 'test-delegation', id: 'd1', expiresAt: 123 })),
@@ -103,6 +103,7 @@ describe('AgentPermissionsPanel', () => {
     expect(connection.revokeDelegation).toHaveBeenCalledWith('d1')
     expect(root.querySelectorAll('[data-testid="delegation"]')).toHaveLength(0)
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    await flush()
     expect(connection.updatePrincipalPermissions).toHaveBeenCalledWith('user-one', { execute: true })
   })
 
@@ -122,35 +123,62 @@ describe('AgentPermissionsPanel', () => {
     expect(root.textContent).toContain('future')
   })
 
-  it('PUTs only the changed category and replaces categories from the response', async () => {
-    let finish!: (categories: Readonly<Record<string, boolean>>) => void
-    const update = vi.fn(() => new Promise<Readonly<Record<string, boolean>>>((resolve) => { finish = resolve }))
-    const { root } = mount(async () => [agent(), agent({ principalId: 'agent-two' })], update)
+  it('keeps permission toggles usable during saves and stores the last category choices', async () => {
+    let finish!: () => void
+    const held = new Promise<void>((resolve) => { finish = resolve })
+    let stored: Readonly<Record<string, boolean>> = { execute: false, queue: false }
+    const update = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => {
+      await held
+      stored = { ...stored, ...changes }
+      return stored
+    })
+    const { root } = mount(async () => [agent({ categories: { edit: true, execute: false, queue: false } }), agent({ principalId: 'agent-two' })], update)
     await flush()
     const rows = root.querySelectorAll('[data-testid="agent-permissions-row"]')
     const execute = rows[0]!.querySelector<HTMLButtonElement>('[data-category="execute"]')!
     execute.click()
-    expect(update).toHaveBeenCalledWith('agent-one', { execute: true })
-    expect([...rows[0]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => control.disabled)).toBe(true)
-    expect([...rows[1]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
-    finish({ execute: true, queue: false })
     await flush()
+    expect(update).toHaveBeenCalledWith('agent-one', { execute: true })
+    expect([...root.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
+    expect([...rows[1]!.querySelectorAll<HTMLButtonElement>('[data-testid="agent-permission-toggle"]')].every((control) => !control.disabled)).toBe(true)
+    root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-category="queue"]')!.click()
+    finish()
+    await vi.waitFor(() => expect(stored).toEqual({ execute: false, queue: true }))
 
     const updatedRows = root.querySelectorAll('[data-testid="agent-permissions-row"]')
     expect(updatedRows[0]!.querySelector('[data-category="edit"]')).toBeNull()
-    expect(updatedRows[0]!.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(updatedRows[0]!.querySelector('[data-category="queue"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(updatedRows[0]!.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(updatedRows[0]!.querySelector('[data-category="queue"]')?.getAttribute('aria-checked')).toBe('true')
     expect(updatedRows[1]!.querySelector('[data-category="edit"]')).not.toBeNull()
   })
 
   it('keeps old values and shows a row error when the PUT fails', async () => {
-    const { root } = mount(async () => [agent()], vi.fn(async () => { throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503) }))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored = agent().categories
+    let refuseExecution = true
+    const update = vi.fn(async (_id: string, changes: Readonly<Record<string, boolean>>) => {
+      await held
+      if (changes.execute === true && refuseExecution) throw new RequestFailure('PUT', '/api/principals/agent-one/permissions', 503)
+      stored = { ...stored, ...changes }
+      return stored
+    })
+    const { root } = mount(async () => [agent()], update)
     await flush()
     root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-category="edit"]')!.click()
+    release()
+    await vi.waitFor(() => expect(stored.edit).toBe(false))
     await flush()
 
     expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(stored.edit).toBe(false)
     expect(root.querySelector<HTMLButtonElement>('[data-category="execute"]')?.disabled).toBe(false)
     expect(root.querySelector('[data-testid="agent-permissions-error"]')?.textContent).toBe('Permissions could not be saved. The engine reported an error.')
+    refuseExecution = false
+    root.querySelector<HTMLButtonElement>('[data-category="execute"]')!.click()
+    await vi.waitFor(() => expect(stored.execute).toBe(true))
+    expect(root.querySelector('[data-testid="agent-permissions-error"]')).toBeNull()
   })
 })

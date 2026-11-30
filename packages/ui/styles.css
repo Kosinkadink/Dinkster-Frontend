@@ -479,6 +479,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-confirmation { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
 .dinkster-confirmation[data-surface='filled'] { padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-confirmation-actions { display: flex; justify-content: flex-end; gap: var(--dinkster-space-8); margin-top: var(--dinkster-space-8); }
+.dinkster-confirmation-actions[data-progress-message] { align-items: center; min-height: var(--dinkster-control-compact-height); }
 .dinkster-confirmation-items { margin: 0; padding: 0 var(--dinkster-space-12); list-style: none; border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-confirmation-items > li { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; padding-block: var(--dinkster-space-8); }
 .dinkster-confirmation-items > li + li { border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); }
@@ -863,7 +864,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-avatar > .dinkster-icon { width: var(--dinkster-type-metadata-size); height: var(--dinkster-type-metadata-size); }
 .dinkster-menu-popover { position: fixed; inset: auto; margin: 0; z-index: 1; width: max-content; max-width: calc(100vw - var(--dinkster-space-32)); overflow: auto; color: inherit; }
 .dinkster-message-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.dinkster-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-16); }
+.dinkster-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-16); min-height: var(--dinkster-menu-row-height); }
 .dinkster-visually-hidden { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
 .dinkster-topbar-inner, .dinkster-shell-body { display: contents; }
 .dinkster-brand > .dinkster-wordmark, .dinkster-disclosure > summary > .dinkster-icon { display: none; }

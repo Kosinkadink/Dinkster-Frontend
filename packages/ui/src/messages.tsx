@@ -276,6 +276,7 @@ export interface ProductConfirmationProps {
   children?: JSX.Element
   error?: string | undefined
   pending?: boolean
+  pendingMessage?: string | undefined
   disabled?: boolean
   onConfirm: () => void
   onCancel: () => void
@@ -285,7 +286,7 @@ function ConfirmationBody(props: ProductConfirmationProps) {
   const strings = useProductStrings()
   let cancel!: HTMLButtonElement
   onMount(() => queueMicrotask(() => {
-    if (props.intent === 'remove' && !props.pending && cancel.isConnected) cancel.focus({ preventScroll: true })
+    if (props.intent === 'remove' && !props.pending && cancel?.isConnected) cancel.focus({ preventScroll: true })
   }))
   return (
     <>
@@ -301,7 +302,8 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       </Show>
       {props.children}
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
-      <div class="dinkster-confirmation-actions">
+      <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
+        <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
         </ProductButton>
@@ -314,6 +316,9 @@ function ConfirmationBody(props: ProductConfirmationProps) {
         >
           {props.actionLabel}
         </ProductButton>
+        </>}>
+          <span class="dinkster-description" role="status">{props.pendingMessage}</span>
+        </Show>
       </div>
     </>
   )
@@ -422,12 +427,13 @@ export function ProductDialog(props: {
           <h2 id={id} class="dinkster-heading">
             {props.title}
           </h2>
-          <ProductIconButton
-            icon={X}
-            label={strings.close}
-            disabled={props.pending === true}
-            onClick={() => dialog.close()}
-          />
+          <Show when={!props.pending}>
+            <ProductIconButton
+              icon={X}
+              label={strings.close}
+              onClick={() => dialog.close()}
+            />
+          </Show>
         </header>
         {props.children}
         <Show when={props.action}>{(action) => (
