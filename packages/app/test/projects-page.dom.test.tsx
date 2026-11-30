@@ -159,7 +159,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = true
@@ -598,7 +599,8 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Snapshot cannot report pack requests')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read installed pack requests')
+  expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -1513,7 +1515,8 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(document.querySelector('dialog')!.textContent).toContain('History cannot be read.')
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Could not load restore alternatives')
+    expect(document.querySelector('dialog')!.textContent).not.toContain('History cannot be read.')
     expect(button('Apply restore')!.disabled).toBe(true)
     mode = 'empty'; button('Try again')!.click(); await settle()
     expect(document.querySelector('dialog')!.textContent).toContain('Nothing can be applied.')
