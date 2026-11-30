@@ -69,7 +69,7 @@ and splices one copy of its body into the parent as one undoable operation.
 Nested occurrences remain nested. Selection waits for final acceptance;
 after success, the newly spliced body nodes are selected only in the
 original current canvas, tab, session and navigation, using the same
-ownership checks as extraction. Refusal leaves the selection unchanged.
+ownership checks as extraction. Refusal leaves the selection unchanged. Extraction and flattening remap each concrete instance's stored list counts with the moved nodes and nested instances, leaving sibling counts and shared definition defaults independent. Flattening a counted node into the root writes its concrete count into that node's values. A count change invalidates a pending plan for the affected selection; undo and redo restore the corresponding count owners.
 
 A promoted literal input transfers this occurrence's stored
 value and controller mode to the fresh source, preserving explicit null. A

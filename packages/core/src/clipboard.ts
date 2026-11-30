@@ -1,19 +1,20 @@
-import { resolveDynamicAddress, type BoundaryRouteLeg, type GraphDef, type GraphViewState, type Json, type LinkData, type NodeData, type OccurrenceTopology, type ParentDeliveryIdentity, type WorkflowDocument } from './format/document.js'
-import { validateClipboardRecords, validateDocumentShape, validateGraphDefShape, validateGraphViewShape, validateOccurrenceTopologyShape } from './format/validate.js'
+import { resolveDynamicAddress, type BoundaryRouteLeg, type GraphDef, type GraphViewState, type Json, type LinkData, type NodeData, type OccurrenceListCounts, type OccurrenceTopology, type ParentDeliveryIdentity, type WorkflowDocument } from './format/document.js'
+import { validateClipboardRecords, validateDocumentShape, validateGraphDefShape, validateGraphViewShape, validateOccurrenceListCountsShape, validateOccurrenceTopologyShape } from './format/validate.js'
 import { groupAllocationFloor } from './group-alloc.js'
-import { actorCursorOf, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
+import { actorCursorOf, asNodeId, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
 import { graphAllocator } from './commands/alloc.js'
 import type { CommandDefinition, CommandInvocation, TransactionBuilder } from './commands/contract.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { NET_VIEWS_EXT_KEY, netViewKey, netViewPositions, netViewToJson, parseNetViewPosition, updateNetViewPositions, type NetViewPosition } from './format/net-views.js'
-import { routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
+import { graphAtInstancePath, routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
 import { canonicalJson } from './compile/hash.js'
 import { remapGroupMembership } from './group-membership.js'
 import type { GroupMembership } from './format/document.js'
+import { ownJson } from './format/json.js'
 
 export interface DinksterClipboardEnvelope {
   readonly format: 'dinkster-clipboard'
-  readonly version: 1 | 2 | 3 | 4 | 5
+  readonly version: 1 | 2 | 3 | 4 | 5 | 6
   readonly nodes: readonly { readonly data: Json; readonly view: Json }[]
   readonly links: readonly Json[]
   readonly reroutes: readonly { readonly data: Json; readonly view: Json }[]
@@ -26,7 +27,9 @@ export interface DinksterClipboardEnvelope {
   readonly occurrenceTopologies?: readonly Json[]
   /** Versions 4+. Named-net membership of the copied nodes. */
   readonly nets?: readonly Json[]
-  /** Version 5 only. Complete transitive subgraph-definition closure. */
+  /** Versions 6+. Counts retained by the copied concrete descendants. */
+  readonly occurrenceListCounts?: readonly Json[]
+  /** Versions 5+. Complete transitive subgraph-definition closure. */
   readonly definitions?: {
     readonly graphs: Readonly<Record<string, Json>>
     readonly view: Readonly<Record<string, Json>>
@@ -172,11 +175,12 @@ function definitionOrder(
 function normalizeDefinitionClosure(
   value: unknown,
   nodes: readonly { readonly data: Json }[],
+  allowEmpty = false,
 ): ClipboardDefinitionClosure | undefined {
   if (!object(value) || !object(value.graphs) || !object(value.view)) return undefined
   const graphEntries = Object.entries(value.graphs)
   const viewEntries = Object.entries(value.view)
-  if (graphEntries.length === 0 || graphEntries.length !== viewEntries.length) return undefined
+  if ((!allowEmpty && graphEntries.length === 0) || graphEntries.length !== viewEntries.length) return undefined
 
   const graphs: Record<string, Json> = {}
   const view: Record<string, Json> = {}
@@ -323,6 +327,24 @@ function definitionOccurrenceReferencesClosed(
   })
 }
 
+function listCountOwnerClosed(
+  graphs: Readonly<Record<string, GraphDef>>,
+  nodes: readonly { readonly data: Json }[],
+  state: OccurrenceListCounts,
+  sourceGraphId: string,
+): boolean {
+  let currentNodes = Object.fromEntries(nodes.map(({ data }) => [(data as unknown as NodeData).id, data as unknown as NodeData]))
+  let graph: GraphDef | undefined
+  for (const hop of state.owner.instancePath) {
+    const node = Object.hasOwn(currentNodes, hop) ? currentNodes[hop] : undefined
+    const id = node && subgraphDefIdOf(node.type)
+    graph = id !== undefined && Object.hasOwn(graphs, id) ? graphs[id] : undefined
+    if (graph === undefined) return false
+    currentNodes = graph.nodes
+  }
+  return (graph?.id ?? sourceGraphId) === state.graphId && Object.hasOwn(currentNodes, state.owner.node)
+}
+
 function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefined {
   if (!isDinksterClipboardEnvelope(value)) return undefined
   const nodes: { data: Json; view: Json }[] = []
@@ -372,7 +394,7 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     externalIncoming.push(...value.externalIncoming)
   }
   const hasOccurrences = value.version === 3 ||
-    ((value.version === 4 || value.version === 5) && value.occurrenceTopologies !== undefined)
+    (value.version >= 4 && value.occurrenceTopologies !== undefined)
   if (hasOccurrences) {
     if (!Array.isArray(value.occurrenceTopologies) ||
         !value.occurrenceTopologies.every((topology) => validateOccurrenceTopologyShape(topology).length === 0)) return undefined
@@ -381,7 +403,7 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     occurrenceTopologies.push(...value.occurrenceTopologies)
   }
   const nets: Json[] = []
-  if (value.version === 4 || value.version === 5) {
+  if (value.version >= 4) {
     if (!Array.isArray(value.nets) || !value.nets.every(validNetRecord)) return undefined
     // Net names are the user-facing address (unique per graph definition),
     // so a duplicated name would make paste's collision resolution
@@ -394,10 +416,20 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     }
     nets.push(...(value.nets as unknown as Json[]))
   }
-  const definitions = value.version === 5
-    ? normalizeDefinitionClosure(value.definitions, nodes)
+  const definitions = value.version >= 5
+    ? normalizeDefinitionClosure(value.definitions, nodes, value.version === 6)
     : undefined
-  if (value.version === 5 && definitions === undefined) return undefined
+  if (value.version >= 5 && definitions === undefined) return undefined
+  const occurrenceListCounts = value.version === 6 ? value.occurrenceListCounts : undefined
+  if (occurrenceListCounts !== undefined) {
+    if (!Array.isArray(occurrenceListCounts) || !occurrenceListCounts.every((raw) =>
+      ownJson(raw, { undefinedProps: 'reject' }).ok &&
+      validateOccurrenceListCountsShape(raw).length === 0 &&
+      listCountOwnerClosed(definitions!.graphs as unknown as Readonly<Record<string, GraphDef>>, nodes, raw as unknown as OccurrenceListCounts, value.scope!.graph),
+    )) return undefined
+    const owners = occurrenceListCounts.map((raw) => occurrenceKey((raw as unknown as OccurrenceListCounts).owner))
+    if (new Set(owners).size !== owners.length) return undefined
+  }
   // Deep per-entity validation with the SAME shape checkers the document
   // loader uses (node mode/controllers/dynamic state, link endpoint
   // discriminators, view fields, group shapes). Without this, a paste
@@ -405,7 +437,7 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
   // that saves but never loads again.
   if (validateClipboardRecords({ nodes, links, reroutes, groups }).length > 0) return undefined
   if (value.groupMembership !== undefined && validateGraphViewShape({ nodes: {}, groupMembership: value.groupMembership }).length > 0) return undefined
-  if (value.version === 5 && !definitionOccurrenceReferencesClosed(
+  if (value.version >= 5 && !definitionOccurrenceReferencesClosed(
     definitions!,
     occurrenceTopologies,
     value.scope!.graph,
@@ -418,21 +450,23 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     ...(value.groupMembership !== undefined ? { groupMembership: value.groupMembership as unknown as GroupMembership } : {}),
     ...(value.version >= 2 ? { externalIncoming, scope: { ...value.scope! } } : {}),
     ...(hasOccurrences ? { occurrenceTopologies } : {}),
-    ...(value.version === 4 || value.version === 5 ? { nets } : {}),
+    ...(value.version >= 4 ? { nets } : {}),
+    ...(occurrenceListCounts !== undefined ? { occurrenceListCounts } : {}),
     ...(definitions !== undefined ? { definitions } : {}),
   }
 }
 
 export function isDinksterClipboardEnvelope(value: unknown): value is DinksterClipboardEnvelope {
   return object(value) && value.format === 'dinkster-clipboard' &&
-    (value.version === 1 || value.version === 2 || value.version === 3 || value.version === 4 || value.version === 5) &&
+    (value.version === 1 || value.version === 2 || value.version === 3 || value.version === 4 || value.version === 5 || value.version === 6) &&
     Array.isArray(value.nodes) && Array.isArray(value.links) &&
     Array.isArray(value.reroutes) && Array.isArray(value.groups) &&
     (value.version === 1 || (Array.isArray(value.externalIncoming) && object(value.scope))) &&
     (value.version !== 3 || Array.isArray(value.occurrenceTopologies)) &&
-    ((value.version !== 4 && value.version !== 5) || (Array.isArray(value.nets) &&
+    ((value.version !== 4 && value.version !== 5 && value.version !== 6) || (Array.isArray(value.nets) &&
       (value.occurrenceTopologies === undefined || Array.isArray(value.occurrenceTopologies)))) &&
-    (value.version !== 5 || object(value.definitions))
+    ((value.version !== 5 && value.version !== 6) || object(value.definitions)) &&
+    (value.version !== 6 || Array.isArray(value.occurrenceListCounts))
 }
 
 const endpointIncluded = (endpoint: LinkEndpoint, nodes: ReadonlySet<string>, reroutes: ReadonlySet<string>): boolean =>
@@ -475,10 +509,12 @@ export function serializeSelection(
   selection: { readonly nodes: Iterable<string>; readonly reroutes: Iterable<string>; readonly groups?: Iterable<string> },
   scopeToken = '',
   membership = doc.view.graphs[graphId]?.groupMembership,
+  instancePath: readonly string[] | undefined = graphId === doc.root ? [] : undefined,
 ): DinksterClipboardEnvelope | undefined {
   const graph = doc.graphs[graphId]
   const view = doc.view.graphs[graphId]
   if (!graph || !view) return undefined
+  if (instancePath !== undefined && graphAtInstancePath(doc, instancePath)?.id !== graphId) return undefined
   const nodes = new Set([...selection.nodes].filter((id) => graph.nodes[id] !== undefined))
   const reroutes = new Set([...selection.reroutes].filter((id) => graph.reroutes[id] !== undefined))
   const groups = new Set(selection.groups ?? [])
@@ -491,6 +527,12 @@ export function serializeSelection(
       ? nodes.has(topology.owner.node)
       : nodes.has(topology.owner.instancePath[0]!),
   ) : []
+  const occurrenceListCounts = instancePath === undefined ? [] : Object.values(doc.occurrenceListCounts ?? {}).flatMap((state) => {
+    if (state.owner.instancePath.length < instancePath.length ||
+        !instancePath.every((hop, index) => state.owner.instancePath[index] === hop)) return []
+    const owner = { ...state.owner, instancePath: state.owner.instancePath.slice(instancePath.length) }
+    return nodes.has(owner.instancePath[0] ?? owner.node) ? [{ ...state, owner }] : []
+  })
   // Net membership rides along with the copied NODES: a record is included
   // when the copied selection contains the net's source node or at least
   // one sink node, with sinks restricted to copied nodes. Paste resolves
@@ -532,7 +574,7 @@ export function serializeSelection(
   })
   return {
     format: 'dinkster-clipboard',
-    version: hasDefinitions ? 5 : nets.length > 0 ? 4 : occurrenceTopologies.length > 0 ? 3 : 2,
+    version: occurrenceListCounts.length > 0 ? 6 : hasDefinitions ? 5 : nets.length > 0 ? 4 : occurrenceTopologies.length > 0 ? 3 : 2,
     nodes: [...nodes].map((id) => ({ data: graph.nodes[id]! as unknown as Json, view: view.nodes[id]! as unknown as Json })),
     links: Object.values(graph.links)
       .filter((link) => endpointIncluded(link.from, nodes, reroutes) && endpointIncluded(link.to, nodes, reroutes))
@@ -565,14 +607,16 @@ export function serializeSelection(
       }]
     }),
     ...(occurrenceTopologies.length > 0 ? { occurrenceTopologies: occurrenceTopologies as unknown as readonly Json[] } : {}),
-    ...(nets.length > 0 || hasDefinitions ? { nets } : {}),
-    ...(hasDefinitions ? { definitions } : {}),
+    ...(occurrenceListCounts.length > 0 ? { occurrenceListCounts: occurrenceListCounts as unknown as readonly Json[] } : {}),
+    ...(nets.length > 0 || hasDefinitions || occurrenceListCounts.length > 0 ? { nets } : {}),
+    ...(hasDefinitions || occurrenceListCounts.length > 0 ? { definitions } : {}),
   }
 }
 
 interface DefinitionPastePlan {
   readonly ids: ReadonlyMap<string, string>
   readonly retainedOccurrenceOwners?: ReadonlySet<string>
+  readonly retainedListCountOwners?: ReadonlySet<string>
   readonly imports: readonly {
     readonly id: string
     readonly graph: GraphDef
@@ -628,6 +672,10 @@ function planDefinitionPaste(
     return {
       ids: new Map(Object.keys(graphs).map((id) => [id, id])),
       retainedOccurrenceOwners,
+      retainedListCountOwners: new Set((envelope.occurrenceListCounts ?? []).flatMap((raw) => {
+        const state = raw as unknown as OccurrenceListCounts
+        return listCountOwnerClosed(doc.graphs, envelope.nodes, state, sourceGraphId) ? [occurrenceKey(state.owner)] : []
+      })),
       imports: [],
     }
   }
@@ -688,6 +736,11 @@ const occurrenceTopologiesForPaste = (
   definitions.retainedOccurrenceOwners === undefined ||
   definitions.retainedOccurrenceOwners.has(occurrenceKey((raw as unknown as OccurrenceTopology).owner)),
 )
+
+const listCountsForPaste = (envelope: DinksterClipboardEnvelope, definitions: DefinitionPastePlan): readonly OccurrenceListCounts[] =>
+  (envelope.occurrenceListCounts ?? []).map((raw) => raw as unknown as OccurrenceListCounts).filter((state) =>
+    definitions.retainedListCountOwners === undefined || definitions.retainedListCountOwners.has(occurrenceKey(state.owner)),
+  )
 
 type NetPasteAction =
   | { readonly kind: 'create'; readonly record: ClipboardNetRecord; readonly name: string; readonly sourceCopied: boolean }
@@ -816,10 +869,12 @@ export function planClipboardPaste(
   actor?: string,
   connectInputs = false,
   acceptExternal?: (stub: ExternalIncomingStub) => boolean,
+  instancePath: readonly string[] | undefined = graphId === doc.root ? [] : undefined,
 ): ClipboardPastePlan | undefined {
   const graph = doc.graphs[graphId]
   const normalized = normalizeEnvelope(envelope)
   if (!graph || !normalized || (normalized.nodes.length === 0 && normalized.reroutes.length === 0 && normalized.groups.length === 0)) return undefined
+  if (instancePath !== undefined && graphAtInstancePath(doc, instancePath)?.id !== graphId) return undefined
   const definitionPlan = planDefinitionPaste(doc, normalized)
   if (definitionPlan === undefined) return undefined
   // A returned plan must be dispatchable: an invalid actor id would be an
@@ -867,6 +922,7 @@ export function planClipboardPaste(
     return survives(link.from) && survives(link.to)
   })
   const occurrenceTopologies = occurrenceTopologiesForPaste(normalized, definitionPlan)
+  if (listCountsForPaste(normalized, definitionPlan).length > 0 && instancePath === undefined) return undefined
   if (occurrenceTopologies.length > 0) {
     if (graphId !== doc.root) return undefined
     const retainedLinkIds = new Set(retainedLinks.map((raw) => (raw as unknown as LinkData).id))
@@ -882,7 +938,7 @@ export function planClipboardPaste(
       }
       for (const suppression of topology.suppressedDeliveries ?? []) {
         if (suppression.kind !== 'projectedLeg') continue
-        if (normalized.version === 5 && suppression.delivery.graph !== normalized.scope?.graph) continue
+        if (normalized.version >= 5 && suppression.delivery.graph !== normalized.scope?.graph) continue
         if (suppression.delivery.kind !== 'link' || suppression.delivery.graph !== normalized.scope?.graph ||
             !retainedLinkIds.has(suppression.delivery.linkId)) return undefined
       }
@@ -913,6 +969,7 @@ export function planClipboardPaste(
       command: 'clipboard.paste',
       params: {
         graphId, envelope: pasteEnvelope, offset: { x: dx, y: dy },
+        ...(instancePath !== undefined ? { instancePath } : {}),
         ...(connectInputs ? { connectInputs: true } : {}),
       } as unknown as Json,
     } as CommandInvocation
@@ -946,9 +1003,15 @@ const clipboardPaste: CommandDefinition = {
       return [diag('error', 'command', 'params.invalid', 'clipboard.paste: invalid clipboard envelope')]
     const graph = doc.graphs[params.graphId]
     if (!graph) return [diag('error', 'command', 'graph.missing', `clipboard.paste: unknown graph '${params.graphId}'`)]
+    const instancePath = params.instancePath ?? (params.graphId === doc.root ? [] : undefined)
+    if (instancePath !== undefined && (!Array.isArray(instancePath) || !instancePath.every((hop) => typeof hop === 'string') ||
+        graphAtInstancePath(doc, instancePath as string[])?.id !== params.graphId)) {
+      return [diag('error', 'command', 'occurrence.missing', 'clipboard.paste: destination occurrence is gone')]
+    }
     const failures = materialize(
       tx, params.graphId, graph, envelope, params.offset.x, params.offset.y,
       params.connectInputs === true ? validExternalIncoming(doc, params.graphId, envelope) : [],
+      instancePath as readonly string[] | undefined,
     )
     if (failures.length > 0) return failures
     // Backstop (defense in depth behind normalizeEnvelope's per-record
@@ -967,6 +1030,7 @@ function materialize(
   dx: number,
   dy: number,
   externalIncoming: readonly ExternalIncomingStub[],
+  instancePath: readonly string[] | undefined,
 ): Diagnostic[] {
   const definitions = planDefinitionPaste(tx.current, envelope)
   if (definitions === undefined) {
@@ -1134,6 +1198,25 @@ function materialize(
       boundary: { ...current?.boundary },
     })
   }
+  const copiedCounts: Record<string, OccurrenceListCounts> = { ...tx.current.occurrenceListCounts }
+  const listCounts = listCountsForPaste(envelope, definitions)
+  if (listCounts.length > 0 && instancePath === undefined) {
+    return [diag('error', 'command', 'clipboard.listCounts.contextUnsupported', 'clipboard.paste: instance list counts require a concrete destination')]
+  }
+  for (const state of listCounts) {
+    const direct = state.owner.instancePath.length === 0
+    const first = nodeMap.get(state.owner.instancePath[0] ?? state.owner.node)!
+    const owner = { node: direct ? asNodeId(first) : state.owner.node,
+      instancePath: [...instancePath!, ...(direct ? [] : [first, ...state.owner.instancePath.slice(1)])].map(asNodeId) }
+    if (owner.instancePath.length === 0) {
+      const node = tx.current.graphs[graphId]!.nodes[owner.node]!
+      tx.set(['graphs', graphId, 'nodes', owner.node, 'values'], { ...node.values, ...state.counts })
+    } else {
+      copiedCounts[occurrenceKey(owner)] = { ...state, owner,
+        graphId: (direct ? graphId : definitions.ids.get(state.graphId) ?? state.graphId) as never }
+    }
+  }
+  if (listCounts.length > 0 && Object.keys(copiedCounts).length > 0) tx.set(['occurrenceListCounts'], copiedCounts as unknown as Json)
   const occurrenceTopologies = occurrenceTopologiesForPaste(envelope, definitions)
   if (occurrenceTopologies.length > 0) {
     if (graphId !== tx.current.root) {
