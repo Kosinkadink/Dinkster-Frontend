@@ -108,6 +108,10 @@ try {
       if (delay) await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
       await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
     }
+    await page.locator('.dinkster-page-load-answer').evaluateAll(async (nodes) => {
+      await Promise.all(nodes.flatMap((node) => node.getAnimations().map((animation) => animation.finished)))
+    })
+    await page.waitForTimeout(500)
     expect(errors).toEqual([])
     const video = page.video()
     await context.close()
