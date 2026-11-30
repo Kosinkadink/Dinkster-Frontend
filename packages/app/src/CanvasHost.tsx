@@ -77,6 +77,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
 import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
+  activeLocale,
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
   initialGroupMembership,
@@ -1379,6 +1380,7 @@ function occurrenceValuesDef(def: GraphDef | undefined, scene: Scene): GraphDef 
 
 export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner }) {
   const message = useAppMessage()
+  const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
@@ -4893,6 +4895,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly graphNodes: ReadonlyMap<string, NonNullable<WorkflowDocument['graphs'][string]>['nodes'][string]>
       readonly key: string
       readonly pathKey: string
+      readonly locale: string
       readonly registry: ReturnType<AppState['registryForTab']>
       readonly extensionsGeneration: number
       readonly extensionRevision: number
@@ -4957,6 +4960,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
       docTick() // track document + graph-stack changes
+      const currentLocale = locale().tag
       const focusRequest = diagnosticFocus()
       const reg = registry()
       const shown = reg ?? keptRegistry()
@@ -5003,6 +5007,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const canReuseScene = previousBuild !== undefined &&
         previousBuild.key === key &&
         previousBuild.pathKey === pathKey &&
+        previousBuild.locale === currentLocale &&
         previousBuild.registry === shown &&
         previousBuild.extensionsGeneration === extensionsGeneration &&
         previousBuild.extensionRevision === currentExtensionRevision &&
@@ -5077,6 +5082,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphNodes,
         key,
         pathKey,
+        locale: currentLocale,
         registry: shown,
         extensionsGeneration,
         extensionRevision: currentExtensionRevision,
