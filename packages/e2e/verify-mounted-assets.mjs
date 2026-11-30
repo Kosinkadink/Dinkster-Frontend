@@ -224,7 +224,7 @@ try {
     await capture(single.page, 'single-mount')
     await single.page.close()
   }
-  if (!errorsOnly && !designOnly) {
+  if (!errorsOnly && !designOnly && remaining !== 'loading') {
     await settings(['empty-output'], 'empty-output')
     const empty = await open()
     await expect(
@@ -253,7 +253,8 @@ try {
       original.mounts.map((mount) => mount.id),
       original.outputMount,
     )
-
+  }
+  if (!errorsOnly && !designOnly) {
     let release
     const gate = new Promise((resolve) => {
       release = resolve
@@ -272,45 +273,59 @@ try {
     await expect(loading.panel.getByTestId('collection-entry')).toHaveCount(60)
     await loading.page.close()
   }
-  const failed = await open(async (page) =>
-    page.route(/\/api\/mounts(?:\/[^/]+)?\/entries\?/, (route) =>
-      route.abort('failed'),
-    ),
-  )
-  await expect(
-    failed.panel.locator('[data-collection-state="error"]'),
-  ).toBeVisible()
-  if (designOnly) {
-    const mount = failed.panel.getByTestId('asset-source-select')
-    await expect(mount).toHaveAttribute('role', 'combobox')
-    await expect(failed.panel.locator('[role="tablist"]')).toHaveCount(0)
-    await mount.click()
+  if (remaining !== 'loading') {
+    const failed = await open(async (page) =>
+      page.route(/\/api\/mounts(?:\/[^/]+)?\/entries\?/, (route) =>
+        route.abort('failed'),
+      ),
+    )
     await expect(
-      failed.page.locator('[data-option-id="mount:renders"]'),
+      failed.panel.locator('[data-collection-state="error"]'),
     ).toBeVisible()
-    await failed.page.keyboard.press('Escape')
-    await expect(
-      failed.page.locator('[data-option-id="mount:renders"]'),
-    ).toHaveCount(0)
+    if (designOnly) {
+      const mount = failed.panel.getByTestId('asset-source-select')
+      await expect(mount).toHaveAttribute('role', 'combobox')
+      await expect(failed.panel.locator('[role="tablist"]')).toHaveCount(0)
+      await mount.click()
+      await expect(
+        failed.page.locator('[data-option-id="mount:renders"]'),
+      ).toBeVisible()
+      await failed.page.keyboard.press('Escape')
+      await expect(
+        failed.page.locator('[data-option-id="mount:renders"]'),
+      ).toHaveCount(0)
+    }
+    await capture(failed.page, 'entries-failure')
+    await failed.page.unrouteAll({ behavior: 'wait' })
+    await failed.panel.getByTestId('collection-retry').click()
+    await expect(failed.panel.getByTestId('collection-entry')).toHaveCount(60)
+    await failed.page.close()
+    const discovery = await open(async (page) =>
+      page.route(/\/api\/mounts(?:\?|$)/, (route) => route.abort('failed')),
+    )
+    await expect(discovery.panel.getByTestId('assets-error')).toBeVisible()
+    await capture(discovery.page, 'discovery-failure')
+    await discovery.page.unrouteAll({ behavior: 'wait' })
+    await discovery.panel.getByTestId('assets-retry').click()
+    await expect(discovery.panel.getByTestId('collection-entry')).toHaveCount(
+      60,
+    )
+    await discovery.page.close()
   }
-  await capture(failed.page, 'entries-failure')
-  await failed.page.unrouteAll({ behavior: 'wait' })
-  await failed.panel.getByTestId('collection-retry').click()
-  await expect(failed.panel.getByTestId('collection-entry')).toHaveCount(60)
-  await failed.page.close()
-  const discovery = await open(async (page) =>
-    page.route(/\/api\/mounts(?:\?|$)/, (route) => route.abort('failed')),
-  )
-  await expect(discovery.panel.getByTestId('assets-error')).toBeVisible()
-  await capture(discovery.page, 'discovery-failure')
-  await discovery.page.unrouteAll({ behavior: 'wait' })
-  await discovery.panel.getByTestId('assets-retry').click()
-  await expect(discovery.panel.getByTestId('collection-entry')).toHaveCount(60)
-  await discovery.page.close()
   assert.deepEqual(result.pageErrors, [])
   result.completed = true
 } catch (error) {
   result.failure = String(error)
+  for (const [index, page] of browser
+    .contexts()
+    .flatMap((context) => context.pages())
+    .entries()) {
+    await writeFile(
+      join(artifacts, `failure-${index}.html`),
+      await page.content(),
+    )
+    await page.screenshot({ path: join(artifacts, `failure-${index}.png`) })
+  }
   throw error
 } finally {
   await settings(
