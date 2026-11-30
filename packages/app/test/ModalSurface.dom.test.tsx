@@ -853,7 +853,10 @@ describe('ASSET widget modal integration', () => {
         mediaType: 'application/x-safetensors', virtualPath: 'models/chosen.safetensors' }
       vi.spyOn(app.connection, 'listMounts').mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }])
       vi.spyOn(app.connection, 'listMountEntries').mockResolvedValue({ entries: [{ ...ref, kind: 'model/checkpoint' }] })
+      vi.spyOn(app.connection, 'listLocalAssets').mockResolvedValue({ assets: [] })
+      vi.spyOn(app.connection, 'checkAssetAvailability').mockResolvedValue([])
       vi.spyOn(app.connection, 'fetchAssetLocations').mockResolvedValue([])
+      vi.spyOn(app.connection, 'fetchAssetLocationDetails').mockResolvedValue([])
       const dispatch = vi.spyOn(app, 'dispatchEditTo')
       const root = document.createElement('div'); document.body.append(root)
       const mountPicker = () => render(() => <WidgetEditor app={app} ed={{ tab, graphId: 'g0',
