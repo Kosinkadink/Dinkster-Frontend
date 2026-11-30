@@ -2434,7 +2434,7 @@
   "machineSettings.signedInAsYou": "Trusted, signed in as you",
   "machineSettings.service": "Trusted, Dinkster service",
   "machineSettings.stop": "Stop trusting",
-  "machineSettings.stopConsequence": "{name} is signed out of your account and cannot use your secrets until it signs in again.",
+  "machineSettings.stopConsequence": "{name} will be signed out of your account.",
   "machineSettings.stopFailed": "Could not stop trusting {name}.",
   "machineSettings.stopUnreachable": "Could not reach your account. {name} is still trusted.",
   "storageSettings.retry": "Retry",

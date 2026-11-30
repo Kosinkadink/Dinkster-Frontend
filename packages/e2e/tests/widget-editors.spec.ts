@@ -536,7 +536,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
 
   await stopButton.click()
   await expect(confirmation.getByRole('heading')).toHaveCount(0)
-  await expect(confirmation).toHaveText(/^TravelLaptop is signed out of your account and cannot use your secrets until it signs in again\./)
+  await expect(confirmation).toHaveText(/^TravelLaptop will be signed out of your account\./)
   await expect(confirmation.getByRole('button')).toHaveText(['Cancel', 'Stop trusting'])
   await expect(rowStop).toHaveCount(0)
   await expect(laptop.getByText('Stop trusting', { exact: true })).toHaveCount(1)
