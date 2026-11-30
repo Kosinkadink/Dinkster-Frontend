@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, nativeAppViewTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseOption } from '../choices.js'
 
 const proofDir = '/tmp/audit-f2-proof'
 
@@ -124,8 +125,7 @@ test('proves product select semantics across the five replacement sites', async 
   const proofCategory = page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Packs', exact: true })
   await proofCategory.click()
   const setting = page.locator('[data-setting-id="proof.quality"]').getByRole('combobox')
-  await setting.focus()
-  await setting.selectOption({ label: 'Quality' })
+  await chooseOption(setting, 'Quality')
   expect(await page.evaluate(() => (window.__dinksterTest!.app as any).settings.get('proof.quality'))).toBe('quality')
   await expect(setting).toBeFocused()
   await page.screenshot({ path: `${proofDir}/03-settings-immediate-focus.png`, animations: 'disabled' })
