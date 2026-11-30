@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   coreCommandRegistry,
+  deriveBoundarySchema,
   DocumentStore,
   loadDocument,
   type BodyRow,
@@ -71,7 +72,11 @@ function fixture(
   const replace = (selected: readonly string[], target: NodeSchema) => {
     const selection = new Set(selected)
     const plan = replacementSlotMappings(scene(store.doc), selection, target)
-    const outcome = store.dispatch(replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan))
+    const invocation = replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan, (type) =>
+      byType.get(type),
+    )
+    expect(invocation).toBeDefined()
+    const outcome = store.dispatch(invocation!)
     expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
     return plan
   }
@@ -130,12 +135,76 @@ describe('replace a node or selection', () => {
     const selection = new Set(['old'])
     const plan = replacementSlotMappings(test.scene(test.document), selection, target)
     const outcome = test.store.dispatch(
-      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan),
+      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan, (type) =>
+        [source, old, target].find((schema) => schema.type === type),
+      )!,
     )
     expect(outcome.ok).toBe(false)
     expect(outcome.diagnostics.map((item) => item.code)).toContain('occurrence.topology.definitionReferenced')
     expect(test.store.doc).toEqual(test.document)
     expect(test.store.undo()).toBe(false)
+  })
+
+  it.each([
+    ['input', false],
+    ['output', false],
+    ['input', true],
+    ['output', true],
+  ] as const)('keeps a whole exposed %s group and its dynamic members, nested=%s', (direction, nested) => {
+    const group: Extract<BodyRow, { kind: 'group' }> = {
+      kind: 'group',
+      id: 'images',
+      value: direction === 'input' ? input('image', 'IMAGE') : (output('image', 'IMAGE') as Extract<BodyRow, { kind: 'output' }>),
+      keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      grows: 'button',
+      minMembers: 0,
+    }
+    const body: readonly BodyRow[] = nested
+      ? [
+          {
+            kind: 'group',
+            id: 'batches',
+            member: [group],
+            keys: { kind: 'numbered', prefix: 'batch', start: 0, pad: 0 },
+            grows: 'button',
+            minMembers: 0,
+          },
+        ]
+      : [group]
+    const port = nested ? 'batches.batch5.images' : 'images'
+    const dynamic = { [port]: { members: ['image7'], seq: 8 }, ...(nested ? { batches: { members: ['batch5'], seq: 6 } } : {}) }
+    const old = schema('old', body)
+    const target = schema('target', body)
+    const resolve = (type: string) => [old, target].find((schema) => schema.type === type)
+    const test = fixture([old, target], { old: 'old' }, [], {
+      nodes: { old: { id: 'old', type: 'old', values: { saved: 'old value' }, dynamic } },
+      boundary: {
+        body: [{ kind: direction, id: 'publicImages', displayName: 'Public images', binds: { kind: 'construct', node: 'old', port } }],
+      },
+    })
+    const before = deriveBoundarySchema(test.document.graphs.g0!, resolve)
+    expect(before.diagnostics).toEqual([])
+    expect(test.replace(['old'], target).losses).toEqual([])
+    const after = test.store.doc.graphs.g0!
+    expect(after.boundary!.body).toEqual([
+      {
+        kind: direction,
+        id: 'publicImages',
+        displayName: 'Public images',
+        binds: { kind: 'construct', node: 'n100', port },
+      },
+    ])
+    expect(after.nodes.n100!.dynamic).toMatchObject(dynamic)
+    expect(after.nodes.n100!.values).not.toHaveProperty('saved')
+    expect(deriveBoundarySchema(after, resolve).schema).toEqual(before.schema)
+    test.undo()
+    const incompatible = schema('incompatible', [{ ...group, value: input('image', 'MASK') }])
+    const selection = new Set(['old'])
+    const plan = replacementSlotMappings(test.scene(test.document), selection, incompatible)
+    expect(
+      replacementSelectionInvocation(test.document.graphs.g0!, selection, incompatible, 'n100', { x: 80, y: 130 }, plan, resolve),
+    ).toBeUndefined()
+    expect(test.store.canUndo).toBe(false)
   })
 
   it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {

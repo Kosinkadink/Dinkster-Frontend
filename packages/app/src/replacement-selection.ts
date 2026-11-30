@@ -1,11 +1,14 @@
 import {
   admittedInputType,
   boundaryItems,
+  canonicalJson,
   canonicalTypeIdOf,
   cardinalityOf,
+  constructRowOf,
   defaultValuesOf,
   elaborateInterface,
   initialDynamicStateOf,
+  resolveBoundaryRoute,
   typesCompatible,
   type CommandInvocation,
   type DynamicPortState,
@@ -248,8 +251,43 @@ export function replacementSelectionInvocation(
   nodeId: string,
   position: { readonly x: number; readonly y: number },
   plan: ReturnType<typeof replacementSlotMappings>,
-): CommandInvocation {
+  resolve: (type: string) => NodeSchema | undefined,
+): CommandInvocation | undefined {
   const graphId = graph.id
+  const constructInvocations: CommandInvocation[] = []
+  const dynamic = { ...plan.dynamic }
+  for (const side of ['inputs', 'outputs'] as const) {
+    for (const item of boundaryItems(graph.boundary, side)) {
+      const binding = item.binds
+      if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
+      const previous = resolve(graph.nodes[binding.node]!.type)
+      const direction = side === 'inputs' ? 'input' : 'output'
+      const before = previous && resolveBoundaryRoute(previous, binding, direction)
+      const after = resolveBoundaryRoute(schema, binding, direction)
+      if (!before?.ok || !after.ok) return undefined
+      const beforeRow = constructRowOf(before.route)
+      const afterRow = constructRowOf(after.route)
+      // Keep the entire exposed interface, not just the currently visible pins.
+      // A different shape must not silently change callers of the subgraph.
+      if (beforeRow === undefined || afterRow === undefined ||
+          canonicalJson(beforeRow as unknown as Json) !== canonicalJson(afterRow as unknown as Json) ||
+          canonicalJson(before.route.hops as unknown as Json) !== canonicalJson(after.route.hops as unknown as Json)) return undefined
+      constructInvocations.push({ command: 'boundary.setBinding', params: {
+        graphId, side, itemId: item.id, node: nodeId, port: binding.port, construct: true,
+      } })
+      for (const [path, state] of Object.entries(graph.nodes[binding.node]!.dynamic ?? {})) {
+        if (path !== binding.port && !path.startsWith(`${binding.port}.`) && !binding.port.startsWith(`${path}.`)) continue
+        const planned = dynamic[path]
+        dynamic[path] = {
+          ...state, ...planned,
+          ...(state.members === undefined && planned?.members === undefined ? {} : {
+            members: [...new Set([...(state.members ?? []), ...(planned?.members ?? [])])],
+          }),
+          ...(state.seq === undefined && planned?.seq === undefined ? {} : { seq: Math.max(state.seq ?? 0, planned?.seq ?? 0) }),
+        }
+      }
+    }
+  }
   const invocations: CommandInvocation[] = [
     {
       command: 'node.add',
@@ -258,9 +296,10 @@ export function replacementSelectionInvocation(
         type: schema.type,
         position,
         values: defaultValuesOf(schema) as Record<string, Json>,
-        dynamic: plan.dynamic as unknown as Json,
+        dynamic: dynamic as unknown as Json,
       },
     },
+    ...constructInvocations,
   ]
   const rebound = new Set<string>()
   for (const mapping of plan.mappings) {

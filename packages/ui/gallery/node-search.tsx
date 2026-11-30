@@ -244,7 +244,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
   }
   return <div class="dinkster-node-search-example" data-testid="node-search-replace-example">
     <Show when={open()} fallback={<ProductButton onClick={reopen}>Replace selection</ProductButton>}>
-      <ProductSearch testId="node-search-replace" label="Search replacement nodes" placeholder="Search nodes"
+      <ProductSearch testId="node-search-replace" label="Search replacement nodes" placeholder="Replace with..."
         query={query()} onQuery={setQuery}
         inputRef={(input) => { searchInput = input }}
         filters={<>{typeMenu('takes')}{typeMenu('gives')}</>}

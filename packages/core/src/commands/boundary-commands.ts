@@ -237,10 +237,10 @@ const newBindingParams = (doc: WorkflowDocument, params: JsonObject, context: Co
 // ---------------------------------------------------------------------------
 
 /** The item that already shows `binding`'s row through a construct, or a row inside it. */
-function ownershipConflict(def: GraphDef, binding: NodeBoundaryBinding): BoundaryItem | undefined {
+function ownershipConflict(def: GraphDef, binding: NodeBoundaryBinding, exceptItemId?: string): BoundaryItem | undefined {
   if (binding.kind === 'widgetTap') return undefined
   const items = [...boundaryItems(def.boundary, 'inputs'), ...(boundaryItems(def.boundary, 'outputs') ?? [])]
-  return items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((other) => {
+  return items.find((item) => item.id !== exceptItemId && [item.binds, ...(item.alsoBinds ?? [])].some((other) => {
     if ((other.kind !== 'port' && other.kind !== 'construct') || other.node !== binding.node) return false
     if (other.kind === 'construct' && (binding.port === other.port || binding.port.startsWith(`${other.port}.`))) return true
     return binding.kind === 'construct' && (other.port === binding.port || other.port.startsWith(`${binding.port}.`))
@@ -497,22 +497,28 @@ const boundaryRenameItem: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// boundary.setBinding {graphId, side, itemId, node, port}
+// boundary.setBinding {graphId, side, itemId, node, port, construct?}
 //
-// Re-points an item's primary binding to a concrete port.
+// Re-points an item's primary binding, retaining its stable boundary identity.
 // ---------------------------------------------------------------------------
 
 const boundarySetBinding: CommandDefinition = {
   id: 'boundary.setBinding',
   run(doc, params, tx) {
-    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined)
-      return [err('params.invalid', "boundary.setBinding: params must identify one port binding, or one outputs-side widget tap")]
+    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined ||
+        (params.construct !== undefined && typeof params.construct !== 'boolean') ||
+        (params.construct === true && (params.tap !== undefined || params.viaReroute !== undefined)))
+      return [err('params.invalid', "boundary.setBinding: params must identify one port or construct binding, or one outputs-side widget tap")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `boundary.setBinding: unknown graph '${params.graphId}'`)]
     const found = findItem(def, params.side, params.itemId)
     if (!found) return [err('boundary.itemMissing', `boundary.setBinding: no boundary ${params.side.slice(0, -1)} '${params.itemId}' in graph '${params.graphId}'`)]
-    const binding = bindingFromParams(params, params.side)!
+    const endpoint = bindingFromParams(params, params.side)!
+    const binding: NodeBoundaryBinding = params.construct === true && endpoint.kind === 'port'
+      ? { kind: 'construct', node: endpoint.node, port: endpoint.port } : endpoint
     if (!def.nodes[binding.node]) return [err('node.missing', `boundary.setBinding: no node '${binding.node}' in graph '${params.graphId}'`)]
+    if (binding.kind === 'construct' && ownershipConflict(def, binding, found.item.id) !== undefined)
+      return [err('boundary.constructOwned', `boundary.setBinding: construct '${binding.port}' overlaps another boundary exposure`)]
     if (params.side === 'inputs' && boundaryItems(def.boundary, 'inputs').some((item, index) => {
       const bindings = index === found.index ? (item.alsoBinds ?? []) : [item.binds, ...(item.alsoBinds ?? [])]
       return bindings.some((candidate) => bindingMatchesEndpoint(candidate, binding))

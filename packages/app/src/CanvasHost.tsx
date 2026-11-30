@@ -3408,7 +3408,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           group: '14-replace',
           items: [{
             id: 'core.node.replace',
-            label: message('palette.replace.action'),
+            label: message('palette.replace.menu'),
+            icon: 'arrow-left-right',
             disabled: tab.execution !== undefined,
             action: { kind: 'host' as const, action: 'replaceSelection', params: {
               nodeIds: target.kind === 'node' ? menuNodeIds : ctx.selection.nodes,
@@ -4452,13 +4453,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!Array.isArray(selected)) return
         const nodeIds = new Set(selected.filter((id): id is string => typeof id === 'string' && m.tab.store.doc.graphs[m.graphId]?.nodes[id] !== undefined))
         if (nodeIds.size === 0) return
-        const graph = m.tab.store.doc.graphs[m.graphId]!
-        if (['inputs', 'outputs'].some((side) => boundaryItems(graph.boundary, side as 'inputs' | 'outputs').some(
-          (item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.kind === 'construct' && nodeIds.has(binding.node)),
-        ))) {
-          showGestureRefusal([diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))])
-          return
-        }
         const scene = renderer.getScene()
         const nodes = scene.nodes.filter((node) => nodeIds.has(node.id))
         if (nodes.length !== nodeIds.size) return
@@ -4774,20 +4768,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const graph = tab.store.doc.graphs[graphId]!
       const nodeId = tab.store.predictedNodeId(graphId)
       if (nodeId === undefined) return
-      const target = captureLifecycleTarget(tab, graphId)
+      const reg = props.app.registryForTab(tab)
       const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
-        { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
+        { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan,
+        reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined)
+      if (invocation === undefined) {
+        showGestureRefusal([diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))])
+        return
+      }
+      const target = captureLifecycleTarget(tab, graphId)
+      const store = tab.store
       void Promise.resolve(props.app.dispatchEditTo(tab, invocation, logGestureRefusal)).then((outcome) => {
         if (!outcome.ok) {
           if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
           return
         }
+        if (!target.isCurrent() || tab.store !== store || store.doc !== outcome.doc) return
         target.selectNodes([nodeId])
-        const revision = tab.store.revision
+        const revision = store.revision
         if (plan.losses.length > 0) props.app.showTransientStatus(message('palette.replace.removed', { count: plan.losses.length }), {
           tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
-            if (tab.store.revision === revision && tab.store.undo() && activeTab() === tab && currentGraphId(tab) === graphId &&
-              (viewInstancePath(tab) ?? []).join('/') === owner.pathKey) controller.setSelection([...nodeIds])
+            if (tab.execution === undefined && tab.store === store && store.revision === revision && activeTab() === tab && currentGraphId(tab) === graphId &&
+              (viewInstancePath(tab) ?? []).join('/') === owner.pathKey && store.undo()) controller.setSelection([...nodeIds])
           } },
         })
       }).finally(target.dispose)

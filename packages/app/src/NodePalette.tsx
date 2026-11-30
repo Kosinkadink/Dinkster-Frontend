@@ -355,7 +355,8 @@ export function NodePalette(props: {
       <Show when={category() !== undefined}>
         <ProductButton onClick={() => { setCategory(undefined); setCurrent(undefined) }}><ProductIcon icon={ArrowLeft} />{message('palette.category.back')}</ProductButton>
       </Show>
-      <ProductSearch label={message('palette.action.addNode')} placeholder={message('palette.search.addNodePlaceholder')}
+      <ProductSearch label={message(props.replacement !== undefined ? 'palette.replace.action' : 'palette.action.addNode')}
+        placeholder={message(props.replacement !== undefined ? 'palette.replace.placeholder' : 'palette.search.addNodePlaceholder')}
         query={query()} onQuery={(value) => { setQuery(value); setCurrent(undefined) }}
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[

@@ -1,8 +1,14 @@
 import { join } from 'node:path'
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
-for (const lossCount of [1, 5])
-  test(`Replace previews ${lossCount} losses, keeps compatible wires, cancels unchanged, and undoes once`, async ({ page }) => {
+for (const [lossCount, mode] of [
+  [0, 'node'],
+  [1, 'node'],
+  [5, 'node'],
+  [0, 'selection'],
+  [0, 'unwired'],
+] as const)
+  test(`Replace ${mode} previews ${lossCount} losses, keeps compatible wires, cancels unchanged, and undoes once`, async ({ page }) => {
     await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated replacement test' }))
     await page.route('/api/nodes*', (route) =>
       route.fulfill({
@@ -17,128 +23,264 @@ for (const lossCount of [1, 5])
     await mockProjectPacks(page)
     await page.goto('/')
     await waitForWorkspaceReady(page)
-    await page.evaluate(async (lossCount) => {
-      const app = window.__dinksterTest!.app
-      const input = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'IMAGE' }, optional: false })
-      const output = { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }
-      const extraInputs = Array.from({ length: lossCount - 1 }, (_, index) => input(`extra${index + 1}`))
-      app.registerSchemas(
-        [
-          { type: 'ReplaceSource', displayName: 'Load Detail', body: [output] },
-          { type: 'ReplaceOld', displayName: 'Original image', body: [input('image'), input('detail'), ...extraInputs, output] },
-          { type: 'ReplaceLossless', displayName: 'Keep every wire', body: [input('image'), input('detail'), ...extraInputs, output] },
-          { type: 'ReplaceLossy', displayName: 'Image transform', body: [input('image'), output] },
-          { type: 'ReplaceSink', displayName: 'Save image', body: [input('image')] },
-        ].map((schema) => ({ ...schema, category: 'Image', description: 'Process an image in place.', source: 'v3', isOutputNode: false })),
-      )
-      const diagnostics = await app.openDocument(
-        {
-          format: 'dinkster-workflow',
-          formatVersion: 1,
-          lineage: 'replace-selection-browser',
-          root: 'g0',
-          graphs: {
-            g0: {
-              id: 'g0',
-              name: 'Replace',
-              nextOrdinal: 100,
-              nodes: Object.fromEntries(
-                [
-                  ['source', 'ReplaceSource'],
-                  ['old', 'ReplaceOld'],
-                  ['sink', 'ReplaceSink'],
-                ].map(([id, type]) => [id, { id, type, values: { saved: 'original value' } }]),
-              ),
-              links: {
-                image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'old', port: 'image' } },
-                detail: { id: 'detail', from: { node: 'source', port: 'image' }, to: { node: 'old', port: 'detail' } },
-                ...Object.fromEntries(
-                  extraInputs.map((input) => [
-                    input.id,
+    await page.evaluate(
+      async ({ lossCount, mode }) => {
+        const app = window.__dinksterTest!.app
+        const input = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'IMAGE' }, optional: false })
+        const output = { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }
+        const extraInputs = Array.from({ length: Math.max(0, lossCount - 1) }, (_, index) => input(`extra${index + 1}`))
+        const constructs =
+          lossCount === 0 && mode !== 'unwired'
+            ? [
+                {
+                  kind: 'group',
+                  id: 'images',
+                  value: input('image'),
+                  keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+                  grows: 'button',
+                  minMembers: 0,
+                },
+              ]
+            : []
+        app.registerSchemas(
+          [
+            { type: 'ReplaceSource', displayName: 'Load Detail', body: [output] },
+            {
+              type: 'ReplaceOld',
+              displayName: 'Original image',
+              body: [input('image'), input('detail'), ...extraInputs, output, ...constructs],
+            },
+            {
+              type: 'ReplaceLossless',
+              displayName: 'Keep every wire',
+              body: [input('image'), input('detail'), ...extraInputs, output, ...constructs],
+            },
+            { type: 'ReplaceLossy', displayName: 'Image transform', body: [input('image'), output] },
+            { type: 'ReplaceSink', displayName: 'Save image', body: [input('image')] },
+          ].map((schema) => ({
+            ...schema,
+            category: 'Image',
+            description: 'Process an image in place.',
+            source: 'v3',
+            isOutputNode: false,
+          })),
+        )
+        const diagnostics = await app.openDocument(
+          {
+            format: 'dinkster-workflow',
+            formatVersion: 1,
+            lineage: 'replace-selection-browser',
+            root: 'g0',
+            graphs: {
+              g0: {
+                id: 'g0',
+                name: 'Replace',
+                nextOrdinal: 100,
+                nodes: Object.fromEntries(
+                  [
+                    ['source', 'ReplaceSource'],
+                    ['old', 'ReplaceOld'],
+                    ...(mode === 'selection' ? [['second', 'ReplaceOld']] : []),
+                    ['sink', 'ReplaceSink'],
+                  ].map(([id, type]) => [
+                    id,
                     {
-                      id: input.id,
-                      from: { node: 'source', port: 'image' },
-                      to: { node: 'old', port: input.id },
+                      id,
+                      type,
+                      values: { saved: 'original value' },
+                      ...(constructs.length > 0 && id === 'old' ? { dynamic: { images: { members: ['image7'], seq: 8 } } } : {}),
                     },
                   ]),
                 ),
-                result: { id: 'result', from: { node: 'old', port: 'image' }, to: { node: 'sink', port: 'image' } },
+                links:
+                  mode === 'unwired'
+                    ? {}
+                    : {
+                        image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'old', port: 'image' } },
+                        detail: {
+                          id: 'detail',
+                          from: { node: 'source', port: 'image' },
+                          to: { node: mode === 'selection' ? 'second' : 'old', port: 'detail' },
+                        },
+                        ...(mode === 'selection'
+                          ? { internal: { id: 'internal', from: { node: 'old', port: 'image' }, to: { node: 'second', port: 'image' } } }
+                          : {}),
+                        ...Object.fromEntries(
+                          extraInputs.map((input) => [
+                            input.id,
+                            {
+                              id: input.id,
+                              from: { node: 'source', port: 'image' },
+                              to: { node: 'old', port: input.id },
+                            },
+                          ]),
+                        ),
+                        result: {
+                          id: 'result',
+                          from: { node: mode === 'selection' ? 'second' : 'old', port: 'image' },
+                          to: { node: 'sink', port: 'image' },
+                        },
+                      },
+                nets: {},
+                reroutes: {},
+                ...(constructs.length > 0
+                  ? {
+                      boundary: {
+                        body: [
+                          {
+                            kind: 'input',
+                            id: 'publicImages',
+                            binds: { kind: 'construct', node: 'old', port: 'images' },
+                          },
+                        ],
+                      },
+                    }
+                  : {}),
               },
-              nets: {},
-              reroutes: {},
             },
-          },
-          view: {
-            graphs: {
-              g0: {
-                nodes: {
-                  source: { position: { x: 40, y: 100 } },
-                  old: { position: { x: 420, y: 180 } },
-                  sink: { position: { x: 800, y: 100 } },
+            view: {
+              graphs: {
+                g0: {
+                  nodes: {
+                    source: { position: { x: 40, y: 100 } },
+                    old: { position: { x: 420, y: 180 } },
+                    ...(mode === 'selection' ? { second: { position: { x: 600, y: 300 } } } : {}),
+                    sink: { position: { x: 800, y: 100 } },
+                  },
                 },
               },
             },
           },
-        },
-        'Replace a node',
-      )
-      if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
-    }, lossCount)
+          'Replace a node',
+        )
+        if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+      },
+      { lossCount, mode },
+    )
     const capture = async (name: string) => {
       const directory = process.env['DINKSTER_REPLACEMENT_PROOF_DIR']
-      if (directory !== undefined) await page.screenshot({ path: join(directory, `${lossCount}-${name}.png`), animations: 'disabled' })
+      if (directory !== undefined)
+        await page.screenshot({ path: join(directory, `${mode}-${lossCount}-${name}.png`), animations: 'disabled' })
     }
     const open = async () => {
       await expect
         .poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'old')))
         .toBe(true)
-      const point = await page.evaluate(() => {
+      const point = await page.evaluate((mode) => {
         const bridge = window.__dinksterTest!
-        bridge.controller!.setSelection(['old'])
+        bridge.controller!.setSelection(mode === 'selection' ? ['old', 'second'] : ['old'])
         const renderer = bridge.renderer!
         const node = renderer.getScene().nodes.find((node) => node.id === 'old')!
         const viewport = renderer.getViewport()
         const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
         return { x: rect.left + (node.x + 80) * viewport.scale + viewport.x, y: rect.top + (node.y + 16) * viewport.scale + viewport.y }
-      })
+      }, mode)
       await page.mouse.click(point.x, point.y, { button: 'right' })
-      await expect(page.getByRole('menuitem', { name: 'Replace', exact: true })).toBeVisible()
+      await expect(page.getByRole('menuitem', { name: 'Replace...', exact: true })).toBeVisible()
       await capture('replace-action-dark')
-      await page.getByRole('menuitem', { name: 'Replace', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Replace...', exact: true }).click()
       await expect(page.getByRole('dialog', { name: 'Replace', exact: true })).toBeVisible()
+      await expect(page.getByTestId('palette-search')).toHaveAttribute('placeholder', 'Replace with...')
     }
     await open()
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
-    await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Takes IMAGE' })).toBeVisible()
-    await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Gives IMAGE' })).toBeVisible()
+    if (mode === 'unwired') {
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Takes/ })).toHaveCount(0)
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Gives/ })).toHaveCount(0)
+    } else {
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Takes IMAGE' })).toBeVisible()
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Gives IMAGE' })).toBeVisible()
+    }
     await capture('replace-presets-dark')
     await page.keyboard.press('Escape')
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
-    expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['old'])
+    expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(
+      mode === 'selection' ? ['old', 'second'] : ['old'],
+    )
     await open()
-    await page.getByTestId('palette-search').fill('Image transform')
-    const row = page.locator('[data-key="entry:ReplaceLossy"]')
-    await expect(row).toContainText(`loses ${lossCount} ${lossCount === 1 ? 'wire' : 'wires'}`)
-    await expect(page.getByTestId('search-preview')).toContainText('detail from Load Detail')
-    if (lossCount > 4) await expect(page.getByTestId('search-preview')).toContainText('and 2 more')
+    if (lossCount === 0) {
+      await page.mouse.click(5, 5)
+      await expect(page.getByTestId('node-palette')).not.toBeVisible()
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+      expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(
+        mode === 'selection' ? ['old', 'second'] : ['old'],
+      )
+      await open()
+    }
+    const targetType = lossCount === 0 ? 'ReplaceLossless' : 'ReplaceLossy'
+    await page.getByTestId('palette-search').fill(lossCount === 0 ? 'Keep every wire' : 'Image transform')
+    const row = page.locator(`[data-key="entry:${targetType}"]`)
+    if (lossCount > 0) {
+      await expect(row).toContainText(`loses ${lossCount} ${lossCount === 1 ? 'wire' : 'wires'}`)
+      await expect(page.getByTestId('search-preview')).toContainText('detail from Load Detail')
+      if (lossCount > 4) await expect(page.getByTestId('search-preview')).toContainText('and 2 more')
+    } else await expect(row).not.toContainText('loses')
     await capture('replace-loss-preview-dark')
-    await page.getByTestId('palette-search').press('Enter')
+    if (lossCount === 0) await row.click()
+    else await page.getByTestId('palette-search').press('Enter')
     await expect(page.getByTestId('node-palette')).not.toBeVisible()
-    const toast = page.locator('.dinkster-toast-message').filter({ hasText: `${lossCount} ${lossCount === 1 ? 'wire' : 'wires'} removed` })
-    await expect(toast).toBeVisible()
+    const toast = page
+      .locator('.dinkster-toast-message:not([data-leaving])')
+      .filter({ hasText: `${lossCount} ${lossCount === 1 ? 'wire' : 'wires'} removed` })
+    if (lossCount > 0) await expect(toast).toBeVisible()
+    else await expect(page.locator('.dinkster-toast-message').filter({ hasText: /wires? removed/ })).toHaveCount(0)
     const after = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
     expect(after.nodes.old).toBeUndefined()
-    const inserted = Object.values(after.nodes).find((node) => node.type === 'ReplaceLossy')!
+    expect(after.nodes.second).toBeUndefined()
+    const inserted = Object.values(after.nodes).find((node) => node.type === targetType)!
     expect(inserted).toBeDefined()
     expect(Object.keys(after.nodes)).toHaveLength(3)
-    expect(after.links.image!.to).toEqual({ node: inserted.id, port: 'image' })
-    expect(after.links.result!.from).toEqual({ node: inserted.id, port: 'image' })
-    expect(after.links.detail).toBeUndefined()
-    expect(Object.keys(after.links)).toHaveLength(2)
+    if (mode !== 'unwired') {
+      expect(after.links.image!.to).toEqual({ node: inserted.id, port: 'image' })
+      expect(after.links.result!.from).toEqual({ node: inserted.id, port: 'image' })
+    }
+    if (lossCount > 0) expect(after.links.detail).toBeUndefined()
+    else if (mode !== 'unwired') {
+      expect(after.links.detail!.to).toEqual({ node: inserted.id, port: 'detail' })
+      expect(after.boundary!.body).toEqual([
+        { kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: inserted.id, port: 'images' } },
+      ])
+      expect(inserted.dynamic!.images).toEqual({ members: ['image7'], seq: 8 })
+      expect(inserted.values).not.toHaveProperty('saved')
+    }
+    expect(Object.keys(after.links)).toHaveLength(mode === 'unwired' ? 0 : lossCount === 0 ? 3 : 2)
     expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual([inserted.id])
     await capture('replace-toast-dark')
-    await toast.getByRole('button', { name: 'Undo', exact: true }).click()
+    if (lossCount > 0) await toast.getByRole('button', { name: 'Undo', exact: true }).click()
+    else await page.keyboard.press('Control+z')
     const restored = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     expect(restored.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
     expect(restored.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+    expect(restored.graphs.g0!.boundary).toEqual(before.graphs.g0!.boundary)
+    if (mode === 'unwired') {
+      await open()
+      await page.getByTestId('palette-search').fill('Keep every wire')
+      const changed = await page.evaluate(() => {
+        const store = window.__dinksterTest!.app.activeTab()!.store
+        const outcome = store.dispatch({
+          command: 'node.setTitle',
+          params: { graphId: 'g0', nodeId: 'old', title: 'Changed while searching' },
+        })
+        if (!outcome.ok) throw new Error(JSON.stringify(outcome.diagnostics))
+        return store.doc
+      })
+      await page.getByTestId('palette-search').press('Enter')
+      await expect(page.getByTestId('node-palette')).not.toBeVisible()
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(changed)
+      expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual(['old'])
+    }
+    if (lossCount === 1) {
+      await open()
+      await page.getByTestId('palette-search').fill('Image transform')
+      await page.getByTestId('palette-search').press('Enter')
+      await expect(toast).toBeVisible()
+      const later = await page.evaluate(() => {
+        const store = window.__dinksterTest!.app.activeTab()!.store
+        const outcome = store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'source', title: 'A later edit' } })
+        if (!outcome.ok) throw new Error(JSON.stringify(outcome.diagnostics))
+        return store.doc
+      })
+      await toast.getByRole('button', { name: 'Undo', exact: true }).click()
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(later)
+    }
   })

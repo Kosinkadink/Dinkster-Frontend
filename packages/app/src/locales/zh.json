@@ -1484,6 +1484,8 @@
   "palette.category.uncategorized": "未分类",
   "palette.dialog.addCompatibleNode": "添加一个兼容节点",
   "palette.replace.action": "替换",
+  "palette.replace.menu": "替换...",
+  "palette.replace.placeholder": "替换为...",
   "palette.replace.hint": "替换",
   "palette.replace.loses": "丢失的连线",
   "palette.replace.lossCount": "丢失 {count} 条连线",

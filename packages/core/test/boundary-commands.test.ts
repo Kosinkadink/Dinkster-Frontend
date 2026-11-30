@@ -109,6 +109,51 @@ describe('boundary commands in a batch', () => {
 // ---------------------------------------------------------------------------
 
 describe('boundary item lifecycle commands', () => {
+  it('retargets a whole construct without changing its exposed identity, deterministically and undoably', () => {
+    const exposure: BoundaryItem = {
+      id: 'publicImages',
+      displayName: 'Images',
+      binds: { kind: 'construct', node: asNodeId('n1'), port: asPortId('items') },
+    }
+    const initial = subDoc([exposure, {
+      id: 'other',
+      binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('other.image') },
+    }])
+    const original = {
+      ...initial,
+      graphs: { ...initial.graphs, sub: { ...initial.graphs.sub!, nodes: {
+        ...initial.graphs.sub!.nodes, replacement: node('replacement'),
+      } } },
+    }
+    const invocation = { command: 'boundary.setBinding', params: {
+      graphId: 'sub', side: 'inputs', itemId: 'publicImages', node: 'replacement', port: 'pictures', construct: true,
+    } }
+    const store = makeStore(original)
+    const beforeReplacement = store.doc
+    expect(store.dispatch(invocation).ok).toBe(true)
+    const expected = { ...exposure, kind: 'input', binds: { kind: 'construct', node: 'replacement', port: 'pictures' } }
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual(expected)
+    const replay = new DocumentStore(original, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(replay.dispatch(invocation).ok).toBe(true)
+    expect(replay.doc).toEqual(store.doc)
+    const revision = store.revision
+    expect(store.dispatch(invocation).ok).toBe(true)
+    expect(store.revision).toBe(revision)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(beforeReplacement)
+    expect(store.redo()).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual(expected)
+    const before = store.doc
+    const conflict = store.dispatch({ ...invocation, params: { ...invocation.params, node: 'n1', port: 'other' } })
+    expect(conflict.ok).toBe(false)
+    if (!conflict.ok) expect(conflict.diagnostics[0]!.code).toBe('boundary.constructOwned')
+    expect(store.doc).toBe(before)
+    for (const invalid of [{ tap: 'value' }, { viaReroute: 'junction' }, { construct: 'construct' }]) {
+      expect(store.dispatch({ ...invocation, params: { ...invocation.params, ...invalid } }).ok).toBe(false)
+      expect(store.doc).toBe(before)
+    }
+  })
+
   it('preserves explicit junction attachments through add, rebind, undo, and redo', () => {
     const initial = subDoc([])
     const sub = initial.graphs.sub!
