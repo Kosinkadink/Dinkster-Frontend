@@ -1120,7 +1120,7 @@ non-draggable. The shared toolbar does the same: its grid cells are
 draggable and the controls inside them are not.
 The host supplies the exact title and platform. Optional `qa` and `development`
 flags add `ProductWindowIdentity` inside the bar. The visible Development label
-has the full unpublished-project explanation as its title. QA and development
+has the full unpublished-project explanation in shared tooltip help. QA and development
 labels stack at narrow widths instead of occupying the bottom-right toast
 corner; the existing toast inset is unchanged. The gallery shows Windows,
 Linux and macOS geometry;
