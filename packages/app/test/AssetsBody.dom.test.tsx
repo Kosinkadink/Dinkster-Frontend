@@ -36,6 +36,52 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 describe('Assets dock body', () => {
+  it('waits for discovery and files before replacing delayed loading, and retains files during refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    let discover!: () => void
+    const discovery = new Promise<void>((resolve) => { discover = resolve })
+    let release!: () => void
+    let files = new Promise<void>((resolve) => { release = resolve })
+    let refresh!: () => void
+    let name = 'first.txt'
+    const connection = stubConnection({
+      listMounts: async () => { await discovery; return [{ id: 'input', mode: 'read', state: 'ready' }] },
+      listMountEntries: async () => {
+        await files
+        return { entries: [{ virtualPath: `mounts/input/${name}`, name, digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] }
+      },
+      onEvent: (callback: (event: { kind: string }) => void) => { refresh = () => callback({ kind: 'completed' }); return () => undefined },
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.textContent).not.toContain('Loading assets')
+      expect(root.textContent).not.toContain('No assets yet')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.textContent).toContain('Loading assets')
+      discover()
+      await vi.advanceTimersByTimeAsync(50)
+      release()
+      await vi.advanceTimersByTimeAsync(249)
+      expect(root.textContent).toContain('Loading assets')
+      expect(root.querySelector('[data-testid="collection-entry"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.textContent).not.toContain('Loading assets')
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('first.txt')
+      files = new Promise<void>((resolve) => { release = resolve })
+      name = 'second.txt'
+      refresh()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('first.txt')
+      expect(root.textContent).not.toContain('Loading assets')
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('second.txt')
+    } finally { dispose() }
+  })
+
   it('opens the requested mount after discovery without overriding later source choices', async () => {
     let finish!: () => void
     const pending = new Promise<void>((resolve) => { finish = resolve })
@@ -97,8 +143,8 @@ describe('Assets dock body', () => {
       assetUrl: () => '/image',
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async () => ({ entries: [
-        { virtualPath: 'mounts/input/wide.png', name: 'wide.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000000 },
-        { virtualPath: 'mounts/input/tall.png', name: 'tall.png', digest: 'blake3:b', size: 9, mediaType: 'image/png', modifiedAt: 0 },
+        { virtualPath: 'mounts/input/landscape/picture.png', name: 'picture.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000000 },
+        { virtualPath: 'mounts/input/portrait/picture.png', name: 'picture.png', digest: 'blake3:b', size: 9, mediaType: 'image/png', modifiedAt: 0 },
       ] }),
     })
     const root = document.createElement('div'); document.body.append(root)
@@ -114,9 +160,10 @@ describe('Assets dock body', () => {
       }
       expect(rows[0]!.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
       expect(rows[1]!.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.000Z')
+      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('landscape')
+      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
-      const pictures = root.querySelector<HTMLInputElement>('[aria-label="File view"] input[value="grid"]')!
-      pictures.checked = true; pictures.dispatchEvent(new Event('change', { bubbles: true }))
+      root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
       expect(rows[1]!.textContent).toContain('320 x 800')
       rows[0]!.querySelector('img')!.dispatchEvent(new Event('error'))
@@ -136,7 +183,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     const click = (text: string) => [...root.querySelectorAll<HTMLElement>('button, label')].find((element) => element.textContent === text)!.click()
     try {
-      await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
+      await vi.waitFor(() => expect(root.textContent).toContain('No assets yet'))
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()
       click('This folder')
@@ -145,11 +192,12 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Search with subfolders'))
       click('Search with subfolders')
       await vi.waitFor(() => expect(root.textContent).toContain('Search all mounts'))
-      expect(root.querySelector('[data-testid="asset-scope"]')?.textContent).toBe('output, with subfolders')
+      expect(root.querySelector('[data-testid="asset-source-select"]')?.textContent).toBe('output')
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Folder depth"] input[value="true"]')?.checked).toBe(true)
       click('Search all mounts')
       await vi.waitFor(() => expect(root.textContent).toContain('distant.bin'))
       expect(search.value).toBe('distant')
-      expect(root.querySelector('[data-testid="asset-scope"]')?.textContent).toBe('All mounts, with subfolders')
+      expect(root.querySelector('[data-testid="asset-source-select"]')?.textContent).toBe('All mounts')
       search.value = 'absent'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(root.textContent).toContain('No matching assets'))
       expect(root.querySelector('[data-collection-state="no-match"] button')).toBeNull()
@@ -185,17 +233,21 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(60))
+      expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('Showing 60 of 61 files')
       const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
       expect(first.searchParams.getAll('mount')).toEqual(['input', 'output'])
       expect(first.searchParams.get('sort')).toBe('newest')
       expect(first.searchParams.get('limit')).toBe('60')
-      expect(root.textContent).toContain('All mounts, with subfolders')
+      expect(root.querySelector('[data-testid="asset-source-select"]')?.textContent).toBe('All mounts')
       const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
       Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
       viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
       await vi.waitFor(() => expect(root.textContent).toContain('last.bin'))
       expect(root.querySelectorAll('[data-entry]')).toHaveLength(61)
+      expect(root.querySelector('.collection-footer')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
+      expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input 2')
+      expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output 61')
       expect(document.querySelector('[data-option-id="mount:models"]')).toBeNull()
       expect(document.querySelector('[data-option-id="mount:missing"]')).toBeNull()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()
@@ -212,7 +264,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('q')).toBe('direct'))
       expect(requests.at(-1)?.searchParams.get('recursive')).toBe('false')
       await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:output:photos"]')).toBeNull())
-      expect(root.textContent).toContain('output, this folder only')
+      expect(shallow.checked).toBe(true)
       expect(root.querySelector('[data-testid="collection-more"]')).toBeNull()
       const deep = root.querySelector<HTMLInputElement>('[aria-label="Folder depth"] input[value="true"]')!
       deep.checked = true; deep.dispatchEvent(new Event('change', { bubbles: true }))
@@ -227,11 +279,11 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:output:photos"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="mount:output:photos"]')!.click()
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('path')).toBe('photos'))
-      expect(root.textContent).toContain('output/photos, this folder only')
+      expect(root.querySelector('.asset-path-segments')?.textContent).toBe('/photos')
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('path')).toBe(''))
-      expect(root.textContent).toContain('output, this folder only')
+      expect(root.querySelector('.asset-path-segments')?.textContent).toBe('')
     } finally { dispose() }
   })
 
@@ -270,8 +322,10 @@ describe('Assets dock body', () => {
           Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
           image.dispatchEvent(new Event('load'))
           expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640 x 480')
-          const pictures = root.querySelector<HTMLInputElement>('[aria-label="File view"] input[value="grid"]')!
-          pictures.checked = true; pictures.dispatchEvent(new Event('change', { bubbles: true }))
+          const details = root.querySelector('[data-testid="asset-rail-details"]')!
+          expect(details.textContent).toContain('PNG image')
+          expect([...details.querySelectorAll('dt')].map((label) => label.textContent)).toEqual(['File type', 'Checksum'])
+          root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
           expect(localStorage.getItem('dinkster.assetBrowser.view.v1')).toBe('grid')
           expect(root.querySelector('.collection-content > [data-testid="asset-selection-summary"]')).not.toBeNull()
           const blob = createUrl.mock.calls[0]![0] as Blob
@@ -300,11 +354,85 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" onOpenStorage={opened} />, root)
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('No output mount configured'))
-      root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
-      expect(document.querySelector('[data-option-id="mount:inputs"]')).not.toBeNull()
-      const links = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Storage')
+      expect(root.querySelector('[data-testid="asset-source-select"]')).toBeNull()
+      expect(root.querySelector('.asset-source-name')?.textContent).toBe('inputs')
+      const links = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Open Storage')
       expect(links).toHaveLength(1); links[0]!.click()
       expect(opened).toHaveBeenCalledOnce()
+    } finally { dispose() }
+  })
+
+  it('browses a single mount through real ancestors and returns through its root name', async () => {
+    const requests: { mount: string | undefined; path?: string; recursive?: boolean }[] = []
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
+      listMountEntries: async (mount: string | undefined, request: { path?: string; recursive?: boolean }) => {
+        requests.push({ mount, ...request })
+        const folders = request.recursive === false
+          ? ({ '': ['nested'], nested: ['middle'], 'nested/middle': ['leaf'] } as Record<string, string[]>)[request.path ?? ''] ?? []
+          : []
+        return { entries: [], folders, folderCounts: Object.fromEntries(folders.map((name) => [name, 1])) }
+      },
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.asset-source-name')?.textContent).toBe('input'))
+      expect(root.querySelector('[data-testid="asset-source-select"]')).toBeNull()
+      const shallow = root.querySelector<HTMLInputElement>('[aria-label="Folder depth"] input[value="false"]')!
+      shallow.checked = true; shallow.dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="mount:input:nested"]')!.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: 'nested', recursive: false }))
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested/middle"]')?.textContent).toContain('1 item'))
+      expect(root.querySelector('[data-entry="mount:input:nested/middle"]')?.textContent).not.toContain('1 items')
+      root.querySelector<HTMLElement>('[data-entry="mount:input:nested/middle"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:nested/middle/leaf"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="mount:input:nested/middle/leaf"]')!.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ path: 'nested/middle/leaf' }))
+      const ancestor = [...root.querySelectorAll<HTMLButtonElement>('.asset-path button')].find((button) => button.textContent === 'middle')!
+      ancestor.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ path: 'nested/middle', recursive: false }))
+      const rootLink = [...root.querySelectorAll<HTMLButtonElement>('.asset-path button')].find((button) => button.textContent === 'input')!
+      rootLink.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '', recursive: false }))
+      expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
+    } finally { dispose() }
+  })
+
+  it('shows only relative subfolders for recursive scoped rows and mount roots under All mounts', async () => {
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }, { id: 'output', mode: 'read', state: 'ready' }],
+      listMountEntries: async (_mount: string | undefined, request: { recursive?: boolean; path?: string }) => {
+        const folder = request.path ?? ''
+        const paths = folder === '' ? ['trips/root.txt', 'trips/2026/lisbon/a.txt', 'trips/2025/oslo/b.txt']
+          : request.recursive ? ['trips/root.txt', 'trips/2026/lisbon/a.txt', 'trips/2025/oslo/b.txt'] : ['trips/root.txt']
+        return { entries: paths.map((path) => ({ virtualPath: `mounts/input/${path}`, name: path.split('/').at(-1)!, digest: `blake3:${path}`, size: 7, mediaType: 'text/plain' })),
+          ...(folder === '' && request.recursive === false ? { entries: [], folders: ['trips'] } : {}) }
+      },
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    const folders = () => [...root.querySelectorAll('.asset-entry-folder')].map((node) => node.textContent)
+    const depth = (recursive: boolean) => {
+      const input = root.querySelector<HTMLInputElement>(`[aria-label="Folder depth"] input[value="${recursive}"]`)!
+      input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await vi.waitFor(() => expect(folders()).toEqual(['input/trips', 'input/trips/2026/lisbon', 'input/trips/2025/oslo']))
+      root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
+      document.querySelector<HTMLElement>('[data-option-id="mount:input"]')!.click()
+      depth(false)
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:trips"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="mount:input:trips"]')!.click()
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      expect(folders()).toEqual([])
+      depth(true)
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(3))
+      expect(folders()).toEqual(['2026/lisbon', '2025/oslo'])
+      expect(root.querySelector('[data-entry="mount:input:mounts/input/trips/root.txt"] .asset-entry-folder')).toBeNull()
     } finally { dispose() }
   })
 
@@ -347,11 +475,10 @@ describe('Assets dock body', () => {
       expect(root.querySelector('[data-testid="asset-source-select"]')).not.toBeNull()
       setCurrent(second)
       await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
-      root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
-      expect(document.querySelector('[data-option-id="mount:second"]')).not.toBeNull()
+      expect(root.querySelector('.asset-source-name')?.textContent).toBe('second')
       release([{ id: 'first', mode: 'read', state: 'ready' }])
       await Promise.resolve(); await Promise.resolve()
-      expect(document.querySelector('[data-option-id="mount:first"]')).toBeNull()
+      expect(root.querySelector('.asset-source-name')?.textContent).toBe('second')
     } finally { dispose() }
   })
 
@@ -366,10 +493,9 @@ describe('Assets dock body', () => {
       expect(root.textContent).not.toContain('mount catalog offline')
       expect(root.textContent).not.toContain('No assets yet')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
-      await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
+      await vi.waitFor(() => expect(root.querySelector('.asset-source-name')?.textContent).toBe('input'))
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
-      root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
-      expect(document.querySelector('[data-option-id="mount:input"]')).not.toBeNull()
+      expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
       setCurrent(stubConnection({ listMounts: async () => { throw new RequestFailure('GET', '/api/mounts/settings', 403, 'private mount diagnostic') } }))
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('You do not have access.'))
       expect(root.querySelector('[data-testid="assets-error"] button')).toBeNull()
@@ -379,7 +505,7 @@ describe('Assets dock body', () => {
   })
 
   it('reports a mount listing failure rather than displaying an empty collection', async () => {
-    const connection = stubConnection({ listMounts: async () => [{ id: 'broken', mode: 'read', state: 'ready' }], listMountEntries: async () => { throw new Error('index unavailable') }, assetUrl: () => '' })
+    const connection = stubConnection({ listMounts: async () => [{ id: 'broken', mode: 'read', state: 'ready' }, { id: 'other', mode: 'read', state: 'ready' }], listMountEntries: async () => { throw new Error('index unavailable') }, assetUrl: () => '' })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {

@@ -9,6 +9,7 @@ import {
   UNKNOWN,
   type FormulaNameKind,
   type FormulaScalar,
+  type FormulaScope,
   type FormulaTableValue,
   type FormulaValue,
   type FormulaValues,
@@ -145,6 +146,27 @@ function run(testCase: VectorCase): string | undefined {
 }
 
 describe('formula vector file', () => {
+  it('preserves primitive kinds and lazy unknowns in mirror-only aliases', () => {
+    const scope: FormulaScope = { names: new Map(), mirrorNames: new Map([['value', 'scalar'], ['items', 'list']]) }
+    const scalar = Formula.parse('value', scope)
+    const mixed = [2n ** 80n + 1n, 2, true, 'text', null] as const
+    for (const value of mixed) {
+      expect(scalar.evaluate({ values: new Map([['value', value]]) })).toEqual({ kind: 'value', value })
+    }
+    expect(Formula.parse('items', scope).evaluate({ values: new Map([['items', mixed]]) }))
+      .toEqual({ kind: 'value', value: mixed })
+    for (const value of [UNKNOWN, [], [1n]] as const) {
+      expect(scalar.evaluate({ values: new Map([['value', value]]) })).toEqual({ kind: 'unknown' })
+    }
+    for (const value of [null, [[1n]], [UNKNOWN]] as const) {
+      expect(Formula.parse('items', scope).evaluate({ values: new Map([['items', value as FormulaValue]]) }))
+        .toEqual({ kind: 'unknown' })
+    }
+    expect(Formula.parse('42 if True else value', scope).evaluate({})).toEqual({ kind: 'value', value: 42n })
+    expect(scalar.evaluate({})).toEqual({ kind: 'unknown' })
+    expect(() => Formula.parse('value', { names: new Map() })).toThrow(/unknown name value/)
+  })
+
   it('memoizes shared derived availability without reusing it for demanded reads', () => {
     const derived = new Map([['d0', 'value']])
     for (let index = 1; index <= 12; index++) derived.set(`d${index}`, `d${index - 1} + d${index - 1}`)

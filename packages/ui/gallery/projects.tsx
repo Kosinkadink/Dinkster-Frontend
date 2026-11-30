@@ -51,7 +51,7 @@ import {
   ProductCheckbox,
   ProductConfirmationDialog,
   ProductDialog,
-  ProductEmptyState,
+  ProductPanelMessage,
   ProductErrorBanner,
   ProductField,
   ProductIcon,
@@ -668,13 +668,13 @@ export function ProjectsGallery() {
       <ProductProjectSection
         title="Workflows"
         aside={
-          <span class="dinkster-metadata">{project().workflows.length}</span>
+          <Show when={project().workflows.length}><span class="dinkster-metadata">{project().workflows.length}</span></Show>
         }
       >
         <Show
           when={project().workflows.length > 0}
           fallback={
-            <ProductEmptyState message="No workflows yet. Open the project to make one." />
+            <ProductPanelMessage message="No workflows yet" />
           }
         >
           <ProductTileGrid size="wide">
@@ -725,7 +725,7 @@ export function ProjectsGallery() {
       >
         <Show
           when={project().outputs.length > 0}
-          fallback={<ProductEmptyState message="No outputs yet." />}
+          fallback={<ProductPanelMessage message="No outputs yet" />}
         >
           <Show when={!outputsHidden()}>
             <ProductTileGrid size="narrow">
@@ -896,7 +896,7 @@ export function ProjectsGallery() {
   const otherPlace = (title: string) => (
     <ProductProjectsView>
       <ProductProjectHeader title={title} />
-      <ProductEmptyState
+      <ProductPanelMessage
         message={`${title} opens here, as the editor's ${title} panel does.`}
       />
     </ProductProjectsView>

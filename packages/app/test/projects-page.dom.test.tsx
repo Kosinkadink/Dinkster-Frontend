@@ -456,6 +456,13 @@ it('offers setup only after a failed installations read recovers to a known empt
   await settle()
   expect(document.body.textContent).not.toContain('Registry is unavailable')
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No installations yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent).not.toContain('No installation yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
+  expect(document.body.textContent).not.toContain('No installations yet')
   dispose()
 })
 
@@ -716,12 +723,12 @@ it('shows known headings and actions before slow project facts arrive', async ()
   expect(document.querySelector('h3')?.textContent).toBe('Workflows')
   expect(document.body.textContent).not.toContain('Latest outputs')
   expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
-  expect(document.body.textContent).not.toContain('No workflows yet.')
+  expect(document.body.textContent).not.toContain('No workflows yet')
   workflows.resolve([])
   await vi.advanceTimersByTimeAsync(300)
   expect(loading('Loading project')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.body.textContent).toContain('No workflows yet.')
+  expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
@@ -735,7 +742,7 @@ it('keeps the first painted elements unchanged as detail arrives, and keeps old 
   }} />, document.body)
   await settle()
   expect(document.querySelector('.dinkster-skeleton')).toBeNull()
-  expect(document.body.textContent).not.toContain('No workflows yet.')
+  expect(document.body.textContent).not.toContain('No workflows yet')
   const painted = [...document.querySelectorAll('*')].filter((element) => !element.children.length && element.textContent?.trim()).map((element) => [element, element.textContent] as const)
   expect(painted.length).toBeGreaterThan(0)
   film.resolve([])
@@ -771,7 +778,7 @@ it('lists projects by opening time, with never-opened projects last regardless o
     { ...projects[1]!, lastOpenedAt: hoursAgo(2), environment: { id: 'env', lastSnapshot: 's1', lastRunAt: hoursAgo(48) } },
     { ...projects[2]!, lastOpenedAt: hoursAgo(26), environment: { id: 'env', lastSnapshot: 's2', lastRunAt: hoursAgo(1) } },
   ]
-  render(() => <ProjectsView shell={shell()} source={source(opened)} />, document.body)
+  render(() => <ProjectsView shell={{ ...shell(), selectedProjectId: () => 'removed-project' }} source={source(opened)} />, document.body)
   await settle()
   expect(rows()).toEqual([
     'Film grain tests' + 'Opened 2 hours ago',
@@ -780,7 +787,8 @@ it('lists projects by opening time, with never-opened projects last regardless o
   ])
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Opened 2 hours ago')
-  expect(document.body.textContent).toContain('No workflows yet. Open the project to make one.')
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.querySelector('.dinkster-project-section-header')?.textContent).toBe('Workflows')
   document.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click()
   await settle()
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Never opened')
@@ -1132,7 +1140,7 @@ it.each([
 it('does not suggest opening a project to create workflows without an installation', async () => {
   render(() => <ProjectsView shell={shell()} source={{ ...source(projects), installations: async () => ({ all: [] }) }} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('No workflows yet.')
+  expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('Open the project to make one.')
 })
 
@@ -1188,22 +1196,65 @@ it('keeps projects readable and restorable without an installation, but cannot o
   expect(rows()).toHaveLength(4)
 })
 
+it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {
+  let unavailable = true
+  let records: readonly LibraryProject[] = []
+  render(() => <ProjectsView shell={shell()} source={{
+    ...source([]),
+    listProjects: async () => {
+      if (unavailable) throw new Error('Project list unavailable')
+      return records
+    },
+  }} />, document.body)
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load projects')
+  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+  unavailable = false
+  button('Try again')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+  records = [{ ...projects[0]!, deleted: true }]
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Deleted projects (1)')
+  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
+})
+
 it('keeps selection working when the process cannot list workflows or outputs', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  let unavailable = true
   const data = {
     ...source(projects),
-    listWorkflows: async () => Promise.reject(new Error('GET /api/library failed: 404')),
-    listOutputs: async (id: string) => Promise.reject(new Error(`GET /api/projects/${id}/outputs failed: 404`)),
+    listWorkflows: async () => {
+      if (unavailable) throw new Error('GET /api/library failed: 404')
+      return []
+    },
+    listOutputs: async (id: string) => {
+      if (unavailable) throw new Error(`GET /api/projects/${id}/outputs failed: 404`)
+      return []
+    },
   }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain("Could not read this project's workflows.")
-  expect(document.body.textContent).toContain("Could not read this project's latest outputs.")
+  expect(document.body.textContent).toContain('Could not load workflows')
+  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).not.toContain('No workflows yet')
+  expect(document.body.textContent).not.toContain('No outputs yet')
   ;[...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.startsWith('Bookshop'))!
     .dispatchEvent(new MouseEvent('click', { bubbles: true }))
   await settle()
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
+  unavailable = false
+  button('Try again')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.body.textContent).toContain('No outputs yet')
 })
 
 it('shows the Files parent with an output fallback and offers local folder reveal only when available', async () => {

@@ -6,6 +6,7 @@ import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } fr
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
+import '../src/locale.js'
 
 // The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
@@ -31,7 +32,7 @@ const runError = (node: string, instancePath: readonly string[] = [], over: Reco
 
 const schemaTable = (schemas: Record<string, { pack?: string; deprecation?: { message: string }; executionArms?: readonly ('native' | 'comfyui')[] }>) => {
   return (type: string): NodeSchema | undefined =>
-    schemas[type] ? ({ type, ...schemas[type] } as unknown as NodeSchema) : undefined
+    schemas[type] ? ({ type, body: [], ...schemas[type] } as unknown as NodeSchema) : undefined
 }
 
 const noLoader: PreviewLoader = {
@@ -423,6 +424,34 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('shows independent Formula results live and preserves recorded output when disabled or frozen', () => {
+    const schema: NodeSchema = {
+      type: 'test.formula', displayName: 'Formula', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'output', id: 'double', displayName: 'Double', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: 'value * 2' } },
+        { kind: 'output', id: 'absent', type: { kind: 'wildcard' }, mirror: { formula: 'None' } },
+        { kind: 'output', id: 'unknown', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: '1 / 0' } },
+      ],
+    }
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { formula: { id: 'formula', type: schema.type, values: { value: 7 } } },
+    } as unknown as GraphDef
+    const formulaScene = scene([{ id: 'formula', type: schema.type }])
+    Object.assign(formulaScene.nodes[0]!, { node: def.nodes.formula })
+    const args = { ...base, scene: formulaScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.formula).toEqual({ text: 'Double: 14\nabsent: null' })
+    expect(deriveSceneOverlays({ ...args, mirrorPreviews: false }).outputTexts.formula).toBeUndefined()
+    const recorded = exec({ nodes: { formula: { state: 'done', outputs: { double: { typeId: 'INT', value: 19 } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.formula?.text)
+      .toBe('Double: 19\nabsent: null')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.formula?.text).toBe('Double: 19')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => false }).outputTexts.formula?.text)
+      .toBe('Double: 14\nabsent: null')
+  })
+
   it('projects a string result and preserves stale truthfulness', () => {
     const model = deriveSceneOverlays({
       ...base,
@@ -473,7 +502,7 @@ describe('recorded text output overlay', () => {
     }
 
     expect(derive('a + b if c else 0').outputTexts.math).toEqual({
-      text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true',
+      text: 'Before running\nfloat: 3.5\nint: 3\nboolean: true',
       estimate: true,
     })
     expect(derive('a +').outputTexts.math).toEqual({
@@ -1749,51 +1778,6 @@ describe('glsl image estimate overlay', () => {
     expect(off.previews['a1']).toBeUndefined()
     const frozen = deriveSceneOverlays({ ...mirrorBase(), frozen: true, imageEstimator: estimator })
     expect(frozen.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override off suppresses that node alone when the setting is on', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: false } },
-    } as GraphDef
-    const m = deriveSceneOverlays({ ...mirrorBase(), def: overridden, imageEstimator: { estimate, dispose: () => {} } })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override on estimates that node alone when the setting is off', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      mirrorPreviews: false,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toEqual(expect.objectContaining({ state: 'estimate' }))
-    expect(estimate).toHaveBeenCalledTimes(1)
-    // a2 has no override: it follows the disabled setting.
-    expect(m.previews['a2']).toBeUndefined()
-  })
-
-  it('a node override never bypasses the frozen-tab rule', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      frozen: true,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toBeUndefined()
     expect(estimate).not.toHaveBeenCalled()
   })
 

@@ -285,6 +285,8 @@ export interface SceneNode {
   readonly previewCapable?: true
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
+  /** False forbids a separate Preview region, including minimized result strips. */
+  readonly previewSection?: false
   /** Declared final preview is sound rather than a picture. */
   readonly audioPreview?: true
   /** The open node's preview is folded to its caption row. */
@@ -1291,6 +1293,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(schema !== undefined && hasPreviewSurface(schema)
         ? { previewCapable: true as const }
         : {}),
+      ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
         : {}),

@@ -23,9 +23,9 @@
  */
 
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
-import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
+import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -108,7 +108,8 @@ export function CollectionPanel(props: {
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
-  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element) => JSX.Element
+  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
+    scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
@@ -119,6 +120,7 @@ export function CollectionPanel(props: {
   readonly searchPriority?: 'toolbar' | 'primary'
   readonly searchLabel?: string
   readonly searchPlaceholder?: string
+  readonly countLabel?: (count: number, total: number) => string
   readonly errorMessage?: string
   readonly renderState?: (state: CollectionPanelState) => JSX.Element
   readonly entryFallback?: (entry: CollectionEntry) => JSX.Element
@@ -186,6 +188,7 @@ export function CollectionPanel(props: {
   const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
   const [error, setError] = createSolidSignal<PageLoadError | undefined>(undefined)
+  const pageLoad = createPageLoad<CollectionPage>()
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
   // the replacement resolves, but page-scoped actions must not treat them
@@ -285,7 +288,7 @@ export function CollectionPanel(props: {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
     if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
-    if (loading()) return { ...common, kind: 'loading' }
+    if (loading()) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
     return { ...common, kind: 'empty' }
@@ -362,9 +365,11 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) }))
-      .then((page) => {
+    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })), { retainValue: scope === loadedScope })
+      .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
+        if (pageLoad.error()) throw pageLoad.error()
+        const page = pageLoad.value()!
         loadedScope = scope
         // Preserve row focus across refreshed pages. If the row disappears,
         // use the roving stop; never steal focus from a nested control.
@@ -651,7 +656,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />)}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <button
@@ -909,7 +914,7 @@ export function CollectionPanel(props: {
         </div>
       </Show>
 
-      <div class="collection-content">
+      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival="fade">
         <Show
           when={visibleItems().length > 0}
           fallback={
@@ -964,7 +969,8 @@ export function CollectionPanel(props: {
       <div class="collection-footer" data-count={showCount() ? '' : undefined}>
         <Show when={showCount()}>
           <span class="collection-total" data-testid="collection-total">
-            {message('collection.result.total', { count: items().filter((entry) => entry.folder === undefined).length, total: total()! })}
+            {props.countLabel?.(items().filter((entry) => entry.folder === undefined).length, total()!)
+              ?? message('collection.result.total', { count: items().filter((entry) => entry.folder === undefined).length, total: total()! })}
           </span>
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>

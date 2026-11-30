@@ -2284,6 +2284,10 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && row.viewId === 'core.mount') {
+        content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
+          canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.recordSelection !== undefined) {
         const shown = normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label ?? ''
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +

@@ -1943,6 +1943,7 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
     const nodes = scene.nodes.map((node) => {
+      if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
@@ -4462,7 +4463,7 @@ export class CanvasRenderer {
         // from real imagery even without color.
         const stateLabel = preview.state === 'cached'
           ? 'last resolved'
-          : preview.state === 'estimate' ? '\u2248 estimated' : undefined
+          : preview.state === 'estimate' ? '\u2248 before running' : undefined
         const countLabel = (preview.count ?? 0) > 1
           ? `${(preview.index ?? 0) + 1}/${preview.count}`
           : undefined

@@ -652,12 +652,12 @@ export function ProductTable<T>(props: {
   )
 }
 
-export function ProductEmptyState(props: {
+export function ProductDialogEmptyState(props: {
   message: string
   action?: JSX.Element
 }) {
   return (
-    <div class="dinkster-empty">
+    <div class="dinkster-dialog-empty">
       <p class="dinkster-description">{props.message}</p>
       {props.action}
     </div>
