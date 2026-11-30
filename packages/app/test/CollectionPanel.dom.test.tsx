@@ -4,11 +4,10 @@ import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { asConnectionId, registerCatalog, setLocale } from '@dinkster/core'
-import { DinksterConnection } from '@dinkster/client'
+import { DinksterConnection, RequestFailure } from '@dinkster/client'
 import { CollectionPanel } from '../src/CollectionPanel.js'
 import { mountAssetSource } from '../src/asset-browser/mountAssetSource.js'
 import { assetCollectionSource } from '../src/asset-browser/collection-adapter.js'
-import { RequestFailure } from '@dinkster/client'
 
 const folder = (path: string): CollectionEntry => ({ id: `folder:${path}`, title: path.split('/').at(-1)!, folder: { path } })
 const file = (id: string): CollectionEntry => ({ id, title: `${id}.png`, ref: { id } })
@@ -24,6 +23,44 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('filters from its canvas row without picking old results during a pending search', async () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const picked = vi.fn()
+    const [query, setQuery] = createSignal('')
+    const [input, setInput] = createSignal<HTMLInputElement>()
+    let finish!: () => void
+    const source: CollectionSource = {
+      id: 'output', label: 'Output', page: async (request) => {
+        if (request.query !== '') await new Promise<void>((resolve) => { finish = resolve })
+        return { items: [file(request.query === '' ? 'old' : 'match')], total: 1 }
+      },
+    }
+    const dispose = render(() => <>
+      <input ref={setInput} value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+      <CollectionPanel sources={[{ id: 'other', label: 'Other', page: async () => ({ items: [file('wrong-scope')] }) }, source]}
+        initialSourceId="output" search={{ query, input }} pick={{ pickable: () => true, onPick: picked }} />
+    </>, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('old.png'))
+      expect(root.textContent).not.toContain('wrong-scope')
+      expect(root.querySelector('[data-testid="collection-search"]')).toBeNull()
+      const field = input()!
+      expect(field.getAttribute('role')).toBe('combobox')
+      field.value = 'match'; field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      expect(picked).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+      finish()
+      await vi.waitFor(() => expect(root.textContent).toContain('match.png'))
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(picked).toHaveBeenCalledOnce()
+      expect(picked.mock.calls[0]![0].id).toBe('match')
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(field.value).toBe('')
+    } finally { dispose() }
+  })
+
   it('shows loading for a new source after an empty result and retains rows during refresh', async () => {
     vi.useFakeTimers()
     const [refresh, setRefresh] = createSignal(0)
@@ -118,7 +155,7 @@ describe('CollectionPanel folder navigation', () => {
     } finally { dispose() }
   })
 
-  it('continues a scroll page once and discards it when the search changes', async () => {
+  it.each(['collection-items', 'collection-panel'])('continues a scroll page once from %s and discards it when the search changes', async (scrollSurface) => {
     let finish!: () => void
     const requests: CollectionPageRequest[] = []
     const source: CollectionSource = {
@@ -139,7 +176,7 @@ describe('CollectionPanel folder navigation', () => {
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(60))
       expect(root.querySelector('[data-testid="collection-more"]')).toBeNull()
-      const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
+      const viewport = root.querySelector<HTMLElement>(`[data-testid="${scrollSurface}"]`)!
       Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
       viewport.scrollTop = 800
       viewport.dispatchEvent(new Event('scroll'))

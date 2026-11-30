@@ -187,6 +187,46 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.disconnect()
 })
 
+it('rejects a progress upload retired by an account change and accepts a new upload', async () => {
+  let revision = 'local'
+  const requests: UploadRequest[] = []
+  class UploadRequest {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    upload = { onprogress: null }
+    status = 200
+    responseText = JSON.stringify({ kind: 'media/image', asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'accepted.png',
+      size: 3, mediaType: 'image/png', virtualPath: 'mounts/input/accepted.png' } })
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader() { return 'application/json' }
+    send() { requests.push(this) }
+    abort() { this.onabort?.() }
+  }
+  vi.stubGlobal('XMLHttpRequest', UploadRequest)
+  vi.stubGlobal('fetch', async () => jsonResponse(200, {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: revision !== 'local',
+    profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+  }))
+  try {
+    const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser' })
+    await connection.accountStatus()
+    const file = new File(['png'], 'picked.png', { type: 'image/png' })
+    const options = { scope: 'local', kind: 'media/image' as const, name: file.name, onProgress: () => undefined }
+    const old = connection.uploadMediaAsset(file, options)
+    const refused = expect(old).rejects.toThrow('Account changed')
+    const late = requests[0]!.onload!
+    revision = 'verified-a'
+    await connection.accountStatus()
+    late()
+    await refused
+    const next = connection.uploadMediaAsset(file, options)
+    requests[1]!.onload!()
+    expect(await next).toMatchObject({ name: 'accepted.png', virtualPath: 'mounts/input/accepted.png', size: 3 })
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('decodes and revalidates static registry import metadata without backend credentials or installed schemas', async () => {
   const row = { pack: 'dinkster-text', version: '0.0.1',
     rule: { from: 'StringLength', cases: [{ to: 'dinkster.text.string_length',
@@ -1010,7 +1050,7 @@ describe('mount listing decode', () => {
 
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
-    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current' }
+    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
       .mockResolvedValue(jsonResponse(200, current))
@@ -1205,12 +1245,14 @@ describe('mount listing decode', () => {
   it('queries exact asset locations with local scope and the connection project, rejecting failed or malformed responses', async () => {
     const digest = `blake3:${'a'.repeat(64)}`
     const urls: string[] = []
-    let response = jsonResponse(200, { locations: [{ storage: 'mount', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }] })
+    const locations = [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/final-2.png', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }]
+    let response = jsonResponse(200, { locations })
     const conn = new DinksterConnection({ id: C0, project: 'p-film', baseUrl: 'http://native', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url) => {
       urls.push(String(url))
-      return response
+      return response.clone()
     } })
     expect(await conn.fetchAssetLocations(digest)).toEqual(['/imports/final-2.png', '/vault/aa/file'])
+    expect(await conn.fetchAssetLocationDetails(digest)).toEqual(locations)
     const query = new URL(urls[0]!).searchParams
     expect(Object.fromEntries(query)).toEqual({ digest, scope: 'local', project: 'p-film' })
     response = jsonResponse(403, {})

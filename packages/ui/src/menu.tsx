@@ -22,7 +22,8 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-solid'
-import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
+import { Dynamic } from 'solid-js/web'
+import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
@@ -43,6 +44,7 @@ export interface ProductMenuItem {
   /** Non-interactive visible content; label still names the item. */
   labelContent?: JSX.Element
   description?: string
+  descriptionMono?: boolean
   icon?: LucideIcon
   intent?: ProductRole
   disabled?: boolean
@@ -92,8 +94,12 @@ function Menu(props: {
   project?: boolean
   iconOnly?: boolean | undefined
   windowAction?: boolean | undefined
+  textAction?: boolean | undefined
+  disabled?: boolean | undefined
   fill?: 'quiet' | undefined
   align?: 'start' | 'end' | undefined
+  /** Match this container's width without extending below it. */
+  fitTo?: (() => HTMLElement | undefined) | undefined
   busy?: boolean
   title?: string | undefined
   attention?: ProductAttention | undefined
@@ -132,6 +138,7 @@ function Menu(props: {
   }
   createEffect(() => {
     props.busy
+    props.disabled
     untrack(close)
   })
   const enabledItems = () => [
@@ -176,13 +183,17 @@ function Menu(props: {
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
       const anchor = contextPoint ?? trigger.getBoundingClientRect()
+      const container = props.fitTo?.()?.getBoundingClientRect()
+      if (container) {
+        menu.style.width = `${container.width}px`
+      }
       const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
-      const margin = tokens.space[8]
+      const margin = container ? 0 : tokens.space[8]
       const bounds = {
-        left: 0,
+        left: container?.left ?? 0,
         top: 0,
-        right: window.innerWidth,
-        bottom: window.innerHeight,
+        right: container?.right ?? window.innerWidth,
+        bottom: container?.bottom ?? window.innerHeight,
       }
       if (props.rail) {
         // Bottom edges align, so a menu near the window's bottom grows upward.
@@ -211,7 +222,7 @@ function Menu(props: {
             props.align !== 'end' &&
             fitsFromLeft &&
             !(props.account && trigger.closest('[data-density="site"]'))
-              ? anchor.left
+              ? container?.left ?? anchor.left
               : anchor.right - surface.width,
           top: anchor.top,
           right: anchor.right,
@@ -300,9 +311,13 @@ function Menu(props: {
         if (!root.contains(event.relatedTarget as Node | null)) close()
       }}
     >
-      <Show when={!props.contextMenu} fallback={props.children}><button
+      <Show when={!props.contextMenu} fallback={props.children}>
+      <Dynamic
+        component={props.textAction ? ProductTextButton : 'button'}
+        label={props.textAction ? props.triggerName : undefined}
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
+        disabled={props.disabled}
         data-fill={props.fill}
         data-account={props.account ? '' : undefined}
         data-rail={props.rail ? '' : undefined}
@@ -337,7 +352,8 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </button></Show>
+      </Dynamic>
+      </Show>
       <Show when={presence.value()}>
         <div
           ref={menu}
@@ -347,6 +363,7 @@ function Menu(props: {
           data-closing={!open() ? '' : undefined}
           inert={!open()}
           aria-hidden={!open() || undefined}
+          data-fit-container={props.fitTo ? '' : undefined}
           data-account={props.account ? '' : undefined}
           data-project={props.project ? '' : undefined}
           role={props.filter ? 'group' : 'menu'}
@@ -474,6 +491,7 @@ function Menu(props: {
                         data-tooltip-label={props.project ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
                         data-description={item().description ? '' : undefined}
+                        data-description-mono={item().descriptionMono ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
                         disabled={item().disabled}
                         onClick={() => {
@@ -569,10 +587,15 @@ export function ProductMenu(props: {
   iconOnly?: boolean
   /** Uses the same chrome wrapper as ProductWindowAction. */
   windowAction?: boolean
+  /** Use the shared text action as the trigger, with label-only content. */
+  textAction?: boolean
+  disabled?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
   /** The preferred trigger edge, before viewport clamping. */
   align?: 'start' | 'end'
+  /** Match this container's width without extending below it. */
+  fitTo?: () => HTMLElement | undefined
   /** Shown on the trigger's corner and read after its name. */
   attention?: ProductAttention | undefined
   /** Filters canonical item labels; descriptions and custom presentation do not affect matches. */
@@ -586,8 +609,11 @@ export function ProductMenu(props: {
       identity={props.identity}
       iconOnly={props.iconOnly}
       windowAction={props.windowAction}
+      textAction={props.textAction}
+      disabled={props.disabled}
       fill={props.fill}
       align={props.align}
+      fitTo={props.fitTo}
       attention={props.attention}
       title={props.title}
       filter={props.filter}

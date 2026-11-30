@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DinksterConnection } from '@dinkster/client'
-import { assetSourcesStatus, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
+import { DinksterConnection } from '@dinkster/client'
+import { asConnectionId } from '@dinkster/core'
+import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, isBrowserPreviewable, isCompatible, mediaKindForAccept } from '../src/asset-browser/helpers.js'
+import { importAssetFile } from '../src/asset-browser/import-file.js'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable } from '../src/asset-browser/collection-adapter.js'
 import { clearMetadataCache, inspectAssetMetadata } from '../src/asset-browser/metadata.js'
 import { mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
@@ -100,6 +102,35 @@ describe('local recorded asset source', () => {
 })
 
 describe('asset browser helpers', () => {
+  it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {
+    vi.stubGlobal('window', {})
+    const limits = { generic: 16, 'media/model3d': 64 }
+    for (const [name, mediaType] of [['scene.glb', 'model/gltf-binary'], ['points.ply', 'model/ply']] as const) {
+      const source = new File([new Uint8Array(64)], name)
+      const asset = { digest: `blake3:${'c'.repeat(64)}`, name, mediaType, size: 64, virtualPath: `imports/${name}` }
+      const requests: string[] = []
+      const connection = new DinksterConnection({ id: asConnectionId('3d-upload'), baseUrl: 'http://assets.test', clientId: 'test',
+        fetchFn: async (url, init) => {
+          requests.push(url)
+          const target = new URL(url)
+          expect(target.pathname).toBe('/api/assets/media')
+          expect(target.searchParams.get('kind')).toBe('media/model3d')
+          expect(new Headers(init?.headers).get('Content-Type')).toBe(mediaType)
+          expect(init?.body).toBe(source)
+          return Response.json({ kind: 'media/model3d', asset })
+        },
+      })
+      const options = { baseUrl: 'http://assets.test', connection, accept: [mediaType], kind: 'media/model3d',
+        policy: assetUploadPolicy('media/model3d', limits), destination: { mount: 'imports' },
+        current: () => true, signal: new AbortController().signal }
+      await expect(importAssetFile(source, options)).resolves.toEqual({ asset, existing: false })
+      expect(requests).toHaveLength(1)
+      await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toThrow('up to 64 B')
+      await expect(importAssetFile(source, { ...options, kind: undefined, policy: assetUploadPolicy(undefined, limits) })).rejects.toThrow('up to 16 B')
+      expect(requests).toHaveLength(1)
+    }
+  })
+
   it('intersects MIME and semantic kind and rejects unprovable rows', () => {
     expect(isCompatible(item, ['image/*'], 'media/*')).toBe(true)
     expect(isCompatible(item, ['video/*'], 'media/*')).toBe(false)
