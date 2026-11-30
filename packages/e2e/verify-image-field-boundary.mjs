@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { chromium, expect } from '@playwright/test'
@@ -9,15 +11,18 @@ const artifacts = process.env.DINKSTER_TRANSFER_ARTIFACTS
 const mount = process.env.DINKSTER_TRANSFER_MOUNT
 const mode = process.env.DINKSTER_IMAGE_FIELD_MODE
 assert.ok(frontend && source && artifacts && mount)
-assert.ok(mode === 'baseline' || mode === 'uncapped')
+assert.ok(['baseline', 'capped', 'uncapped'].includes(mode))
 const file = resolve(source)
 const size = (await stat(file)).size
 assert.equal(size, 256 * 1024 * 1024 + 1)
+const sourceHash = createHash('sha256')
+for await (const chunk of createReadStream(file)) sourceHash.update(chunk)
 await mkdir(artifacts, { recursive: true })
 const result = {
   mode,
   source: basename(file),
   size,
+  sha256: sourceHash.digest('hex'),
   uploads: [],
   responses: [],
   pageErrors: [],
@@ -38,6 +43,18 @@ page.on('request', (request) => {
 })
 page.on('pageerror', (error) => result.pageErrors.push(error.message))
 try {
+  if (mode !== 'baseline') {
+    const response = await fetch(
+      new URL('/api/assets/upload-limits', frontend),
+      {
+        signal: AbortSignal.timeout(30_000),
+      },
+    )
+    assert.equal(response.status, 200)
+    result.policy = await response.json()
+    if (mode === 'uncapped') assert.equal(result.policy, null)
+    else assert.equal(result.policy['media/image'], 256 * 1024 * 1024)
+  }
   await page.goto(new URL('/?dinksterTheme=dark', frontend).href)
   await page.waitForFunction(() =>
     window.__dinksterTest?.app?.backends
@@ -80,7 +97,7 @@ try {
     )
     window.__dinksterTest.renderer.setViewport({ x: 0, y: 0, scale: 1 })
     localStorage.setItem(
-      'dinkster.uploadDestination.local.default',
+      `dinkster.uploadDestination.${encodeURIComponent(String(app.backends.get()[0].id))}.default`,
       JSON.stringify({ version: 1, mount, folder: '' }),
     )
   }, mount)
@@ -118,7 +135,14 @@ try {
         )
   await expect(editor).toBeVisible()
   if (mode === 'uncapped') await expect(editor).toContainText('Any size')
-  else await expect(editor).toContainText('256 MiB per file')
+  else
+    await expect(editor).toContainText(
+      mode === 'baseline' ? '256 MiB per file' : '256 MB per file',
+    )
+  assert.equal(
+    await page.evaluate(() => window.dinksterDesktop !== undefined),
+    false,
+  )
   result.before = await page.evaluate(
     () => window.__dinksterTest.app.activeTab().store.doc,
   )
@@ -130,11 +154,24 @@ try {
         })
       : undefined
   responsePending?.catch(() => {})
-  await editor.locator('input[type=file]').setInputFiles(file)
-  if (mode === 'baseline') {
-    await expect(editor.locator('.asset-error')).toHaveText(
-      'File exceeds the 256 MiB upload limit',
-    )
+  const chooser =
+    mode === 'baseline'
+      ? editor
+      : page.locator('[data-editor-surface="asset-quick-list"]')
+  await chooser.locator('input[type=file]').setInputFiles(file)
+  if (mode !== 'uncapped') {
+    if (mode === 'baseline') {
+      await expect(editor.locator('.asset-error')).toHaveText(
+        'File exceeds the 256 MiB upload limit',
+      )
+    } else {
+      const status = page.getByTestId('asset-field-import-status')
+      await expect(status).toHaveAttribute('data-phase', 'refused')
+      await status.getByRole('button', { name: 'Details', exact: true }).click()
+      await expect(
+        page.locator('.dinkster-canvas-editor-problem-note'),
+      ).toContainText('This engine takes images up to 256 MB')
+    }
     result.after = await page.evaluate(
       () => window.__dinksterTest.app.activeTab().store.doc,
     )
@@ -162,6 +199,26 @@ try {
     assert.equal(result.uploads[0].origin, new URL(frontend).origin)
     assert.equal(result.uploads[0].query.mount, mount)
     assert.equal(result.uploads[0].query.kind, 'media/image')
+    const readback = await fetch(
+      new URL(
+        `/api/assets/${encodeURIComponent(payload.asset.digest)}`,
+        frontend,
+      ),
+      {
+        signal: AbortSignal.timeout(180_000),
+      },
+    )
+    assert.equal(readback.status, 200)
+    assert.ok(readback.body)
+    const hash = createHash('sha256')
+    let bytes = 0
+    for await (const chunk of readback.body) {
+      bytes += chunk.byteLength
+      hash.update(chunk)
+    }
+    result.readback = { bytes, sha256: hash.digest('hex') }
+    assert.equal(result.readback.bytes, size)
+    assert.equal(result.readback.sha256, result.sha256)
     result.after = await page.evaluate(
       () => window.__dinksterTest.app.activeTab().store.doc,
     )
