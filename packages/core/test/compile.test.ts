@@ -2466,8 +2466,12 @@ describe("a muted node's outputs give nothing", () => {
           [first]: { ...baseline[first]!, inputs: { amount: { $absent: { reason: source === 'literal' ? "'Primitive' is muted" : "'Outside source' is muted" } } } },
           [extra]: { ...baseline[extra]!, inputs: { amount: { $absent: { reason: source === 'literal' ? "'Primitive' is muted" : "'Outside source' is muted" } } } },
         })
-        expect(absent.diagnostics.filter(d => d.code === 'compile.input.skipped').map(d => d.anchor?.occurrence?.node).sort())
-          .toEqual(policy === 'skip' ? ['extra', 'inner'] : [])
+        expect(absent.diagnostics.filter(d => d.code === 'compile.input.skipped').map(d => d.anchor).sort((a, b) =>
+          String(a?.occurrence?.node).localeCompare(String(b?.occurrence?.node))))
+          .toEqual(policy === 'skip' ? ['extra', 'inner'].map(node => ({
+            occurrence: { instancePath: depth === 1 ? ['first'] : ['first', 'detail'], node },
+            port: { node, port: 'amount' },
+          })) : [])
         const reopened = loadDocument(JSON.parse(JSON.stringify(muted))).document!
         expect(reopened).toEqual(muted)
         expect(compiled(reopened).prompt).toEqual(absent.prompt)
@@ -2490,10 +2494,17 @@ describe("a muted node's outputs give nothing", () => {
           [first]: { ...baseline[first]!, inputs: { amount: 24 } },
           [extra]: { ...baseline[extra]!, inputs: { amount: 24 } },
         })
+        const afterEdit = store.doc
+        expect(afterEdit.graphs.detail).toEqual(initial.graphs.detail)
+        expect(afterEdit.graphs.portrait).toEqual(initial.graphs.portrait)
+        expect(afterEdit.graphs.g0!.nodes.second).toEqual(initial.graphs.g0!.nodes.second)
         expect(store.undo()).toBe(true)
         expect(store.doc).toEqual(disconnected)
         expect(store.redo()).toBe(true)
-        expect(compiled(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!).prompt).toEqual(edited)
+        expect(store.doc).toEqual(afterEdit)
+        const loadedEdit = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+        expect(loadedEdit).toEqual(afterEdit)
+        expect(compiled(loadedEdit).prompt).toEqual(edited)
       }
     }
   })
