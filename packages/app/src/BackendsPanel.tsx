@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
 import { ConnectionCredentialControls, createConnectionProfiles } from './ConnectionProfiles.js'
@@ -214,7 +214,7 @@ export function BackendsPanel(props: {
           aria-describedby={`${productFieldIds('backend-address').description}${addError() ? ' backend-add-error' : ''}`}
           onInput={(event) => { setUrl(event.currentTarget.value); setAddError('') }} />
       </ProductField>
-      <Show when={addError()}><p id="backend-add-error" class="dinkster-field-error" role="alert">{message(addError())}</p></Show>
+      <Show when={addError()}><ProductFieldError id="backend-add-error">{message(addError())}</ProductFieldError></Show>
       <ProductField controlId="backend-name" label={message('connectionProfiles.label.name')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-name" data-testid="profile-name-input" placeholder={nameHint()} value={name()} disabled={discovering()} onInput={(event) => setName(event.currentTarget.value)} />
       </ProductField>

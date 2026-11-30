@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
 import { Plus, X } from 'lucide-solid'
 import {
-  ProductButton, ProductErrorBanner, ProductField, ProductIconButton, ProductPanel,
+  ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch, ProductTextButton,
 } from '@dinkster/ui'
@@ -91,7 +91,7 @@ function SourceFields(props: {
         </div>
       </Show>
       </div></Show>
-      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <p class="dinkster-field-error" role="alert">{error()}</p>}</Show>
+      <Show when={props.errors[`${props.prefix}.live`]}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
       </div>
     }</ProductField>
     <Show when={kind() === 'git'}>
