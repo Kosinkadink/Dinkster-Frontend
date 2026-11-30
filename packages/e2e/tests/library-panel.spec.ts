@@ -157,6 +157,9 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await expect(library.getByTestId('collection-entry')).toHaveCount(24)
   await library.getByTestId('collection-more').click()
   await expect(library.getByTestId('collection-entry')).toHaveCount(32)
+  const lastPack = library.getByRole('option', { name: 'Fixture Pack 32', exact: true })
+  await lastPack.scrollIntoViewIfNeeded()
+  await expect(lastPack).toBeInViewport()
 
   const pack = library.getByRole('option', { name: /deliberately long identity/ })
   await pack.scrollIntoViewIfNeeded()
@@ -172,8 +175,7 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
     version: '1.15.0',
     artifactDigest: `blake3:${'10'.padStart(64, '0')}`,
   })
-  const panelScroll = page.getByTestId('dock-zone-left').locator('.product-tabpanel:not([hidden])')
-  expect(await panelScroll.evaluate((element) => element.scrollTop > 0)).toBe(true)
+  await expect(pack).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-packs-selected-overflow-1600x950')
@@ -219,7 +221,7 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-templates-selected-1366x768')
-  await panelScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await library.getByTestId('library-detail-rail').evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(library.getByTestId('library-detail-action')).toBeInViewport()
   await library.getByTestId('library-detail-action').focus()
   await capture(page, 'after-library-templates-detail-tail-1366x768')
