@@ -30,7 +30,7 @@ import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductImageUnavailable } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -43,7 +43,7 @@ import { executionActivity } from './execution-activity.js'
 import { CollectionPanel } from './CollectionPanel.js'
 import { MediaDiagnostics, MediaValueInspector } from './MediaValueInspector.js'
 import { mediaMetadataOf } from './media-metadata.js'
-import { executionProblemDiagnostics, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
+import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
 import { Icon } from './Icon.js'
 import { LibraryPanel } from './LibraryPanel.js'
 import { LibraryModels } from './LibraryModels.js'
@@ -1890,12 +1890,15 @@ export function App(props: {
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
+    const tab = activeTab()
+    const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
-    if (list.length === 0 && missingPackCount === 0) return undefined
-    const severity = list.some((d) => d.severity === 'error')
+    if (lines.length === 0 && missingPackCount === 0) return undefined
+    const severity = lines.some((line) => line.kind === 'error')
       ? 'error'
       : 'warning'
-    const count = list.length + missingPackCount
+    const count = lines.length + missingPackCount
     return {
       count,
       severity,
