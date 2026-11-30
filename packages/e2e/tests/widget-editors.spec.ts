@@ -30,7 +30,7 @@ catalogTest('an unset optional number stays empty until zero is entered and sent
     const app = window.__dinksterTest!.app
     const result = app.compileTab(app.activeTab()!)
     if (!result?.ok) throw new Error('optional number compile failed')
-    return result.artifact.prompt.n1!.inputs
+    return result.artifact.prompt?.n1?.inputs
   })
   expect(inputs).toEqual({ minimum: 0 })
   await page.mouse.click(point.x, point.y)
