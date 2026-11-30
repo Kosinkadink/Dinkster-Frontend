@@ -146,6 +146,108 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
 })
 
+test('imports independent workflows from another project without opening them or exposing foreign records', async ({ page }, testInfo) => {
+  const suffix = Date.now().toString(36)
+  const sourceProject = `source-${suffix}`
+  const destination = `destination-${suffix}`
+  const name = `Imported workflow ${suffix}`
+  for (const [id, title] of [[sourceProject, 'Source studio'], [destination, 'Destination studio']]) {
+    expect((await page.request.post(`${NATIVE_BACKEND}/api/projects`, { data: { id, name: title } })).ok()).toBe(true)
+  }
+  const template = await page.request.get(`${NATIVE_BACKEND}/api/packs/dinkster-nodes-dev/templates/node-features`)
+  expect(template.ok()).toBe(true)
+  const document = await template.json()
+  const uploaded = await page.request.post(`${NATIVE_BACKEND}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  expect(uploaded.ok()).toBe(true)
+  const { digest } = await uploaded.json() as { digest: string }
+  const created = await page.request.post(`${NATIVE_BACKEND}/api/library`, { data: {
+    scope: 'local', project: sourceProject, name, digest, mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'],
+  } })
+  expect(created.status()).toBe(201)
+  const source = await created.json() as { id: string; revision: number }
+  await page.goto(`/?dinksterProject=${destination}`)
+  await targetNativeBackend(page)
+  await openWorkflows(page)
+  const library = page.getByTestId('library-overlay')
+  const open = library.getByRole('button', { name: 'Add from another project', exact: true })
+  await expect(open).toHaveCount(2)
+  await expect(workflowRow(page, name)).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('workflow-import-empty.png') })
+  await open.first().hover()
+  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
+  await page.screenshot({ path: testInfo.outputPath('workflow-import-toolbar.png') })
+  await open.last().click()
+  const dialog = page.getByRole('dialog', { name: 'Add workflows from another project' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('combobox', { name: 'Source project' }).click()
+  await page.getByRole('option', { name: 'Source studio', exact: true }).click()
+  const row = dialog.locator('.dinkster-row').filter({ hasText: name })
+  await expect(row).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('workflow-import-list.png') })
+  const tabsBefore = await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))
+  const copied = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/library' && response.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const response = await copied
+  expect(response.status()).toBe(201)
+  const copy = await response.json() as { id: string; project: string; name: string; revision: number }
+  expect(copy.id).not.toBe(source.id)
+  expect(copy.project).toBe(destination)
+  expect(copy.name).toBe(name)
+  await expect(row).toContainText('Added')
+  await expect(workflowRow(page, name)).toHaveCount(1)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))).toEqual(tabsBefore)
+  await page.screenshot({ path: testInfo.outputPath('workflow-import-added.png') })
+  await page.keyboard.press('Escape')
+  await open.first().click()
+  await dialog.getByRole('combobox', { name: 'Source project' }).click()
+  await page.getByRole('option', { name: 'Source studio', exact: true }).click()
+  const copiedAgain = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/library' && answer.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  const second = await (await copiedAgain).json() as { id: string }
+  expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
+  await page.keyboard.press('Escape')
+  document.graphs[document.root].nodes.mirror.values.gain = 1.75
+  const changed = await page.request.post(`${NATIVE_BACKEND}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
+  const changedDigest = (await changed.json()).digest as string
+  expect((await page.request.patch(`${NATIVE_BACKEND}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign workflow only', digest: changedDigest } })).ok()).toBe(true)
+  const unchanged = await (await page.request.get(`${NATIVE_BACKEND}/api/library/${copy.id}?scope=local`)).json()
+  expect(unchanged.name).toBe(name)
+  expect(unchanged.digest).toBe(digest)
+  const destinationBody = await (await page.request.get(`${NATIVE_BACKEND}/api/assets/${unchanged.digest}`)).json()
+  destinationBody.graphs[destinationBody.root].nodes.mirror.values.gain = 0.25
+  const destinationUpload = await page.request.post(`${NATIVE_BACKEND}/api/assets`, { data: JSON.stringify(destinationBody), headers: { 'Content-Type': 'application/octet-stream' } })
+  const destinationDigest = (await destinationUpload.json()).digest as string
+  expect((await page.request.patch(`${NATIVE_BACKEND}/api/library/${copy.id}`, { data: { scope: 'local', revision: copy.revision, digest: destinationDigest } })).ok()).toBe(true)
+  const sourceAfter = await (await page.request.get(`${NATIVE_BACKEND}/api/library/${source.id}?scope=local`)).json()
+  expect(sourceAfter.name).toBe('Foreign workflow only')
+  expect(sourceAfter.digest).toBe(changedDigest)
+  expect((await (await page.request.get(`${NATIVE_BACKEND}/api/library/${second.id}?scope=local`)).json()).digest).toBe(digest)
+  await library.locator(`[data-entry="${copy.id}"]`).click()
+  await expect(library).not.toBeVisible()
+  await expect(page.locator('.tab.active .tab-select')).toHaveText(name)
+  expect(await page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return doc.graphs[doc.root]!.nodes.mirror!.values['gain']
+  })).toBe(0.25)
+  expect((await page.request.delete(`${NATIVE_BACKEND}/api/library/${copy.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${NATIVE_BACKEND}/api/library/${source.id}?scope=local`)).ok()).toBe(true)
+  expect((await page.request.get(`${NATIVE_BACKEND}/api/library/${second.id}?scope=local`)).ok()).toBe(true)
+  await page.reload()
+  await targetNativeBackend(page)
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+k')
+  const search = page.getByTestId('universal-search-input')
+  await search.fill(name)
+  await expect(page.locator('[data-group="core.workflows"]').getByRole('option', { name: new RegExp(name) })).toBeVisible()
+  const foreignQuery = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/library' && new URL(answer.url()).searchParams.get('q') === 'Foreign workflow only')
+  await search.fill('Foreign workflow only')
+  await foreignQuery
+  await expect(page.locator('[data-group="core.workflows"]').getByRole('option')).toHaveCount(0)
+  await search.fill('Add workflows from another project')
+  await page.locator('[data-group="core.commands"]').getByRole('option', { name: /Add workflows from another project/ }).click()
+  await expect(dialog).toBeVisible()
+})
+
 test.describe('shared native library', () => {
   test.use({ seedWorkflows: false })
 
