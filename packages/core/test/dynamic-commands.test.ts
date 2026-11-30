@@ -577,8 +577,8 @@ describe('dynamic.compact', () => {
       ghost: input.origin.kind === 'member' && input.origin.ghost === true,
     }))
     expect(inputs).toEqual([
-      { port: 'values.b', ghost: false },
       { port: 'values.a', ghost: true },
+      { port: 'values.b', ghost: false },
     ])
 
     expect(store.undo()).toBe(true)

@@ -586,7 +586,7 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
 export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
 
 export interface ElaboratedInterface {
-  /** Ordered as the body declares; members appear in their stored order at their group's place. */
+  /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
@@ -2114,6 +2114,9 @@ function elaboratePass(
       ...(row.keys.kind === 'numbered' ? { seq: keyPosition(row.keys, members.at(-1)!)! + 1 } : {}),
     })
 
+    const namedItems = view && row.keys.kind === 'named' && row.reorderable !== true && typeof grows === 'string' && schema.selector?.group !== path
+      ? new Map<string, ElaboratedItem[]>() : undefined
+    const membersStart = items.length
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
     /** Emit one member; returns whether it is in use (a stored value or a wire). */
     const member = (position: number, key: string, ghost: boolean, dormant = false): boolean => {
@@ -2185,6 +2188,7 @@ function elaboratePass(
           ...boxed(scope),
         })
       }
+      namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
         (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
@@ -2237,6 +2241,12 @@ function elaboratePass(
     for (const [index, key] of offered.entries()) {
       if (halted) return
       member(storedCount + index, key, true)
+    }
+    // Reorder complete member chunks only after emission, preserving stored
+    // ordinals, formula evaluation order and the spare's materialization frames.
+    if (namedItems && row.keys.kind === 'named') {
+      items.splice(membersStart, items.length - membersStart,
+        ...row.keys.names.flatMap((key) => namedItems.get(key) ?? []))
     }
     if (grows === 'button' && !scope.ghost && !scope.hidden && storedCount + offered.length < limit) {
       const key = fresh()

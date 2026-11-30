@@ -228,7 +228,7 @@ describe('groups', () => {
     expect(e.diagnostics).toEqual([])
     const stored = elabInputsOf(e).filter((input) => !ghostOf(input))
     expect(stored.map((input) => [input.address.port, input.apiName, input.spec.optional])).toEqual(
-      [...first, ...tails].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
+      [...first, ...(named ? ['b', 'c'] : tails)].map((key, index) => [`items.${key}`, `items.${key}`, index >= 2]),
     )
   })
 
