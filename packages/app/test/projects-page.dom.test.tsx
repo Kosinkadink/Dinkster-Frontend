@@ -456,6 +456,11 @@ it('offers setup only after a failed installations read recovers to a known empt
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
   expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No installations yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent).not.toContain('No installation yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
+  expect(document.body.textContent).not.toContain('No installations yet')
   dispose()
 })
 

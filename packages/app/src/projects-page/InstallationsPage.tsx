@@ -323,7 +323,7 @@ export function InstallationsView(props: {
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
           newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
-          <Show when={page.value()?.all.length === 0}>
+          <Show when={!page.error() && page.value()?.all.length === 0}>
             <ProductPanelMessage message={message('installations.empty')} />
           </Show>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
