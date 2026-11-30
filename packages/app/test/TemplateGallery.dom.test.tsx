@@ -182,6 +182,11 @@ describe('TemplatesPage', () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
     backend.templatesEnabled.set(true)
+    let refresh!: () => void
+    vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
+      refresh = listener
+      return () => {}
+    })
     backend.registry.set(buildDinksterRegistry(backend.id, {
       schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       dinkster: { version: 'test', schemaWire: 2 },
@@ -287,6 +292,23 @@ describe('TemplatesPage', () => {
       await vi.waitFor(() => expect(options('Templates')).toHaveLength(1))
       button('Use template').click()
       await vi.waitFor(() => expect(host.querySelector('output')?.textContent).toBe('Image starter'))
+      const replacement = { ...vae, digest: `blake3:${'e'.repeat(64)}` }
+      vi.mocked(backend.connection.fetchTemplateBody).mockResolvedValue({ ...workflow, graphs: {
+        [workflow.root]: { ...workflow.graphs[workflow.root]!, nodes: {
+          loader: { id: asNodeId('loader'), type: schema.type, values: { base: 'Base', vae: replacement, repeated: replacement } },
+        } },
+      } })
+      vi.mocked(backend.connection.listTemplates).mockResolvedValue({ templates: [
+        { pack: 'native', id: 'image', name: 'Updated image starter', digest: 'sha256:updated', family: 'SD 1.5', assets: ['base', 'vae'] },
+      ] })
+      enter(host.querySelector<HTMLInputElement>('input[type="search"]')!, '')
+      refresh()
+      await vi.waitFor(() => expect(options('Templates')[0]?.textContent).toContain('Updated image starter'))
+      button('Download 1 model2 MB').click()
+      await vi.waitFor(() => expect(app.assetConsent.get()?.models?.map((model) => model.requirement)).toEqual([
+        { name: 'Base', kind: 'model/checkpoint' },
+        { name: 'VAE', kind: 'model/vae', asset: replacement },
+      ]))
       backend.templatesEnabled.set(false)
       await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).toBeNull())
     } finally { dispose(); app.dispose() }
