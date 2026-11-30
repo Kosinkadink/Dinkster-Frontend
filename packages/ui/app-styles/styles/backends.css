@@ -65,6 +65,7 @@
 .backend-state-dot:is([data-status='connecting'], [data-problem]) { border-color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-foreground); }
 .backend-row-summary[data-problem] { color: var(--dinkster-warning-foreground); }
 .backend-add-form { display: grid; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
+.backend-add-form > .dinkster-actions { justify-content: flex-end; flex-wrap: nowrap; }
 .backend-add-form .product-field[data-layout='stack'] { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'label optional' 'control control' 'description description' 'message message'; gap: var(--dinkster-space-4) var(--dinkster-space-8); align-items: baseline; min-height: 0; padding: 0; border: 0; }
 .backend-add-form .product-field-copy { display: contents; }
 .backend-add-form .product-field-label { grid-area: label; }

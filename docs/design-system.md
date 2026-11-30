@@ -1325,7 +1325,10 @@ fixed route/timing events through the shared no-send reporting function.
 `callback.html` is a static rendering of `ProductAuthCard` and `ProductLink`.
 It embeds the shared stylesheet, bundled Noto faces and color wordmark, with no
 scripts or follow-up asset requests. A loopback listener may close immediately
-after its response. The page always includes a return-to-Dinkster link.
+after its response. The return-to-Dinkster link is optional: when there is no
+safe app destination, remove the whole anchor containing the
+`__CALLBACK_RETURN_URL__` destination slot before binding slots. Do not
+substitute an empty destination or a placeholder link.
 
 The `dinkster.site/1` manifest hashes the unbound template in `files` and provides
 `callback.template`, `callback.csp`, `callback.textSlots` and
