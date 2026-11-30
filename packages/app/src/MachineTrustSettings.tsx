@@ -44,7 +44,7 @@ export function MachineTrustSettings(props: {
       if (next.trusted) props.onTrusted(next.name)
     } catch (cause) {
       const changed = cause instanceof RequestFailure && cause.status === 409
-      setError({ name: machine.name, text: changed ? message('machineSettings.changed') : failureMessage(cause, message('machineSettings.saveFailed')) })
+      setError({ name: machine.name, text: changed ? message('machineSettings.changed', { name: machine.name }) : failureMessage(cause, message('machineSettings.saveFailed')) })
       if (changed) await page.load(read)
     } finally {
       setSaving(undefined)
@@ -93,7 +93,8 @@ export function MachineTrustSettings(props: {
   const status = (machine: MachineInfo) => machine.status === 'connected' ? message('machineSettings.connected')
     : machine.status === 'disconnected' ? message('machineSettings.disconnected') : machine.status
   const state = (machine: MachineInfo) => machine.machineId === null ? message('machineSettings.cannotTrust')
-    : machine.canStopTrust ? message('machineSettings.signedIn')
+    : machine.trustSource === 'account' ? message('machineSettings.signedInAsYou')
+    : machine.trustSource === 'service' ? message('machineSettings.service')
     : message(machine.trusted ? 'machineSettings.trusted' : 'machineSettings.notTrusted')
   return <section ref={root} class="dinkster-stack" data-testid="machine-trust-settings">
     <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
@@ -107,7 +108,7 @@ export function MachineTrustSettings(props: {
               modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
               copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
               menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
-              <Show when={machine().canChangeTrust && machine().machineId !== null} fallback={
+              <Show when={machine().canChangeTrust && machine().machineId !== null && machine().trustSource !== 'account' && machine().trustSource !== 'service'} fallback={
                 <div class="machine-trust-locked">
                   <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
                   <Show when={machine().canStopTrust && stopping() !== machine().name}>

@@ -815,19 +815,31 @@ export interface MachineInfo {
   readonly trusted: boolean
   readonly canChangeTrust: boolean
   /**
+   * Why the machine is trusted: it is the engine itself ("local"), the person
+   * marked it ("marked"), it is signed in to the person's own account
+   * ("account"), or it is a Dinkster service ("service"); null when it is not
+   * trusted or the engine does not say.
+   */
+  readonly trustSource: MachineTrustSource | null
+  /**
    * True for a machine trusted because it is signed in to this person's own
    * account, which this person may stop trusting by revoking that sign-in.
    */
   readonly canStopTrust: boolean
 }
 
+export type MachineTrustSource = 'local' | 'marked' | 'account' | 'service'
+
+const machineTrustSources: readonly unknown[] = ['local', 'marked', 'account', 'service'] satisfies readonly MachineTrustSource[]
+
 const decodeMachine = (value: unknown): MachineInfo | undefined => {
   if (!record(value)) return undefined
   const { name, status, machineId, trusted, canChangeTrust } = value
+  const trustSource = machineTrustSources.includes(value['trustSource']) ? value['trustSource'] as MachineTrustSource : null
   return typeof name === 'string' && typeof status === 'string' &&
     (machineId === null || typeof machineId === 'string') &&
     typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
-    ? { name, status, machineId, trusted, canChangeTrust, canStopTrust: value['canStopTrust'] === true } : undefined
+    ? { name, status, machineId, trusted, canChangeTrust, trustSource, canStopTrust: value['canStopTrust'] === true } : undefined
 }
 
 /** One execution location reported by GET /api/workers. */

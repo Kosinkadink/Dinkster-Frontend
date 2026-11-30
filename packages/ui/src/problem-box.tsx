@@ -129,9 +129,9 @@ export function ProblemLines(props: {
             delete element.dataset.measuringAction
             const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
             element.dataset.actionWraps = String(actionWidth > width - iconWidth - parseFloat(style.columnGap))
-            // A long fix gets its own line instead of squeezing the message beside it.
-            element.dataset.actionsBelow = String(actionWidth > width / 3 &&
-              messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
+            // Beside a wrapped sentence the action reads as part of it, so it
+            // sits beside the message only when the whole message fits on one line.
+            element.dataset.actionsBelow = String(messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
           }
           createEffect(() => {
             line()

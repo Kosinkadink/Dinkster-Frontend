@@ -1,5 +1,6 @@
 import { For, Show, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
-import { ProductButton, ProductTextButton } from './controls.js'
+import { CircleAlert } from 'lucide-solid'
+import { ProductButton, ProductIcon, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
@@ -109,6 +110,6 @@ export function ProductSettingRow(props: {
       <Show when={props.modified}><ProductTextButton label={props.resetLabel} disabled={props.disabled} onClick={props.onReset} /></Show>
       {props.children}
     </div>
-    <Show when={props.error}><p id={`${controlId()}-error`} class="dinkster-field-error" role="alert">{props.error}</p></Show>
+    <Show when={props.error}><p id={`${controlId()}-error`} class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{props.error}</p></Show>
   </div></ProductContextMenu>
 }

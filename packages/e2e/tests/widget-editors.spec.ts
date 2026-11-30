@@ -373,7 +373,16 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   const { panel, box, refusal, trustWrites, jobs } = await openUntrustedSecretRun(page, true)
   await expect(box.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
   await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
+  // Beside a wrapped sentence the action would read as part of it, so it takes its own line at the right.
+  const boxText = (await box.locator('.problem-box-text').boundingBox())!
+  const boxAction = (await box.locator('.problem-box-actions').boundingBox())!
+  const boxLine = (await box.getByTestId('problem-box-line').boundingBox())!
+  const textLines = await box.locator('.problem-box-message').evaluate((message) => message.getClientRects().length)
+  expect(textLines).toBeGreaterThan(1)
+  expect(boxAction.y).toBeGreaterThanOrEqual(boxText.y + boxText.height - 1)
+  expect(boxLine.x + boxLine.width - (boxAction.x + boxAction.width)).toBeLessThan(12)
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
+  await box.screenshot({ path: testInfo.outputPath('untrusted-machine-node-box.png'), animations: 'disabled' })
   await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
   const settings = page.getByTestId('machine-trust-settings')
   const control = settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })
@@ -392,7 +401,9 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   expect(trustWrites).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-settings.png'), animations: 'disabled' })
   await page.keyboard.press('Space')
-  await expect(settings.locator('[data-machine="RipperPC"]')).toContainText('The machine changed since this list was read.')
+  const changedLine = settings.locator('[data-machine="RipperPC"] .dinkster-field-error')
+  await expect(changedLine).toHaveText('RipperPC changed while this page was open. Trust was not changed.')
+  await expect(changedLine.locator('svg')).toHaveCount(1)
   await expect(control).toHaveAttribute('aria-checked', 'false')
   await expect(refusal).toHaveCount(1)
   await expect(control).toBeFocused()
@@ -400,7 +411,7 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   await page.keyboard.press('Space')
   await expect(control).toHaveAttribute('aria-checked', 'true')
   expect(trustWrites).toEqual([{ machineId: 'machine-ripper-7f3a', trusted: true }, { machineId: 'machine-ripper-8b21', trusted: true }])
-  await expect(settings.locator('[data-machine="RipperPC"]')).not.toContainText('The machine changed')
+  await expect(changedLine).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(settings).toHaveCount(0)
   await expect(refusal).toHaveCount(0)
@@ -426,6 +437,8 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
     { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
     { name: 'TravelLaptop', status: 'disconnected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+    { name: 'dinkster-cloud', status: 'connected', machineId: 'service-cloud-02', trusted: true, trustSource: 'service', canChangeTrust: false, canStopTrust: false },
+    { name: 'Studio', status: 'connected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
   ]
   const stopWrites: unknown[] = []
   await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } })))
@@ -451,8 +464,14 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const laptop = settings.locator('[data-machine="TravelLaptop"]')
   const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
   const confirmation = laptop.locator('.dinkster-confirmation')
-  await expect(laptop).toContainText('Trusted: signed in to your account')
+  await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
+  await expect(settings.locator('.dinkster-settings-note')).toHaveText('A node that uses a secret runs only on a trusted machine.')
+  await expect(settings.locator('[data-machine="local"] output')).toHaveText('Trusted')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  await expect(settings.locator('[data-machine="dinkster-cloud"] output')).toHaveText('Trusted, Dinkster service')
+  await expect(settings.locator('[data-machine="Studio"] output')).toHaveText('Cannot be trusted: its identity cannot be verified')
   await expect(settings.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(1)
+  await expect(settings.getByRole('switch')).toHaveCount(1)
   await expect(settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })).toHaveAttribute('aria-checked', 'true')
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-list.png'), animations: 'disabled' })
 
@@ -468,12 +487,12 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await stopButton.click()
   await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
   await expect(confirmation).toContainText('Cannot reach your account. Try again')
-  await expect(laptop).toContainText('Trusted: signed in to your account')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-unreachable.png'), animations: 'disabled' })
 
   await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
   await expect(confirmation).toHaveCount(0)
-  await expect(laptop).toContainText('Not trusted')
+  await expect(laptop.locator('output')).toHaveText('Not trusted')
   await expect(laptop.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(0)
   expect(stopWrites).toEqual([{ machineId: 'machine-laptop-41c9' }, { machineId: 'machine-laptop-41c9' }])
   await settings.screenshot({ path: testInfo.outputPath('stop-trust-stopped.png'), animations: 'disabled' })
