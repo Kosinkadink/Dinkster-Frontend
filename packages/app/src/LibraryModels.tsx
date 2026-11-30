@@ -37,6 +37,7 @@ export function LibraryModels(props: {
   const [folder, setFolder] = createSignal('')
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [confirmation, setConfirmation] = createSignal<{
     readonly modelId: string
@@ -101,8 +102,9 @@ export function LibraryModels(props: {
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
       setError(errors.join('\n'))
-    } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : String(cause))
+      setLoadFailed(false)
+    } catch {
+      if (current()) setLoadFailed(true)
     } finally {
       if (current()) setLoading(false)
     }
@@ -121,6 +123,7 @@ export function LibraryModels(props: {
     setFolder('')
     setLoading(true)
     setError('')
+    setLoadFailed(false)
     cancelHide()
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
@@ -293,6 +296,9 @@ export function LibraryModels(props: {
   const folderCount = () => new Set(visible().flatMap((model) => model.variants.flatMap((variant) => providersFor(variant).map((location) => location.id)))).size
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
+    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.loadFailed')} action={
+      <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} />
+    } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
         <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
@@ -361,6 +367,7 @@ export function LibraryModels(props: {
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
         })}</footer>
       </Show>
+    </Show>
     </Show>
   </section>
 }

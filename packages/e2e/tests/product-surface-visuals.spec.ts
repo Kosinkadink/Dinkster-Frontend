@@ -703,6 +703,28 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await expect(page.getByTestId('extensions-empty')).toBeVisible()
   await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
   await page.screenshot({ path: testInfo.outputPath('extensions-empty.png'), animations: 'disabled' })
+  await page.route('**/collection-visual/api/history?*', (route) => route.fulfill({ status: 503, body: 'History fixture unavailable' }))
+  await openRail(page, 'Runs')
+  await chooseRunScope(page, 'all')
+  const runs = page.getByTestId('runs-panel')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load Runs. Try again')
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })
+  }
+  await page.unroute('**/collection-visual/api/history?*')
+  await runs.getByTestId('collection-retry').click()
+  await expect(runs.getByRole('alert')).toHaveCount(0)
+  await page.route('**/collection-visual/api/models/settings?*', (route) => route.fulfill({ status: 503, body: 'Model settings fixture unavailable' }))
+  await openDock(page, 'library-toggle')
+  await library.locator('.library-source-segmented label').filter({ hasText: /^Models$/ }).click()
+  const models = library.getByRole('region', { name: 'Models', exact: true })
+  await expect(models.getByRole('alert')).toHaveText('Could not load this panel Try again')
+  await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
+  await page.unroute('**/collection-visual/api/models/settings?*')
+  await models.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(models.getByRole('alert')).toHaveCount(0)
+  await expect(models).toContainText('No model folders')
 })
 
 test('A reopened workflow shows no missing node until the node definitions arrive without its type', async ({ page }) => {
