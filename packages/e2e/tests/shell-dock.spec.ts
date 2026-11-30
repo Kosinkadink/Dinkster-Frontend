@@ -7,6 +7,9 @@
  */
 import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Locator } from './fixtures.js'
 
+// Measure final dock geometry, not an in-progress transition.
+test.use({ reducedMotion: 'reduce' })
+
 async function expectWholeTabs(tablist: Locator, tabs: Locator): Promise<void> {
   const strip = (await tablist.boundingBox())!
   for (const tab of await tabs.all()) {
