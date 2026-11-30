@@ -317,6 +317,9 @@
 .asset-path[data-scoped='true'][data-wrap='true'] .asset-view-switch { grid-row: 2; grid-column: 2; justify-self: end; }
 .asset-path-source, .asset-path-depth { width: max-content; }
 .asset-path-source { min-width: 12ch; }
+.assets-panel .asset-path[data-scoped='true'][data-wrap='true'] { grid-template-columns: minmax(0, 1fr) auto; }
+.assets-panel .asset-path-source { min-width: 0; max-width: 100%; }
+.assets-panel .asset-source-name { display: block; overflow: hidden; text-overflow: ellipsis; }
 .asset-source-select.product-select {
   flex: none;
   min-width: 12ch;
