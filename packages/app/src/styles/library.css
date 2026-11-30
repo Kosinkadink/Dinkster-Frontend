@@ -371,6 +371,7 @@
 .asset-entry-heading, .asset-entry-metadata { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-8); }
 .asset-entry-heading .collection-title { flex: 1; min-width: 0; }
 .asset-entry-heading .asset-modified-time { flex: none; }
+.asset-entry-metadata .asset-modified-time { flex: none; margin-left: auto; }
 .asset-entry-metadata .collection-badges { flex: none; flex-wrap: nowrap; white-space: nowrap; }
 .assets-panel .collection-items.list .collection-title { line-height: var(--dinkster-type-metadata-line); }
 .assets-panel .collection-badges { gap: 0; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
@@ -686,7 +687,7 @@
 }
 
 .assets-panel .collection-items.grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr));
   padding: var(--dinkster-space-8);
 }
 .assets-panel .collection-items.grid .collection-entry { gap: var(--dinkster-space-4); padding: var(--dinkster-space-4); border: 1px solid transparent; background: none; text-align: left; }
@@ -694,7 +695,6 @@
 .assets-panel .collection-items.grid .collection-title { display: block; min-height: 0; white-space: nowrap; }
 .assets-panel .collection-items.grid .collection-text { flex: none; width: 100%; }
 .assets-panel .collection-items.grid .collection-badges { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.assets-panel .collection-items.grid .collection-text:has(.asset-entry-dimensions) .collection-badge { display: none; }
 .assets-panel .collection-items.grid .asset-modified-time { display: none; }
 .assets-panel .collection-items.grid .collection-entry > svg { display: none; }
 
@@ -740,6 +740,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.asset-file-name { display: block; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-align: start; }
+.collection-items.grid .asset-file-name.collection-title { display: block; min-height: 0; white-space: nowrap; }
+.collection-entry:has(.asset-file-name) { text-align: left; }
+.collection-items.grid .collection-text:has(.asset-file-name) { flex: none; width: 100%; }
+.collection-items.grid .asset-entry-metadata { flex-wrap: wrap; row-gap: 2px; }
+.collection-items.grid .asset-entry-metadata .collection-badges { justify-content: flex-start; min-width: 0; }
 
 .collection-items.grid .collection-title {
   display: -webkit-box;
