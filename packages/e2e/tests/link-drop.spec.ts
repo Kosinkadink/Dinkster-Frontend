@@ -1,9 +1,9 @@
 /**
  * Noodle-drop compatible-node search: releasing a FRESH link drag over
  * empty canvas opens the palette constrained to entries that can terminate
- * the dangling end; picking one inserts the node AND connects it in one
- * undo step. Rewires keep their disconnect-on-empty behavior, and Escape
- * cancels without touching the document.
+ * the dangling end; picking one holds the wired preview until a click
+ * inserts the node AND connects it in one undo step. Rewires keep their
+ * disconnect-on-empty behavior, and Escape cancels without an edit.
  */
 import { expect, nativeTest, skipWithoutNativeCatalog, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
@@ -84,6 +84,14 @@ async function prepareTest(page: Page): Promise<void> {
   await waitForWorkspaceReady(page)
   await page.waitForFunction(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)
   await identityViewport(page)
+}
+
+async function placeHeldNode(page: Page): Promise<{ x: number; y: number }> {
+  await page.mouse.move(EMPTY.x, EMPTY.y)
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-placement-ghost', 'visible')
+  const ghost = await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().placementGhost!)
+  await page.mouse.click(EMPTY.x, EMPTY.y)
+  return { x: Math.round(ghost.x), y: Math.round(ghost.y) }
 }
 
 test.beforeEach(async ({ page }) => {
@@ -282,6 +290,7 @@ nativeTest('untyped wire drops search by pin side and connect the chosen node wi
     await drag(page, from, EMPTY)
     await page.getByTestId('palette-search').fill(picked === 'dinkster.utilities.preview_any' ? 'Preview as Text' : picked.endsWith('_int') ? 'Int' : 'Text')
     await page.locator(`[data-key="entry:${picked}"]`).click()
+    const position = await placeHeldNode(page)
     const doc = await activeDoc(page)
     const node = await singleAddedNode(page, ['n0'])
     expect(node.type).toBe(picked)
@@ -291,8 +300,7 @@ nativeTest('untyped wire drops search by pin side and connect the chosen node wi
       from: direction === 'in' ? newEnd : fixedEnd,
       to: direction === 'in' ? fixedEnd : newEnd,
     })])
-    const canvas = await page.getByTestId('graph-canvas').boundingBox()
-    expect(doc.view!.graphs.g0!.nodes[node.id]!.position).toEqual({ x: Math.round(EMPTY.x - canvas!.x), y: Math.round(EMPTY.y - canvas!.y) })
+    expect(doc.view!.graphs.g0!.nodes[node.id]!.position).toEqual(position)
     await page.screenshot({ path: testInfo.outputPath(`wired-${direction}-${type.split('.').at(-1)}.png`) })
   }
   for (const [type, port, value, suggested] of [
@@ -322,6 +330,7 @@ nativeTest('untyped wire drops search by pin side and connect the chosen node wi
     expect(Object.values((await activeDoc(page)).graphs.g0!.links)).toEqual([])
     await drag(page, from, EMPTY)
     await page.getByTestId('palette-search').press('Enter')
+    await placeHeldNode(page)
     const doc = await activeDoc(page)
     const added = await singleAddedNode(page, ['n0'])
     expect(added.type).toBe(suggested)
@@ -365,6 +374,7 @@ nativeTest('native typed Autogrow families filter in both directions and generic
 
   await search.fill('Batch Images')
   await page.locator('[data-key="entry:dinkster.image.batch_images_node"]').click()
+  await placeHeldNode(page)
   const inserted = await activeDoc(page)
   const batch = Object.values(inserted.graphs['g0']!.nodes).find((node) => node.type === 'dinkster.image.batch_images_node')
   expect(batch?.dynamic?.['images']).toMatchObject({ members: ['image0'] })
@@ -404,6 +414,68 @@ test('backdrop pointerdown cancels a link-drop ghost without creating a link or 
   expect(Object.keys(doc.graphs['g0']!.links)).toHaveLength(1)
 })
 
+test('canvas drags never open search but two stationary clicks do', async ({ page }) => {
+  for (const dragFirst of [false, true]) {
+    await page.mouse.move(EMPTY.x, EMPTY.y)
+    await page.mouse.down()
+    if (dragFirst) {
+      await page.mouse.move(EMPTY.x - 40, EMPTY.y - 30)
+      await page.mouse.move(EMPTY.x, EMPTY.y)
+    }
+    await page.mouse.up()
+    await page.mouse.down({ clickCount: 2 })
+    if (!dragFirst) {
+      await page.mouse.move(EMPTY.x - 40, EMPTY.y - 30)
+      await page.mouse.move(EMPTY.x, EMPTY.y)
+    }
+    await page.mouse.up({ clickCount: 2 })
+    await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  }
+  await page.mouse.dblclick(EMPTY.x, EMPTY.y)
+  await expect(page.getByTestId('node-palette')).toBeVisible()
+  await page.keyboard.press('Escape')
+})
+
+test('wire-drop picks stay held until placed or cancelled', async ({ page }, testInfo) => {
+  const canvas = page.getByTestId('graph-canvas')
+  await identityViewport(page)
+  const before = await activeDoc(page)
+  for (const cancel of [true, false]) {
+    await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
+    await page.getByTestId('palette-search').fill('preview image')
+    await page.locator('[data-key="entry:dinkster.image.preview_image"]').click()
+    await expect(page.getByTestId('node-palette')).not.toBeVisible()
+    expect(await activeDoc(page)).toEqual(before)
+    await page.mouse.move(700, 500)
+    await expect(canvas).toHaveAttribute('data-placement-ghost', 'visible')
+    const first = await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay())
+    await page.mouse.move(760, 540)
+    const second = await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay())
+    expect(second.placementGhost!.x - first.placementGhost!.x).toBeCloseTo(60)
+    expect(second.placementGhost!.y - first.placementGhost!.y).toBeCloseTo(40)
+    expect(second.ghostLink!.x2 - first.ghostLink!.x2).toBeCloseTo(60)
+    await page.screenshot({ path: testInfo.outputPath('held-wired-node.png') })
+    if (cancel) {
+      await page.keyboard.press('Escape')
+      expect(await activeDoc(page)).toEqual(before)
+      expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink)).toBeUndefined()
+      await expect(canvas).not.toHaveAttribute('data-placement-ghost', 'visible')
+    } else {
+      await page.mouse.click(760, 540)
+      const added = await singleAddedNode(page, Object.keys(before.graphs.g0!.nodes))
+      expect(Object.values((await activeDoc(page)).graphs.g0!.links)).toContainEqual(expect.objectContaining({
+        from: { node: 'n0', port: 'IMAGE' }, to: { node: added.id, port: 'images' },
+      }))
+      await page.screenshot({ path: testInfo.outputPath('placed-wired-node.png') })
+      await page.keyboard.press('Control+z')
+      const undone = await activeDoc(page)
+      expect(undone.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+      expect(undone.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+      expect(undone.view).toEqual(before.view)
+    }
+  }
+})
+
 test('picking a node inserts it and connects the dangling end - ONE undo step', async ({ page }) => {
   const previousIds = Object.keys((await activeDoc(page)).graphs.g0!.nodes)
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
@@ -411,6 +483,7 @@ test('picking a node inserts it and connects the dangling end - ONE undo step', 
   await page.locator('[data-key="entry:dinkster.image.preview_image"]').click()
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
 
+  await placeHeldNode(page)
   const doc = await activeDoc(page)
   const added = await singleAddedNode(page, previousIds)
   expect(added.type).toBe('dinkster.image.preview_image')
@@ -454,6 +527,7 @@ test('rewire dropped on empty still disconnects (no palette); a free input then 
   await search.fill('empty image')
   await page.locator('[data-key="entry:dinkster.image.empty_image"]').click()
 
+  await placeHeldNode(page)
   const doc = await activeDoc(page)
   const added = await singleAddedNode(page, previousIds)
   expect(added.type).toBe('dinkster.image.empty_image')
@@ -504,6 +578,8 @@ test('dropped noodle stays visible while the palette is browsed; clears on Escap
   await page.getByTestId('palette-search').fill('preview image')
   await page.locator('[data-key="entry:dinkster.image.preview_image"]').click()
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
+  expect(await ghost()).toBeDefined()
+  await placeHeldNode(page)
   expect(await ghost()).toBeUndefined()
 })
 
@@ -523,6 +599,7 @@ test('subgraphs participate through their boundary-derived schema', async ({ pag
   await page.getByTestId('palette-search').fill('Image source')
   await page.locator('[data-key="entry:#g1"]').click()
 
+  await placeHeldNode(page)
   const doc = await activeDoc(page)
   const added = await singleAddedNode(page, previousIds)
   expect(added.type).toBe('#g1')

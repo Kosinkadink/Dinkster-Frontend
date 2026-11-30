@@ -17,7 +17,6 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
-import BookOpen from 'lucide-solid/icons/book-open'
 import ScrollText from 'lucide-solid/icons/scroll-text'
 import Server from 'lucide-solid/icons/server'
 import Users from 'lucide-solid/icons/users'
@@ -68,7 +67,7 @@ import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import type { SetupStatus } from './SetupForm.js'
 import { useSignal } from './solid-adapter.js'
 import { comboFromEvent, isNativeTextScopeTarget, shortcutSuppressed, type CommandRegistry, type KeybindingRegistry } from './settings.js'
-import { SettingsDialog } from './SettingsDialog.js'
+import { SettingsDialog, type SettingsViewState } from './SettingsDialog.js'
 import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
 import { AssetConsentDialog } from './AssetConsentDialog.js'
 import { AssetsBody } from './AssetsBody.js'
@@ -94,7 +93,6 @@ import {
 } from './desktop-bridge.js'
 import { coordinateBrowserWindows } from './browser-window-layout.js'
 import { ResourcesPanel } from './ResourcesPanel.js'
-import { LearnPanel } from './help/LearnPanel.js'
 import { NodeHelpPanel } from './help/NodeHelpPanel.js'
 import { useAppMessage } from './locale.js'
 import { shortcutKeys, UniversalSearch, UniversalSearchTrigger } from './UniversalSearch.js'
@@ -378,7 +376,7 @@ export function dispatchAppCommandKey(
   }
   const commandId = app.keybindings.match(event)
   if (shortcutSuppressed(event)) return
-  if (!hasActiveTab && commandId !== 'search.open' && commandId !== 'workflow.new' && commandId !== 'workflow.openTemplateGallery') return
+  if (!hasActiveTab && commandId !== 'search.open' && commandId !== 'settings.open' && commandId !== 'workflow.new' && commandId !== 'workflow.openTemplateGallery') return
   const command = commandId ? app.commands.get(commandId) : undefined
   if (!command) return
   if (command.enabled?.() !== false) {
@@ -1902,34 +1900,35 @@ export function App(props: {
       label: message('shell.status.problems', { count, severity }),
     }
   }
-  const learnBackend = createMemo<Backend | undefined>(() => {
-    backendsTick()
-    const available = (backend: Backend): boolean =>
-      backendConnectionStatus(backend) === 'connected' && backend.guidesAvailable.get()
-    const active = activeBackend()
-    return available(active) ? active : backends().find(available)
-  })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
+  let settingsView: SettingsViewState | undefined
+  const SettingsContent = (props: { modal?: boolean }) => <SettingsDialog
+    autofocusSearch={props.modal}
+    onClose={() => { if (props.modal) app.modalPanel.set('') }}
+    initialView={settingsView}
+    onViewChange={(view) => { settingsView = view }}
+    settings={app.settings}
+    commands={app.commands}
+    keybindings={app.keybindings}
+    request={settingsRequest()}
+    onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
+    storageConnection={activeBackend().connection}
+    backends={backends()}
+    onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    packSettings={'fetchPackSettings' in app.connection ? {
+      client: app.connection,
+      packs: () => [...(defaultRegistry()?.packs ?? [])]
+        .filter(([, info]) => info.settings === true)
+        .map(([id, info]) => ({ id, displayName: info.displayName })),
+    } : undefined}
+  />
   const unregisterPanels = [
     registerBuiltinPanel({
       id: 'library', get title() { return message('shell.panel.library.title') }, icon: Library,
       get description() { return message('shell.panel.library.description') }, get ariaLabel() { return message('shell.panel.library.ariaLabel') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 10,
       toggleTestId: 'library-toggle', component: LibraryBody,
-    }),
-    registerBuiltinPanel({
-      id: 'learn', get title() { return message('learn.panel.title') }, icon: BookOpen,
-      get description() { return message('learn.panel.description') }, get ariaLabel() { return message('learn.panel.ariaLabel') },
-      placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 25,
-      toggleTestId: 'learn-toggle', component: () => {
-        return <LearnPanel
-          backend={learnBackend()}
-          locale={locale().tag}
-          templatesEnabled={learnBackend()?.templatesEnabled.get() === true}
-          onOpenTemplate={(pack, template, title, owner) => { void app.openTemplate(pack, template, title, owner) }}
-        />
-      },
     }),
     registerBuiltinPanel({
       id: 'assets', get title() { return message('shell.panel.assets.title') }, icon: Images,
@@ -2018,22 +2017,12 @@ export function App(props: {
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       icon: SlidersHorizontal,
-      component: () => <SettingsDialog
-        settings={app.settings}
-        commands={app.commands}
-        keybindings={app.keybindings}
-        request={settingsRequest()}
-        onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
-        storageConnection={activeBackend().connection}
-        backends={backends()}
-        onOpenStorage={() => openStorage()}
-        packSettings={'fetchPackSettings' in app.connection ? {
-          client: app.connection,
-          packs: () => [...(defaultRegistry()?.packs ?? [])]
-            .filter(([, info]) => info.settings === true)
-            .map(([id, info]) => ({ id, displayName: info.displayName })),
-        } : undefined}
-      />,
+      component: () => <SettingsContent />,
+    }),
+    registerBuiltinPanel({
+      id: 'settings', get title() { return message('shell.panel.settings.title') },
+      placement: 'modal', allowedPlacements: ['modal'], order: 19,
+      component: () => <SettingsContent modal />,
     }),
     registerBuiltinPanel({
       id: 'projects', get title() { return message('shell.panel.projects.title') },
@@ -3508,6 +3497,10 @@ export function App(props: {
               {...(panel.ariaLabel !== undefined ? { ariaLabel: panel.ariaLabel } : {})}
               modalId={panel.id}
               onRequestClose={closeModal}
+              headerActions={<Show when={panel.id === 'settings'}>
+                <ProductIconButton label={message('settingsDialog.openAsTab')} icon={PanelTop}
+                  onClick={() => { closeModal(); app.pages.open('settings') }} />
+              </Show>}
             >
               {panel.component({ placement: 'modal', requestClose: closeModal })}
             </ModalSurface>

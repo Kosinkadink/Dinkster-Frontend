@@ -32,10 +32,10 @@ describe('PanelRegistry', () => {
   })
 
   it('drops removed core floating ids while preserving extension placements', () => {
-    const data = new Map([['dinkster.floatingPanels', JSON.stringify(['queue', 'outputs', 'context', 'execution-log', 'pack.tools'])]])
+    const data = new Map([['dinkster.floatingPanels', JSON.stringify(['queue', 'outputs', 'context', 'execution-log', 'learn', 'pack.tools'])]])
     const store = { getItem: (key: string) => data.get(key) ?? null } as Storage
     const registry = new PanelRegistry(store)
-    for (const id of ['queue', 'outputs', 'context', 'execution-log', 'pack.tools', 'runs']) {
+    for (const id of ['queue', 'outputs', 'context', 'execution-log', 'learn', 'pack.tools', 'runs']) {
       registry.register(desc({ id, allowedPlacements: ['dock', 'floating'] }))
     }
     expect(registry.inPlacement('floating').map((panel) => panel.id)).toEqual(['pack.tools'])
