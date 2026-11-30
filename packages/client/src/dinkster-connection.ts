@@ -3504,7 +3504,8 @@ export class DinksterConnection {
     file: File,
     options: AssetUploadDestination & {
       readonly scope: string
-      readonly kind: 'media/image' | 'media/audio' | 'media/video'
+      readonly kind: 'media/image' | 'media/audio' | 'media/video' | 'media/model3d'
+      readonly mediaType?: string
       readonly name: string
       readonly expectedDigest?: string
       readonly signal?: AbortSignal
@@ -3517,7 +3518,7 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const headers = new Headers({ 'Content-Type': file.type })
+    const headers = new Headers({ 'Content-Type': options.mediaType ?? file.type })
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
     const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)

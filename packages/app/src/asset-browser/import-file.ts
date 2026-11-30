@@ -31,7 +31,7 @@ export async function importAssetFile(file: File, options: {
   const { accept, kind, policy, current, signal, connection } = options
   signal.throwIfAborted()
   const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' ? kind : undefined
+  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
   const latent = kind === 'data/latent'
   const existing = await resolveDroppedAsset(options.baseUrl, file, current)
   signal.throwIfAborted()
@@ -73,7 +73,7 @@ export async function importAssetFile(file: File, options: {
     } } : {}),
   }
   const asset = existing ?? imported ?? (media !== undefined
-    ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, name, ...destination, ...transfer })
+    ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
     : latent
       ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
       : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))

@@ -84,7 +84,7 @@ export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Rec
   readonly maxBytes: number | undefined
   readonly label: string | undefined
 } {
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video'
+  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d'
   const gibibyte = 1024 * 1024 * 1024
   const legacyMaxBytes = kind === 'media/image' ? 256 * 1024 * 1024
     : media || kind === 'data/latent' ? gibibyte : 16 * 1024 * 1024
