@@ -212,7 +212,7 @@ it('opens only the selected installation folder when supported and keeps failure
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   action()!.click()
-  expect(action()!.disabled).toBe(true)
+  expect(action()).toBeUndefined()
   expect(opened).toEqual([stable.root])
   finish(Response.json({ error: 'folder-unavailable', message: 'File manager cannot open this folder' }, { status: 503 }))
   await settle()
@@ -1360,6 +1360,10 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       posts++
       return reply
     }
+    if (String(input).includes('/installations/history?')) return Response.json({ current: 2, history: [
+      { id: 1, generation: 1, kind: 'activation', reason: 'update', timestamp: '2026-11-20T12:00:00Z', snapshot: { engine: { version: '0.1' } } },
+      { id: 2, generation: 2, kind: 'activation', reason: 'update', timestamp: '2026-11-21T12:00:00Z', snapshot: { engine: { version: '0.2' } } },
+    ] })
     if (init?.method === 'PUT') sandboxPacks = JSON.parse(String(init.body)).sandboxPacks
     return installationFactsReply(input) ?? Response.json({ sandboxPacks, available: true, detail: '' })
   })
@@ -1381,11 +1385,15 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     expect(button(label)).toBeUndefined()
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
     await settle()
-    button(label)!.click()
-    button(label)!.click()
+    expect(button('Restore')).toBeDefined()
+    const engineAction = button(label)!
+    engineAction.click()
+    engineAction.click()
     expect(posts).toBe(1)
-    expect(button('Stop')!.disabled).toBe(true)
-    expect(button('Restart engine')!.disabled).toBe(true)
+    expect(button('Stop')).toBeUndefined()
+    expect(button('Restart engine')).toBeUndefined()
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
+    expect(button('Restore')).toBeUndefined()
     engine = 'ready'
     finish(Response.json({ message: 'DISTINCTIVE_STOP_RAW_DETAIL' }, { status: 503 }))
     await settle()
@@ -1393,6 +1401,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     expect(document.body.textContent).not.toContain('DISTINCTIVE_STOP_RAW_DETAIL')
     expect(changes.at(-1)).toBe('ready')
     expect(button('Stop')!.disabled).toBe(false)
+    expect(button('Restore')).toBeDefined()
     const failures: RequestFailure[] = []
     subscribeRequestFailures((failure) => failures.push(failure), true)()
     expect(failures.some((failure) => failure.path === `/supervisor/engine/${operation}`
@@ -1495,7 +1504,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     button('Cancel')!.click()
     await vi.waitFor(() => expect(document.activeElement).toBe(selections()[0]))
     expect(selections()[0]!.textContent).toContain('Cancelling restore')
-    expect(button('Cancel')!.disabled).toBe(true)
+    expect(button('Cancel')).toBeUndefined()
     expect(selections()[1]!.closest('[role="row"]')!.getAttribute('aria-selected')).toBe('true')
     // Activation can commit before either cancellation or a later cleanup failure.
     job = Object.assign({}, job, { state: terminal, error: terminal === 'failed' ? { code: 'cleanup-failed', message: 'Cleanup failed after activation.' } : null }); restored = true
@@ -1605,9 +1614,7 @@ it.each([
     expect(posts).toBe(0)
     selections()[1]!.click()
     await vi.advanceTimersByTimeAsync(0)
-    menu()
-    expect(item('Update').disabled).toBe(true)
-    item('Update').click()
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
     expect(reads).toBe(1)
     finishReview(Response.json({ plan: { id: `stable-${operation}`, root: stable.root }, activeJob: null }))
     await vi.advanceTimersByTimeAsync(0)
@@ -1618,7 +1625,7 @@ it.each([
     button('Cancel')!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(deletes).toBe(1)
-    expect(button('Cancel')!.disabled).toBe(true)
+    expect(button('Cancel')).toBeUndefined()
     selections()[0]!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('.projects-page-detail')?.textContent).not.toContain('2.4-refreshed')
@@ -2041,7 +2048,9 @@ it('reviews maintenance again after rejection but discovers a lost start without
   })
   const check = () => {
     if (!document.querySelector('[role="menu"]')) document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === 'Check')!.click()
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === 'Check')!
+    action.click()
+    return action
   }
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
@@ -2052,10 +2061,11 @@ it('reviews maintenance again after rejection but discovers a lost start without
     expect(document.body.textContent).not.toContain('Review unavailable detail')
     check(); await vi.advanceTimersByTimeAsync(0)
     expect(document.body.textContent).not.toContain('Stale target detail')
-    check(); await vi.advanceTimersByTimeAsync(0)
+    const pendingCheck = check(); await vi.advanceTimersByTimeAsync(0)
     expect(approved).toEqual([{ planId: 'review-2' }, { planId: 'review-3' }])
     await vi.advanceTimersByTimeAsync(1500)
-    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
+    pendingCheck.click(); await vi.advanceTimersByTimeAsync(0)
     expect(posts).toBe(2)
     discoverable = true
     await vi.advanceTimersByTimeAsync(750)

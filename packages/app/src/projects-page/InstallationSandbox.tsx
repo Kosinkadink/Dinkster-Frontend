@@ -139,8 +139,8 @@ export function InstallationSandbox(props: {
             <Show when={props.onRestart}>
               <div class="dinkster-installation-restart">
                 <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
-                <ProductButton disabled={changing() || readiness.pending() || props.restartDisabled}
-                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton>
+                <Show when={!changing() && !readiness.pending() && !props.restartDisabled}><ProductButton
+                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton></Show>
               </div>
             </Show>
           </div>}}

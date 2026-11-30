@@ -128,9 +128,9 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
           <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
             description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
             trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
-            action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <ProductTextButton
-              label={message('installations.restore.title')} disabled={props.disabled || page.pending() || Boolean(page.error())}
-              onClick={() => props.onRestore(entry.id)} />} />}</For>
+            action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductTextButton
+              label={message('installations.restore.title')}
+              onClick={() => props.onRestore(entry.id)} /></Show>} />}</For>
         </ProductList>
       </ProductProjectSection>
     </Show>}
@@ -193,8 +193,8 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.factsLoading')}>
     {(facts) => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
-        { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder}>
-          <ProductTextButton label={message('projects.facts.showInFolder')} disabled={openingFolder()} onClick={() => { void openFolder() }} />
+        { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
+          <ProductTextButton label={message('projects.facts.showInFolder')} onClick={() => { void openFolder() }} />
         </Show> },
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
         { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
@@ -286,6 +286,7 @@ export function InstallationsView(props: {
   }
   const stateLabel = (installation: PageInstallation) => message(`installations.state.${state(installation)}`)
   const canStop = (installation: PageInstallation) => state(installation) === 'starting' || state(installation) === 'ready'
+  const actionsAvailable = () => !engineChanging() && !page.pending() && !page.error() && !jobs.blocked()
   async function changeEngine(installation: PageInstallation, operation: 'stop' | 'restart') {
     if (!canStop(installation) || engineChanging() || page.pending() || page.error() || jobs.blocked()) return
     setEngineChanging(true)
@@ -332,8 +333,8 @@ export function InstallationsView(props: {
                 state: job?.state === 'failed' ? 'failed' as const : setupJobActive(job) ? 'opening' as const : undefined,
                 progress: setupJobActive(job) ? { label: rowDetail(row), value: value?.total && value.total > 0 ? Math.min(1, Math.max(0, value.completed / value.total)) : undefined } : undefined }
             })}
-            action={(row) => <Show when={jobFor(row.id) && setupJobActive(jobFor(row.id))}>
-              <ProductTextButton label={message('setup.cancel')} disabled={jobs.changing() || jobFor(row.id)?.state === 'cancelling'}
+            action={(row) => <Show when={jobFor(row.id) && setupJobActive(jobFor(row.id)) && !jobs.changing() && jobFor(row.id)?.state !== 'cancelling'}>
+              <ProductTextButton label={message('setup.cancel')}
                 onClick={() => { void jobs.cancel() }} />
             </Show>}
             selected={showSetup() ? undefined : developing()?.root ?? selected()?.root}
@@ -361,27 +362,23 @@ export function InstallationsView(props: {
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
-                  actions={<>
+                  actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[...(['update', 'check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
-                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => { void jobs.start({ operation, root }) },
                     })), {
                       label: message('installations.move.action'),
-                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => setMoving({ root, name: installation().name }),
                     }, {
                       label: message('installations.development.title'),
-                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => { setDeveloping({ root, name: installation().name }); setNarrowDetail(true) },
                     }, {
                       label: message('installations.remove.action'), intent: 'remove',
-                      disabled: engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked(),
                       onSelect: () => setRemoving({ root, name: installation().name, running: canStop(installation()) }),
                     }]} />
-                    <Show when={canStop(installation())}><ProductButton disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
+                    <Show when={canStop(installation())}><ProductButton
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
-                  </>} />
+                  </Show>} />
                 <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()} />
                 <InstallationSandbox root={root} engine={installation().engine}
