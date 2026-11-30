@@ -113,6 +113,12 @@
 .runtime-override-group { margin-top: var(--dinkster-space-8); padding-top: var(--dinkster-space-4); border-top: 1px dashed var(--dinkster-border-subtle); }
 
 .agent-permissions { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
+.dinkster-engine-settings[data-empty] { display: none; }
+.dinkster-engine-settings[data-empty] + .dinkster-page-load .agent-permissions { padding-top: 0; border-top: 0; }
+.dinkster-engine-settings-failure { display: grid; width: fit-content; max-width: 100%; background: var(--dinkster-surface-raised); border-radius: var(--dinkster-radius-card); }
+.dinkster-engine-settings-failure > * { grid-area: 1 / 1; }
+.dinkster-engine-settings-failure[data-loading] > .dinkster-panel-message { visibility: hidden; }
+.dinkster-engine-settings-failure > .dinkster-actions { align-self: center; margin-inline: var(--dinkster-space-12); }
 .agent-permissions h3 { margin: 0; font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }
 .agent-permissions-list { display: grid; }
 .agent-permissions-row { display: grid; gap: var(--dinkster-space-8); min-width: 0; }

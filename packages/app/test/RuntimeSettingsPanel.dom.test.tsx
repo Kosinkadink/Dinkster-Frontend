@@ -75,6 +75,24 @@ describe('RuntimeSettingsPanel', () => {
     expect(root.textContent).toContain('You do not have access')
     expect(root.textContent).not.toContain('Try again')
     unmount()
+
+    vi.useFakeTimers()
+    const dispose = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen settingsPage />, root)
+    try {
+      reject(new RuntimeSettingsError(503, undefined))
+      await flush()
+      expect(root.textContent).toContain('Could not load engine settings')
+      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')?.textContent).toBe('Loading engine settings...')
+      resolve(initial)
+      await vi.advanceTimersByTimeAsync(299)
+      expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
+    } finally { dispose(); vi.useRealTimers() }
   })
 
   it('resets only the changed engine row to its reported default and restores refused resets', async () => {

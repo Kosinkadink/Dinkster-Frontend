@@ -324,7 +324,7 @@ function EngineSettingsPage(props: {
     return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
   })
   createEffect(() => { const current = load(); void current.page.load(current.read) })
-  return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.status.loading')}>{null}</ProductPageLoad>}>
+  return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
     <For each={current.page.value()}>{({ backend, runtime, permissions }) => <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
         categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}

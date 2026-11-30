@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { LockKeyhole } from 'lucide-solid'
-import { createPageLoad, PageLoadError, ProductPageLoad, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -378,8 +378,16 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     } catch (cause) {
       const current = data()
       if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
-      return { failure: pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
+      return { failure: props.settingsPage
+        ? pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
+        : pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
     }
+  }
+  const retry = createPageLoad<Awaited<ReturnType<typeof read>>>()
+  const retryFailure = async () => {
+    await retry.load(read, { retainValue: false })
+    const answer = retry.value()
+    if (answer) await page.load(async () => answer)
   }
   const load = () => page.load(read)
   createEffect(() => {
@@ -466,10 +474,13 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         </ProductPageLoad>
       </Show>
     </section>}>
-      <section class="dinkster-stack" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
-        <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
+      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
+        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.engine.loading')}>
+        <Show when={page.value()?.failure} keyed>{(failure) => <div class="dinkster-engine-settings-failure" data-loading={retry.loading() ? '' : undefined}>
+          <ProductPanelMessage tone="error" message={failure.message}
+            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={retry.pending()} onClick={() => void retryFailure()} /> : undefined} />
+          <Show when={retry.loading()}><ProductLoading label={message('runtimeSettings.engine.loading')} /></Show>
+        </div>}</Show>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>

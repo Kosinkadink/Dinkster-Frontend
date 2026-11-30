@@ -52,17 +52,18 @@ try {
     await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'This engine', exact: true }).click()
     const panel = page.getByTestId('runtime-settings')
     if (delay) {
-      await expect(page.getByText('Loading runtime settings...', { exact: true })).toBeVisible()
+      await expect(page.getByText('Loading engine settings...', { exact: true })).toBeVisible()
       await expect(panel).toHaveCount(0)
       await expect(page.getByTestId('agent-permissions')).toHaveCount(0)
       await page.screenshot({ path: `${out}/${state}-loading.png` })
     }
     if (failed) {
-      await expect(panel.getByRole('alert')).toContainText(state === 'denied' ? 'You do not have access' : 'Could not load settings')
+      await expect(panel.getByRole('alert')).toContainText(state === 'denied' ? 'You do not have access to engine settings' : 'Could not load engine settings')
       await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(state === 'denied' ? 0 : 1)
     } else if (state === 'empty') {
       await expect(panel.locator('[aria-busy]')).toHaveAttribute('aria-busy', 'false')
       await expect(panel).toHaveText('')
+      expect(await page.getByTestId('agent-permissions').evaluate((node) => getComputedStyle(node).borderTopWidth)).toBe('0px')
     } else {
       await expect(panel.getByRole('spinbutton', { name: 'Maximum running jobs' })).toHaveValue('3')
     }
@@ -77,11 +78,13 @@ try {
     if (state === 'failure') {
       failed = false
       await page.getByTestId('agent-permissions').evaluate((node) => { window.agentBeforeRetry = node })
+      const before = await page.getByTestId('agent-permissions').boundingBox()
+      const failureBox = await panel.locator('.dinkster-engine-settings-failure').boundingBox()
       await panel.getByRole('button', { name: 'Try again', exact: true }).click()
       if (delay) {
-        await expect(panel.getByRole('alert')).toContainText('Could not load settings')
-        await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled()
-        await expect(page.getByText('Loading runtime settings...', { exact: true })).toHaveCount(0)
+        await expect(panel.getByRole('status')).toHaveText('Loading engine settings...')
+        expect(await panel.locator('.dinkster-engine-settings-failure').boundingBox()).toEqual(failureBox)
+        expect(await page.getByTestId('agent-permissions').boundingBox()).toEqual(before)
         await page.screenshot({ path: `${out}/${state}-retrying.png` })
       }
       await expect(panel.getByRole('spinbutton', { name: 'Maximum running jobs' })).toHaveValue('3')
