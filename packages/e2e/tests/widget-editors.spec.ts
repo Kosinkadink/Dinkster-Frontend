@@ -444,7 +444,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const machines = [
     { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
     { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
-    { name: 'TravelLaptop', status: 'disconnected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+    { name: 'TravelLaptop', status: 'connected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
     { name: 'dinkster-cloud', status: 'connected', machineId: 'service-cloud-02', trusted: true, trustSource: 'service', canChangeTrust: false, canStopTrust: false },
     { name: 'Studio', status: 'connected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
   ]

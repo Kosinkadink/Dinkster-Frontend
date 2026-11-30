@@ -123,6 +123,11 @@
   gap: var(--dinkster-space-8);
 }
 
+/* Leaves the gap a row leaves above the next machine's name, so the confirmation reads as its own row's. */
+[data-machine] > .dinkster-confirmation {
+  margin-bottom: var(--dinkster-space-12);
+}
+
 .machine-sign-in-text {
   margin: 0;
 }
