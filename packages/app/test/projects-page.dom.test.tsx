@@ -1314,6 +1314,7 @@ it('renames an installation everywhere and keeps empty or refused saves in the s
     }
     if (url.pathname === '/supervisor/status') return Response.json({ state: 'ready', open: { ...stable, name } })
     if (url.pathname === '/supervisor/installations') return Response.json({ installations: [{ ...stable, name }, nightly] })
+    if (url.pathname === '/supervisor/projects/default/installation') return Response.json({ root: stable.root })
     if (url.pathname === '/api/account') return Response.json({ available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } })
     if (url.pathname === '/api/projects') return Response.json({ items: [project('default', 'Default', hoursAgo(1))], cursor: null })
     if (url.pathname === '/api/library') return Response.json({ records: [] })
