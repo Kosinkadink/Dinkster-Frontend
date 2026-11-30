@@ -122,7 +122,7 @@ export function InstallationSandbox(props: {
             <Show when={status.sandboxPacks}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
                 {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
-                  <ProductTable label={message('installations.sandbox.packs')} rows={rows} columns={[
+                  <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={rows} columns={[
                     { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
                     { label: message('installations.sandbox.graphics'), cell: (pack) => message(pack.graphicsCard.requested === null
                       ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
@@ -205,8 +205,8 @@ function InternetAddresses(props: {
   return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} pending={changing()} onDismiss={props.onDismiss}>
     <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.sandbox.addressLoading')}>
-      {(rows) => <ProductList label={message('installations.sandbox.internet')}>
-        <For each={rows}>{(row) => <ProductListRow title={row.address}
+      {(rows) => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
+        <For each={rows}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
           action={<ProductTextButton intent="remove" label={message('installations.sandbox.remove')} disabled={changing() || page.pending() || Boolean(page.error())}
             onClick={() => { void change('DELETE', row.address) }} />} />}</For>
@@ -218,11 +218,13 @@ function InternetAddresses(props: {
       void change('POST', address())
     }}>
       <ProductField label={message('installations.sandbox.newAddress')} {...(fieldError() ? { error: fieldError()! } : {})}>
-        {(attributes) => <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
-          onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />}
+        {(attributes) => <div class="dinkster-actions" data-layout="input">
+          <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
+            placeholder={message('installations.sandbox.addressHint')}
+            onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
+          <ProductButton type="submit" disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton>
+        </div>}
       </ProductField>
-      <div class="dinkster-actions"><ProductButton type="submit"
-        disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton></div>
     </form>
   </ProductDialog>
 }
