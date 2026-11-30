@@ -595,6 +595,8 @@ export interface ElaboratedInterface {
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
   /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
+  /** Display-only member order; unresolved or over-cap counts have no entry. */
+  readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -820,6 +822,8 @@ interface Scope {
   readonly ghost: boolean
   /** Inside an option or variant that is not chosen (dormant census only). */
   readonly dormant: boolean
+  /** A parent count is unresolved or exceeds the visible member cap. */
+  readonly mirrorUnavailable?: true
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1025,6 +1029,7 @@ function elaboratePass(
   /** Flattened ids of state rows, which a formula reads but the user does not edit as fields. */
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
+  const mirrorMembers: Record<string, string[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1804,7 +1809,7 @@ function elaboratePass(
         ...(scope.typeMember !== undefined ? { type: scopeType(row.type, scope.typeMember) } : {}),
       },
       ...common(scope),
-      ...(row.mirror !== undefined ? { mirrorContext: contextOf(scope) } : {}),
+      ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
@@ -2046,6 +2051,7 @@ function elaboratePass(
     const grows = row.grows
     let keys: string[]
     let storedCount: number
+    let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
@@ -2053,6 +2059,7 @@ function elaboratePass(
     if (typeof grows === 'object' && 'count' in grows) {
       const outcome = evaluate(grows.count, scope)
       const value = outcome.kind === 'value' ? outcome.value : undefined
+      mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
       let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
       count = Math.min(count, limit)
       keys = []
@@ -2083,6 +2090,9 @@ function elaboratePass(
     if (membersVisited + keys.length > budget.maxMembers) {
       exhaust('elab.budget.members', `group members exceed ${budget.maxMembers}; elaboration stopped`)
       return
+    }
+    if (mirrorAvailable && !scope.ghost && !scope.dormant && scope.kept === undefined) {
+      mirrorMembers[path] = [...keys]
     }
 
     const holdsOutput = memberRowsOf(row).some(function holds(item: OptionRow): boolean {
@@ -2132,6 +2142,7 @@ function elaboratePass(
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
+        ...(!mirrorAvailable ? { mirrorUnavailable: true as const } : {}),
         ...(dormant && !census ? { kept: 'Outside the current count. Its wire gives nothing.' } : {}),
         origin: { kind: 'member', construct: path, ordinal: position, key, ...(ghost ? { ghost: true } : {}) },
         ancestry: [...scope.ancestry, {
@@ -2900,6 +2911,7 @@ function elaboratePass(
       outputs: chunkSafe.outputs,
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
+    ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

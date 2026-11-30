@@ -182,6 +182,56 @@ describe('deriveMirrorEstimates', () => {
     } }), () => memberSchema).get('f')?.outputs).toEqual({
       'values.b.result': '7:b:0', 'values.a.result': 'False:a:1',
     })
+
+    const producer: NodeSchema = { ...intSchema, type: 'GroupedProducer', body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a'] },
+      grows: 'button', minMembers: 0,
+      member: [output('float', 'FLOAT'), output('int', 'INT')],
+    }] }
+    const consumer: NodeSchema = { ...intSchema, type: 'Consumer',
+      mirrorBindings: { held: { input: 'steps', shape: 'scalar', members: false } },
+      body: [intSchema.body[0]!,
+        { ...output('ordinary', 'INT'), mirror: { formula: 'steps * 2' } },
+        { ...output('text', 'STRING'), mirror: { formula: 'str(held)' } },
+      ],
+    }
+    const driven = graph({ id: 'g0', nodes: {
+      producer: node('producer', producer.type, {}, ['a']), f: node('f', consumer.type, { steps: 9 }),
+    }, links: { l: link('l', port('producer', 'values.a.float'), port('f', 'steps')) } })
+    const resolveDriven = (type: string) => type === producer.type ? producer : consumer
+    expect(deriveMirrorEstimates(driven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14 })
+    const integerDriven = { ...driven, links: { l: link('l', port('producer', 'values.a.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(integerDriven, resolveDriven, { producerValue: () => 7 }).get('f')?.outputs)
+      .toEqual({ ordinary: 14, text: '7' })
+    const removedDriven = { ...driven, links: { l: link('l', port('producer', 'values.removed.int'), port('f', 'steps')) } }
+    expect(deriveMirrorEstimates(removedDriven, resolveDriven, { producerValue: () => 7 }).get('f')).toBeUndefined()
+
+    const counted: NodeSchema = { ...intSchema, type: 'Counted',
+      mirrorBindings: {
+        held: { input: 'values.value', shape: 'scalar', members: false },
+        items: { input: 'values.value', shape: 'list', members: true },
+      },
+      body: [
+        { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] },
+          grows: { count: 'count' }, minMembers: 1, maxMembers: 2,
+          member: [
+            { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: true },
+            { ...output('result', 'INT'), mirror: { formula: 'held' } },
+          ],
+        },
+        { ...output('list', 'STRING'), mirror: { formula: 'items' } },
+        { ...output('lazy', 'INT'), mirror: { formula: '42' } },
+      ],
+    }
+    const countPreview = (count?: number) => deriveMirrorEstimates(graph({ id: 'g0', nodes: {
+      f: node('f', counted.type, { ...(count === undefined ? {} : { count }), 'values.a.value': 5, 'values.b.value': 11 }),
+    } }), () => counted).get('f')?.outputs
+    expect(countPreview(0)).toEqual({ list: [], lazy: 42 })
+    expect(countPreview(1)).toEqual({ 'values.a.result': 5, list: [5], lazy: 42 })
+    expect(countPreview(2)).toEqual({ 'values.a.result': 5, 'values.b.result': 11, list: [5, 11], lazy: 42 })
+    for (const count of [undefined, -1, 1.5, 3]) expect(countPreview(count)).toEqual({ lazy: 42 })
   })
 
   it('keeps portable arithmetic previews but abstains only for evaluated floating-point sums', () => {

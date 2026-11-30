@@ -190,7 +190,9 @@ export function deriveMirrorEstimates(
     if (!inputs) return finish()
 
     if (supportsFormulaMirror(schema)) {
-      const active = inputs.filter((item) => item.apiName !== undefined && item.kept === undefined)
+      const elaboratedNode = interfaceOfNode(nodeId)!
+      const active = inputs.filter((item) => item.apiName !== undefined && item.kept === undefined &&
+        (item.ancestry ?? []).every((ancestor) => elaboratedNode.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member)))
       const declaredPath = (item: ElaboratedInput): string => {
         let path = item.address.port
         for (const ancestor of [...(item.ancestry ?? [])].reverse()) {
@@ -210,9 +212,18 @@ export function deriveMirrorEstimates(
           else if (source?.kind === 'producer') {
             const proven = options.producerValue?.(source.node, source.output)
             value = proven !== undefined ? proven : estimateNode(source.node)?.outputs[source.output]
-            const producer = def.nodes[source.node]
-            const sourceSchema = producer && resolveSchema(producer.type)
-            type = sourceSchema && outputsOf(sourceSchema).find((output) => output.id === source.output)?.type || type
+            const producerInterface = interfaceOfNode(source.node)
+            const producerOutput = producerInterface && elabOutputsOf(producerInterface)
+              .find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)
+            if (producerOutput === undefined) return UNKNOWN
+            if (!(producerOutput.ancestry ?? []).every((ancestor) =>
+              producerInterface?.mirrorMembers?.[ancestor.construct]?.includes(ancestor.member))) return UNKNOWN
+            type = producerOutput.spec.type
+            const element = type.kind === 'list' ? type.element : type
+            const hasIntegralNumber = Array.isArray(value)
+              ? value.some((item) => typeof item === 'number' && Number.isInteger(item))
+              : typeof value === 'number' && Number.isInteger(value)
+            if (hasIntegralNumber && (element.kind !== 'concrete' || !['INT', 'FLOAT'].includes(element.name))) return UNKNOWN
           }
         } else {
           value = item.automatic === undefined ? residentValueOf(node.values, item)
@@ -223,21 +234,25 @@ export function deriveMirrorEstimates(
       const bindings = Object.entries(schema.mirrorBindings ?? {})
       const mirrorNames = new Map(bindings.map(([alias, binding]) => [alias, binding.shape]))
       const outputs: Record<string, Json> = {}
-      const elaboratedNode = interfaceOfNode(nodeId)!
       for (const output of elabOutputsOf(elaboratedNode)) {
         const context = output.mirrorContext
         if (output.spec.mirror === undefined || context === undefined || context.ghost || output.wireable === false || output.kept !== undefined) continue
         const read = (name: string, availability: boolean): FormulaValue | Unknown | undefined => {
           const binding = schema.mirrorBindings?.[name]
-          if (binding === undefined) return context.values.read === undefined
-            ? context.values.values?.get(name) : context.values.read(name, availability)
+          if (binding === undefined) {
+            const path = context.paths.get(name)
+            const input = path === undefined ? undefined : inputs.find((item) => item.address.port === path)
+            if (input !== undefined) return active.includes(input) ? readInput(input) : UNKNOWN
+            return context.values.read === undefined
+              ? context.values.values?.get(name) : context.values.read(name, availability)
+          }
           const matching = active.filter((input) => declaredPath(input) === binding.input)
           if (binding.members) {
             const groups = elaboratedNode.groups.filter((group) => binding.input === group || binding.input.startsWith(`${group}.`))
             if (groups.length !== 1) return UNKNOWN
             const group = groups[0]!
-            if (elaboratedNode.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.anchor?.port?.port === group)) return UNKNOWN
-            const keys = elaboratedNode.outputMembers?.[group] ?? node.dynamic?.[group]?.members ?? []
+            const keys = elaboratedNode.mirrorMembers?.[group]
+            if (keys === undefined) return UNKNOWN
             if (matching.length !== keys.length) return UNKNOWN
             const values: FormulaScalar[] = []
             for (const key of keys) {
