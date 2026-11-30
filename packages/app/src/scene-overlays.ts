@@ -1109,7 +1109,7 @@ export function deriveSceneOverlays(args: {
       output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
     if (textOutputs.length > 0) {
       const text = textOutputs.length === 1 ? estimate?.outputs[textOutputs[0]!.id] : undefined
-      if (surface.text === undefined && typeof text === 'string') outputTexts[n.id] = { text, estimate: true }
+      if (surface.text === undefined && typeof text === 'string') outputTexts[n.id] = { text }
       continue
     }
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
