@@ -3835,19 +3835,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tooltip = {
             summary: badgeId === 'core.error.lastRun'
               ? message('problems.lastRun.changedSince')
-              : `${errors.length} execution error${errors.length === 1 ? '' : 's'}`,
+              : message('canvas.hover.badge.executionErrors', { count: errors.length }),
             detail: errors.map((d) => `${d.runtime ? `${d.runtime.exceptionType}: ` : `${d.code}: `}${d.message}`),
           }
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
-          if (info) tooltip = { summary: `Subgraph: ${info.name}. Double-click to open.`, detail: [`definition ${info.defId}`, `${info.nodeCount} nodes (shared)`] }
+          if (info) tooltip = { summary: message('canvas.hover.badge.subgraph', { name: info.name }), detail: [message('canvas.hover.badge.definition', { id: info.defId }), message('canvas.hover.badge.nodes', { count: String(info.nodeCount) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
-            summary: info.deprecation?.message ?? `Deprecated: ${info.type}`,
+            summary: info.deprecation?.message ?? message('canvas.hover.badge.deprecated', { type: info.type }),
             detail: [
-              ...(info.deprecation?.since ? [`since ${info.deprecation.since}`] : []),
-              ...(info.pointer ? [`Successor: '${info.pointer.terminal}'`] : []),
+              ...(info.deprecation?.since ? [message('canvas.hover.badge.since', { version: info.deprecation.since })] : []),
+              ...(info.pointer ? [message('canvas.hover.badge.successor', { type: info.pointer.terminal })] : []),
             ],
           }
         } else if (badgeId.startsWith('core.problem.')) {
@@ -3855,8 +3855,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const details = problemMessages(nodeId, kind)
           tooltip = {
             summary: kind === 'error'
-              ? `${details.length} error${details.length === 1 ? '' : 's'}`
-              : `${details.length} warning${details.length === 1 ? '' : 's'}`,
+              ? message('canvas.hover.badge.errors', { count: details.length })
+              : message('canvas.hover.badge.warnings', { count: details.length }),
             detail: details,
           }
         }
