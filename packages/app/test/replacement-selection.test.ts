@@ -76,7 +76,7 @@ function fixture(
   const store = new DocumentStore(document, coreCommandRegistry())
   const replace = (selected: readonly string[], target: NodeSchema) => {
     const selection = new Set(selected)
-    const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type))
+    const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type), store.doc)
     const invocation = replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
     expect(invocation).toBeDefined()
     const outcome = store.dispatch(invocation!)
@@ -97,6 +97,81 @@ function fixture(
 }
 
 describe('replace a node or selection', () => {
+  it.each(['input', 'output'] as const)('removes incompatible exposed %s rows and every caller wire in one undo', (direction) => {
+    const group: BodyRow = {
+      kind: 'group',
+      id: 'images',
+      value: direction === 'input' ? input('image', 'IMAGE') : output('image', 'IMAGE'),
+      keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      grows: 'button',
+      minMembers: 0,
+    }
+    const old = schema('old', [group])
+    const target = schema('target', [])
+    const remote = schema('remote', [input('in', 'IMAGE'), output('out', 'IMAGE')])
+    const endpoint = { node: 'first', port: 'publicImages.image8' }
+    const other = { node: 'remote', port: direction === 'input' ? 'out' : 'in' }
+    const test = fixture(
+      [old, target, remote],
+      { old: 'old' },
+      [],
+      {
+        nodes: { old: { id: 'old', type: 'old', values: { saved: 'old' }, dynamic: { images: { members: ['image7'], seq: 8 } } } },
+        boundary: {
+          body: [
+            {
+              kind: direction,
+              id: 'publicImages',
+              displayName: 'Public images',
+              binds: { kind: 'construct', node: 'old', port: 'images' },
+            },
+          ],
+        },
+      },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Two callers',
+            nextOrdinal: 0,
+            nodes: {
+              first: { id: 'first', type: '#g0', values: {}, dynamic: { publicImages: { members: ['image8'], seq: 9 } } },
+              second: { id: 'second', type: '#g0', values: {}, dynamic: { publicImages: { members: ['image8'], seq: 9 } } },
+              remote: { id: 'remote', type: 'remote', values: {} },
+              other: { id: 'other', type: 'remote', values: {} },
+            },
+            links: {
+              direct: { id: 'direct', from: direction === 'input' ? other : endpoint, to: direction === 'input' ? endpoint : other },
+            },
+            nets: {
+              empty: { id: 'empty', name: 'Unconnected image', source: direction === 'input' ? other : endpoint, sinks: [] },
+              named: {
+                id: 'named',
+                name: 'Named image',
+                source: direction === 'input' ? other : { ...endpoint, node: 'second' },
+                sinks: [direction === 'input' ? { ...endpoint, node: 'second' } : { ...other, node: 'other' }],
+              },
+            },
+            reroutes: {},
+          },
+        },
+      },
+    )
+    const beforeParent = test.document.graphs.parent!
+    const plan = test.replace(['old'], target)
+    expect(plan.rowLosses).toHaveLength(1)
+    expect(plan.callerLosses.map(({ wire }) => wire.netId ?? wire.id).sort()).toEqual(['direct', 'named'])
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+    expect(test.store.doc.graphs.parent!.links).toEqual({})
+    if (direction === 'input') {
+      expect(test.store.doc.graphs.parent!.nets.named!.sinks).toEqual([])
+      expect(test.store.doc.graphs.parent!.nets.empty).toEqual(beforeParent.nets.empty)
+    } else expect(test.store.doc.graphs.parent!.nets).toEqual({})
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(beforeParent)
+  })
+
   it.each(
     (['input', 'output'] as const).flatMap((direction) =>
       [false, true].flatMap((constrained) =>
@@ -202,8 +277,13 @@ describe('replace a node or selection', () => {
       },
     )
     const selection = new Set(['old'])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, (type) =>
-      [source, old, target].find((schema) => schema.type === type),
+    const plan = replacementSlotMappings(
+      test.scene(test.document),
+      selection,
+      target,
+      test.document.graphs.g0!,
+      (type) => [source, old, target].find((schema) => schema.type === type),
+      test.document,
     )
     const outcome = test.store.dispatch(
       replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)!,
@@ -277,12 +357,7 @@ describe('replace a node or selection', () => {
     expect(test.replace(['old'], target).losses).toEqual([])
     const after = test.store.doc.graphs.g0!
     expect(after.boundary!.body).toEqual([
-      {
-        kind: direction,
-        id: 'publicImages',
-        displayName: 'Public images',
-        binds: { kind: 'construct', node: 'n100', port: targetPort },
-      },
+      { kind: direction, id: 'publicImages', displayName: 'Public images', binds: { kind: 'construct', node: 'n100', port: targetPort } },
     ])
     expect(after.nodes.n100!.dynamic![targetPort]).toEqual({ members: ['image7'], seq: 8 })
     if (nested) expect(after.nodes.n100!.dynamic!.batches).toEqual(dynamic.batches)
@@ -298,7 +373,14 @@ describe('replace a node or selection', () => {
     test.undo()
     const selection = new Set(['old'])
     const replay = new DocumentStore(test.document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
-    const sharedPlan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve)
+    const sharedPlan = replacementSlotMappings(
+      test.scene(test.document),
+      selection,
+      target,
+      test.document.graphs.g0!,
+      resolve,
+      test.document,
+    )
     const invocation = replacementSelectionInvocation(
       test.document.graphs.g0!,
       selection,
@@ -322,11 +404,10 @@ describe('replace a node or selection', () => {
     expect(replay.doc.graphs.g0!.boundary).toEqual(test.document.graphs.g0!.boundary)
     expect(replay.doc.graphs.g0!.links).toEqual(test.document.graphs.g0!.links)
     const incompatible = schema('incompatible', [{ ...group, value: input('image', 'MASK') }])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, incompatible, test.document.graphs.g0!, resolve)
-    expect(
-      replacementSelectionInvocation(test.document.graphs.g0!, selection, incompatible, 'n100', { x: 80, y: 130 }, plan),
-    ).toBeUndefined()
-    expect(test.store.canUndo).toBe(false)
+    const plan = test.replace(['old'], incompatible)
+    expect(plan.rowLosses).toEqual([{ side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'publicImages', label: 'Public images' }])
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+    test.undo()
   })
 
   it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {
@@ -478,9 +559,7 @@ describe('replace a node or selection', () => {
 
   it('replaces an unwired node with its own kind using fresh defaults and restores its saved values with one undo', () => {
     const old = schema('old', [{ ...input('strength', 'FLOAT'), widget: { widgetType: 'FLOAT', options: {}, default: 0.5 } }])
-    const test = fixture([old], { old: 'old' }, [], {
-      nodes: { old: { id: 'old', type: 'old', values: { strength: 0.9 } } },
-    })
+    const test = fixture([old], { old: 'old' }, [], { nodes: { old: { id: 'old', type: 'old', values: { strength: 0.9 } } } })
     expect(test.replace(['old'], old).losses).toEqual([])
     expect(Object.keys(test.store.doc.graphs.g0!.nodes)).toEqual(['n100'])
     expect(test.store.doc.graphs.g0!.nodes.n100!.values).toEqual({ strength: 0.5 })
@@ -533,8 +612,13 @@ describe('replace a node or selection', () => {
     ])
     if (mode === 'oscillating' || mode === 'chain') {
       const selection = new Set(['old'])
-      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, (type) =>
-        [image, mask, old, target].find((schema) => schema.type === type),
+      const plan = replacementSlotMappings(
+        test.scene(test.document),
+        selection,
+        target,
+        test.document.graphs.g0!,
+        (type) => [image, mask, old, target].find((schema) => schema.type === type),
+        test.document,
       )
       expect(plan.stable).toBe(false)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()

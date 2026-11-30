@@ -11,6 +11,7 @@ import {
   constructShapeKey,
   DEFAULT_ELAB_BUDGET,
   defaultValuesOf,
+  documentResolver,
   elaborateInterface,
   initialDynamicStateOf,
   isPortEndpoint,
@@ -26,12 +27,14 @@ import {
   type ElaboratedOutput,
   type GraphDef,
   type Json,
+  type LinkEndpoint,
   type NodeSchema,
   type PortRef,
   type SchemaResolver,
   type TypeExpr,
+  type WorkflowDocument,
 } from '@dinkster/core'
-import { sceneEndId, type Scene, type SceneLink, type SceneLinkEnd } from '@dinkster/canvas'
+import { buildScene, defaultTokens, netDeliveryLinkId, sceneEndId, type Scene, type SceneLink, type SceneLinkEnd } from '@dinkster/canvas'
 
 function replacementBoundaryWires(links: readonly SceneLink[], selection: ReadonlySet<string>): readonly SceneLink[] {
   const incoming = new Map<string, SceneLink[]>()
@@ -66,10 +69,7 @@ function replacementBoundaryWires(links: readonly SceneLink[], selection: Readon
 export function replacementSearchRequirements(
   scene: Pick<Scene, 'links'>,
   selection: ReadonlySet<string>,
-): {
-  readonly initialInputTypes: readonly string[]
-  readonly initialOutputTypes: readonly string[]
-} {
+): { readonly initialInputTypes: readonly string[]; readonly initialOutputTypes: readonly string[] } {
   const inputs = new Set<string>()
   const outputs = new Set<string>()
   for (const link of replacementBoundaryWires(scene.links, selection)) {
@@ -118,19 +118,21 @@ function replacementConstructMappings(
   selection: ReadonlySet<string>,
   schema: NodeSchema,
   resolve: (type: string) => NodeSchema | undefined,
-): readonly ReplacementConstructMapping[] | undefined {
+): { mappings: readonly ReplacementConstructMapping[]; losses: readonly { side: 'inputs' | 'outputs'; itemId: string; label: string }[] } {
   const mappings: ReplacementConstructMapping[] = []
+  const losses: { side: 'inputs' | 'outputs'; itemId: string; label: string }[] = []
   for (const side of ['inputs', 'outputs'] as const) {
     for (const item of boundaryItems(graph.boundary, side)) {
-      // A shared construct must retain all its deliveries, not just its primary.
-      if (item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node))) return undefined
       const binding = item.binds
       if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
       const previous = resolve(graph.nodes[binding.node]!.type)
       const direction = side === 'inputs' ? 'input' : 'output'
       const before = previous && resolveBoundaryRoute(previous, binding, direction)
       const beforeRow = before?.ok ? constructRowOf(before.route) : undefined
-      if (!before?.ok || beforeRow === undefined) return undefined
+      if (!before?.ok || beforeRow === undefined) {
+        losses.push({ side, itemId: item.id, label: item.displayName ?? item.id })
+        continue
+      }
       const candidates = [
         binding.port,
         ...(!binding.port.includes('.')
@@ -155,11 +157,11 @@ function replacementConstructMappings(
           canonicalJson(before.route.hops as unknown as Json) === canonicalJson(after.route.hops as unknown as Json)
         )
       })
-      if (target === undefined) return undefined
-      mappings.push({ side, itemId: item.id, node: binding.node, port: binding.port, target })
+      if (target === undefined) losses.push({ side, itemId: item.id, label: item.displayName ?? item.id })
+      else mappings.push({ side, itemId: item.id, node: binding.node, port: binding.port, target })
     }
   }
-  return mappings
+  return { mappings, losses }
 }
 
 /** Match the fresh node's real pins, keeping an old output's entire fan-out together. */
@@ -169,17 +171,82 @@ export function replacementSlotMappings(
   schema: NodeSchema,
   graph: GraphDef,
   resolve: SchemaResolver,
+  document: WorkflowDocument,
 ): {
   readonly mappings: readonly ReplacementSlotMapping[]
   readonly losses: readonly SceneLink[]
   readonly dynamic: Readonly<Record<string, DynamicPortState>>
-  readonly constructs: readonly ReplacementConstructMapping[] | undefined
+  readonly constructs: readonly ReplacementConstructMapping[]
+  readonly rowLosses: readonly { readonly side: 'inputs' | 'outputs'; readonly itemId: string; readonly label: string }[]
+  readonly callerNets: readonly { readonly graphId: string; readonly netId: string }[]
+  readonly callerLosses: readonly {
+    readonly graphId: string
+    readonly scene: Scene
+    readonly wire: SceneLink
+    readonly incoming: boolean
+  }[]
   readonly stable: boolean
 } {
   const values = defaultValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
-  const constructs = replacementConstructMappings(graph, selection, schema, resolve)
-  for (const mapping of constructs ?? []) {
+  const { mappings: constructs, losses: rowLosses } = replacementConstructMappings(graph, selection, schema, resolve)
+  const callerNets: { graphId: string; netId: string }[] = []
+  const callerLosses: { graphId: string; scene: Scene; wire: SceneLink; incoming: boolean }[] = []
+  for (const caller of rowLosses.length === 0 ? [] : Object.values(document.graphs)) {
+    const callers = new Set(
+      Object.values(caller.nodes)
+        .filter((node) => node.type === `#${graph.id}`)
+        .map((node) => node.id as string),
+    )
+    if (callers.size === 0) continue
+    for (const net of Object.values(caller.nets)) {
+      if (
+        callers.has(net.source.node) &&
+        rowLosses.some((row) => row.side === 'outputs' && (net.source.port === row.itemId || net.source.port.startsWith(`${row.itemId}.`)))
+      )
+        callerNets.push({ graphId: caller.id, netId: net.id })
+    }
+    const callerScene = buildScene({
+      document,
+      graphId: caller.id,
+      resolve: documentResolver(document, resolve),
+      tokens: defaultTokens,
+      measure: (text) => text.length * 6,
+      widgetMeasure: () => undefined,
+    })
+    const endOf = (end: LinkEndpoint): SceneLinkEnd =>
+      'reroute' in end
+        ? { kind: 'reroute', reroute: end.reroute }
+        : isWidgetTapRef(end)
+          ? { kind: 'widgetTap', node: end.node, input: end.tap }
+          : { kind: 'port', node: end.node, port: end.port }
+    const stored = [
+      ...Object.values(caller.links),
+      ...Object.values(caller.nets).flatMap((net) =>
+        net.sinks.map((to, index) => ({ id: netDeliveryLinkId(net.id, index), netId: net.id, from: net.source, to })),
+      ),
+    ]
+    for (const delivery of stored) {
+      const wire: SceneLink = callerScene.links.find((wire) => wire.id === delivery.id) ?? {
+        ...delivery,
+        from: endOf(delivery.from),
+        to: endOf(delivery.to),
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0,
+      }
+      const loses = (side: 'inputs' | 'outputs') =>
+        rowLosses.some((row) => {
+          if (row.side !== side) return false
+          const end = row.side === 'inputs' ? wire.to : wire.from
+          return end.kind === 'port' && callers.has(end.node) && (end.port === row.itemId || end.port.startsWith(`${row.itemId}.`))
+        })
+      const outgoing = loses('outputs')
+      if (outgoing || loses('inputs')) callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: !outgoing })
+    }
+  }
+  for (const mapping of constructs) {
     for (const [path, state] of Object.entries(graph.nodes[mapping.node]!.dynamic ?? {})) {
       if (path === mapping.port || path.startsWith(`${mapping.port}.`)) {
         dynamic[mapping.target + path.slice(mapping.port.length)] = state
@@ -192,7 +259,19 @@ export function replacementSlotMappings(
   const losses: SceneLink[] = []
   const connectedInputs = new Set<string>()
   const connectedOutputs = new Set<string>()
-  const wires = replacementBoundaryWires(scene.links, selection)
+  const wires = replacementBoundaryWires(scene.links, selection).filter(
+    (wire) =>
+      !rowLosses.some((row) => {
+        const end = row.side === 'inputs' ? wire.from : wire.to
+        return (
+          (end.kind === 'boundary' && end.side === row.side && end.item === row.itemId) ||
+          [wire.effectiveIdentity, ...(wire.effectiveIdentities ?? [])].some(
+            (identity) =>
+              identity?.kind === 'parentLeg' && identity.route.some((leg) => leg.graph === graph.id && leg.boundaryId === row.itemId),
+          )
+        )
+      }),
+  )
   const adjacent = new Map<string, Set<string>>()
   const connect = (a: string, b: string) => {
     adjacent.set(a, (adjacent.get(a) ?? new Set()).add(b))
@@ -554,10 +633,7 @@ export function replacementSlotMappings(
       const final = elaborateInterface(
         schema,
         { values, dynamic },
-        {
-          isInputConnected: (port: string) => connectedInputs.has(port),
-          isOutputConnected: (port: string) => connectedOutputs.has(port),
-        },
+        { isInputConnected: (port: string) => connectedInputs.has(port), isOutputConnected: (port: string) => connectedOutputs.has(port) },
       )
       stable =
         !final.diagnostics.some((item) => item.severity === 'error') &&
@@ -565,7 +641,20 @@ export function replacementSlotMappings(
       break
     }
   }
-  return { mappings, losses, dynamic, constructs, stable }
+  return {
+    mappings,
+    losses,
+    dynamic,
+    constructs,
+    rowLosses,
+    callerNets,
+    callerLosses,
+    stable:
+      stable &&
+      !boundaryItems(graph.boundary, 'inputs').some((item) =>
+        item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node)),
+      ),
+  }
 }
 
 /** Rewire before deleting the old nodes so deletion only removes unmapped and internal wires. */
@@ -578,7 +667,7 @@ export function replacementSelectionInvocation(
   plan: ReturnType<typeof replacementSlotMappings>,
 ): CommandInvocation | undefined {
   const graphId = graph.id
-  if (plan.constructs === undefined || !plan.stable) return undefined
+  if (!plan.stable) return undefined
   const invocations: CommandInvocation[] = [
     {
       command: 'node.add',
@@ -597,6 +686,22 @@ export function replacementSelectionInvocation(
       }),
     ),
   ]
+  const removedCallerNets = new Set<string>()
+  for (const { graphId, netId } of plan.callerNets) {
+    removedCallerNets.add(`${graphId}:${netId}`)
+    invocations.push({ command: 'net.remove', params: { graphId, netId } })
+  }
+  for (const { graphId: callerGraph, wire, incoming } of plan.callerLosses) {
+    if (wire.boundary) continue
+    if (wire.netId !== undefined && removedCallerNets.has(`${callerGraph}:${wire.netId}`)) continue
+    if (wire.netId === undefined) invocations.push({ command: 'graph.deleteItems', params: { graphId: callerGraph, linkIds: [wire.id] } })
+    else if (incoming && wire.to.kind === 'port')
+      invocations.push({ command: 'net.disconnectInput', params: { graphId: callerGraph, to: { node: wire.to.node, port: wire.to.port } } })
+    else if (!removedCallerNets.has(`${callerGraph}:${wire.netId}`)) {
+      removedCallerNets.add(`${callerGraph}:${wire.netId}`)
+      invocations.push({ command: 'net.remove', params: { graphId: callerGraph, netId: wire.netId } })
+    }
+  }
   const rebound = new Set<string>()
   for (const mapping of plan.mappings) {
     const endpoint = { node: nodeId, port: mapping.target }
@@ -604,14 +709,7 @@ export function replacementSelectionInvocation(
     if (mapping.direction === 'input') {
       for (const wire of direct) invocations.push({ command: 'link.rewire', params: { graphId, linkId: wire.id, to: endpoint } })
     } else if (direct.length > 0)
-      invocations.push({
-        command: 'link.rewireSource',
-        params: {
-          graphId,
-          linkIds: direct.map((wire) => wire.id),
-          from: endpoint,
-        },
-      })
+      invocations.push({ command: 'link.rewireSource', params: { graphId, linkIds: direct.map((wire) => wire.id), from: endpoint } })
     for (const netId of new Set(mapping.wires.flatMap((wire) => (wire.netId === undefined ? [] : [wire.netId])))) {
       invocations.push(
         mapping.direction === 'input'
@@ -652,13 +750,7 @@ export function replacementSelectionInvocation(
       if (binding.kind !== 'port' || !selection.has(binding.node)) continue
       invocations.push({
         command: 'boundary.unbind',
-        params: {
-          graphId,
-          side: 'inputs',
-          itemId: item.id,
-          node: binding.node,
-          port: binding.port,
-        },
+        params: { graphId, side: 'inputs', itemId: item.id, node: binding.node, port: binding.port },
       })
     }
   }

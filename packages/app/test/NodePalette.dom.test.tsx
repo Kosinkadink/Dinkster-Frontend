@@ -53,21 +53,26 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
-  it('lists lossless replacements first while keeping lossy results immediately choosable with named losses', () => {
+  it.each([
+    [1, 0, 'loses 1 wire'], [0, 1, 'loses 1 subgraph row'], [2, 1, 'loses 2 wires and 1 subgraph row'],
+  ] as const)('lists lossless replacements first and keeps %s wire/%s row losses choosable', (wires, rowCount, summary) => {
     const lossy = entry('lossy', 'Lossy image')
     const lossless = entry('lossless', 'Lossless image')
     const commit = vi.fn()
     const view = mount(() => [lossy, lossless], {
       recent: ['lossy'], onCommit: commit,
-      replacement: { count: 2, losses: (candidate) => candidate.type === 'lossy' ? [{ label: 'detail from Load Detail' }] : [] },
+      replacement: { count: 2, losses: (candidate) => ({
+        wires: candidate.type === 'lossy' ? Array.from({ length: wires }, () => ({ label: 'detail from Load Detail' })) : [],
+        rows: candidate.type === 'lossy' && rowCount > 0 ? ['images on Blur stack'] : [],
+      }) },
     })
     try {
       expect(view.input.placeholder).toBe('Replace 2 nodes with...')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:lossless', 'entry:lossy'])
       expect(rows(view.root)[0]!.textContent).not.toContain('loses')
-      expect(rows(view.root)[1]!.textContent).toContain('loses 1 wire')
+      expect(rows(view.root)[1]!.textContent).toContain(summary)
       key(view.input, 'ArrowDown')
-      expect(document.body.querySelector('[data-testid="search-preview"]')!.textContent).toContain('detail from Load Detail')
+      expect(document.body.querySelector('[data-testid="search-preview"]')!.textContent).toContain(wires > 0 ? 'detail from Load Detail' : 'images on Blur stack')
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledWith(lossy)
     } finally { view.dispose() }

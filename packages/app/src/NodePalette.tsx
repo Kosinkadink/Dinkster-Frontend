@@ -150,11 +150,11 @@ export function NodePalette(props: {
   catalogRecovery?: JSX.Element
   replacement?: {
     readonly count: number
-    readonly losses: (entry: PaletteEntry) => readonly {
+    readonly losses: (entry: PaletteEntry) => { readonly wires: readonly {
       readonly label: string
       readonly color?: string
       readonly shape?: 'circle' | 'diamond'
-    }[]
+    }[]; readonly rows: readonly string[] }
   } | undefined
   bounds: () => { left: number; top: number; width: number; height: number }
   onCommit: (entry: PaletteEntry) => void
@@ -219,7 +219,10 @@ export function NodePalette(props: {
     })
     if (filters.text !== '') return rankSearch(filters.text, pool, (entry) => entry.fields, { limit: 200, nameOf: (entry) => entry.name })
     const recent = recentFirst(pool, (entry) => entry.type, props.recentTypes(), entries().length)
-    if (props.replacement !== undefined) return recent.sort((a, b) => Number(props.replacement!.losses(a).length > 0) - Number(props.replacement!.losses(b).length > 0))
+    if (props.replacement !== undefined) {
+      const lossy = (entry: PaletteEntry) => { const loss = props.replacement!.losses(entry); return loss.wires.length + loss.rows.length > 0 }
+      return recent.sort((a, b) => Number(lossy(a)) - Number(lossy(b)))
+    }
     const suggested = props.anchor.linkDrop === undefined ? undefined : props.anchor.suggestedNode?.type
     return suggested === undefined ? recent : [
       ...recent.filter((entry) => entry.type === suggested),
@@ -228,14 +231,16 @@ export function NodePalette(props: {
   })
   const row = (entry: PaletteEntry): ProductSearchRow => {
     const drop = props.anchor.linkDrop
+    const losses = props.replacement?.losses(entry)
     const target = drop !== undefined && entry.schema !== undefined ? autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) : undefined
     const detail = entry.install !== undefined ? message('search.notInstalled') :
       target !== undefined ? message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label }) :
         paletteEntryIdentity(entry, duplicates()).visible ?? searchPlace(entry.category)
     return {
       key: `entry:${entry.type}`, title: entry.name, detail,
-      ...(props.replacement === undefined || props.replacement.losses(entry).length === 0 ? {} : {
-        status: message('palette.replace.lossCount', { count: props.replacement.losses(entry).length }),
+      ...(losses === undefined || losses.wires.length + losses.rows.length === 0 ? {} : {
+        status: message(losses.rows.length === 0 ? 'palette.replace.lossCount' : losses.wires.length === 0 ? 'palette.replace.rowLossCount' : 'palette.replace.mixedLossCount',
+          { count: losses.wires.length, rows: losses.rows.length }),
       }),
       icon: entry.kind === 'blueprint' ? BlueprintIcon : entry.kind === 'utility' ? Wrench : PanelTop,
       ...(entry.install === undefined ? {} : { detailIcon: Download }),
@@ -432,7 +437,7 @@ export function NodePalette(props: {
         preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
             {...(props.replacement === undefined ? {} : { losses: {
-              label: message('palette.replace.loses'), wires: props.replacement.losses(entry()),
+              label: message('palette.replace.loses'), ...props.replacement.losses(entry()),
               moreLabel: (count: number) => message('palette.replace.more', { count }),
             } })}
             {...(entry().description === undefined ? {} : { description: entry().description! })}

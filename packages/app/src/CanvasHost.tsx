@@ -2542,44 +2542,49 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (plan === undefined) {
       const reg = props.app.registryForTab(owner.tab)
       plan = replacementSlotMappings(owner.scene, owner.nodeIds, entry.schema, owner.document.graphs[owner.graphId]!,
-        reg ? documentResolver(owner.document, reg.resolve) : () => undefined)
+        reg ? documentResolver(owner.document, reg.resolve) : () => undefined, owner.document)
       owner.plans.set(entry.schema, plan)
     }
     return plan
   }
   const replacementLosses = (entry: PaletteEntry) => {
     const owner = replacement()
-    if (owner === undefined) return []
-    const remoteNames = (end: SceneLinkEnd, incoming: boolean, visited = new Set<string>()): string[] => {
+    const plan = replacementPlan(entry)
+    if (owner === undefined || plan === undefined) return { wires: [], rows: [] }
+    const remoteNames = (scene: Scene, end: SceneLinkEnd, incoming: boolean, visited = new Set<string>()): string[] => {
       if (end.kind === 'reroute') {
         if (visited.has(end.reroute)) return []
         const next = new Set([...visited, end.reroute])
-        return owner.scene.links.flatMap((wire) => {
+        return scene.links.flatMap((wire) => {
           const adjacent = incoming ? wire.to : wire.from
           return adjacent.kind === 'reroute' && adjacent.reroute === end.reroute
-            ? remoteNames(incoming ? wire.from : wire.to, incoming, next) : []
+            ? remoteNames(scene, incoming ? wire.from : wire.to, incoming, next) : []
         })
       }
-      if (owner.nodeIds.has(sceneEndId(end))) return []
-      return [owner.scene.nodes.find((node) => node.id === sceneEndId(end))?.layout.title ??
+      return [scene.nodes.find((node) => node.id === sceneEndId(end))?.layout.title ??
         (end.kind === 'boundary' ? message(end.side === 'inputs' ? 'palette.ports.inputs' : 'palette.ports.outputs') : sceneEndId(end))]
     }
-    return replacementPlan(entry)?.losses.map((wire) => {
-      const incoming = owner!.nodeIds.has(sceneEndId(wire.to))
+    const wires = [
+      ...plan.losses.map((wire) => ({ wire, scene: owner.scene, incoming: owner.nodeIds.has(sceneEndId(wire.to)) })),
+      ...plan.callerLosses,
+    ].map(({ wire, scene, incoming }) => {
       const local = incoming ? wire.to : wire.from
       const remote = incoming ? wire.from : wire.to
       const port = local.kind === 'port' ? local.port : local.kind === 'widgetTap' ? local.input : ''
-      const item = owner!.scene.nodes.find((node) => node.id === sceneEndId(local))?.elaborated?.items.find(
+      const item = scene.nodes.find((node) => node.id === sceneEndId(local))?.elaborated?.items.find(
         (item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port,
       )
       const slot = item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : port
-      const node = [...new Set(remoteNames(remote, incoming))].join(', ') || sceneEndId(remote)
+      const node = [...new Set(remoteNames(scene, remote, incoming))].join(', ') || sceneEndId(remote)
       const type = incoming ? wire.fromType : wire.toType ?? wire.fromType
       const paint = type === undefined ? undefined : presentedType(defaultTokens, type)
       return { label: message(incoming ? 'palette.replace.incoming' : 'palette.replace.outgoing', { slot, node }),
         ...(paint === undefined ? {} : { color: paint.color }),
         shape: type !== undefined && cardinalityOf(type) === 'list' ? 'diamond' as const : 'circle' as const }
-    }) ?? []
+    })
+    return { wires, rows: plan.rowLosses.map((row) => message('palette.replace.row', {
+      row: row.label, node: owner.document.graphs[owner.graphId]!.name,
+    })) }
   }
   const searchCatalog = useSignal(props.app.searchCatalog)
   createEffect(on(() => palette() !== undefined, (open) => {
@@ -4796,9 +4801,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
         { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
       if (invocation === undefined) {
-        showGestureRefusal([plan.stable
-          ? diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))
-          : diag('warning', 'validation', 'replacement.unstable', message('canvas.editRefused'))])
+        showGestureRefusal([diag('warning', 'validation', 'replacement.unstable', message('canvas.editRefused'))])
         return
       }
       const target = captureLifecycleTarget(tab, graphId)
@@ -4812,7 +4815,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!target.isCurrent() || tab.store !== store || store.doc !== outcome.doc) return
         if (selectionIntentVersion === selectionVersion) target.selectNodes([nodeId])
         const revision = store.revision
-        if (plan.losses.length > 0) props.app.showTransientStatus(message('palette.replace.removed', { count: plan.losses.length }), {
+        const wireCount = plan.losses.length + plan.callerLosses.length
+        if (wireCount + plan.rowLosses.length > 0) props.app.showTransientStatus(message(
+          plan.rowLosses.length === 0 ? 'palette.replace.removed' : wireCount === 0 ? 'palette.replace.rowsRemoved' : 'palette.replace.mixedRemoved', {
+          count: wireCount, rows: plan.rowLosses.length,
+        }), {
           tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
             if (tab.execution === undefined && tab.store === store && store.revision === revision && activeTab() === tab && currentGraphId(tab) === graphId &&
               (viewInstancePath(tab) ?? []).join('/') === owner.pathKey && store.undo()) controller.setSelection([...nodeIds])
