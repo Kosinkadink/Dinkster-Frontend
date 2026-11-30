@@ -159,7 +159,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = true
@@ -171,7 +172,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
@@ -256,6 +258,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   let stableUsage = new Promise<Response>((resolve) => { finishStableUsage = resolve })
   let count: number | null = 23
   let usageUnavailable = false
+  let usageDenied = false
   let size: number | null = 3 * 1024 ** 3
   let sizeUnavailable = false
   let nightlyUnavailable = false
@@ -266,7 +269,7 @@ it('keeps recorded facts with their selected installation through late replies, 
       expect([...url.searchParams.keys()]).toEqual(['root'])
       if (url.searchParams.get('root') === stable.root) return stableUsage
       return usageUnavailable
-        ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: 503 })
+        ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, projects: count })
     }
     if (url.pathname.endsWith('/space')) {
@@ -331,7 +334,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(document.body.textContent).toContain('Selected snapshot cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+  expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
   expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
   nightlyUnavailable = false
   noBuild = true
@@ -352,18 +356,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(facts().textContent).toContain('Could not measure installation size.')
-  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
   expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
     && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
-  expect(facts().textContent).not.toContain('Not known')
+  expect(facts().textContent).toContain('Not known')
   sizeUnavailable = false
   size = 2 * 1024 ** 3
-  ;[...facts().querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
@@ -375,7 +378,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage.')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage')
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
   const replayed: RequestFailure[] = []
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
@@ -384,16 +387,21 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
-  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
   usageUnavailable = false
   count = 1
-  ;[...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(summary().textContent).toContain('Used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
   expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
+  usageUnavailable = true
+  usageDenied = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+  expect(document.querySelector('[role="alert"] button')).toBeNull()
+  expect(facts().textContent).toContain('2 GB')
   dispose()
 })
 
@@ -592,7 +600,8 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Snapshot cannot report pack requests')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read installed pack requests')
+  expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -1507,7 +1516,8 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(document.querySelector('dialog')!.textContent).toContain('History cannot be read.')
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Could not load restore alternatives')
+    expect(document.querySelector('dialog')!.textContent).not.toContain('History cannot be read.')
     expect(button('Apply restore')!.disabled).toBe(true)
     mode = 'empty'; button('Try again')!.click(); await settle()
     expect(document.querySelector('dialog')!.textContent).toContain('Nothing can be applied.')

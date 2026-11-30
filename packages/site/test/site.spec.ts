@@ -70,6 +70,30 @@ async function open(
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
+  await open(page)
+  const fail = async (status = 503) => page.evaluate(async (status) => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => { throw Object.assign(new Error('Server details'), { status }) })
+  }, status)
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('account-first-failure.png') })
+  await page.evaluate(async () => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => current.model)
+  })
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await page.screenshot({ path: testInfo.outputPath('account-refresh-failure.png') })
+  await fail(403)
+  await expect(page.getByRole('alert')).toHaveText('Could not load account. You do not have access.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+})
+
 test('captures reject missing product fonts rather than saving fallback pixels', async ({
   page,
 }) => {

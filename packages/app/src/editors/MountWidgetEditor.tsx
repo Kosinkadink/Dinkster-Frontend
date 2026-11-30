@@ -4,7 +4,8 @@ import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
 import { ProductSelect } from '../ProductSelect.js'
 import { useAppMessage } from '../locale.js'
-import { failureMessage } from '../request-failure.js'
+import { pageLoadFailure } from '../request-failure.js'
+import { ProductPanelMessage } from '@dinkster/ui'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 
 const MountImplementation: Component<WidgetEditorImplementationProps> = (props) => {
@@ -21,7 +22,7 @@ const MountImplementation: Component<WidgetEditorImplementationProps> = (props) 
     void backend.connection.fetchMountSettings().then((value) => {
       if (live) setSettings(value)
     }).catch((reason: unknown) => {
-      if (live) setError(failureMessage(reason, message('request.storageLoadFailed')))
+      if (live) setError(pageLoadFailure(reason, message('request.storageLoadFailed')).message)
     })
   } else setError(message('mountWidget.error'))
 
@@ -40,7 +41,7 @@ const MountImplementation: Component<WidgetEditorImplementationProps> = (props) 
   return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover" data-testid="mount-widget-editor" data-mounts={settings() ? 'ready' : error() ? 'error' : 'loading'} role="dialog" aria-label={ed.label}>
     <props.header type="MOUNT" />
     <Show when={!settings() && !error()}><ProductNotice tone="status">{message('mountWidget.loading')}</ProductNotice></Show>
-    <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
+    <Show when={error()}>{(detail) => <ProductPanelMessage tone="error" message={detail()} />}</Show>
     <ProductField controlId="mount-widget-choice" label={ed.label} layout="compact">
       <ProductSelect id="mount-widget-choice" testId="mount-widget-choice" ariaLabel={ed.label} selectedId={selected()} options={options()} onSelect={(option) => setSelected(option.value)} />
     </ProductField>

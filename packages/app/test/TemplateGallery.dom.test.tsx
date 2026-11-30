@@ -346,7 +346,7 @@ describe('TemplatesPage', () => {
     }, host)
     try {
       for (const next of ['settings', undefined] as const) {
-        await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load templates. The engine reported an error.'))
+        await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load templates Try again'))
         expect(host.textContent).not.toContain('GET /api/')
         expect(host.textContent).not.toContain('No templates yet')
         expect(host.querySelector('.dinkster-template-filter')).toBeNull()

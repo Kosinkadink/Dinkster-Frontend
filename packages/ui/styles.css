@@ -420,7 +420,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-panel-message[data-kind='warning'] > .dinkster-icon { color: var(--dinkster-warning-foreground); }
 .dinkster-panel-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-panel-message-copy { min-width: 0; overflow-wrap: anywhere; }
-.dinkster-panel-message-copy > .dinkster-text-button { display: inline; margin-inline-start: var(--dinkster-space-4); color: inherit; font: inherit; white-space: normal; }
+.dinkster-panel-message-gap { word-spacing: var(--dinkster-space-4); }
+.dinkster-panel-message-copy > .dinkster-text-button { display: inline; color: inherit; font: inherit; white-space: normal; }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
 .dinkster-toast-stack { position: fixed; bottom: var(--dinkster-space-12); left: var(--dinkster-space-12); z-index: 2; display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); max-width: calc(100% - var(--dinkster-space-24)); max-height: calc(100% - var(--dinkster-space-24)); pointer-events: none; }
@@ -1949,6 +1950,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-templates-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--dinkster-space-16) var(--dinkster-space-12) 0 var(--dinkster-space-8); }
 .dinkster-templates-main > .dinkster-page-load { flex: 1; height: auto; }
 .dinkster-templates-main > .dinkster-page-load > .dinkster-page-load-content { grid-template-columns: minmax(0, 1fr); min-height: 100%; }
+.dinkster-templates-main > .dinkster-page-load > .dinkster-page-load-content > .dinkster-panel-message { margin-inline: var(--dinkster-space-8); }
 .dinkster-templates[data-empty='true'] .dinkster-page-load-content { display: flex; flex-direction: column; }
 .dinkster-templates[data-empty='true'] .dinkster-page-load-answer { flex: 1; }
 .dinkster-templates-main .dinkster-page-load-answer { display: flex; flex-direction: column; }

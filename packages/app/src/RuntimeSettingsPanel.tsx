@@ -1,6 +1,6 @@
 import { createEffect, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { LockKeyhole } from 'lucide-solid'
-import { ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -12,7 +12,7 @@ import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } fro
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage, failureReason } from './request-failure.js'
+import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 
 type SettingsConnection = Pick<DinksterConnection, 'fetchRuntimeSettings' | 'updateRuntimeSetting'>
 
@@ -336,23 +336,23 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
   const [loading, setLoading] = createSignal(false)
-  const [error, setError] = createSignal('')
+  const [error, setError] = createSignal<PageLoadError>()
   const [data, setData] = createSignal<RuntimeSettings>()
   let requestSequence = 0
   const invalidateLoad = (): void => {
     requestSequence += 1
     setLoading(false)
-    setError('')
+    setError(undefined)
   }
   const load = async (): Promise<void> => {
     const request = ++requestSequence
     setLoading(true)
-    setError('')
+    setError(undefined)
     try {
       const result = await props.connection.fetchRuntimeSettings()
       if (request === requestSequence) setData(result)
     } catch (cause) {
-      if (request === requestSequence) setError(failureMessage(cause, message('request.settingsLoadFailed')))
+      if (request === requestSequence) setError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
     } finally {
       if (request === requestSequence) setLoading(false)
     }
@@ -405,7 +405,8 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
           </div>
           <Show when={loading() && data() === undefined}><ProductNotice tone="status">{message('runtimeSettings.status.loading')}</ProductNotice></Show>
           <Show when={loading() && data() !== undefined}><ProductNotice tone="status">{message('runtimeSettings.status.refreshingVisible')}</ProductNotice></Show>
-          <Show when={error()}><ProductNotice tone="error">{error()}{data() !== undefined ? message('runtimeSettings.error.previousVisible') : ''}</ProductNotice></Show>
+          <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
           <Show when={data()}>{(settings) => (
             <>
             <Show when={categories().length === 0}><ProductNotice tone="info">{message('runtimeSettings.state.empty')}</ProductNotice></Show>
@@ -439,7 +440,8 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
     </section>}>
       <section class="dinkster-stack" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
         <Show when={loading()}><p class="dinkster-settings-note" role="status">{message('runtimeSettings.status.loading')}</p></Show>
-        <Show when={error()}><p class="dinkster-field-error" role="alert">{error()}</p></Show>
+        <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
         <Show when={data()}>
           <Show when={categories().length === 0}><p class="dinkster-settings-note">{message('runtimeSettings.state.empty')}</p></Show>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
