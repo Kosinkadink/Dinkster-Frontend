@@ -29,7 +29,9 @@ describe('EngineRunControl', () => {
     const restart = vi.fn(async () => undefined)
     const { root, setStatus, button } = mount({ protocol: 1, state: 'stopped' }, restart)
     for (const [reason, detail, heading] of [
-      [{ code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }, 'pack sandbox unavailable: bubblewrap is missing', 'This installation could not start because sandbox support is unavailable.'],
+      [{ code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }, 'pack sandbox unavailable: bubblewrap is missing', 'Pack sandboxing is not available: bubblewrap is missing.'],
+      [{ code: 'sandbox-unavailable', detail: 'bubblewrap is missing.' }, undefined, 'Pack sandboxing is not available: bubblewrap is missing.'],
+      [{ code: 'sandbox-unavailable' }, undefined, 'Pack sandboxing is not available.'],
       [undefined, 'engine exited with code 7', 'Engine exited with code 7'],
       [{ code: 'unknown-failure', detail: 'bubblewrap is missing' }, 'connection refused', 'Connection refused'],
       [undefined, 'pack sandbox unavailable: unknown error', 'Pack sandbox unavailable: unknown error'],
@@ -44,7 +46,7 @@ describe('EngineRunControl', () => {
       button('Engine failed').click()
       expect(root.querySelector('[role="dialog"] strong')?.textContent).toBe(heading)
       if (reason?.code === 'sandbox-unavailable') {
-        expect(root.querySelector('[role="dialog"] p')?.textContent).toBe('Sandboxing is enabled for this installation. bubblewrap is missing')
+        expect(root.querySelector('[role="dialog"] p')?.textContent).toBe('This installation does not start until this is fixed or the sandbox is turned off.')
       } else {
         expect(root.querySelector('[role="dialog"] p')).toBeNull()
       }
