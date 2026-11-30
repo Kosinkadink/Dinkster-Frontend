@@ -124,8 +124,7 @@ export function UniversalSearch(props: { app: AppState }) {
   const currentRef = () => refs().get(currentKey() ?? '')
   const hostAction = (item: SearchResult): SearchHostAction | undefined => item.action.kind === 'host' ? decodeSearchHostAction(item.action) : undefined
   /** A boolean setting a row can flip in place. */
-  const switchSetting = (item: SearchResult): string | undefined => {
-    const action = hostAction(item)
+  const switchSetting = (action: SearchHostAction | undefined): string | undefined => {
     if (action?.action !== 'settings.open' || action.params.id === undefined) return undefined
     const id = action.params.id
     return props.app.settings.list().some((definition) => definition.id === id && definition.type === 'boolean') ? id : undefined
@@ -139,9 +138,9 @@ export function UniversalSearch(props: { app: AppState }) {
       return { key: ref.key, kind: 'more', title: message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) }
     }
     const { group, item } = ref
-    const setting = switchSetting(item)
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
+    const setting = switchSetting(action)
     const base: ProductSearchRow = { key: ref.key, title: item.title, ...(icon === undefined ? {} : { icon }) }
     if (group.id === 'core.commands') return { ...base, ...(item.detail === undefined ? {} : { keys: shortcutKeys(item.detail) }) }
     if (setting !== undefined) {
@@ -186,7 +185,7 @@ export function UniversalSearch(props: { app: AppState }) {
     if (action === 'blueprint.armPlacement') return message('search.hint.placeBlueprint')
     if (action === 'node.previewInstall') return message('search.hint.install')
     if (action === 'command.run' || ref.item.action.kind === 'command') return message('search.hint.run')
-    if (switchSetting(ref.item) !== undefined) return message('search.hint.change')
+    if (switchSetting(hostAction(ref.item)) !== undefined) return message('search.hint.change')
     return message('search.hint.open')
   }
   const preview = createMemo(() => {
@@ -231,7 +230,7 @@ export function UniversalSearch(props: { app: AppState }) {
       if (next !== undefined) setCurrent(keyOf(ref.group, next))
       return
     }
-    const setting = switchSetting(ref.item)
+    const setting = switchSetting(hostAction(ref.item))
     if (setting !== undefined) {
       props.app.settings.set(setting, !props.app.settings.get<boolean>(setting))
       recordSearchRecent(props.app.settings, `${ref.group.id}:${ref.item.id}`)

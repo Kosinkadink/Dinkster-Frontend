@@ -24,6 +24,14 @@ try {
   await page.getByTestId('topbar-search').click()
   const result = await page.evaluate(async () => {
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const intervals = []
+    let previous = await frame()
+    for (let index = 0; index < 10; index++) {
+      const now = await frame()
+      intervals.push(now - previous)
+      previous = now
+    }
+    const frameBudgetMs = intervals.sort((a, b) => a - b)[Math.floor(intervals.length / 2)]
     const switches = []
     const pointers = []
     for (let repeat = 0; repeat < 5; repeat++) {
@@ -46,7 +54,7 @@ try {
         await frame()
       }
     }
-    return { catalogSize: 654, switchMs: switches, pointerMs: pointers }
+    return { catalogSize: 654, frameBudgetMs, switchSyncMs: switches, pointerSyncMs: pointers }
   })
   console.log(JSON.stringify(result, null, 2))
   const input = page.getByTestId('universal-search-input')
@@ -68,8 +76,9 @@ try {
     const position = await list.evaluate(element => element.scrollTop)
     await page.mouse.move(point.x + 1, point.y)
     const selectedUnderPointer = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role=option]')?.getAttribute('aria-selected') === 'true', { x: point.x + 1, y: point.y })
-    if (!selectedUnderPointer || await list.evaluate(element => element.scrollTop) !== position) {
-      throw new Error('Pointer highlight moved the scrolled list or missed its row')
+    const nextPosition = await list.evaluate(element => element.scrollTop)
+    if (!selectedUnderPointer || nextPosition !== position) {
+      throw new Error(`Pointer highlight moved the scrolled list or missed its row: ${JSON.stringify({ viewport, position, nextPosition, selectedUnderPointer })}`)
     }
   }
   await input.fill('node 653')
