@@ -1797,7 +1797,7 @@ export function App(props: {
       </div>
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>
-        <Show when={loadError()}>{(error) => <p role="status" title={error()}>{error()}</p>}</Show>
+        <Show when={loadError()}>{(error) => <p role="status" data-tooltip-label={error()} data-tooltip-visible-label>{error()}</p>}</Show>
         <Show when={known()} fallback={<Show when={loaded()} fallback={<>
           {chosen()}
           <Show when={inspectOpen()}><div class="run-chosen-inspection" data-testid="run-inspection"><Facts /></div></Show>
@@ -4089,7 +4089,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; details?: JS
       </Show>
       <div class="outputs runs-output-thumbnails" data-chosen={props.chosen !== undefined} aria-label={`${images().length} execution images`}>
         <For each={imageGroups()} fallback={<Show when={props.chosen === undefined || (emptyState().state !== 'empty' && emptyState().state !== 'error')}>
-          <span data-state={emptyState().state} role="status" title={emptyState().detail}>{emptyState().title}</span>
+          <span data-state={emptyState().state} role="status" data-tooltip-label={emptyState().detail}>{emptyState().title}</span>
         </Show>}>
           {(group) => (
             <section class="output-iteration-group" aria-label={group.label}>

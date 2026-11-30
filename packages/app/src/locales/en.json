@@ -2871,5 +2871,11 @@
   "canvas.record.noFields": "No fields",
   "canvas.record.fieldOf": "Field of {record}",
   "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
-  "canvas.editRefused": "Cannot make that change: it is not supported here."
+  "canvas.editRefused": "Cannot make that change: it is not supported here.",
+  "videoPreview.frame": "Frame {frame}",
+  "videoPreview.frameOf": "Frame {frame} of {count}",
+  "videoPreview.frameOfAbout": "Frame {frame} of about {count}",
+  "videoPreview.frames": "{count, plural, one {# frame} other {# frames}}",
+  "videoPreview.aboutFrames": "{count, plural, one {about # frame} other {about # frames}}",
+  "videoPreview.fps": "{rate} fps"
 }

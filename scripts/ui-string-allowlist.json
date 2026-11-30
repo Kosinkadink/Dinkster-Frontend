@@ -353,21 +353,15 @@
     "attribute:aria-label:Video preview",
     "attribute:aria-label:Video preview controls",
     "attribute:data-tooltip-label:Next frame",
-    "attribute:data-tooltip-label:Play preview from its playback time, not the indexed inspection frame",
     "attribute:data-tooltip-label:Previous frame",
-    "attribute:data-tooltip-label:Reported FPS; not used to convert time and frame index",
     "attribute:label:Download preview",
     "attribute:label:Next frame",
     "attribute:label:Previous frame",
-    "text:Frame stepping starts at 0 after playback or time seek.",
     "text:Loading video...",
     "text:Next",
     "text:Preview color:",
     "text:Previous",
-    "text:Thumbnails:",
-    "text:fps",
-    "text:s",
-    "text:s"
+    "text:Thumbnails:"
   ],
   "WidgetEditorController.tsx": [
     "attribute:aria-label:Edit output descriptors"

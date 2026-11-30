@@ -5,6 +5,7 @@ import { StepBack, StepForward } from 'lucide-solid'
 import { ProductSlider } from './ProductSlider.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { failureMessage } from './request-failure.js'
+import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
 
 export function VideoPreview(props: {
@@ -17,6 +18,7 @@ export function VideoPreview(props: {
   readonly appView?: boolean
   readonly overview?: boolean
 }) {
+  const message = useAppMessage()
   let video: HTMLVideoElement | undefined
   let poster: HTMLCanvasElement | undefined
   let focused = false
@@ -47,7 +49,18 @@ export function VideoPreview(props: {
   const fps = () => inspection()?.fps
   const total = () => inspection()?.duration ?? duration()
   const lastFrame = () => inspection()?.frameCountKind === 'exact' ? (inspection()?.frameCount ?? Infinity) - 1 : Infinity
-  const frameLabel = () => indexedFrame() === undefined ? 'Frame unknown' : `Frame ${indexedFrame()}`
+  const frameLabel = () => message('videoPreview.frame', { frame: indexedFrame() ?? 0 })
+  const approximateCount = () => !['exact', 'header', 'decoded'].includes(inspection()?.frameCountKind ?? '')
+  const frameReadout = () => {
+    const count = inspection()?.frameCount
+    if (indexedFrame() !== undefined) return count === undefined ? frameLabel()
+      : message(approximateCount() ? 'videoPreview.frameOfAbout' : 'videoPreview.frameOf', { frame: indexedFrame()!, count })
+    return count === undefined ? '' : message(approximateCount() ? 'videoPreview.aboutFrames' : 'videoPreview.frames', { count })
+  }
+  const clock = (seconds: number) => {
+    const whole = Math.max(0, Math.floor(seconds))
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+  }
   const canSelectFrame = () => inspection()?.canSelectFrame === true && !busy()
   const canStep = () => canSelectFrame() && !framePending()
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
@@ -260,27 +273,20 @@ export function VideoPreview(props: {
         <ProductSlider ariaLabel="Video position" min={0} max={total()} step={0.01}
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <div class="video-preview-buttons">
-          <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} data-tooltip-label="Play preview from its playback time, not the indexed inspection frame" onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
+          <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
           {/* Pending requests use aria-disabled to retain keyboard focus. */}
           <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
           <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
           <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={key === 'muted' ? 'Mute video' : `${key === 'loop' ? 'Loop' : 'Autoplay'} video`} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{key === 'muted' ? 'Mute' : key === 'loop' ? 'Loop' : 'Auto'}</button>}</For>
         </div>
         <div class="video-preview-readout" data-testid="video-timing">
-          <Show when={indexedFrame() === undefined}>{position().toFixed(2)}s</Show>
-          <Show when={inspection()?.duration !== undefined}>{indexedFrame() === undefined ? ' / ' : ''}{total().toFixed(2)}s</Show>
-          <Show when={indexedFrame() !== undefined || inspection()?.frameCount !== undefined}>
-            {indexedFrame() === undefined || inspection()?.duration !== undefined ? ' | ' : ''}
-            <Show when={indexedFrame() !== undefined} fallback={`${inspection()?.frameCount} ${inspection()?.frameCount === 1 ? 'frame' : 'frames'}`}>{frameLabel()}</Show>
-            <Show when={indexedFrame() !== undefined && inspection()?.frameCount !== undefined}> / {inspection()?.frameCount}</Show>
-            <Show when={inspection()?.frameCountKind}>{(kind) => ` (${kind()})`}</Show>
-          </Show>
+          {clock(position())} / {clock(total())}
+          <Show when={frameReadout()}>{(label) => <> - {label()}</>}</Show>
           <Show when={fps() !== undefined}>
-            {' | '}
-            <span data-tooltip-label="Reported FPS; not used to convert time and frame index">{fps()!.toFixed(3)} fps</span>
+            {' - '}
+            <span>{message('videoPreview.fps', { rate: Number(fps()!.toFixed(3)) })}</span>
           </Show>
         </div>
-        <Show when={inspection()?.canSelectFrame}><span class="video-preview-readout">Frame stepping starts at 0 after playback or time seek.</span></Show>
         <Show when={(inspection()?.count ?? 0) > 1}>
           <div class="video-preview-navigation" aria-label="Video outputs">
             <button type="button" aria-label="Previous video" disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)}>Previous</button>
