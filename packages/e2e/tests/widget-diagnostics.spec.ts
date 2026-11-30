@@ -102,6 +102,11 @@ async function openFixture(
 }
 
 test.beforeEach(async ({ page }) => {
+  // Synthetic schemas have no account binding; a live principal must not invalidate their read.
+  await page.route('/api/account', (route) => route.fulfill({ json: {
+    available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable',
+    signedIn: false, profile: null, signIn: { state: 'idle' },
+  } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'widget-diagnostics-fixture', schemaWire: 2 }, nodes: {},
   } }))
