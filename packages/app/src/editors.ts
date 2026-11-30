@@ -16,6 +16,11 @@
 
 import type { JSX } from 'solid-js'
 import { createSignal, type EditorBinding, type Signal } from '@dinkster/core'
+import type { Tab } from './app-state.js'
+
+export function isReadOnlyTab(tab: Tab | undefined): boolean {
+  return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
+}
 
 /** The built-in node-graph editor kind. */
 export const GRAPH_EDITOR_KIND = 'graph'

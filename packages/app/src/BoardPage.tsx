@@ -124,6 +124,14 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       if (tab) props.app.setLens(tab.id, 'exposure')
     }
   }
+  const openBlueprint = async (cardId: string) => {
+    try {
+      await props.app.openBoardBlueprint(props.entry, cardId)
+    } catch (reason) {
+      if (live && props.app.activeTabId.get() === `page:board:${props.entry.id}` && props.app.boards.entries.get().includes(props.entry))
+        setError(failureMessage(reason, 'The Blueprint could not be opened.'))
+    }
+  }
   const [destination, setDestination] = createSignal<UploadDestinationChoice>({ remember: false })
   const [importing, setImporting] = createSignal<{
     files: readonly File[]; point: { x: number; y: number }; entry: BoardEntry; backend: Backend; project: string
@@ -211,7 +219,9 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       workflow: (point) => chooseCard('workflow', point), blueprint: (point) => chooseCard('blueprint', point),
     } : {}}
     card={(card, remove) => <BoardCard app={props.app} entry={props.entry} card={card()}
-      onOpen={card().source.kind === 'library' ? () => { const source = card().source; if (source.kind === 'library') void openWorkflow(source.recordId, false) } : undefined}
+      onOpen={card().source.kind === 'library'
+        ? () => { const source = card().source; if (source.kind === 'library') void openWorkflow(source.recordId, false) }
+        : () => { void openBlueprint(card().id) }}
       onChooseInputs={card().source.kind === 'library' ? () => { const source = card().source; if (source.kind === 'library') void openWorkflow(source.recordId, true) } : undefined}
       onRemove={remove} />}
     onAddMedia={(point) => { pickerPoint = point; input.click() }}

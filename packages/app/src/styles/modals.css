@@ -72,10 +72,11 @@
 .subgraph-definition-dependencies li { display: inline-flex; flex-wrap: wrap; gap: var(--dinkster-space-4); min-width: 0; padding: var(--dinkster-space-4) var(--dinkster-space-8); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); }
 .subgraph-definition-dependencies strong { font-weight: var(--dinkster-weight-regular); overflow-wrap: anywhere; }
 .subgraph-definition-none { color: var(--dinkster-text-secondary); }
-.subgraph-retained-definitions { margin-top: var(--dinkster-space-16); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
-.subgraph-retained-definitions summary { min-height: var(--dinkster-control-compact-height); margin-bottom: var(--dinkster-space-8); color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); cursor: pointer; }
-.subgraph-retained-definitions summary:hover { color: var(--dinkster-text-primary); }
-.subgraph-retained-definitions summary:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.dinkster-disclosure[data-surface='retained-definitions'] { margin-top: var(--dinkster-space-16); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
+.dinkster-disclosure[data-surface='retained-definitions'] summary { min-height: var(--dinkster-control-compact-height); margin-bottom: var(--dinkster-space-8); color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); cursor: pointer; }
+.dinkster-disclosure[data-surface='retained-definitions'] summary:hover { color: var(--dinkster-text-primary); }
+.dinkster-disclosure[data-surface='retained-definitions'] summary:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.dinkster-disclosure[data-surface='retained-definitions'] > .dinkster-stack { margin-top: 0; }
 @media (max-width: 520px) {
   .subgraph-definitions { padding: var(--dinkster-space-12); }
   .subgraph-definition-header { align-items: stretch; flex-direction: column; }

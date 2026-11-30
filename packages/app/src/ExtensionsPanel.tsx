@@ -105,7 +105,7 @@ export function ExtensionsPanel(props: { readonly host: ExtensionManagementHost 
                   />
                   <div class="extension-identity">
                     <h3>{pack().manifest.displayName ?? pack().manifest.id}</h3>
-                    <code title={pack().manifest.id}>{pack().manifest.id}</code>
+                    <code data-tooltip-label={pack().manifest.id} data-tooltip-visible-label>{pack().manifest.id}</code>
                   </div>
                   <strong class="extension-state" data-state={packState(pack())}>{stateLabel(message, packState(pack()))}</strong>
                 </div>
@@ -161,8 +161,8 @@ export function ExtensionsPanel(props: { readonly host: ExtensionManagementHost 
                                     onChange={(checked) => props.host.setContributionEnabled(contribution().decl.id, checked)}
                                   />
                                   <div class="extension-identity">
-                                    <strong title={contribution().decl.label ?? contribution().decl.id}>{contribution().decl.label ?? contribution().decl.id}</strong>
-                                    <code title={contribution().decl.id}>{contribution().decl.id}</code>
+                                    <strong data-tooltip-label={contribution().decl.label ?? contribution().decl.id} data-tooltip-visible-label>{contribution().decl.label ?? contribution().decl.id}</strong>
+                                    <code data-tooltip-label={contribution().decl.id} data-tooltip-visible-label>{contribution().decl.id}</code>
                                   </div>
                                   <span class="extension-state" data-state={state()}>{stateLabel(message, state())}</span>
                                   <Show when={contributionReason()}>{(text) => <p id={contributionReasonId} class="extension-control-reason">{text()}</p>}</Show>

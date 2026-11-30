@@ -344,7 +344,7 @@ describe('reviewed fixes', () => {
 
   it('FR15 numeric commits reject empty, whitespace, invalid, and non-finite values', () => {
     for (const raw of ['', '   ', 'abc', '1e999', 'Infinity']) {
-      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a finite number.' })
+      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a number.' })
     }
   })
 

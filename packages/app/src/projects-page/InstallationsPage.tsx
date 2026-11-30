@@ -34,6 +34,7 @@ import { createInstallationJobs, InstallationRestore } from './InstallationResto
 import { InstallationMove } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
+import { RenameDialog } from './RenameDialog.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
@@ -230,7 +231,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             {(result) => formatByteSize(result().space.allocatedBytes!)}
           </Show>
         </Show>,
-          note: space.value() && !space.error() && !space.pending()
+          note: space.value() && space.value()!.space.allocatedBytes !== null && !space.error() && !space.pending()
             ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
     ]} />}
@@ -260,6 +261,7 @@ export function InstallationsView(props: {
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
   const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
+  const [renaming, setRenaming] = createSignal<PageInstallation>()
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [engineChanging, setEngineChanging] = createSignal(false)
@@ -400,7 +402,10 @@ export function InstallationsView(props: {
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
                   actions={<Show when={actionsAvailable()}>
-                    <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[...(['update', 'check', 'cleanup'] as const).map((operation) => ({
+                    <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
+                      label: message('projects.menu.rename'),
+                      onSelect: () => setRenaming(installation()),
+                    }, 'separator', ...(['update', 'check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
                       onSelect: () => { void jobs.start({ operation, root }) },
                     })), {
@@ -438,6 +443,15 @@ export function InstallationsView(props: {
         onDismiss={() => setMoving(undefined)} />}</Show>
       <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} name={target.name} running={target.running} jobs={jobs}
         onDismiss={() => setRemoving(undefined)} />}</Show>
+      <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
+        onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
+          const response = await fetchRequest('/supervisor/installations/name', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
+          })
+          if (!response.ok) throw await requestFailure(response)
+          const found = await read()
+          await page.load(async () => found)
+        }} />}</Show>
     </ProductProjectsView>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </>

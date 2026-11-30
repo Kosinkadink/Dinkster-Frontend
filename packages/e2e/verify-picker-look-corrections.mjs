@@ -123,6 +123,29 @@ try {
         )
         assert.equal(geometry.left, 0, `${name}: dialog scrolled sideways`)
       }
+      const dock = page.getByTestId('assets-overlay')
+      if (await dock.isVisible()) {
+        const bounds = await dock.boundingBox()
+        for (const control of [
+          dock.locator('.asset-source-name'),
+          dock.locator('.search-input-shell svg').first(),
+        ]) {
+          const box = await control.boundingBox()
+          assert.ok(
+            box &&
+              box.x >= bounds.x &&
+              box.x + box.width <= bounds.x + bounds.width,
+            `${name}: mount label or search icon outside Assets dock`,
+          )
+        }
+        assert.equal(
+          await dock
+            .getByTestId('collection-panel')
+            .evaluate((element) => element.scrollLeft),
+          0,
+          `${name}: Assets dock scrolled sideways`,
+        )
+      }
       await page.screenshot({
         path: join(artifacts, `${name}-${viewport.width}.png`),
         animations: 'disabled',
