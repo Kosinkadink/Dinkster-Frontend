@@ -1746,6 +1746,26 @@ describe('steps inside a subgraph occurrence', () => {
     expect(after.graphs.g0!.nodes.first!.values[field]).toBe(17)
     const schema = documentNodeResolver(after, resolve)('g0', after.graphs.g0!.nodes.first!)!
     expect(elaborateInterface(schema, after.graphs.g0!.nodes.first!).items.some((item) => item.kind === 'button' && item.id === button)).toBe(true)
+    const forwarded = schema.body.find((row) => row.kind === 'button' && row.id === button)!
+    if (forwarded.kind !== 'button') throw new Error('forwarded button missing')
+    const { outer: _outer, promotedFrom: _forward, ...declaration } = forwarded
+    expect(declaration).toEqual(resolve('test.promoted_button')!.body.find((row) => row.kind === 'button' && row.id === 'increase'))
+    const compiledInputs = (current: WorkflowDocument, wrapped: boolean) => {
+      const result = compile({ document: current, revision: 1, resolve,
+        scope: { kind: 'partial', targets: ['first', 'second'].map((instance) => ({
+          instancePath: wrapped ? (depth === 1 ? [instance] : [instance, 'detail']).map(asNodeId) : [],
+          node: asNodeId(wrapped ? 'inner' : instance),
+        })) }, connection: asConnectionId('buttons'), schemaHash: 'buttons' })
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+      if (!result.ok) throw new Error('button inputs did not compile')
+      return ['first', 'second'].map((instance) => result.artifact.prompt[wrapped
+        ? `${instance}.${depth === 1 ? '' : 'detail.'}inner` : instance])
+    }
+    const plain = sessionOf(documentOf({ first: { type: 'test.promoted_button', values: { amount: 10, delta: 7 } },
+      second: { type: 'test.promoted_button', values: { amount: 80, delta: 7 } } }))
+    expect(await runPress(plain, target, hostOf())).toMatchObject({ kind: 'done' })
+    expect(compiledInputs(after, true)).toEqual(compiledInputs(plain.doc, false))
+    expect(compiledInputs(after, true).map((entry) => entry!.inputs)).toEqual([{ amount: 17, delta: 7 }, { amount: 80, delta: 7 }])
     expect(session.dispatch({ command: 'boundary.hideButton', params: { graphId: def.id, itemId: button } }).ok).toBe(true)
     expect(boundaryButtons(session.doc.graphs[def.id]!.boundary)).toEqual([])
     expect(boundaryItems(session.doc.graphs[def.id]!.boundary, 'inputs')).toEqual(boundaryItems(after.graphs[def.id]!.boundary, 'inputs'))
@@ -1820,6 +1840,35 @@ describe('steps inside a subgraph occurrence', () => {
     expect(await runPress(renamedReload, target, host)).toMatchObject({ kind: 'done' })
     expect(renamedReload.doc.graphs.g0!.nodes.first!.values).toEqual({ [renamedField]: 24 })
     expect(renamedReload.doc.graphs.g0!.nodes.second!.values).toEqual({ [renamedField]: 80 })
+    for (const middleValue of depth === 1 ? [undefined] : [31, undefined]) {
+      const fallbackDocument: WorkflowDocument = { ...beforeRenamedPress, graphs: { ...beforeRenamedPress.graphs,
+        g0: { ...beforeRenamedPress.graphs.g0!, nodes: { ...beforeRenamedPress.graphs.g0!.nodes,
+          first: { ...beforeRenamedPress.graphs.g0!.nodes.first!, values: {} },
+        } },
+        ...(depth === 2 ? { g2: { ...beforeRenamedPress.graphs.g2!, nodes: { ...beforeRenamedPress.graphs.g2!.nodes,
+          detail: { ...beforeRenamedPress.graphs.g2!.nodes.detail!, values: middleValue === undefined ? {} : { gain: middleValue } },
+        } } } : {}),
+      } }
+      const fallback = sessionOf(fallbackDocument)
+      const original = fallback.doc
+      expect(compiledInputs(original, true).map((entry) => entry!.inputs)).toEqual([
+        { amount: middleValue ?? 3, delta: 7 }, { amount: 80, delta: 7 },
+      ])
+      expect(await runPress(fallback, target, host)).toMatchObject({ kind: 'done' })
+      expect(fallback.doc.graphs.g0!.nodes.first!.values).toEqual({ [renamedField]: middleValue === undefined ? 10 : 38 })
+      expect(fallback.doc.graphs.g0!.nodes.second).toEqual(original.graphs.g0!.nodes.second)
+      expect(fallback.doc.graphs.g1).toEqual(original.graphs.g1)
+      if (depth === 2) expect(fallback.doc.graphs.g2).toEqual(original.graphs.g2)
+      const pressed = fallback.doc
+      expect(fallback.undo()).toBe(true)
+      expect(fallback.doc).toEqual(original)
+      expect(fallback.canUndo).toBe(false)
+      expect(fallback.redo()).toBe(true)
+      expect(fallback.doc).toEqual(pressed)
+      const loaded = loadDocument(JSON.parse(JSON.stringify(pressed)))
+      expect(loaded.document, JSON.stringify(loaded.diagnostics)).toBeDefined()
+      expect(compiledInputs(loaded.document!, true)).toEqual(compiledInputs(pressed, true))
+    }
     for (const literal of [false, true]) {
       addSchema('test.button_source', [
         { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 90 },
