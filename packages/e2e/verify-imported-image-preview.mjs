@@ -82,6 +82,14 @@ try {
         window.__dinksterTest.app.dock.setOpen('right', false)
         window.__dinksterTest.renderer.fitToScene()
       }, document)
+      const needs = page.getByRole('dialog', {
+        name: 'Project needs',
+        exact: true,
+      })
+      await expect(needs).toBeVisible()
+      state.projectNeeds = await needs.innerText()
+      await needs.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(needs).toBeHidden()
       const point = await page.waitForFunction(() => {
         const renderer = window.__dinksterTest.renderer
         const node = renderer
