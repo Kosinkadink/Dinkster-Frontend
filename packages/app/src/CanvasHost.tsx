@@ -5066,6 +5066,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (focusRequest?.focusRow !== undefined) {
             focusEditorRow({ nodeId: node.id, valueKey: focusRequest.focusRow }, { markOnly: true })
           }
+          const field = focusRequest?.openField
+          if (field !== undefined && hostFocused()) {
+            const snapshot = tab.store.doc
+            queueMicrotask(() => {
+              if (canvasEl.isConnected && activeTab() === tab && tab.store.doc === snapshot && currentGraphId(tab) === graphId &&
+                  props.app.diagnosticFocus.get() === undefined) problemBoxHost?.editField(node.id, field)
+            })
+          }
           const input = focusRequest?.openAssetInput
           const row = input === undefined ? undefined : node.layout.rows.find((candidate) =>
             candidate.kind === 'widget' && candidate.valueKey === input)
@@ -5094,7 +5102,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // Show on canvas opens the node's box with the picked problem's
           // line highlighted, once this rebuild has projected its problems.
           const picked = focusRequest?.diagnostic
-          if (picked !== undefined && input === undefined) {
+          if (picked !== undefined && input === undefined && field === undefined) {
             queueMicrotask(() => {
               if (activeTab() !== tab || currentGraphId(tab) !== graphId) return
               openProblemBox(node.id, (line) => line.problem?.diagnostic === picked ||
