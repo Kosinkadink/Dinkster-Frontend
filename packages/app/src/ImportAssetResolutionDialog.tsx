@@ -81,7 +81,7 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
           <div><dt>{message('importAssetResolution.summary.unresolved')}</dt><dd data-testid="import-assets-unresolved-count">{unresolvedCount()}</dd></div>
         </dl>
       </section>
-      <ProductNotice tone="info" class="asset-decision-notice">{message('importAssetResolution.notice')}</ProductNotice>
+      <ProductNotice tone="info">{message('importAssetResolution.notice')}</ProductNotice>
       <div class="asset-decision-list import-asset-list" tabindex="0" aria-label={message('importAssetResolution.listAriaLabel')}>
         <For each={request()?.matches ?? []}>{(match, rowIndex) => {
           const reason = () => request()?.reasons[match.query] ?? 'no-match'
