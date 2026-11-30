@@ -364,6 +364,7 @@ describe('Assets dock body', () => {
     try {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets'))
       expect(root.textContent).not.toContain('mount catalog offline')
+      expect(root.textContent).not.toContain('No assets yet')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
       await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
@@ -373,6 +374,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('You do not have access.'))
       expect(root.querySelector('[data-testid="assets-error"] button')).toBeNull()
       expect(root.textContent).not.toContain('private mount diagnostic')
+      expect(root.textContent).not.toContain('No assets yet')
     } finally { dispose() }
   })
 

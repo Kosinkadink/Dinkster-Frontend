@@ -123,6 +123,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
+    <Show when={!discoveryError() || mounts().length > 0}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" recursive={recursive()} sort={sort()}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
@@ -184,5 +185,6 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
+    </Show>
   </div>
 }
