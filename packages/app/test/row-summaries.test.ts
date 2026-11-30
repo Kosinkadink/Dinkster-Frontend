@@ -84,6 +84,32 @@ const floatList = specOf('LIST', {}, { element: { widgetType: 'FLOAT', options: 
 const stringList = specOf('LIST', {}, { element: { widgetType: 'STRING', options: {} } })
 const videoEdit = specOf('VIDEO_EDIT', { features: ['trim', 'crop'] })
 
+describe('multiline text rows', () => {
+  it('keeps an empty field blank unless it declares a hint, without changing its label or typed text', () => {
+    const draw = (options: Record<string, Json>, value = '') => {
+      const spec = specOf('STRING', { multiline: true, ...options })
+      const painted = fakeCtx()
+      painter({
+        ctx: painted.ctx, row: { ...rowOf(spec), label: 'Prompt', rows: 2, height: 76 },
+        value, x: 0, y: 0, width: 440, rowHeight: 24, connected: false, tokens: defaultTokens,
+      })
+      return painted.texts.filter((call) => call.text !== '')
+    }
+    for (const options of [{}, { display_name: 'Prompt' }, { placeholder: '' }]) {
+      expect(draw(options).map((call) => call.text)).toEqual(['Prompt'])
+    }
+    const hinted = draw({ placeholder: 'Describe the scene' })
+    expect(hinted.map((call) => call.text)).toEqual(['Prompt', 'Describe the scene'])
+    expect(hinted[1]).toMatchObject({ color: defaultTokens.colors.label })
+    expect(hinted[1]!.font).toContain('italic')
+    for (const options of [{}, { placeholder: 'Describe the scene' }]) {
+      const typed = draw(options, 'Prompt\nsecond line')
+      expect(typed.map((call) => call.text)).toEqual(['Prompt', 'Prompt', 'second line'])
+      expect(typed.slice(1).every((call) => !call.font.includes('italic'))).toBe(true)
+    }
+  })
+})
+
 describe('closed file rows', () => {
   it('keeps empty file text muted and italic with a thumbnail-only host summary', () => {
     const spec = specOf('ASSET', { accept: ['image/png'] })

@@ -157,7 +157,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
   await search.press('Escape')
-  await search.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('combobox', { name: 'Search settings', exact: true })
