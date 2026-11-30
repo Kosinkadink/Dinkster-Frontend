@@ -832,7 +832,7 @@ it('explains a failed open with the project name and tries again on the installa
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
-  expect(row.querySelector('[title="port 3639 is taken"]')).not.toBeNull()
+  expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
   const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
   again.click()
   expect(navigation.openProject).toHaveBeenCalledWith('p-valley', nightly, 'Valley matte paintings')
