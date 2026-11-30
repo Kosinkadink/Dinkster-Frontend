@@ -470,8 +470,8 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
 
   mounts[1] = { ...mounts[1]!, folderSize: { status: 'available', bytes: 16384, folder: 'lora-b' } }
   changed()
-  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '17 KB', '768 B']))
-  expect(rows()).toEqual(['Checkpoints', 'VAEs', 'LoRAs', 'Other'])
+  await vi.waitFor(() => expect(values()).toEqual(['17 KB', '8 KB', '4 KB', '768 B']))
+  expect(rows()).toEqual(['LoRAs', 'Checkpoints', 'VAEs', 'Other'])
   expect(total()).toBe('29.8 KB')
 
   for (let index = 0; index < mounts.length; index++) mounts[index] = { ...mounts[index]!, folderSize: { status: 'unavailable' } }
@@ -479,6 +479,25 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   await vi.waitFor(() => expect(values()).toEqual(['4', '4', '3', '15']))
   expect(total()).toBe('26 models')
   expect(widths()).toHaveLength(4)
+
+  mounts.splice(0, mounts.length,
+    { id: 'vae', mode: 'read', state: 'ready', kind: 'model/vae', entryCount: 7, folderSize: { status: 'available', bytes: 4096, folder: 'vae' } },
+    { id: 'upscale', mode: 'read', state: 'ready', kind: 'model/upscale', entryCount: 2, folderSize: { status: 'available', bytes: 1024, folder: 'upscale_models' } },
+    { id: 'upscaler', mode: 'read', state: 'ready', kind: 'model/upscaler', entryCount: 2, folderSize: { status: 'available', bytes: 1024, folder: 'upscale_models' } },
+    { id: 'upscaler-extra', mode: 'read', state: 'ready', kind: 'model/upscaler', entryCount: 1, folderSize: { status: 'available', bytes: 1024, folder: 'extra_upscalers' } },
+    { id: 'checkpoint', mode: 'read', state: 'ready', kind: 'model/checkpoint', entryCount: 1, folderSize: { status: 'available', bytes: 4096, folder: 'checkpoint' } },
+    { id: 'future', mode: 'read', state: 'ready', kind: 'model/future', entryCount: 1, folderSize: { status: 'available', bytes: 16384, folder: 'future' } },
+  )
+  changed()
+  await vi.waitFor(() => expect(rows()).toEqual(['Checkpoints', 'VAEs', 'Upscalers', 'Other']))
+  expect(values()).toEqual(['4 KB', '4 KB', '2 KB', '16 KB'])
+  expect(total()).toBe('26 KB')
+  expect(widths()).toEqual([4096, 4096, 2048, 16384].map((bytes) => bytes / 26624 * 100))
+  expect([...root.querySelectorAll('.dinkster-count-bar rect')].map((rect) => rect.getAttribute('fill'))).toEqual(colors())
+  mounts.reverse()
+  changed()
+  await vi.waitFor(() => expect(rows()).toEqual(['Checkpoints', 'VAEs', 'Upscalers', 'Other']))
+  expect(values()).toEqual(['4 KB', '4 KB', '2 KB', '16 KB'])
 })
 
 it('changes mount saving access, requires a usable replacement and preserves a refused change', async () => {
