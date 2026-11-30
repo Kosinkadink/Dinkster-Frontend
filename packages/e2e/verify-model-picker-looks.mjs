@@ -249,9 +249,13 @@ try {
       ).toHaveCount(2);
       await capture("model-alias-search");
       await search.fill("no-such-model");
+      await expect(editor.getByRole("status")).toBeVisible();
+      await expect(editor.getByRole("status")).toHaveText(
+        "No matching models Try another search.",
+      );
       await expect(
-        editor.getByText("No matching models", { exact: true }),
-      ).toBeVisible();
+        editor.locator(".dinkster-models button[aria-pressed]"),
+      ).toHaveCount(0);
       await capture("model-no-match");
       await search.fill("");
       await folder.click();
