@@ -1,3 +1,4 @@
+import { formatReadOnlyValue } from '@dinkster/core'
 import { expect, nativeTest as test, type Page } from './fixtures.js'
 
 const concrete = (type: string) => ({ kind: 'concrete', types: [type] })
@@ -344,6 +345,13 @@ test('expression mirrors paint local estimates gated by execution.mirrorPreviews
 })
 
 test('read-only Formula values round without changing exact editable or stored values', async ({ page }) => {
+  expect([
+    2 ** 70, 18446744073709551615n, -18446744073709551239n,
+    '18446744073709551615', '-18446744073709551239',
+  ].map(formatReadOnlyValue)).toEqual([
+    '1180591620717411303424', '18446744073709551615', '-18446744073709551239',
+    '18446744073709551615', '-18446744073709551239',
+  ])
   const fields = [
     { id: 'decimal', type: 'FLOAT', value: 0.5019607843137255 },
     { id: 'tiny', type: 'FLOAT', value: -0.000010203 },

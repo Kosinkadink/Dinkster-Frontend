@@ -1,7 +1,8 @@
 import type { Json } from './format/document.js'
 
 /** Read-only text only; callers keep the original value for editing, copying and storage. */
-export function formatReadOnlyValue(value: Json): string {
+export function formatReadOnlyValue(value: Json | bigint): string {
+  if (typeof value === 'bigint') return value.toString()
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
     if (Number.isInteger(value)) return BigInt(value).toString()
