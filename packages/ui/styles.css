@@ -284,6 +284,8 @@
 .dinkster-field[data-layout='responsive'] > label { line-height: var(--dinkster-control-compact-height); }
 .dinkster-field[data-layout='responsive'] > :not(label, .dinkster-description, .dinkster-field-error) { align-self: center; }
 .dinkster-field[data-layout='responsive'] .dinkster-input { height: var(--dinkster-control-compact-height); min-height: 0; padding-block: 0; }
+.dinkster-field[data-layout='responsive']:has(> div > .dinkster-path):has(> .dinkster-description) { grid-template-rows: auto; }
+.dinkster-field[data-layout='responsive']:has(> div > .dinkster-path):has(> .dinkster-description) > label { line-height: inherit; }
 .dinkster-stack[data-divided] > * + * { border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); padding-top: var(--dinkster-space-16); }
 @media (width >= 520px) {
   .dinkster-field[data-layout='responsive']:has(> .dinkster-segmented, > div > .dinkster-segmented) > label { align-self: center; }

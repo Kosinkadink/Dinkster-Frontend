@@ -443,7 +443,7 @@ function Gallery() {
               <Section title="Plain filled block" components="ProductPanel, ProductField, ProductPath">
                 <ProductPanel fill="quiet">
                   <ProductField label="Engine host" layout="responsive">{() => <span>WSL2</span>}</ProductField>
-                  <ProductField label="Install to" layout="responsive">{(attributes) =>
+                  <ProductField label="Install to" layout="responsive" description="Models and packs stay on the Linux disk.">{(attributes) =>
                     <div id={attributes.id}><ProductPath value="/home/alex/Dinkster/nightly" /></div>
                   }</ProductField>
                 </ProductPanel>
