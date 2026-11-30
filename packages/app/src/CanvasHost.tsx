@@ -75,7 +75,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
@@ -424,7 +424,7 @@ export function armedPlacementGhost(
 }
 
 export function palettePickCommitsImmediately(type: string, placement: PaletteAnchor): boolean {
-  return type === '__dinkster.reroute' || placement.linkDrop !== undefined || placement.splice !== undefined
+  return type === '__dinkster.reroute' || placement.splice !== undefined
 }
 
 /**
@@ -1431,6 +1431,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
+    if (diagnostic.code !== 'Frozen') {
+      props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
+        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
+      return
+    }
     const canvas = canvasEl?.getBoundingClientRect()
     const point = lastCanvasPointer ?? {
       x: canvas === undefined ? window.innerWidth / 2 : canvas.left + canvas.width / 2,
@@ -1466,8 +1471,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     return true
   }
 
-  const reportGestureRefusal = (owner: string, diagnostics: readonly Diagnostic[]): void => {
-    props.app.reportProblems(owner, diagnostics)
+  const logGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+    for (const diagnostic of diagnostics) {
+      props.app.recordHostLog(diagnostic.severity === 'warning' ? 'warn' : diagnostic.severity,
+        'canvas', `${diagnostic.code}: ${diagnostic.message}`)
+    }
+  }
+
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+    logGestureRefusal(diagnostics)
     showGestureRefusal(diagnostics)
   }
 
@@ -1770,6 +1782,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
 
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
+  const [secretEditor, setSecretEditor] = createSolidSignal<{
+    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string; readonly canManageDeployment: boolean
+    readonly names: readonly string[]; readonly chooseName: (name: string) => Promise<void>
+  }>()
+  const [secretRevision, setSecretRevision] = createSolidSignal(0)
+  const [secretFacts, setSecretFacts] = createSolidSignal<Record<string, Json>>({})
+  let secretOpenRequest = 0
+  let secretContextTab: Tab | undefined
+  let secretContextBackend: Backend | undefined
+  const secretContextIsCurrent = (tab: Tab, backend: Backend, principal: number): boolean => {
+    const current = activeTab()
+    return current !== undefined && props.app.liveTabContinuing(tab.store) === current &&
+      props.app.backendForTab(current) === backend && backend.connection.principalGeneration.get() === principal
+  }
+  onCleanup(() => { secretOpenRequest++ })
+  createEffect(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    const backend = tab === undefined ? undefined : props.app.backendForTab(tab)
+    if (backend !== secretContextBackend || (tab !== secretContextTab &&
+      (secretContextTab === undefined || props.app.liveTabContinuing(secretContextTab.store) !== tab))) {
+      secretOpenRequest++
+      secretContextTab = tab
+      secretContextBackend = backend
+      setSecretEditor(undefined)
+      setSecretFacts({})
+    }
+  })
+  createEffect(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    onCleanup(backend.connection.principalGeneration.subscribe(() => {
+      secretOpenRequest++
+      setSecretEditor(undefined)
+      setSecretFacts({})
+      setSecretRevision((revision) => revision + 1)
+    }))
+  })
   // An in-row editor that handed its row to a popover, which leaves the row drawn.
   const [rowHandedOff, setRowHandedOff] = createSolidSignal<WidgetEditorState | undefined>(undefined)
   // The row the keyboard is on while nothing is open; only the keyboard sets it.
@@ -2490,12 +2542,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly backendId: string
     readonly frozenState: Tab['execution']
     readonly geometry: PlacementGeometry
+    readonly anchor: PaletteAnchor | undefined
+    readonly connectionOffset: { readonly x: number; readonly y: number } | undefined
     readonly schemaKey: string
     readonly graphRetired: () => boolean
     readonly unsubscribe: () => void
   }
   let armedPlacement: ArmedPlacement | undefined
-  let armPaletteEntry: (entry: PaletteEntry) => boolean = () => false
+  let armPaletteEntry: (entry: PaletteEntry, anchor?: PaletteAnchor) => boolean = () => false
   let commitArmedPlacement: (event: PointerEvent) => void = () => {}
   let openSplicePalette: (context: LinkDoubleClickContext) => void = () => {}
   /** Set in onMount; closing the palette clears its pending noodle ghost. */
@@ -2874,12 +2928,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Closed save target rows name this machine's mounts: the project's
     // default output mount and the ready writable ones.
     const factsBackend = createMemo(() => {
+      backendsTick(); tabTargets()
       const tab = activeTab()
       return tab === undefined ? undefined : props.app.backendForTab(tab)
     })
+    const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
+    createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), SECRET: secretFacts() }))
     createEffect(() => {
       const backend = factsBackend()
-      renderer.setWidgetFacts({})
+      setMountFacts({})
       if (backend?.protocol !== 'dinkster') return
       const connection = backend.connection
       let live = true
@@ -2888,15 +2945,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!live) return
           // A run saves to the project's output mount and never falls back to the machine's.
           const projectMount = settings.activeOutputMount
-          renderer.setWidgetFacts({ SAVE_TARGET: {
+          setMountFacts({ SAVE_TARGET: {
             ready: settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id),
             ...(projectMount === undefined ? {} : { projectMount }),
           } })
-        }).catch(() => { if (live) renderer.setWidgetFacts({}) })
+        }).catch(() => { if (live) setMountFacts({}) })
       }
       read()
       const stop = connection.onMountsChanged(read)
       onCleanup(() => { live = false; stop() })
+    })
+    const secretNames = createMemo(() => {
+      sceneVersion()
+      const current = renderer.getScene()
+      const nodes = [...current.nodes, ...current.boundaryNodes.flatMap((boundary) => {
+        const node = boundaryFieldNode(boundary)
+        return node === undefined ? [] : [node]
+      })]
+      return [...new Set(nodes.flatMap((node) => (node.fieldRows ?? node.layout.rows).flatMap((row) => {
+        if (row.kind !== 'widget' || row.secret !== true) return []
+        const value = row.derivedValue ?? node.node.values[row.valueKey] ?? effectiveWidgetDefault(row.spec)
+        return typeof value === 'string' && value !== '' ? [value] : []
+      })))].sort()
+    }, undefined, { equals: (before, after) => before.length === after.length && before.every((name, index) => name === after[index]) })
+    createEffect(() => {
+      secretRevision()
+      const names = secretNames()
+      const backend = factsBackend()
+      const tab = activeTab()
+      const abort = new AbortController()
+      setSecretFacts({})
+      onCleanup(() => abort.abort())
+      if (backend === undefined || tab?.execution !== undefined) return
+      const principal = backend.connection.principalGeneration.get()
+      for (const name of names) {
+        void backend.connection.fetchSecretPresence(name, abort.signal).then((presence) => {
+          if (!abort.signal.aborted && backend.connection.principalGeneration.get() === principal) {
+            setSecretFacts((facts) => ({ ...facts, [name]: presence.set }))
+          }
+        }).catch(() => {})
+      }
     })
     const zoomTo = (target: number) => {
       const vp = renderer.getViewport()
@@ -3054,7 +3142,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, invocation)
+        const outcome = await props.app.dispatchEditTo(tab, invocation, logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
@@ -3072,7 +3160,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         instancePath: viewInstancePath(tab) ?? [],
         selection: lifecycleSelection(),
         resolveSchema: reg.resolve,
-        report: (diagnostic) => reportGestureRefusal(tab.id, [diagnostic]),
+        report: (diagnostic) => reportGestureRefusal([diagnostic]),
       })
       if (invocation === undefined) return false
       const target = captureLifecycleTarget(tab, graphId)
@@ -3082,7 +3170,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           beforeNodeIds: new Set(Object.keys(tab.store.doc.graphs[graphId]?.nodes ?? {})),
           graphId,
           dispatch: async (command) => {
-            const outcome = await props.app.dispatchTo(tab, command)
+            const outcome = await props.app.dispatchTo(tab, command, logGestureRefusal)
             if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
             return outcome
           },
@@ -3114,8 +3202,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
           measure,
           widgetMeasure,
-          report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal(tab.id, [diagnostic]) },
-          dispatch: (invocation) => props.app.dispatchTo(tab, invocation),
+          report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
+          dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
           selectNodes: target.selectNodes,
         })
       } finally {
@@ -3432,7 +3520,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const removeMember = (tab: Tab, graphId: string, nodeId: string, construct: string, member: string): void => {
       if (tab.execution !== undefined || refuseFrozenEdit()) return
-      const reg = props.app.registryForTab(tab)
+      const reg = props.app.registryForTab(tab) ?? props.app.keptRegistryForTab(tab)
       const node = tab.store.doc.graphs[graphId]?.nodes[nodeId]
       const schema = node && reg && documentResolver(tab.store.doc, reg.resolve)(node.type)
       if (schema === undefined) return
@@ -3464,12 +3552,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           intention,
           planner: occurrencePlanner(),
           dispatch: (invocation) => dispatchGesture(tab, invocation),
-          report: (diagnostics) => reportGestureRefusal(tab.id, diagnostics),
+          report: reportGestureRefusal,
         })
       },
       onOccurrenceMutationRefused: (code, message) => {
         const tab = activeTab()
-        if (tab && !refuseFrozenEdit()) reportGestureRefusal(tab.id, [diag('warning', 'command', code, message)])
+        if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
       },
       resolveWidgetDefault: effectiveWidgetDefault,
       onBoundaryExposureRefused: (_code, source, side) => {
@@ -3477,7 +3565,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (refuseFrozenEdit()) return
         reportBoundaryExposureRefusal({
           tabId: tab?.id,
-          reportProblems: (tabId, diagnostics) => reportGestureRefusal(tabId, diagnostics),
+          reportProblems: (_tabId, diagnostics) => reportGestureRefusal(diagnostics),
           source,
           side,
         })
@@ -4168,14 +4256,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           drilled: scene.occurrence !== undefined,
         })
         if (decision.kind === 'mixed' || scene.occurrence === undefined) {
-          reportGestureRefusal(tab.id, [diag(
+          reportGestureRefusal([diag(
             'warning', 'command', 'occurrence.link.mixedSelectionUnsupported',
             'Delete effective occurrence links separately from definition items.',
           )])
           return
         }
         if (decision.kind === 'multi') {
-          reportGestureRefusal(tab.id, [diag(
+          reportGestureRefusal([diag(
             'warning', 'command', 'occurrence.link.multiSelectionUnsupported',
             'Delete one effective occurrence delivery at a time.',
           )])
@@ -4193,7 +4281,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             },
             planner: occurrencePlanner(),
             dispatch: (invocation) => dispatchGesture(tab, invocation),
-            report: (diagnostics) => reportGestureRefusal(tab.id, diagnostics),
+            report: reportGestureRefusal,
           })
           if (outcome.ok && selVersion() === selectionVersion) target.selectNodes(preservedBoundarySelection)
         } finally {
@@ -4557,6 +4645,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           connect.length === 0
             ? addInvocation
             : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
+          logGestureRefusal,
         )
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
           target.selectNodes([expectedId])
@@ -4577,11 +4666,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const type = entry.type
       setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 10))
       closePalette()
-      // Dropped noodles and link splices own an exact release point and must
-      // remain one immediate atomic insertion. Ordinary picks instead enter
-      // the same pointer-attached lifecycle as Search Dinkster.
+      // Splices keep their exact position on an existing link. Fresh wire
+      // drops share ordinary placement, retaining the connection until click.
       if (!palettePickCommitsImmediately(type, p)) {
-        armPaletteEntry(entry)
+        armPaletteEntry(entry, p)
         return
       }
       void commitPaletteEntry(entry, p, undefined,
@@ -4737,9 +4825,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             await props.app.dispatchTo(tab, { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: false } })
           }
           const item = node.elaborated?.items.find((item) =>
-            (item.kind === 'input' && item.spec.id === row) || (item.kind === 'editor' && item.id === row))
+            (item.kind === 'input' && (item.spec.id === row || item.address.port === row)) || (item.kind === 'editor' && item.id === row))
+          const folded = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.pins
+            .find((pin) => pin.portId === row && pin.collapsedSection !== undefined)?.collapsedSection
           const sections = item?.boxes ?? (item?.kind === 'input' && item.spec.section !== undefined ? [item.spec.section]
-            : item?.kind === 'editor' && item.section !== undefined ? [item.section] : [])
+            : item?.kind === 'editor' && item.section !== undefined ? [item.section] : folded === undefined ? [] : [folded])
           for (const sectionId of sections) {
             if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
             const closed = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.boxes
@@ -5142,9 +5232,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             queueMicrotask(() => {
               if (!canvasEl.isConnected || activeTab() !== tab || tab.store.doc !== snapshot || currentGraphId(tab) !== graphId ||
                   props.app.diagnosticFocus.get() !== undefined) return
-              if (row?.kind !== 'widget' || !isAssetWidgetInput({ widget: row.spec }) || tab.execution ||
+              if (row?.kind !== 'widget' || (!isAssetWidgetInput({ widget: row.spec }) && row.secret !== true) || tab.execution ||
                   (row.selector === undefined && companionInputs.get(node.id)?.has(row.address.port))) {
-                reportGestureRefusal(tab.id, [diag('warning', 'validation', 'asset.replacement.unavailable',
+                reportGestureRefusal([diag('warning', 'validation', 'asset.replacement.unavailable',
                   message('problems.assetReplacementUnavailable'))])
                 return
               }
@@ -5256,8 +5346,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             problem.data?.['rule'] === d.data?.['rule']) ??
             { ...d, origin: 'compile', message: `${node.title || reg?.resolve(node.type)?.displayName || node.type}: ${d.message}`,
               refs: ruleProblemRefs(d, scene.graphId, node.id), data: { ...d.data, nodeMessage: d.message } }))
+      const secretDiags = tab.execution ? [] : scene.nodes.flatMap((node) =>
+        (node.fieldRows ?? node.layout.rows).flatMap((row): Diagnostic[] => {
+          if (row.kind !== 'widget' || row.secret !== true || row.optional === true) return []
+          const name = row.derivedValue ?? node.node.values[row.valueKey] ?? effectiveWidgetDefault(row.spec)
+          if (typeof name === 'string' && secretFacts()[name] === true) return []
+          return [diag('error', 'validation', 'secret.required.missing', typeof name === 'string' && name !== ''
+            ? message('secretWidget.required', { name }) : message('secretWidget.unnamedMissing'), {
+            refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
+            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            data: { input: row.valueKey },
+          })]
+        }))
       const instancePath = viewInstancePath(tab)
-      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...lastRunAutomatic].map((diagnostic) => {
+      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...secretDiags, ...lastRunAutomatic].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
         return instancePath !== undefined && node !== undefined && diagnostic.anchor?.occurrence === undefined &&
           (diagnostic.code === 'solve.varConflict' || diagnostic.code === 'node.rule.failed')
@@ -5269,6 +5371,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     createEffect(on(comparisonCompilesChanged, () => {
+      const tab = activeTab()
+      if (tab) untrack(() => refreshSceneDiagnostics(tab))
+    }, { defer: true }))
+    createEffect(on(secretFacts, () => {
       const tab = activeTab()
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
@@ -5868,6 +5974,43 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const valueNodeId = hit.row.familyOwner?.nodeId ?? nodeId
       const valueKey = hit.row.familyOwner?.valueKey ?? hit.row.valueKey
       const spec = hit.row.spec
+      if (hit.row.secret === true) {
+        const backend = props.app.backendForTab(tab)
+        const name = hit.row.derivedValue ?? tab.store.doc.graphs[valueGraphId]?.nodes[valueNodeId]?.values[valueKey] ?? effectiveWidgetDefault(spec)
+        const request = ++secretOpenRequest
+        const principal = backend.connection.principalGeneration.get()
+        const isCurrent = () => request === secretOpenRequest && secretContextIsCurrent(tab, backend, principal)
+        const initialName = typeof name === 'string' ? name : ''
+        const execution = props.app.executionForTab(tab)
+        const refusedInputs = nodeErrors(nodeId).flatMap((error) => {
+          const runtimeId = error.data?.['runtimeId']
+          return typeof runtimeId !== 'string' ? [] : (error.runtime?.hints ?? []).flatMap((hint) =>
+            hint.code === 'secret-rejected' && (hint.inputId === hit.row.inputId || hint.inputId === valueKey)
+              ? [{ runtimeId, inputId: hint.inputId }] : [])
+        })
+        void backend.connection.fetchSecretNames().then((available) => {
+          if (!isCurrent()) return
+          setSecretEditor({ tab, backend, principal, name: initialName, canManageDeployment: available.canManageDeployment,
+            names: available.names, chooseName: async (chosen) => {
+              const current = props.app.liveTabContinuing(tab.store)
+              if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
+              if (chosen === initialName) return
+              const outcome = await props.app.dispatchTo(current,
+                withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                  command: 'node.setValue',
+                  params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
+                }))
+              if (!outcome.ok) throw new Error('Cannot choose this secret')
+              if (execution !== undefined && isCurrent()) {
+                for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
+                  { execution: execution.ref, ...input })
+              }
+            } })
+        }).catch(() => {
+          if (isCurrent()) showGestureRefusal([diag('error', 'command', 'secret.access.failed', 'Cannot access secret. Try again')])
+        })
+        return
+      }
       if (spec.widgetType === 'COMPOSITOR') return
       // A link/net-driven input is read-only: the wire decides its value
       // (companion display), and editing would silently mutate the dormant
@@ -5897,7 +6040,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const value =
         hit.row.derivedValue !== undefined
           ? hit.row.derivedValue
-          : stored !== undefined ? stored : hit.row.automatic?.value ?? effectiveWidgetDefault(spec)
+          : stored !== undefined ? stored : hit.row.automatic?.value
+            ?? (hit.row.optional === true && spec.default === undefined && (hit.row.viewId === 'core.number' || hit.row.viewId === 'core.slider')
+              ? undefined : effectiveWidgetDefault(spec))
       const reg = registry()
       const resolve = reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined
       const schema = resolve(hit.node.node.type)
@@ -5991,6 +6136,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
           },
           storedAtOpen: stored ?? null,
+          ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: () => setRowHandedOff(untrack(editor)),
           ...(help === undefined ? {} : { help }),
@@ -6348,6 +6494,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     window.addEventListener('pointermove', rememberWindowPointer, { capture: true, passive: true })
     window.addEventListener('pointerdown', rememberWindowPointer, { capture: true, passive: true })
 
+    const showArmedPlacement = (placement: ArmedPlacement, pointer: { x: number; y: number }): void => {
+      const ghost = armedPlacementGhost(placement.displayName, pointer, placement.geometry)
+      controller.setPlacementGhost(ghost)
+      if (placement.anchor?.linkDrop && placement.connectionOffset) {
+        controller.setPaletteGhost(linkDropPaletteGhost(placement.anchor.linkDrop,
+          ghost.x + placement.connectionOffset.x, ghost.y + placement.connectionOffset.y))
+      }
+      canvasEl.dataset.placementGhost = 'visible'
+      props.app.placementStatus.set(undefined)
+    }
+
     // pointerWorld is declared with the presence egress block above (the
     // controller's selection callback and these handlers share it).
     const rememberPointer = (e: PointerEvent): void => {
@@ -6358,15 +6515,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         pointerWorld = renderer.toWorld(e.clientX - rect.left, e.clientY - rect.top)
       }
       if (armedPlacement && pointerWorld) {
-        controller.setPlacementGhost(armedPlacementGhost(armedPlacement.displayName, pointerWorld, armedPlacement.geometry))
-        canvasEl.dataset.placementGhost = 'visible'
-        props.app.placementStatus.set(undefined)
+        showArmedPlacement(armedPlacement, pointerWorld)
       }
       publishPresence()
     }
     const forgetPointer = (): void => {
       pointerWorld = undefined
       controller.setPlacementGhost(undefined)
+      if (armedPlacement) controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       if (armedPlacement) props.app.placementStatus.set(armedPlacementStatus(armedPlacement.displayName))
       publishPresence()
@@ -6376,6 +6532,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       armedPlacement = undefined
       pointerWorld = undefined
       controller.setPlacementGhost(undefined)
+      controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       props.app.placementStatus.set(undefined)
       publishPresence()
@@ -6405,7 +6562,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         entry.kind === placement.entry.kind &&
         entrySchemaKey(entry) === placement.schemaKey)
     }
-    armPaletteEntry = (entry): boolean => {
+    armPaletteEntry = (entry, anchor): boolean => {
       const tab = activeTab()
       if (!tab || frozen() || entry.install !== undefined || entry.type === '__dinkster.reroute') {
         clearArmedPlacement()
@@ -6414,6 +6571,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       armedPlacement?.unsubscribe()
       armedPlacement = undefined
       controller.setPlacementGhost(undefined)
+      controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       props.app.placementStatus.set(undefined)
       const graphId = currentGraphId(tab)
@@ -6421,6 +6579,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const unsubscribe = tab.store.document.subscribe((document) => {
         if (document.graphs[graphId] === undefined) setGraphRetired(true)
       })
+      const geometry = placementGeometryForEntry(entry)
+      const drop = anchor?.linkDrop
+      const target = drop && entry.schema && autoConnectTarget(entry.schema, drop.anchorType, drop.seeking)
+      const pin = target && entry.schema && palettePreviewLayout(entry.schema, defaultTokens, measure, widgetMeasure)
+        .layout.pins.find((pin) => pin.direction === drop!.seeking && pin.portId === target.port)
       armedPlacement = {
         entry,
         displayName: entry.name,
@@ -6428,7 +6591,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId,
         backendId: props.app.backendForTab(tab).id,
         frozenState: tab.execution,
-        geometry: placementGeometryForEntry(entry),
+        geometry,
+        anchor,
+        connectionOffset: drop ? { x: drop.seeking === 'in' ? 0 : geometry.width, y: pin ? pin.y : geometry.headerHeight } : undefined,
         schemaKey: entrySchemaKey(entry),
         graphRetired,
         unsubscribe,
@@ -6439,9 +6604,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (pointerWorld === undefined)
         pointerWorld = seededPointerWorld(lastClientPointer, canvasEl.getBoundingClientRect(), (x, y) => renderer.toWorld(x, y))
       if (pointerWorld) {
-        controller.setPlacementGhost(armedPlacementGhost(entry.name, pointerWorld, armedPlacement.geometry))
-        canvasEl.dataset.placementGhost = 'visible'
-        props.app.placementStatus.set(undefined)
+        showArmedPlacement(armedPlacement, pointerWorld)
       } else props.app.placementStatus.set(armedPlacementStatus(entry.name))
       return true
     }
@@ -7247,11 +7410,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
+        ...placement.anchor,
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
         worldX: topLeft.x,
         worldY: topLeft.y,
-      }, { tab: placement.tab, graphId: placement.graphId })
+      }, { tab: placement.tab, graphId: placement.graphId },
+      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined)
     }
     canvasEl.addEventListener('pointerdown', commitArmedPlacement, true)
 
@@ -7546,11 +7711,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
           >
             <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={
-                <><strong>{refusal.diagnostic.code}</strong>: {refusal.diagnostic.message}</>
-              }>
-                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
-              </Show>
+              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
             </span>
             <ProductButton variant="ghost" size="compact"
               type="button"
@@ -7667,7 +7828,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             void readEditorCurve(props.app, at.tab, at.target, abort.signal).then((value) => {
               if (!abort.signal.aborted) setArrivingCurve(value)
             }).catch(() => undefined)
-          } else if (at.current.row.viewId === 'core.imageCompare') {
+          } else if (at.current.row.viewId === 'core.imageCompare' && at.current.field.spec.options['fromInputs'] === true) {
             const parts = at.current.field.parts
             for (const side of IMAGE_COMPARE_SIDES) {
               const inputId = parts?.reads[side] ?? parts?.writes[side]
@@ -7812,7 +7973,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (at === undefined || at.current.row.viewId !== 'core.imageCompare') return undefined
           executions()
           const streamed = imageCompareFrames(props.app, at.tab, { graphId: at.target.graphId, nodeId: at.target.nodeId, parts: at.current.field.parts })
-          return { image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
+          return { owner: JSON.stringify([at.tab.id, at.tab.store.doc.lineage, viewInstancePath(at.tab), at.target]),
+            image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
             image_b: streamed.image_b.length > 0 ? streamed.image_b : arrivingImages().image_b }
         }
         const cameraAngle = () => {
@@ -7910,8 +8072,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
-              <Show when={compare() !== undefined}>
-                <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />
+              <Show when={compare()?.owner} keyed>
+                {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />}
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>
@@ -8342,7 +8504,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                           return next
                         })
                       }
-                    } else if (action === 'edit-field' && line.row !== undefined) {
+                    } else if ((action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') && line.row !== undefined) {
                       closeProblemBox()
                       problemBoxHost?.editField(open.nodeId, line.row)
                     } else if (action === 'locate-asset') {
@@ -8465,6 +8627,37 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             representation: id,
           } })
         }} />}
+      </Show>
+
+      <Show when={secretEditor()} keyed>
+        {(target) => <ProductSecretDialog name={target.name} names={target.names} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
+          canManageDeployment={target.canManageDeployment}
+          onRead={async (name) => {
+            if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
+            return target.backend.connection.fetchSecretPresence(name)
+          }}
+          onRemove={async (name) => {
+            if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
+            await target.backend.connection.removeSecret(name)
+          }}
+          onUse={async (name) => {
+            if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
+            if (!(await target.backend.connection.fetchSecretPresence(name)).set) throw new Error('Secret is not set')
+            await target.chooseName(name)
+          }}
+          onSave={async (value, scope, name) => {
+            if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
+            await target.backend.connection.saveSecret(name, value, scope)
+            await target.chooseName(name)
+            if (name === target.name && secretContextIsCurrent(target.tab, target.backend, target.principal)) {
+              props.app.store.resolveSecretErrors(target.backend.id, name)
+            }
+          }}
+          onCancel={() => setSecretEditor(undefined)}
+          onSaved={() => {
+            setSecretEditor(undefined)
+            setSecretRevision((revision) => revision + 1)
+          }} />}
       </Show>
 
       <Show when={editor()} keyed>

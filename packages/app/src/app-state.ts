@@ -2507,7 +2507,6 @@ interface BackendBase {
   /** Execution locations advertised by the current native server life. */
   readonly workerCatalog: Signal<WorkerCatalogState>
   readonly templatesEnabled: Signal<boolean>
-  readonly guidesAvailable: Signal<boolean>
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
@@ -4425,7 +4424,7 @@ export class AppState {
     const sourceRevision = tab.store.revision
     const registry = (): SchemaRegistry | undefined => {
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
-      return live ? this.registryForTab(live) : undefined
+      return live ? this.registryForTab(live) ?? this.keptRegistryForTab(live) : undefined
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -4815,6 +4814,7 @@ export class AppState {
               occurrence: { instancePath: occurrence.instancePath.map(asNodeId), node: asNodeId(node) },
             } }),
             data: { name: asset.name, backend: backend.label, graph, node, input,
+              nodeMessage: `${asset.name} is missing on ${backend.label}.`,
               digest: asset.digest, virtualPath: asset.virtualPath, index,
               ...(model === undefined ? {} : { kind: model.kind }),
               ...(hint ? { lastKnownMachine: hint.machine, lastKnownPaths: [...hint.paths] } : {}) },
@@ -5169,7 +5169,6 @@ export class AppState {
       comfyTranslationsUnavailable: createSignal(true),
       workerCatalog,
       templatesEnabled: createSignal(false),
-      guidesAvailable: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
         | { readonly status: 'error'; readonly message: string }
@@ -5287,7 +5286,6 @@ export class AppState {
         }),
         base.workerCatalog.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.templatesEnabled.subscribe(() => this.backendsTick.update((v) => v + 1)),
-        base.guidesAvailable.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.schemaState.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.keptRegistry.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.replacementProblems.subscribe(() => this.backendsTick.update((v) => v + 1)),
@@ -5323,7 +5321,6 @@ export class AppState {
       let freshGen = 0 // server life the held registry is known to satisfy
       let attemptGen = 0 // server life the most recent fetch was issued under
       let diagnosticsRequest = 0
-      let guidesRequest = 0
       const requestDiagnostics = (gen: number): void => {
         const request = ++diagnosticsRequest
         void connection.fetchDiagnostics().then((diagnostics) => {
@@ -5348,15 +5345,6 @@ export class AppState {
       const requestCurrentDiagnostics = (gen: number): void => {
         requestDiagnostics(gen)
         requestCompositionProblems(gen)
-        const request = ++guidesRequest
-        const current = (): boolean =>
-          !this.disposed && this.backends.get().includes(nativeBackend) &&
-          connection.status.get() === 'connected' && gen === staleGen && request === guidesRequest
-        void connection.listDocs({ kind: 'guide', limit: 1 }).then((page) => {
-          if (current()) base.guidesAvailable.set(page.docs.some((doc) => doc.kind === 'guide'))
-        }).catch(() => {
-          if (current()) base.guidesAvailable.set(false)
-        })
         void connection.fetchRuntimeSettings().then((settings) => {
           if (gen !== staleGen) return
           base.templatesEnabled.set(settings.features?.templates?.enabled === true)
@@ -5474,7 +5462,6 @@ export class AppState {
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
-        base.guidesAvailable.set(false)
         requestCurrentDiagnostics(staleGen)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
@@ -5504,7 +5491,6 @@ export class AppState {
         } else {
           staleGen += 1
           base.templatesEnabled.set(false)
-          base.guidesAvailable.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
         }
       }
@@ -7020,7 +7006,7 @@ export class AppState {
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution)
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === document.lineage)
-      return tab ? this.registryForTab(tab) : initialRegistry
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : initialRegistry
     }
     const resolve = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => registry()?.resolve(type), {
@@ -7150,21 +7136,21 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+    if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
   }
 
   /** A person's edit and its newly caused numeric corrections share one undo step. */
-  dispatchEditTo(tab: Tab, invocation: CommandInvocation): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation)
+  dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
-    if (prepared === undefined) return this.dispatchTo(tab, invocation)
+    if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
-      this.reportProblems(tab.id, prepared.diagnostics)
+      reportFailure(prepared.diagnostics)
       return prepared
     }
     if (prepared.forward.length === 0) return prepared.commit()
@@ -7175,7 +7161,7 @@ export class AppState {
       JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
     if (fixes.length === 0) {
       const outcome = prepared.commit()
-      if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
       return outcome
     }
     let stored: Extract<CommandOutcome, { ok: true }> | undefined
@@ -7187,7 +7173,7 @@ export class AppState {
     }).then((outcome): CommandOutcome => {
       if (stored !== undefined) return stored
       const diagnostics = [diag('error', 'command', 'problemFix.editRefused', outcome.message ?? t('problemFix.workflowChanged'))]
-      this.reportProblems(tab.id, diagnostics)
+      reportFailure(diagnostics)
       return { ok: false, diagnostics }
     })
   }
@@ -7565,7 +7551,7 @@ export class AppState {
     const report = (d: Diagnostic) => this.reportProblems(owner ?? GLOBAL_PROBLEMS_OWNER, [d])
     const sessionRegistry = (): SchemaRegistry | undefined => {
       const tab = this.tabs.get().find((candidate) => !candidate.execution && candidate.store.doc.lineage === owner)
-      return tab ? this.registryForTab(tab) : undefined
+      return tab ? this.registryForTab(tab) ?? this.keptRegistryForTab(tab) : undefined
     }
     const sessionResolver = this.resolverWithVirtualNodes(
       Object.defineProperty(Object.assign((type: string) => sessionRegistry()?.resolve(type), {
@@ -11553,7 +11539,14 @@ export class AppState {
    */
   executionForTab(tab: Tab): ExecutionState | undefined {
     if (tab.execution) return this.store.get(tab.execution)
-    return this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
+    const execution = this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
+    if (!execution?.resolvedSecretErrors?.length) return execution
+    const resolved = new Set(execution.resolvedSecretErrors)
+    const errors = execution.errors.filter((error) => !resolved.has(error))
+    const repairedNodes = new Set(execution.resolvedSecretErrors.map((error) => error.data?.['runtimeId']))
+    for (const error of errors) repairedNodes.delete(error.data?.['runtimeId'])
+    return { ...execution, errors, nodes: Object.fromEntries(Object.entries(execution.nodes)
+      .filter(([id, progress]) => progress.state !== 'error' || !repairedNodes.has(id))) }
   }
 
   /**

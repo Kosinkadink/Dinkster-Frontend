@@ -317,11 +317,6 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { assets: [] } })
   } else if (path.endsWith('/api/templates')) {
     await route.fulfill({ json: { templates: [] } })
-  } else if (path.endsWith('/api/docs')) {
-    await route.fulfill({ json: { docs: [{
-      pack: 'guide-fixture', kind: 'guide', id: 'read-a-guide', defaultLocale: 'en',
-      locales: { en: { title: 'Read a guide', summary: 'Learn from a connected pack.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-    }] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
   } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
@@ -1093,13 +1088,13 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(panel.getByRole('alert')).toContainText('Could not load storage sizes')
   await expect(panel.getByRole('alert')).toContainText('You do not have access.')
-  await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
-  await expect(panel.getByText('Storage accounting is unavailable. Refresh to retry.', { exact: true })).toHaveCount(0)
-  await expect(panel.getByRole('alert').getByRole('button')).toHaveText('Retry')
+  await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toBeDisabled()
+  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+  await expect(panel.getByText('The saved policy is unavailable, not unlimited. Editing is disabled.', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
   await screenshot(page, 'storage-forbidden-900')
   state = 'ready'
-  await panel.getByRole('button', { name: 'Retry', exact: true }).click()
+  await panel.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(panel.getByText('37 bytes', { exact: true })).toBeVisible()
   await expect(panel.getByRole('alert')).toHaveCount(0)
 })

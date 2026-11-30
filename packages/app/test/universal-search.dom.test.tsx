@@ -243,19 +243,21 @@ describe('UniversalSearch', () => {
     ])
     type(input(root), 'a')
     const preview = () => root.querySelector('[data-testid="search-preview"]')
-    expect(preview()?.getAttribute('data-place')).toBe('floating')
+    expect(current(root)?.textContent).toContain('stats')
+    await vi.waitFor(() => expect(preview()?.getAttribute('data-place')).toBe('floating'))
     expect(preview()?.querySelector('h2')?.textContent).toBe('stats title')
     expect(preview()?.textContent).toContain('What stats does.')
     expect(preview()?.textContent).toContain('dev / image - stats pack')
     key(root, 'ArrowDown')
-    expect(preview()?.querySelector('h2')?.textContent).toBe('upscale title')
+    expect(current(root)?.textContent).toContain('upscale')
+    await vi.waitFor(() => expect(preview()?.querySelector('h2')?.textContent).toBe('upscale title'))
     key(root, 'ArrowDown')
     expect(current(root)?.textContent).toContain('tab')
-    expect(preview()).toBeNull()
+    await vi.waitFor(() => expect(preview()).toBeNull())
     dispose()
   })
 
-  it('draws the selected blueprint from its catalog entry', () => {
+  it('draws the selected blueprint from its catalog entry', async () => {
     const app = prepareWorkflowApp(new AppState())
     app.canvasBridge.set({
       selectedNodes: () => [],
@@ -270,7 +272,7 @@ describe('UniversalSearch', () => {
     const unregister = registerCoreSearchProviders(app)
     const { root, dispose } = fixture([], app)
     type(input(root), 'Upscale blueprint')
-    expect(root.querySelector('[data-testid="search-preview"] canvas')?.getAttribute('aria-label')).toBe('Upscale blueprint preview')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="search-preview"] canvas')?.getAttribute('aria-label')).toBe('Upscale blueprint preview'))
     dispose()
     unregister.forEach((stop) => stop())
     app.dispose()

@@ -206,7 +206,8 @@ describe('SettingsDialog search', () => {
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
       keybindings={new KeybindingRegistry(settings)} storageConnection={connection()}
       request={{ category: 'storage', id: 'library-storage-limit' }} />, root)
-    expect(root.textContent).toContain('Loading storage sizes')
+    expect(root.querySelector('[role="switch"]')).toBeNull()
+    expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
     setConnection({ ...readingPreferences(), fetchLibraryStorage: async () => status, updateLibraryStorageLimit: async () => {},
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
     await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
@@ -254,6 +255,68 @@ describe('SettingsDialog search', () => {
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('Apply limit')
     unmount()
+  })
+
+  it('waits for both storage answers and keeps the loaded answer through refresh failure and retry', async () => {
+    const preferences = readingPreferences()
+    const enabled = { ...await preferences.fetchModelSettings(), settings: {
+      version: 1 as const, locations: [], downloadLocation: null, readFoldersWhileRunning: true,
+    } }
+    const status: LibraryStorage = { temporaryBytes: 37, vaultBytes: 313, adoptedBytes: 211,
+      reclaimableBytes: null, blocked: ['reference_state_unavailable'], collectionEnabled: false,
+      policyAvailable: false, limitBytes: null }
+    let finishSettings!: (value: ModelSettingsState) => void
+    let settingsRead = new Promise<ModelSettingsState>((resolve) => { finishSettings = resolve })
+    let storageRead = Promise.resolve(status)
+    let finishWrite!: (value: ModelSettingsState) => void
+    const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
+    const connection = { ...preferences, fetchModelSettings: () => settingsRead,
+      updateModelSettings: () => write,
+      fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
+      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
+    const root = document.createElement('div'); document.body.append(root)
+    const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
+    const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
+    const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      expect(reading()).toBeNull()
+      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
+      finishSettings(enabled)
+      await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      const mounted = reading()
+      storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
+      button('Refresh').click()
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Accounting unavailable'))
+      expect(reading()).toBe(mounted)
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      storageRead = Promise.resolve({ ...status, temporaryBytes: 83 })
+      settingsRead = Promise.resolve(enabled)
+      button('Try again').click()
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('83 bytes'))
+      expect(reading()).toBe(mounted)
+      expect(root.querySelector('[role="alert"]')).toBeNull()
+      let finishStorage!: (value: LibraryStorage) => void
+      storageRead = new Promise((resolve) => { finishStorage = resolve })
+      settingsRead = Promise.resolve({ ...enabled, settings: { ...enabled.settings, readFoldersWhileRunning: false } })
+      preferences.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      expect(reading()).toBeNull()
+      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
+      finishStorage({ ...status, temporaryBytes: 149 })
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('149 bytes'))
+      expect(reading()?.getAttribute('aria-checked')).toBe('false')
+      storageRead = new Promise((resolve) => { finishStorage = resolve })
+      reading()!.click()
+      button('Refresh').click()
+      finishWrite(enabled)
+      await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
+      finishStorage({ ...status, temporaryBytes: 197 })
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes'))
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+    } finally { unmount() }
   })
 
   it('shows cleanup progress, inline failure, explicit retry and backend refusal', async () => {
@@ -380,8 +443,9 @@ describe('SettingsDialog search', () => {
     const root = document.createElement('div'); document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
       keybindings={new KeybindingRegistry(settings)} storageConnection={connection} request={{ category: 'storage', id: 'library-storage-reading' }} />, root)
-    const toggle = root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Read folders while a workflow runs"]')!
-    await vi.waitFor(() => expect(toggle.disabled).toBe(false))
+    const readingSwitch = () => root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Read folders while a workflow runs"]')
+    await vi.waitFor(() => expect(readingSwitch()?.disabled).toBe(false))
+    let toggle = readingSwitch()!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     toggle.click()
     expect(toggle.disabled).toBe(true)
@@ -405,6 +469,8 @@ describe('SettingsDialog search', () => {
     state = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true }, revision: 'other', changesAllowed: false }
     principal = 'other'
     await connection.accountStatus()
+    await vi.waitFor(() => expect(readingSwitch()?.getAttribute('aria-checked')).toBe('true'))
+    toggle = readingSwitch()!
     await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
     finish(response(old))
     await Promise.resolve(); await Promise.resolve()

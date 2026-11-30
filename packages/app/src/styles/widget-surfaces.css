@@ -560,7 +560,6 @@
   pointer-events: auto;
   background: color-mix(in srgb, var(--dinkster-surface-canvas) 64%, transparent);
 }
-.node-palette-layer { background: color-mix(in srgb, var(--dinkster-surface-canvas) 64%, transparent); }
 
 /* Widget popovers leave the canvas hit-testable outside the solid card. */
 .palette-layer.widget-popover-layer { pointer-events: none; background: transparent; }

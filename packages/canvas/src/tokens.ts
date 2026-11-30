@@ -611,8 +611,8 @@ export const canvasPaintTokens = {
     scrollbarMinThumbRatio: 2,
     /**
      * The short bar on a text box's bottom edge, measured from the row's
-     * bottom. The bar widens under the pointer, while dragged and with
-     * keyboard focus; the hit band spans the box's full width.
+     * bottom. The bar widens under the pointer and while dragged;
+     * the hit band spans the box's full width.
      */
     textBoxEdge: {
       width: 22,

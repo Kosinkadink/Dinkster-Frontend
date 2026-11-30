@@ -1943,6 +1943,7 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
     const nodes = scene.nodes.map((node) => {
+      if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
       const outputText = outputTexts[node.id]
@@ -4577,7 +4578,7 @@ export class CanvasRenderer {
       const edge = canvasPaintTokens.widget.textBoxEdge
       const hot = this.overlay.previewEdge === sceneNode.id
       const barWidth = hot ? edge.hotWidth : edge.width
-      ctx.fillStyle = hot ? t.colors.widgetAffordanceActive : t.colors.widgetAffordance
+      ctx.fillStyle = hot ? t.colors.keyboardFocus : t.colors.widgetAffordance
       ctx.beginPath()
       ctx.roundRect(node.x + (l.width - barWidth) / 2, node.y + l.height - canvasPaintTokens.node.previewEdge.barRise,
         barWidth, edge.height, edge.radius)
@@ -4935,7 +4936,7 @@ export class CanvasRenderer {
       const barWidth = hot ? edge.hotWidth : edge.width
       const edgeAlpha = ctx.globalAlpha
       ctx.globalAlpha = rowAlpha
-      ctx.fillStyle = hot ? t.colors.widgetAffordanceActive : t.colors.widgetAffordance
+      ctx.fillStyle = hot ? t.colors.keyboardFocus : t.colors.widgetAffordance
       ctx.beginPath()
       ctx.roundRect(node.x + row.inset + (widgetWidth - barWidth) / 2, rowY + row.height - edge.bottomOffset,
         barWidth, edge.height, edge.radius)
