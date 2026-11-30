@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 import { ChevronRight } from 'lucide-solid'
 import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
-import { problemBoxLines, type ProblemBoxRow } from './problem-box.js'
+import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState } from './app-state.js'
@@ -300,7 +300,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         onAction={(block, line, action) => {
           const group = groups().find((candidate) => candidate.key === block.key)
           const problem = group?.lines.find((candidate) => candidate.diagnostic.data?.['problemFixKey'] === line.key ||
-            JSON.stringify([candidate.row ?? null, candidate.diagnostic.code, candidate.diagnostic.message]) === line.key)
+            problemBoxLineKey(candidate) === line.key)
           if (group === undefined || problem === undefined) return
           if (action === 'apply-problem-fix') {
             const fix = props.fixes?.forProblem(problem.diagnostic)
