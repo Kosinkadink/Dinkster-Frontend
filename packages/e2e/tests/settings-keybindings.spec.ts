@@ -20,12 +20,13 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('settings-button')).toBeVisible()
 })
 
-test('settings opens once in a tab and search spans groups without selecting one', async ({ page }) => {
+test('settings opens in a dialog and search spans groups before opening as a tab', async ({ page }) => {
   await page.getByTestId('settings-button').click()
   const dialog = page.getByRole('region', { name: 'Settings', exact: true })
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Control+Comma')
-  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('link', { name: 'General', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(dialog.getByRole('link', { name: 'Shortcuts', exact: true })).toBeVisible()
   const search = dialog.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -40,6 +41,12 @@ test('settings opens once in a tab and search spans groups without selecting one
   await expect(search).toHaveValue('')
   await expect(search).toBeFocused()
   await expect(dialog).toBeVisible()
+  await page.getByRole('button', { name: 'Open as tab', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(1)
+  await page.keyboard.press('Control+Comma')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(1)
 })
 
 test('captured chord dispatches, conflicts are surfaced, and reset restores the default', async ({ page }) => {

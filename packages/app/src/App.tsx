@@ -1900,6 +1900,22 @@ export function App(props: {
   })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
+  const SettingsContent = () => <SettingsDialog
+    settings={app.settings}
+    commands={app.commands}
+    keybindings={app.keybindings}
+    request={settingsRequest()}
+    onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
+    storageConnection={activeBackend().connection}
+    backends={backends()}
+    onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    packSettings={'fetchPackSettings' in app.connection ? {
+      client: app.connection,
+      packs: () => [...(defaultRegistry()?.packs ?? [])]
+        .filter(([, info]) => info.settings === true)
+        .map(([id, info]) => ({ id, displayName: info.displayName })),
+    } : undefined}
+  />
   const unregisterPanels = [
     registerBuiltinPanel({
       id: 'library', get title() { return message('shell.panel.library.title') }, icon: Library,
@@ -2007,22 +2023,12 @@ export function App(props: {
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       icon: SlidersHorizontal,
-      component: () => <SettingsDialog
-        settings={app.settings}
-        commands={app.commands}
-        keybindings={app.keybindings}
-        request={settingsRequest()}
-        onRequestConsumed={() => app.settingsOpenRequest.set(undefined)}
-        storageConnection={activeBackend().connection}
-        backends={backends()}
-        onOpenStorage={() => openStorage()}
-        packSettings={'fetchPackSettings' in app.connection ? {
-          client: app.connection,
-          packs: () => [...(defaultRegistry()?.packs ?? [])]
-            .filter(([, info]) => info.settings === true)
-            .map(([id, info]) => ({ id, displayName: info.displayName })),
-        } : undefined}
-      />,
+      component: SettingsContent,
+    }),
+    registerBuiltinPanel({
+      id: 'settings', get title() { return message('shell.panel.settings.title') },
+      placement: 'modal', allowedPlacements: ['modal'], order: 19,
+      component: SettingsContent,
     }),
     registerBuiltinPanel({
       id: 'projects', get title() { return message('shell.panel.projects.title') },
@@ -3451,6 +3457,10 @@ export function App(props: {
               {...(panel.ariaLabel !== undefined ? { ariaLabel: panel.ariaLabel } : {})}
               modalId={panel.id}
               onRequestClose={closeModal}
+              headerActions={<Show when={panel.id === 'settings'}>
+                <ProductIconButton label={message('settingsDialog.openAsTab')} icon={PanelTop}
+                  onClick={() => { closeModal(); app.pages.open('settings') }} />
+              </Show>}
             >
               {panel.component({ placement: 'modal', requestClose: closeModal })}
             </ModalSurface>
