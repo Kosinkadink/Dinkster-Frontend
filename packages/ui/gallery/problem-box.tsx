@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
-import { asNodeId, createSignal as coreSignal, diag, t, type Diagnostic, type WidgetRegistry } from '@dinkster/core'
+import { asGraphDefId, asLineageId, asNodeId, createSignal as coreSignal, diag, t, type Diagnostic, type NodeData, type WidgetRegistry, type WorkflowDocument } from '@dinkster/core'
 import {
   CanvasRenderer,
   canvasColorsForTheme,
@@ -25,11 +25,12 @@ import {
   type ProblemBoxGalleryCard,
 } from '../../canvas/gallery/problem-box.js'
 import { ProblemBox, ProductPanel } from '../src/index.js'
+import { ProblemsGallery } from './problems.js'
 import { deriveProblemProjection } from '../../app/src/problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../../app/src/problem-box.js'
 import { NodeProblemBox } from '../../app/src/NodeProblemBox.js'
 import { ProblemsPanel } from '../../app/src/ProblemsPanel.js'
-import type { AppState } from '../../app/src/app-state.js'
+import type { AppState, Tab } from '../../app/src/app-state.js'
 import { SettingsDialog } from '../../app/src/SettingsDialog.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry } from '../../app/src/settings.js'
 import { registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
@@ -46,6 +47,23 @@ interface PlacedBox {
   readonly runtimeLines?: ReturnType<typeof runtimeProblemBoxLines>
 }
 
+function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState {
+  const doc: WorkflowDocument = {
+    format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('problem-gallery'), root: asGraphDefId(graphId),
+    graphs: { [graphId]: { id: asGraphDefId(graphId), name: 'Gallery', nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: nodes.length + 1 } },
+    view: { graphs: {} },
+  }
+  const tab = {
+    id: 'gallery', store: { doc }, graphStack: coreSignal<readonly string[]>([graphId]), instancePath: coreSignal<readonly string[]>([]),
+  } as unknown as Tab
+  // Gallery navigation stays local; diagnostic grouping still reads an actual document.
+  return {
+    tabs: coreSignal<readonly Tab[]>([tab]), activeTabId: coreSignal(tab.id), activeTab: () => tab,
+    registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
+  } as unknown as AppState
+}
+
 function ProblemBoxCard(props: {
   card: (tokens: DesignTokens) => ProblemBoxGalleryCard
   id: string
@@ -57,10 +75,7 @@ function ProblemBoxCard(props: {
   const [boxes, setBoxes] = createSignal<readonly PlacedBox[]>([])
   const [caption, setCaption] = createSignal('')
   const [diagnostics, setDiagnostics] = createSignal<readonly Diagnostic[]>()
-  // No open document: the actual panel can disclose problems, but cannot navigate out of the gallery.
-  const panelApp = {
-    tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined,
-  } as unknown as AppState
+  const [panelApp, setPanelApp] = createSignal(problemPanelApp('gallery', []))
   const [highlighted, setHighlighted] = createSignal<Record<string, string | undefined>>({})
   let renderer: CanvasRenderer | undefined
   createEffect(() => {
@@ -79,6 +94,7 @@ function ProblemBoxCard(props: {
         colors: canvasColorsForTheme(theme),
       }
       const card = props.card(tokens)
+      setPanelApp(problemPanelApp(card.scene.graphId, card.scene.nodes.map((node) => ({ ...node.node, title: node.layout.title }))))
       setDiagnostics(card.diagnostics)
       const projection = card.diagnostics === undefined ? undefined : deriveProblemProjection({
         diagnostics: card.diagnostics,
@@ -188,7 +204,7 @@ function ProblemBoxCard(props: {
       </div>
       <Show when={diagnostics()}>
         <ProductPanel>
-          <ProblemsPanel app={panelApp} diagnostics={() => diagnostics() ?? []} compatSkips={() => []} />
+          <ProblemsPanel app={panelApp()} diagnostics={() => diagnostics() ?? []} compatSkips={() => []} />
         </ProductPanel>
       </Show>
       <figcaption class="dinkster-metadata">{caption()}</figcaption>
@@ -221,6 +237,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
   const keybindings = new KeybindingRegistry(settings)
   return (
     <div class="dinkster-canvas-examples">
+        <ProblemsGallery />
         <For each={ids}>
           {(id) => (
             <ProblemBoxCard
@@ -232,7 +249,10 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
           )}
         </For>
         <For each={[true, false]}>{(offered) => {
-          const app = { tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined } as unknown as AppState
+          const app = problemPanelApp('root', [
+            { id: asNodeId('item'), type: 'GalleryGetItem', title: 'Get item', values: {} },
+            { id: asNodeId('other'), type: offered ? 'GallerySampler' : 'GalleryResize', title: offered ? 'Sampler' : 'Resize', values: {} },
+          ])
           const item = diag('warning', 'environment', 'list.index.outside', 'Get item: item: Only 4 items are known.', {
             anchor: { occurrence: { instancePath: [], node: asNodeId('item') } },
           })
@@ -257,7 +277,10 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
           )
         }}</For>
         <For each={['offered', 'storing', 'stale', 'no-output'] as const}>{(state) => {
-          const app = { tabs: coreSignal([]), activeTabId: coreSignal(''), activeTab: () => undefined } as unknown as AppState
+          const app = problemPanelApp('root', [
+            { id: asNodeId('portrait'), type: 'GallerySaveImage', title: 'Save image', values: {} },
+            { id: asNodeId('movie'), type: 'GallerySaveVideo', title: 'Save video', values: {} },
+          ])
           const noOutput = state === 'no-output'
           const item = diag('warning', 'environment', 'saveTarget.mountsMissing', state === 'stale'
             ? t('problemFix.workflowChanged') : noOutput

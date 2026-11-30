@@ -3,9 +3,11 @@ import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure, type ModelSettingsState, type MountDescriptor, type MountSettings } from '@dinkster/client'
 import { canvasTypePaintForTheme } from '@dinkster/canvas'
-import { asConnectionId, createSignal as createCoreSignal, semanticTokensForTheme } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, registerCatalog, semanticTokensForTheme, setLocale } from '@dinkster/core'
 import { StorageFolders, StoragePanel } from '../src/StoragePanel.js'
 import { AppState } from '../src/app-state.js'
+import { folderFailureMessage } from '../src/request-failure.js'
+import chinese from '../src/locales/zh.json'
 
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -47,26 +49,30 @@ it('loads the current account folders when account discovery supersedes the star
   expect(root.textContent).not.toContain('Refresh folders')
 })
 
-it('names folder failures, groups only an observed root failure and retries the affected grants', async () => {
+it('groups matching child failures, preserves root and Mount warnings and retries each affected grant', async () => {
   let mounts = [
     { id: 'archive', path: '/offline/archive', mode: 'read' as const, state: 'failed', error: 'asset library root is not a directory: /offline/archive' },
     { id: 'restricted', path: '/restricted', mode: 'read' as const, state: 'failed', error: 'Permission denied: /restricted' },
     { id: 'models-lora', path: '/models/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
     { id: 'models-vae', path: '/models/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'model root unavailable' },
-    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'not a directory: /studio/loras' },
+    { id: 'studio-lora', path: '/studio/loras', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'EACCES: /studio/loras' },
     { id: 'studio-vae', path: '/studio/vae', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'Permission denied: /studio/vae' },
+    { id: 'studio-clip', path: '/studio/clip', mode: 'read' as const, state: 'failed', source: 'shared-models', error: 'network unavailable: /studio/clip' },
+    { id: 'portraits-checkpoint', path: '/portraits/checkpoints', mode: 'read' as const, state: 'ready', source: 'shared-models', error: '' },
   ]
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
   const studio = { ...location, id: 'studio', path: '/studio' }
+  const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
   const connection = {
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
-    fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio], downloadLocation: null }, locations: [
+    fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
         ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
-      { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae'] },
+      { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
+      { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
     ], changesAllowed: true }),
     onMountsChanged: () => () => {},
     retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) },
@@ -85,10 +91,39 @@ it('names folder failures, groups only an observed root failure and retries the 
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
-  expect(warnings('[data-model-location="studio"]').map((row) => row.querySelector('code')?.textContent)).toEqual(['loras', 'vae'])
+  expect(warnings('[data-model-location="portraits"]')).toHaveLength(0)
+  const studioWarnings = warnings('[data-model-location="studio"]')
+  expect(studioWarnings).toHaveLength(2)
+  expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
+  expect(studioWarnings[0]!.textContent).toBe('Dinkster is not allowed to read these folders.loras, vaeTry again')
+  expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
+  expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
+  expect(studioWarnings[1]!.textContent).toBe('This folder cannot be reached.clipTry again')
+  registerCatalog('zh', chinese)
+  setLocale('zh')
+  try {
+    for (const count of [1, 2, 10]) {
+      expect(folderFailureMessage('EACCES', undefined, count)).toBe(count === 1
+        ? 'Dinkster \u65e0\u6743\u8bfb\u53d6\u6b64\u6587\u4ef6\u5939\u3002'
+        : 'Dinkster \u65e0\u6743\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+      expect(folderFailureMessage('ENOTDIR', undefined, count)).toBe(count === 1
+        ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
+        : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
+      expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
+        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939\u3002'
+        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+    }
+  } finally {
+    setLocale('en')
+  }
+  for (const id of ['models', 'studio']) {
+    const row = root.querySelector(`[data-model-location="${id}"]`)!
+    row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+    expect(row.textContent).not.toContain('No model kinds reported yet.')
+  }
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.map((mount) => mount.error))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -98,13 +133,15 @@ it('names folder failures, groups only an observed root failure and retries the 
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.textContent).toContain('This folder cannot be reached.')
   retry(root.querySelector('[data-model-location="models"]')!)
-  await vi.waitFor(() => expect(root.textContent).not.toContain('This folder cannot be reached.'))
+  await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
+  root.querySelector<HTMLButtonElement>('[data-model-location="models"] [aria-expanded="false"]')!.click()
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
   retry(root.querySelector('[data-model-location="studio"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="studio"]')).toHaveLength(1))
-  expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora'])
-  expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('vae')
+  expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora', 'studio-vae'])
+  expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('clip')
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
 })
 

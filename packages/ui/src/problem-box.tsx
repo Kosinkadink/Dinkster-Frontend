@@ -6,7 +6,7 @@
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
-import { createEffect, For, Show } from 'solid-js'
+import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
 import { CircleX, Info, TriangleAlert } from 'lucide-solid'
 import { ProductTextButton } from './controls.js'
 
@@ -77,51 +77,102 @@ export function ProblemBox(props: {
       onPointerLeave={() => props.onPointLine?.(undefined)}
     >
       <Show when={props.notice}>{(notice) => <p class="problem-box-notice">{notice()}</p>}</Show>
-      <For each={props.lines}>
-        {(line) => (
-          <div
+      <ProblemLines lines={props.lines} highlighted={props.highlighted}
+        onPointLine={props.onPointLine} onAction={props.onAction} />
+    </div>
+  )
+}
+
+/** The same problem sentence and actions in a node box or a Problems block. */
+export function ProblemLines(props: {
+  readonly lines: readonly ProblemBoxViewLine[]
+  readonly highlighted?: string | undefined
+  readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
+  readonly onAction?: ((line: ProblemBoxViewLine, action: string) => void) | undefined
+}) {
+  return (
+      <For each={props.lines.map((line) => line.key)}>
+        {(key) => {
+          const line = () => props.lines.find((candidate) => candidate.key === key)!
+          let element!: HTMLDivElement
+          let text!: HTMLParagraphElement
+          let actions: HTMLDivElement | undefined
+          const placeAction = () => {
+            if (!element.isConnected) return
+            if (!actions || line().actions.length !== 1) {
+              delete element.dataset.actionsBelow
+              delete element.dataset.actionWraps
+              return
+            }
+            const style = getComputedStyle(element)
+            const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            element.dataset.measuringAction = 'true'
+            const actionWidth = actions.getBoundingClientRect().width
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            const messageWidth = range.getBoundingClientRect().width
+            delete element.dataset.measuringAction
+            const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
+            element.dataset.actionWraps = String(actionWidth > width - iconWidth - parseFloat(style.columnGap))
+            // A long fix gets its own line instead of squeezing the message beside it.
+            element.dataset.actionsBelow = String(actionWidth > width / 3 &&
+              messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
+          }
+          createEffect(() => {
+            line()
+            queueMicrotask(placeAction)
+          })
+          onMount(() => {
+            const observer = new ResizeObserver(placeAction)
+            observer.observe(element)
+            if (actions) observer.observe(actions)
+            void document.fonts?.ready.then(placeAction)
+            onCleanup(() => observer.disconnect())
+          })
+          return <div
+            ref={element}
             class="problem-box-line"
             data-testid="problem-box-line"
-            data-kind={line.kind}
-            aria-description={line.accessibleDescription}
-            data-run={line.actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
-            data-stacked-actions={line.actions.length > 1 ? 'true' : undefined}
-            data-row={line.row}
-            data-highlighted={props.highlighted === line.key ? 'true' : undefined}
-            onPointerEnter={() => props.onPointLine?.(line)}
+            data-kind={line().kind}
+            aria-description={line().accessibleDescription}
+            data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
+            data-stacked-actions={line().actions.length > 1 ? 'true' : undefined}
+            data-row={line().row}
+            data-highlighted={props.highlighted === key ? 'true' : undefined}
+            onPointerEnter={() => props.onPointLine?.(line())}
           >
             <Show
-              when={line.kind === 'error'}
-              fallback={<Show when={line.kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
+              when={line().kind === 'error'}
+              fallback={<Show when={line().kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
                 <TriangleAlert class="problem-box-icon" aria-hidden="true" />
               </Show>}
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>
-            <p class="problem-box-text">
-              <Show when={line.rowName}>
+            <p ref={text} class="problem-box-text">
+              <Show when={line().rowName}>
                 {(name) => <span class="problem-box-row">{name()}: </span>}
               </Show>
-              <span class="problem-box-message">{line.message}</span>
+              <span class="problem-box-message">{line().message}</span>
             </p>
-            <Show when={line.actions.length > 0}>
-              <div class="problem-box-actions">
-                <For each={line.actions}>
-                  {(action) => (
-                    <ProductTextButton
-                      label={action.label}
-                      labels={action.labels}
-                      data-testid={`problem-box-${action.id}`}
-                      disabled={action.disabled}
-                      onClick={() => props.onAction?.(line, action.id)}
+            <Show when={line().actions.length > 0}>
+              <div ref={actions} class="problem-box-actions">
+                <For each={line().actions.map((action) => action.id)}>
+                  {(id) => {
+                    const action = () => line().actions.find((candidate) => candidate.id === id)!
+                    return <ProductTextButton
+                      label={action().label}
+                      labels={action().labels}
+                      data-testid={`problem-box-${id}`}
+                      disabled={action().disabled}
+                      onClick={() => props.onAction?.(line(), id)}
                     />
-                  )}
+                  }}
                 </For>
               </div>
             </Show>
           </div>
-        )}
+        }}
       </For>
-    </div>
   )
 }

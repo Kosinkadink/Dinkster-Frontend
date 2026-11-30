@@ -5,9 +5,12 @@
  * lineage id, NEVER "the active tab".
  */
 
+import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
+import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
+import Workflow from 'lucide-solid/icons/workflow'
 import { isPageTab, type PageTab } from './page-tabs.js'
 import type { PaletteEntry } from './NodePalette.js'
 import {
@@ -22,6 +25,7 @@ import {
   analyzeSelectionExecution,
   asConnectionId,
   asLineageId,
+  blueprintFromSubgraph,
   asNodeId,
   asPortId,
   asPromptId,
@@ -877,6 +881,8 @@ export const WORKFLOW_MEDIA_TYPE = 'application/x-dinkster-workflow+json'
  * Workflows collection - list-then-filter would break the paging contract.
  */
 export const WORKFLOW_LABEL = 'workflow'
+/** Label stamped on saved blueprint records; search and the Library list by it. */
+export const BLUEPRINT_LABEL = 'blueprint'
 
 /** Filesystem-safe stem used by local workflow downloads. */
 export function workflowExportFilename(title: string): string {
@@ -2727,6 +2733,7 @@ export class AppState {
   readonly nodeCatalogSetupRequested = createSignal(false)
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(undefined)
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
+  readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
   private readonly projectNeedsChecks = new WeakMap<Backend, object>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
@@ -2770,9 +2777,8 @@ export class AppState {
     if (this.executionLogFocus.get()?.token === token) this.executionLogFocus.set(undefined)
   }
   readonly placementStatus = createSignal<string | undefined>(undefined)
-  /** Short-lived operation feedback rendered by the status bar. */
-  readonly transientStatus = createSignal<string | undefined>(undefined)
-  private transientStatusTimer: ReturnType<typeof setTimeout> | undefined
+  readonly toastNotifications = createSignal<readonly ProductToastItem[]>([])
+  private toastSequence = 0
   readonly settingsOpenRequest = createSignal<{ readonly category: string; readonly id: string } | undefined>(undefined)
 
   openSettings(request?: { readonly category: string; readonly id: string }): void {
@@ -3264,6 +3270,8 @@ export class AppState {
    * rebinding per backend). Same pattern as CanvasHost's docTick.
    */
   readonly backendsTick: Signal<number> = createSignal(0)
+  /** Ticks when this window saves, renames or removes a saved blueprint, so lists of them read again. */
+  readonly savedBlueprintsTick: Signal<number> = createSignal(0)
   /** Confirmed-deleted history rows stay out of run lists without clearing canvas results. */
   readonly hiddenHistoryExecutions: Signal<ReadonlySet<string>> = createSignal(new Set<string>())
 
@@ -3795,7 +3803,9 @@ export class AppState {
           previous !== execution.status &&
           terminal.includes(execution.status)
         ) {
-          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'))
+          if (execution.status === 'cancelled') this.showTransientStatus(t('execution.cancel.cancelled'), {
+            subject: { icon: Workflow, name: execution.workflowName ?? this.tabTitleFor(execution.ref) },
+          }, `cancel:${key}`)
           this.log(
             execution.status === 'error' ? 'error' : 'info',
             this.backendFor(execution.ref.connection)?.label ?? String(execution.ref.connection),
@@ -5966,9 +5976,14 @@ export class AppState {
     if (tab.execution || this.registryForTab(tab) === undefined || options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size) return []
     const { lookupAnswers, resolve } = options
     const fixes = new Map<string, StoredProblemFix>()
+    // Keep definition-only causes: promoted fields can hide a definition's stored values.
+    const occurrenceCauses = new Set<string>()
     for (const place of this.tabNodePlaces(tab, document)) {
       const host = { ...createActionHost(this, undefined, place, resolve), ...(lookupAnswers === undefined ? {} : { lookupAnswers }) }
       for (const fix of [...storedNumberFixes(document, place, host), ...storedRuleFixes(document, place, host)]) {
+        const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
+        if (place.instancePath?.length) occurrenceCauses.add(cause)
+        else if (place.graphId !== document.root && occurrenceCauses.has(cause)) continue
         const key = problemFixKey(fix)
         if (!fixes.has(key)) fixes.set(key, fix)
       }
@@ -7810,17 +7825,13 @@ export class AppState {
     return this.tabs.get().find((t) => t.id === this.activeTabId.get())
   }
 
-  /** Publish polite, auto-clearing operation feedback in the status bar. */
-  showTransientStatus(message: string): void {
-    if (this.transientStatusTimer !== undefined) clearTimeout(this.transientStatusTimer)
-    this.transientStatus.set(message)
-    const timer = setTimeout(() => {
-      if (this.transientStatusTimer !== timer) return
-      this.transientStatusTimer = undefined
-      this.transientStatus.set(undefined)
-    }, 4_000)
-    this.transientStatusTimer = timer
-    ;(timer as unknown as { unref?: () => void }).unref?.()
+  /** Toasts own their visible lifetime, including pointer and keyboard holds. */
+  showTransientStatus(message: string, options: Omit<ProductToastNotification, 'message'> = {}, replace?: string): string {
+    const notification = { ...options, id: replace ?? `status:${++this.toastSequence}`, message }
+    this.toastNotifications.update((items) => items.some((item) => item.id === notification.id)
+      ? items.map((item) => item.id === notification.id ? notification : item)
+      : [...items, notification])
+    return notification.id
   }
 
   /**
@@ -8406,12 +8417,11 @@ export class AppState {
       if (native) {
         const result = await native.saveFile(new TextEncoder().encode(text), filename)
         if (result.status === 'closed') {
-          this.showTransientStatus(`Save closed: ${filename}`)
           return false
         }
         this.clearAdjustmentNotice(tab.id)
         this.dismissImportProblems(tabId)
-        this.showTransientStatus(`Saved: ${result.name}`)
+        this.showTransientStatus('Saved', { subject: { icon: Workflow, name: result.name } })
         return true
       }
       const blob = new Blob([text], {
@@ -8426,14 +8436,14 @@ export class AppState {
       anchor.click()
       this.clearAdjustmentNotice(tab.id)
       this.dismissImportProblems(tabId)
-      this.showTransientStatus(`Download started: ${filename}`)
+      this.showTransientStatus('Download started', { subject: { icon: Workflow, name: filename } })
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.exportFailed', `failed to export workflow: ${message}`),
       ])
-      this.showTransientStatus(`Could not export ${filename}: ${message}`)
+      this.showTransientStatus(`Could not export ${filename}: ${message}`, { tone: 'error', persistent: true })
       return false
     } finally {
       if (anchor !== undefined || url !== undefined) {
@@ -8463,10 +8473,10 @@ export class AppState {
       const text = await file.text()
       if (!stillWanted()) return false
       if (!await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)) {
-        if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`)
+        if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`, { tone: 'error', persistent: true })
         return false
       }
-      this.showTransientStatus(`Imported ${file.name}`)
+      this.showTransientStatus('Imported', { subject: { icon: Workflow, name: file.name } })
       return true
     } catch (error) {
       if (!stillWanted()) return false
@@ -8474,7 +8484,7 @@ export class AppState {
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.importFailed', `failed to import workflow file: ${message}`),
       ])
-      this.showTransientStatus(`Could not import ${file.name}: ${message}`)
+      this.showTransientStatus(`Could not import ${file.name}: ${message}`, { tone: 'error', persistent: true })
       return false
     }
   }
@@ -8508,7 +8518,7 @@ export class AppState {
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
         diag('error', 'validation', 'workflow.importFailed', `failed to open workflow file picker: ${message}`),
       ])
-      this.showTransientStatus(`Could not open workflow file picker: ${message}`)
+      this.showTransientStatus(`Could not open workflow file picker: ${message}`, { tone: 'error', persistent: true })
     }
   }
 
@@ -8741,7 +8751,7 @@ export class AppState {
     if (!requested) return false
     const unavailable = this.saveUnavailableReason(requested)
     if (unavailable !== undefined) {
-      this.showTransientStatus(unavailable)
+      this.showTransientStatus(unavailable, { tone: 'error', persistent: true })
       return false
     }
     // Saves for one tab are strictly serialized: a second save issued while
@@ -8777,7 +8787,7 @@ export class AppState {
     if (!tab) return false
     const unavailable = this.saveUnavailableReason(tab)
     if (unavailable !== undefined) {
-      this.showTransientStatus(unavailable)
+      this.showTransientStatus(unavailable, { tone: 'error', persistent: true })
       return false
     }
     const backend = this.backendForTab(tab)
@@ -8844,10 +8854,10 @@ export class AppState {
       if (unchanged) {
         this.clearAdjustmentNotice(tab.id)
       }
-      const background = this.activeTab()?.id === tab.id ? '' : ` ${tab.title}`
       this.showTransientStatus(unchanged
-        ? `Saved${background} to ${backend.label} library`
-        : `Saved${background} snapshot to ${backend.label} library; newer changes remain unsaved`)
+        ? `Saved to ${backend.label} library`
+        : `Saved snapshot to ${backend.label} library; newer changes remain unsaved`,
+      { subject: { icon: Workflow, name: tab.title } })
       return true
     } catch (e) {
       // Exact-object liveness after the awaits: a late failure from a
@@ -8858,9 +8868,108 @@ export class AppState {
       this.reportProblems(tab.id, [
         diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`))
+      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
       return false
     }
+  }
+
+  /**
+   * Save one subgraph node of a tab as a blueprint in this window's project:
+   * a detached body (blueprintFromSubgraph) uploaded by digest and recorded
+   * in the library under BLUEPRINT_LABEL. Nothing links the saved body back
+   * to the subgraph. Failures land in Problems.
+   */
+  async saveSubgraphAsBlueprint(tabId: string, graphId: string, nodeId: string): Promise<boolean> {
+    const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
+    if (!tab) return false
+    const backend = this.backendForTab(tab)
+    if (backend.protocol !== 'dinkster') {
+      this.showTransientStatus(`Saving a blueprint requires a Dinkster backend; ${backend.label} uses the ComfyUI protocol`)
+      return false
+    }
+    const built = blueprintFromSubgraph(this.stampedDocumentOf(tab), graphId, nodeId,
+      asLineageId(`blueprint-${Date.now()}-${++newWorkflowOrdinal}`))
+    if (!built.ok) {
+      this.reportProblems(tab.id, built.diagnostics)
+      return false
+    }
+    const name = built.document.meta?.title ?? 'Blueprint'
+    const project = activeProjectId()
+    try {
+      const digest = await backend.connection.uploadAsset(JSON.stringify(built.document))
+      await backend.connection.createLibraryRecord({
+        scope: LIBRARY_SCOPE,
+        name,
+        digest,
+        mediaType: WORKFLOW_MEDIA_TYPE,
+        labels: [BLUEPRINT_LABEL],
+        project,
+      })
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(t('blueprint.saved'), {
+        subject: { icon: BlueprintIcon, name },
+        action: {
+          label: t('blueprint.showInLibrary'),
+          onSelect: () => {
+            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(tab.id)
+            this.blueprintLibraryRequest.set({})
+            this.modalPanel.set('')
+            setPanelOpen(this.panels, this.dock, 'library', 'left', true)
+          },
+        },
+      })
+      return true
+    } catch (e) {
+      if (!this.tabs.get().includes(tab)) return false
+      this.reportProblems(tab.id, [
+        diag('error', 'validation', 'blueprint.saveFailed', `failed to save blueprint '${name}': ${e instanceof Error ? e.message : String(e)}`),
+      ])
+      this.showTransientStatus(`Saving blueprint ${name} failed on ${backend.label}`)
+      return false
+    }
+  }
+
+  /** Rename a saved blueprint on the backend that listed it; search and the Library read the new name. */
+  async renameSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    const trimmed = name.trim()
+    if (!backend || trimmed === '') return false
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const record = await backend.connection.getLibraryRecord(recordId, LIBRARY_SCOPE)
+        if (record === undefined) return false
+        if (record.name === trimmed) return true
+        const patched = await backend.connection.patchLibraryRecord(recordId, { scope: LIBRARY_SCOPE, revision: record.revision, name: trimmed })
+        if (patched.ok) {
+          this.savedBlueprintsChanged()
+          return true
+        }
+      }
+      throw new Error('the blueprint changed concurrently - rename it again')
+    } catch (e) {
+      this.showTransientStatus(`Could not rename blueprint: ${e instanceof Error ? e.message : String(e)}`)
+      return false
+    }
+  }
+
+  /** Remove a saved blueprint. Subgraphs placed from it are ordinary subgraphs and stay as they are. */
+  async removeSavedBlueprint(recordId: string, owner: string, name: string): Promise<boolean> {
+    const backend = this.ownedLibraryBackend(owner)
+    if (!backend) return false
+    try {
+      await backend.connection.deleteLibraryRecord(recordId, LIBRARY_SCOPE)
+      this.savedBlueprintsChanged()
+      this.showTransientStatus(`Removed blueprint ${name}`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private savedBlueprintsChanged(): void {
+    this.savedBlueprintsTick.update((v) => v + 1)
+    this.backendsTick.update((v) => v + 1) // an open Blueprints collection re-pages
   }
 
   /**
@@ -10680,13 +10789,14 @@ export class AppState {
     const key = executionKey(ref)
     if (this.cancellingExecutions.get().has(key)) return
     const execution = this.store.get(ref)
+    const subject = { icon: Workflow, name: execution?.workflowName ?? this.tabTitleFor(ref) }
     if (!execution || (execution.status !== 'running' && execution.status !== 'queued')) {
-      this.showTransientStatus(t('execution.cancel.finished'))
+      this.showTransientStatus(t('execution.cancel.finished'), { tone: 'info', subject }, `cancel:${key}`)
       return
     }
     const backend = this.backendFor(ref.connection)
     if (!backend) {
-      this.showTransientStatus(t('execution.cancel.unavailable'))
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
       return
     }
     this.cancellingExecutions.set(new Set([...this.cancellingExecutions.get(), key]))
@@ -10695,9 +10805,10 @@ export class AppState {
       const current = this.store.get(ref)?.status
       this.showTransientStatus(t(state === 'completed' || state === 'failed'
         ? 'execution.cancel.finished'
-        : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'))
+        : state === 'cancelled' || current === 'cancelled' ? 'execution.cancel.cancelled' : 'execution.cancel.requested'),
+      { tone: state === 'cancelled' || current === 'cancelled' ? 'success' : 'info', subject }, `cancel:${key}`)
     } catch {
-      this.showTransientStatus(t('execution.cancel.unavailable'))
+      this.showTransientStatus(t('execution.cancel.unavailable'), { tone: 'error', persistent: true, subject }, `cancel:${key}`)
     } finally {
       const pending = new Set(this.cancellingExecutions.get())
       pending.delete(key)

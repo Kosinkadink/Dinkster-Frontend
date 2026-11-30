@@ -38,7 +38,7 @@ export function ToastGallery() {
           <ProductFixesNotice presentation="toast" changes={[
             { id: 'steps', kind: 'limits', target: 'sampler', node: 'Sampler', text: 'steps: 12000 to 10000', count: 4 },
           ]} state={undone() ? 'undone' : 'ready'} strings={{
-            adjusted: (count) => `${count} things were adjusted`, undone: 'Adjustments undone',
+            adjusted: (count) => `${count} things were adjusted`, adjustedCompact: (count) => `${count} adjusted`, undone: 'Adjustments undone',
             review: 'Review', undo: 'Undo', redo: 'Redo adjustments', dismiss: 'Dismiss adjustments',
             refused: 'One of the adjusted values was changed afterwards.', heading: 'Adjusted in this workflow',
             summary: (changes, nodes) => `${changes} adjustments across ${nodes} nodes`,

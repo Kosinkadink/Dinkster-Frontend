@@ -248,6 +248,30 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual({ amount: 16, cap: 7 })
   })
 
+  it('offers one correction per subgraph occurrence without an extra definition correction', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {
+      displayName: 'Numbers', category: 'test', body: [
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 0,
+          widget: { type: 'NUMBER', min: 0, max: 12 } },
+      ],
+    } } }))
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    const source = document()
+    await app.openDocument({ ...source, graphs: {
+      g0: { ...source.graphs.g0, links: {}, nodes: {
+        left: { id: 'left', type: '#detail', title: 'First detail', values: {} },
+        right: { id: 'right', type: '#detail', title: 'Second detail', values: {} },
+      } },
+      detail: { id: 'detail', name: 'Detail pass', links: {}, nets: {}, reroutes: {}, nextOrdinal: 2,
+        boundary: { body: [] }, nodes: { inner: { id: 'inner', type: 'Current', values: { amount: 14 } } } },
+    } }, 'Repeated detail')
+    const diagnostics = app.problemFixes.diagnostics(app.activeTab()!)
+    expect(diagnostics.map((entry) => entry.anchor?.occurrence)).toEqual([
+      { node: 'inner', instancePath: ['left'] }, { node: 'inner', instancePath: ['right'] },
+    ])
+  })
+
   it('shares offered numeric corrections across views, refuses a stale batch, and undoes the rechecked batch together', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {

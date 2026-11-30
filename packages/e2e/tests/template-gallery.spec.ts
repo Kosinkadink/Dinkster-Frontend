@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { expect, nativeTest as test } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 test('reviews template models without opening or submitting a workflow and revokes on feature disable', async ({ page }) => {
   const plans: unknown[] = []
@@ -191,6 +191,7 @@ test('reviews template models without opening or submitting a workflow and revok
   await captureProof(page, 'template-canvas-missing-900.png')
   await page.setViewportSize({ width: 1440, height: 900 })
   const plansBeforeCanvasReview = plans.length
+  await waitForWorkspaceReady(page)
   await banner.getByRole('button', { name: 'Download models', exact: true }).click()
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('missing.safetensors')
@@ -372,7 +373,7 @@ test('refreshes the remote family gallery and opens a digest-verified template',
 }) => {
   let published = 1
   let catalogRequests = 0
-  let templateFailures = 1
+  let templateBlocked = true
   const registry = createServer((request, response) => {
     response.setHeader('Access-Control-Allow-Origin', '*')
     if (request.url?.startsWith('/index/templates') === true) {
@@ -414,7 +415,7 @@ test('refreshes the remote family gallery and opens a digest-verified template',
         request.url ?? '',
       )
     ) {
-      if (request.url?.endsWith('/minimax-h3') === true && templateFailures-- > 0) {
+      if (request.url?.endsWith('/minimax-h3') === true && templateBlocked) {
         response.statusCode = 403
         response.end('blocked template')
         return
@@ -575,6 +576,7 @@ test('refreshes the remote family gallery and opens a digest-verified template',
     await expect(gallery.getByRole('alert')).toContainText('MiniMax H3 could not be opened')
     await expect(gallery).toBeVisible()
     await captureProof(page, 'starter-template-gallery-error.png')
+    templateBlocked = false
     await gallery.getByRole('button', { name: 'Use template', exact: true }).click()
     await expect
       .poll(() =>

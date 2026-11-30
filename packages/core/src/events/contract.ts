@@ -323,6 +323,8 @@ export type NormalizedEvent =
       readonly level: 'info' | 'warning'
       readonly message: string
       readonly code?: string
+      /** Opaque identity of one captured console line, scoped to node and stream. */
+      readonly rewriteId?: string
       /** Backend emit time, epoch milliseconds (wire ts is float seconds). */
       readonly emittedAt?: number
       /** How the record was captured; absent for explicit report_log calls. */

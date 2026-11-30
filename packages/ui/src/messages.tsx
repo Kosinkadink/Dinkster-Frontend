@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, splitProps, type JSX } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type JSX } from 'solid-js'
 import { Check, CircleAlert, Info, TriangleAlert, X, type LucideIcon } from 'lucide-solid'
 import {
   ProductButton,
@@ -157,9 +157,12 @@ export function ProductToastStack(props: {
       </div>
     </Show>
     <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
-      <For each={items()}>{(item) => <div class="dinkster-toast-row" data-folded={!shown(item) ? '' : undefined} aria-hidden={!shown(item) ? 'true' : undefined} inert={!shown(item)}>
-        <ToastMessage notification={item} onDismiss={() => props.onDismiss(item.id)} suspended={clearing()} />
-      </div>}</For>
+      <For each={items().map((item) => item.id)}>{(id) => {
+        const item = createMemo(() => items().find((notification) => notification.id === id)!)
+        return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
+          <ToastMessage notification={item()} onDismiss={() => props.onDismiss(id)} suspended={clearing()} />
+        </div>
+      }}</For>
     </div>
     {props.adjusted}
   </div>
@@ -192,7 +195,17 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
     started = Date.now()
     timer = window.setTimeout(dismiss, remaining)
   }
-  onMount(schedule)
+  createEffect(() => {
+    props.notification
+    untrack(() => {
+      window.clearTimeout(timer)
+      window.clearTimeout(exitTimer)
+      remaining = rules.messages.success.timeoutMs
+      started = undefined
+      setLeaving(false)
+      schedule()
+    })
+  })
   onCleanup(() => { window.clearTimeout(timer); window.clearTimeout(exitTimer) })
   return (
     <div

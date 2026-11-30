@@ -75,7 +75,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, resolveColorText, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasRowAbsence, CanvasSidePart, ProductPath } from '@dinkster/ui'
 import {
   defaultValuesOf,
   hasKnownLinkDropAnchorType,
@@ -138,7 +138,6 @@ import {
   type MenuTarget,
   type ResolvedMenuGroup,
   type NodeSchema,
-  type PackBlueprintDescriptor,
   type CompanionSourceMap,
   type ResolvedGeometryItem,
   type ViewBookmark,
@@ -151,7 +150,7 @@ import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runClock } from './execution-activity.js'
-import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from './app-state.js'
+import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from './app-state.js'
 import { LookupDemand, lookupAnswersOf, rowListLookupOf } from './lookup-demand.js'
 import { provideRowListLookups } from './editors/InRowListEditor.js'
 import type { RowLookups } from './WidgetEditorController.js'
@@ -170,7 +169,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
-import { BlueprintBodyCache, blueprintFailureDiagnostic, insertBlueprintIntoTab } from './blueprints.js'
+import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
 import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
@@ -181,7 +180,6 @@ import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from './bookmark-camera.js'
 import { Icon } from './Icon.js'
 import { autoSpecialization } from './dynamic-slot.js'
-import { FixesNotice } from './FixesNotice.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
@@ -1123,7 +1121,7 @@ export function NodeOutputPager(props: {
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
   readonly refusal?: string | undefined
   readonly download?: NonNullable<NodePreview['download']> | undefined
-  readonly virtualPath?: string | undefined
+  readonly savedPaths?: readonly string[] | undefined
   readonly onReveal?: (() => void) | undefined
   readonly width?: number
   readonly height?: number
@@ -1137,9 +1135,13 @@ export function NodeOutputPager(props: {
 }) {
   const message = useAppMessage()
   const mediaKind = () => props.mediaKind ?? 'image'
+  const savedPaths = () => props.savedPaths ?? []
+  const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
     left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
+    '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
@@ -1182,6 +1184,7 @@ export function NodeOutputPager(props: {
       data-testid="node-output-pager"
       data-output-key={props.outputKey}
       data-media-kind={mediaKind()}
+      data-saved={savedPaths().length > 0 ? '' : undefined}
       style={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
       onKeyDown={(event) => {
@@ -1222,9 +1225,16 @@ export function NodeOutputPager(props: {
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
           </Show>
-          <Show when={props.virtualPath}>{(path) => <span class="node-output-path" title={path()}>{message('outputFile.writtenTo', { path: path() })}</span>}</Show>
           <Show when={props.onReveal}><ProductButton size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
+        <Show when={savedPaths().length > 0}>
+          <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
+            <Show when={savedPaths().length === 1} fallback={message('outputFile.savedCount', { count: savedPaths().length })}>
+              <span>{message('outputFile.saved')}</span>
+              <ProductPath value={filename(savedPaths()[0]!)} tooltip={savedPaths()[0]!} />
+            </Show>
+          </div>
+        </Show>
       </Show>
     </div>
   )
@@ -1645,13 +1655,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     activeTabId()
     setActiveCanvasMedia(new Set<string>())
   })
-  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect }>(item: T): T => {
+  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T => {
     const node = resizingNode()
     const preview = node?.layout.preview
     return node?.id !== item.id || preview === undefined ? item : {
       ...item,
       node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
-      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media,
+      preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
     }
   }
   const mediaPreviewById = createMemo(() => new Map(mediaPreviews().map((item) => [item.id, livePreview(item)])))
@@ -2426,6 +2436,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // body fetch, so this loads only on insertion.
   const blueprintBodies = new BlueprintBodyCache()
 
+  // -- saved blueprints (library records labelled 'blueprint' in this project)
+  // Listed when the library backend or the saved set changes, so search
+  // reads them synchronously; bodies share the digest-keyed cache and give
+  // each entry its boundary-derived schema for port filters and previews.
+  const savedBlueprintsTick = useSignal(props.app.savedBlueprintsTick)
+  const [savedBlueprints, setSavedBlueprints] = createSolidSignal<readonly SavedBlueprint[]>([])
+  let savedBlueprintsGeneration = 0
+  createEffect(() => {
+    savedBlueprintsTick()
+    backendsTick()
+    const backend = props.app.libraryBackend()
+    const generation = ++savedBlueprintsGeneration
+    if (backend === undefined || backend.connection.status.get() !== 'connected') {
+      setSavedBlueprints([])
+      return
+    }
+    void listSavedBlueprints(backend.connection, blueprintBodies, LIBRARY_SCOPE, BLUEPRINT_LABEL, activeProjectId())
+      .then((list) => { if (generation === savedBlueprintsGeneration) setSavedBlueprints(list) })
+      .catch(() => { if (generation === savedBlueprintsGeneration) setSavedBlueprints([]) })
+  })
+
   // -- add-node palette -------------------------------------------------------
   // Opened by double-click on empty canvas, or by dropping a fresh noodle
   // there (linkDrop set: the corpus narrows to compatible entries and the
@@ -2582,6 +2613,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })
         }
       }
+    }
+    for (const saved of savedBlueprints()) {
+      const body = saved.document
+      const schema = body !== undefined && reg ? documentResolver(body, reg.resolve)(`#${body.root}`) : undefined
+      entries.push({
+        type: `blueprint:saved/${saved.record.id}`,
+        name: saved.record.name,
+        category: 'This project',
+        kind: 'blueprint',
+        ...(schema !== undefined ? { schema } : {}),
+        blueprint: { recordId: saved.record.id, descriptor: { id: saved.record.id, name: saved.record.name, digest: saved.record.digest } },
+        fields: [
+          { text: saved.record.name, weight: 3 },
+          { text: 'saved blueprint', weight: 1 },
+        ],
+      })
     }
     if (tab !== undefined && tab.execution === undefined) {
       const installed = new Set(entries.map((entry) => entry.type))
@@ -3229,6 +3276,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
               disabled: tab.execution !== undefined || flattenRefusalOfSelection(tab) !== undefined,
+            }] : []),
+            // Saving reads the document only, so a frozen run view may save too.
+            ...(canFlattenSubgraph() ? [{
+              id: 'core.subgraph.saveBlueprint',
+              label: 'Save as blueprint',
+              icon: 'blueprint',
+              action: { kind: 'host' as const, action: 'saveBlueprint' },
+              disabled: props.app.backendForTab(tab).protocol !== 'dinkster',
             }] : []),
           ],
         }),
@@ -4225,6 +4280,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         void buttonPresses.press(buttonPlaceOf(m.tab, nodeId, button, true, label))
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },
+      saveBlueprint: (_params, m) => {
+        const nodeId = [...controller.getSelection()][0]
+        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, m.graphId, nodeId)
+      },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
       deleteSelection: () => deleteSelection(),
       queueSelection: (params) => {
@@ -4359,7 +4418,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     const insertBlueprint = async (
       tab: NonNullable<ReturnType<typeof activeTab>>,
-      bp: { readonly packId: string; readonly descriptor: PackBlueprintDescriptor },
+      bp: NonNullable<PaletteEntry['blueprint']>,
       p: { worldX: number; worldY: number; linkDrop?: LinkDropContext },
       graphId = currentGraphId(tab),
     ): Promise<void> => {
@@ -4378,7 +4437,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
       try {
         const outcome = await insertBlueprintIntoTab({
-          loadBody: () => blueprintBodies.load(backend.connection, bp.packId, bp.descriptor.id, bp.descriptor.digest),
+          loadBody: () => 'packId' in bp
+            ? blueprintBodies.load(backend.connection, bp.packId, bp.descriptor.id, bp.descriptor.digest)
+            : blueprintBodies.loadWith(bp.descriptor.digest, () => fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest)),
           graphId,
           position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
           tabStillOpen: () => props.app.tabs.get().includes(tab),
@@ -4403,7 +4464,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         // A live gesture that failed on payload is surfaced; stale-* refusals
         // (tab closed / navigated away during the fetch) stay silent.
-        const failure = blueprintFailureDiagnostic(outcome, bp.descriptor.name, bp.packId)
+        const failure = blueprintFailureDiagnostic(outcome, bp.descriptor.name, 'packId' in bp ? bp.packId : undefined)
         if (failure) props.app.reportProblems(tab.id, [failure])
       } finally {
         unsubscribe()
@@ -5486,7 +5547,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
         (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
-      renderer.setNodePreviews(model.previews)
+      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => [id,
+        model.executedImages[id]?.images.some((image) => image.virtualPath !== undefined)
+          ? { ...preview, savedCaptionHeight: defaultTokens.previewCaptionHeight }
+          : preview,
+      ]))
+      renderer.setNodePreviews(previews)
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
       setProblemBoxTick((tick) => tick + 1)
@@ -5531,13 +5597,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
-        const media = model.previews[node.id]
+        const media = previews[node.id]
         const source = model.previewSources[node.id]
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.
         const mediaRect = preview === undefined || preview.compact === true
           ? undefined
-          : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
+          : splitPreviewRect(preview, defaultTokens.previewCaptionHeight, previews[node.id]?.savedCaptionHeight).media
         return media?.src !== undefined &&
           (media.kind === 'video' || media.kind === 'audio' || media.kind === 'model3d') &&
           mediaRect !== undefined
@@ -7867,9 +7933,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().width === undefined ? {} : { width: current().width })}
                     {...(current().height === undefined ? {} : { height: current().height })}
                     {...(current().download === undefined ? {} : { download: current().download })}
-                    {...(current().output.images[current().output.index]?.virtualPath === undefined ? {} : {
-                      virtualPath: current().output.images[current().output.index]!.virtualPath,
-                    })}
+                    savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
                     scale={editorViewport().scale}
                     canvas={canvasEl}
@@ -8075,8 +8139,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           >{message('modelDownloads.title')}</ProductButton>
         </div>
       </Show>
-      <Show when={activeTab()?.id} keyed>{(_id) => <FixesNotice app={props.app} tab={activeTab()!} />}</Show>
-
       <Show when={frozenInfo()}>
         {(f) => (
           <div ref={placeFrozenLine} class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>

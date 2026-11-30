@@ -430,19 +430,6 @@
 }
 .host-ui-error { color: var(--dinkster-danger-foreground); }
 .placement-status { color: var(--dinkster-warning-foreground); font-weight: var(--dinkster-weight-bold); }
-.transient-status { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
-.status-announcer {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .conn-status.connected {
   color: var(--dinkster-success-foreground);
 }

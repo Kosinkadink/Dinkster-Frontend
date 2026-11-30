@@ -324,7 +324,7 @@ export function ProductTextButton(
       data-role={local.intent ?? 'neutral'}
     >
       <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel>
+      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
     </button>
   )
 }
