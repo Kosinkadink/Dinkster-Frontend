@@ -470,14 +470,18 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   let available = false
   let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
+  let finishWrite: () => void = () => {}
+  let writes = 0
   vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const facts = installationFactsReply(input)
     if (facts) return facts
     const url = new URL(String(input), 'http://localhost')
     const root = url.searchParams.get('root')!
     if (init?.method === 'PUT') {
+      writes++
       const body = JSON.parse(String(init.body))
       saved.set(body.root, body.sandboxPacks)
+      await new Promise<void>((resolve) => { finishWrite = resolve })
       // The write happened even though its reply was lost.
       throw new Error('Reply lost')
     }
@@ -498,7 +502,13 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
   expect(toggle().disabled).toBe(false)
-  toggle().click()
+  const enable = toggle()
+  enable.click()
+  enable.click()
+  expect(writes).toBe(1)
+  expect(toggle()).toBeNull()
+  expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
+  finishWrite()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('The engine did not answer.')
@@ -515,6 +525,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
   expect(document.querySelector('details')).toBeNull()
   toggle().click()
+  expect(toggle()).toBeNull()
+  finishWrite()
   await settle()
   expect(toggle()).toBeNull()
   expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
@@ -532,15 +544,21 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
 it('shows pack requests and edits all internet addresses with provenance and field-specific refusals', async () => {
   let addresses = [{ address: 'https://models.example', source: 'pack' }, { address: 'https://mirror.example', source: 'user' }]
   let packRead: Promise<void> | undefined
+  let write: Promise<void> | undefined
+  let posts = 0
+  let addressUnavailable = false
   vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const facts = installationFactsReply(input)
     if (facts) return facts
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/readiness')) return Response.json({ sandboxPacks: true, available: true, detail: '' })
     if (url.pathname.endsWith('/internet')) {
+      if (!init?.method && addressUnavailable) return Response.json({}, { status: 503 })
       if (init?.method === 'POST') {
+        posts++
         const body = JSON.parse(String(init.body))
         if (body.address === 'bad') return Response.json({ error: 'invalid-request', message: 'Use an exact HTTPS origin' }, { status: 400 })
+        await write
         addresses = [...addresses, { address: body.address, source: 'user' }]
       } else if (init?.method === 'DELETE') {
         const body = JSON.parse(String(init.body))
@@ -582,8 +600,20 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   expect(input().getAttribute('aria-invalid')).toBe('true')
   expect(document.getElementById(input().getAttribute('aria-describedby')!)?.textContent).toContain('Use an exact HTTPS origin')
   enter('https://extra.example')
-  dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  let finishWrite!: () => void
+  write = new Promise<void>((resolve) => { finishWrite = resolve })
+  const form = dialog().querySelector('form')!
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(posts).toBe(2)
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow' || button.textContent === 'Remove')).toBe(false)
+  expect(dialog().textContent).toContain('https://extra.example')
+  expect(dialog().querySelector('input')).toBeNull()
+  dialog().dispatchEvent(new Event('cancel', { cancelable: true }))
+  expect(document.querySelector('dialog')).not.toBeNull()
+  finishWrite()
   await settle()
+  expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
   await settle()
@@ -607,6 +637,19 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   release()
   await settle()
   expect(document.activeElement).toBe(toggle)
+  addressUnavailable = true
+  ;[...document.querySelectorAll<HTMLButtonElement>('table button')].find((button) => button.textContent === '2 addresses')!.click()
+  await settle()
+  enter('https://unread.example')
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(false)
+  dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(posts).toBe(2)
+  expect(input().value).toBe('https://unread.example')
+  addressUnavailable = false
+  ;[...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  await settle()
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(true)
+  expect(input().value).toBe('https://unread.example')
   dispose()
 })
 

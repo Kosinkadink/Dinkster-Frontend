@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
-  ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPanel,
+  ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextButton, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
@@ -65,7 +65,7 @@ export function InstallationSandbox(props: {
   async function dismissAddresses(pack: string) {
     setOpened(undefined)
     await packs.load(readPacks)
-    // Refresh replaces the disabled trigger after native dialog focus restoration.
+    // Refresh replaces the unavailable trigger after native dialog focus restoration.
     // Do not steal focus if the person has already moved to another control.
     if (!retired && !opened() && document.activeElement === document.body) {
       addressButtons.get(pack)?.focus()
@@ -103,9 +103,8 @@ export function InstallationSandbox(props: {
             const explanation = boundary ? detail.slice(boundary.index + boundary[0].length).trim() : ''
             return <div class="dinkster-stack">
             <div class="dinkster-actions">
-              <Show when={status.available || status.sandboxPacks}>
+              <Show when={(status.available || status.sandboxPacks) && !changing() && !readiness.pending() && !readiness.error()}>
                 <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
-                  disabled={changing() || readiness.pending() || Boolean(readiness.error())}
                   onChange={(next) => { void change(next) }} />
               </Show>
               <span>{message('installations.sandbox.switch')}</span>
@@ -117,7 +116,7 @@ export function InstallationSandbox(props: {
                 : message('installations.sandbox.unavailable')}</ProductNotice>
               <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
               <Show when={explanation}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{explanation}</p></ProductDisclosure></Show>
-              <ProductButton disabled={changing() || readiness.pending()} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton>
+              <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
@@ -128,9 +127,11 @@ export function InstallationSandbox(props: {
                       ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
                     { label: message('installations.sandbox.internet'), cell: (pack) => <Show when={pack.internetAddresses !== null}
                       fallback={message('installations.sandbox.unknown')}>
-                      <ProductTextButton label={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}
-                        ref={(button) => { addressButtons.set(pack.pack, button) }}
-                        disabled={changing() || packs.pending() || Boolean(packs.error())} onClick={() => setOpened(pack.pack)} />
+                      <Show when={!changing() && !packs.pending() && !packs.error()}
+                        fallback={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}>
+                        <ProductTextButton label={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}
+                          ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)} />
+                      </Show>
                     </Show> },
                   ]} />
                 </Show>}
@@ -208,21 +209,24 @@ function InternetAddresses(props: {
       {(rows) => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
         <For each={rows}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
-          action={<ProductTextButton intent="remove" label={message('installations.sandbox.remove')} disabled={changing() || page.pending() || Boolean(page.error())}
-            onClick={() => { void change('DELETE', row.address) }} />} />}</For>
+          action={<Show when={!changing() && !page.pending() && !page.error()}><ProductTextButton intent="remove" label={message('installations.sandbox.remove')}
+            onClick={() => { void change('DELETE', row.address) }} /></Show>} />}</For>
       </ProductList>}
     </ProductPageLoad>
     <form class="dinkster-stack" onSubmit={(event) => {
       event.preventDefault()
+      if (changing() || page.pending() || page.error()) return
       if (!address().trim()) { addressInput.focus(); return }
       void change('POST', address())
     }}>
       <ProductField label={message('installations.sandbox.newAddress')} {...(fieldError() ? { error: fieldError()! } : {})}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
-          <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
-            placeholder={message('installations.sandbox.addressHint')}
-            onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
-          <ProductButton type="submit" disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton>
+          <Show when={!changing()} fallback={<ProductMiddleText text={address()} />}>
+            <ProductTextInput {...attributes} ref={addressInput} value={address()}
+              placeholder={message('installations.sandbox.addressHint')}
+              onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
+          </Show>
+          <Show when={!changing() && !page.pending() && !page.error()}><ProductButton type="submit">{message('installations.sandbox.allow')}</ProductButton></Show>
         </div>}
       </ProductField>
     </form>
