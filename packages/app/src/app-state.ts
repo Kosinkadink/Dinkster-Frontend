@@ -5455,6 +5455,10 @@ export class AppState {
           this.workflowModelChecks.delete(tab.store)
         }
       })
+      const disposeUploadPolicy = connection.uploadPolicyGeneration.subscribe(() => {
+        staleGen += 1
+        startRefresh('upload policy proof expired')
+      })
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
@@ -5516,6 +5520,7 @@ export class AppState {
           disposeTerminalHydration()
           disposeLibraryChanges()
           disposePrincipal()
+          disposeUploadPolicy()
           disposeMountHealth()
           disposeLookupChanges()
           disposeLookupFiles()

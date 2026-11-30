@@ -2120,6 +2120,9 @@ export class DinksterConnection {
   private localUploadSession: string | undefined
   private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
   private localUploadAttempt: Promise<void> | undefined
+  private localUploadTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly uploadPolicyChanges = createSignal(0)
+  readonly uploadPolicyGeneration: ReadonlySignal<number> = this.uploadPolicyChanges
   /** Lazy: the peek client shares this connection's identity + fetch, and
    * its immutable rendition cache lives as long as the connection does. */
   private valuesClient: DinksterValuesClient | undefined
@@ -2300,20 +2303,23 @@ export class DinksterConnection {
   private localUploadHeaders(): Record<string, string> {
     const capability = this.localUploadCapability
     return capability !== undefined && capability.expires > Date.now() && this.localUploadSession !== undefined
-      ? { 'X-Dinkster-Upload-Session': this.localUploadSession, 'X-Dinkster-Local-Upload': capability.value }
+      ? { 'X-Dinkster-Upload-Session': this.localUploadSession, 'X-Dinkster-Local-Upload': capability.value,
+          'X-Dinkster-Upload-Origin': window.location.origin }
       : {}
   }
 
   private async proveLocalUpload(): Promise<void> {
-    if (!this.localUploadSupported || typeof window === 'undefined' ||
+    if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
         (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
     if (this.localUploadAttempt) return this.localUploadAttempt
     const principal = this.principalRequests.signal
+    this.localUploadCapability = undefined
     this.localUploadAttempt = (async () => {
       try {
         this.localUploadSession ??= Array.from(crypto.getRandomValues(new Uint8Array(32)),
           (byte) => byte.toString(16).padStart(2, '0')).join('')
-        const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession }
+        const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession,
+          'X-Dinkster-Upload-Origin': window.location.origin }
         const signal = AbortSignal.any([principal, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
@@ -2340,6 +2346,11 @@ export class DinksterConnection {
             !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
         principal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
+        clearTimeout(this.localUploadTimer)
+        this.localUploadTimer = setTimeout(() => {
+          this.localUploadCapability = undefined
+          this.uploadPolicyChanges.update((value) => value + 1)
+        }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
         this.localUploadCapability = undefined
@@ -2381,6 +2392,7 @@ export class DinksterConnection {
     pairingAttempts = 3,
     localityAttempted = false,
   ): Promise<SchemaRegistry> {
+    if (!localityAttempted && this.localUploadSupported) await this.proveLocalUpload()
     const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
     const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal, headers: this.localUploadHeaders() })
     if (res.status === 503) {
@@ -2458,7 +2470,13 @@ export class DinksterConnection {
     if (generation === this.schemaRequestGeneration) {
       this.registry = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) this.keepSchemas?.(payload)
+      if (payload.composing !== true) {
+        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+          ? { ...payload, dinkster: { ...persistentHeader,
+              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+          : payload)
+      }
     }
     return registry
   }
@@ -3311,9 +3329,10 @@ export class DinksterConnection {
    * server never answers (the fetch is otherwise unbounded).
    */
   async uploadAsset(bytes: Blob | ArrayBuffer | Uint8Array | string, signal?: AbortSignal): Promise<string> {
+    if (this.localUploadSupported) await this.proveLocalUpload()
     const res = await this.fetchFn(`${this.baseUrl}/api/assets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream', ...this.localUploadHeaders() },
       // Uint8Array is accepted by Fetch at runtime but older DOM typings omit
       // it from BodyInit; preserve the caller's exact view rather than copy.
       body: bytes as BodyInit,
@@ -4994,6 +5013,8 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
+    clearTimeout(this.localUploadTimer)
+    this.localUploadCapability = undefined
     this.socket.disconnect()
   }
 
