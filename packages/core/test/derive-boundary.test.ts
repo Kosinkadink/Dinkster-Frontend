@@ -6,8 +6,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { BoundaryItem, GraphDef, Json, NodeData, WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId, asNodeId, asPortId } from '../src/ids.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
@@ -1146,6 +1147,9 @@ describe('derivation failures produce diagnostics, never partial schemas', () =>
 })
 
 describe('Boundary sample acceptance compilation', () => {
+  // Let worker progress messages drain between synchronous compilation scenarios.
+  afterEach(() => setImmediate())
+
   const prompt = (doc: WorkflowDocument) => {
     const result = compile({ document: doc, revision: 1, resolve: resolveBoundarySample,
       scope: { kind: 'full' }, connection: asConnectionId('boundary-grid'), schemaHash: 'boundary-sample' })

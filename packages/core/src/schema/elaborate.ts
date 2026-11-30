@@ -1522,8 +1522,8 @@ function elaboratePass(
     const wired = new LazyValues<boolean>()
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
-    const sizes = new LazyValues<number>()
-    const keys = new LazyValues<readonly string[]>()
+    const sizes = new Map<string, number>()
+    const keys = new Map<string, readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
     for (const [name, reference] of fixed) fixedValues.setLazy(name, () => {
       const constant = readFixedValue(reference)
@@ -1556,8 +1556,11 @@ function elaboratePass(
       const reference = fixed.get(name)
       if (reference !== undefined) {
         if (kind === 'group') {
-          sizes.setLazy(name, () => readFixedValue(reference)?.groupKeys?.length)
-          keys.setLazy(name, () => readFixedValue(reference)?.groupKeys)
+          const members = readFixedValue(reference)?.groupKeys
+          if (members !== undefined) {
+            sizes.set(name, members.length)
+            keys.set(name, members)
+          }
         }
         if (kind !== 'opaque' && kind !== 'group' && !kind.endsWith('[]')) values.setLazy(name, () => {
           const constant = readFixedValue(reference)
