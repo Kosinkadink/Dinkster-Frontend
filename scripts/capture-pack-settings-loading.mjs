@@ -67,7 +67,8 @@ try {
       await expect(settings.locator('[data-pack-id]')).toHaveCount(0)
       await expect(settings.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(state === 'denied' ? 0 : 1)
     } else {
-      await expect(settings.locator('[data-pack-id="render.pack"]')).toBeVisible()
+      await expect(settings.locator('[data-pack-id="render.pack"]')).toHaveCount(1)
+      await expect(settings.getByRole('heading', { name: 'Render Pack', exact: true })).toBeVisible()
       await expect(settings.getByRole('switch')).toHaveCount(state === 'empty' ? 0 : 1)
       if (state === 'ready') await expect(settings.getByRole('spinbutton', { name: 'Quality level' })).toHaveValue('2')
     }
