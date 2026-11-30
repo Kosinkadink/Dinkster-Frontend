@@ -1,6 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
-import './audio-controls.css'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNumberInput } from './ProductNumberInput.js'

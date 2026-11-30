@@ -9,7 +9,6 @@ import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
 import { useAppMessage } from '../locale.js'
 import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
-import './bounding-box-widget-editor.css'
 
 const fields = ['x', 'y', 'width', 'height'] as const
 

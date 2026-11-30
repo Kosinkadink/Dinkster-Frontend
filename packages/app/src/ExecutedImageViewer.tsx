@@ -13,7 +13,6 @@ import { ProductImageUnavailable } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { failureMessage } from './request-failure.js'
-import './image-compare.css'
 
 export interface ExecutionOutputProvenance {
   readonly backendId: string

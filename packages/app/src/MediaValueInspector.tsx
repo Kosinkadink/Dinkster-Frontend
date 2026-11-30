@@ -3,7 +3,6 @@ import type { DinksterValuesClient, ValuePeekResult, ValueQuery } from '@dinkste
 import type { ValueDiagnostic } from '@dinkster/core'
 import { useAppMessage } from './locale.js'
 import { mediaMetadataOf, type MediaMetadataField } from './media-metadata.js'
-import './media-value-inspector.css'
 
 export function MediaDiagnostics(props: { readonly diagnostics: readonly ValueDiagnostic[] }) {
   const message = useAppMessage()

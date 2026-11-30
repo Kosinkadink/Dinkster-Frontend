@@ -4,7 +4,6 @@ import { ProductSlider } from './ProductSlider.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { failureMessage } from './request-failure.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
-import './video-preview.css'
 
 export function VideoPreview(props: {
   readonly media: NodePreview

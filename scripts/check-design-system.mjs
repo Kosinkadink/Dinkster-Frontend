@@ -31,9 +31,9 @@ const sharedFontShorthand =
   /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
 // #1026 excludes the node/widget inventory, not host selectors in these files.
 const nodeWidgetFonts = new Map([
-  ['packages/app/src/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
-  ['packages/app/src/styles/editors.css', /^\.(?:curve-|glsl-)/u],
-  ['packages/app/src/video-preview.css', /^\.video-preview\b/u],
+  ['packages/ui/app-styles/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
+  ['packages/ui/app-styles/styles/editors.css', /^\.(?:curve-|glsl-)/u],
+  ['packages/ui/app-styles/video-preview.css', /^\.video-preview\b/u],
 ])
 const memberName = (node) =>
   ts.isPropertyAccessExpression(node)
@@ -179,10 +179,16 @@ export async function checkDesignSystem(args = []) {
       return
     }
     if (shortcutsOnly && path.endsWith('.css')) {
+      const sourcePath = ts.normalizePath(relative(repository, path))
+      if (
+        sourcePath.startsWith('packages/app/src/') &&
+        sourcePath !== 'packages/app/src/fonts.css'
+      )
+        report(path, 1, 'App styles belong in packages/ui/app-styles')
       if (
         ts
           .normalizePath(relative(repository, path))
-          .startsWith('packages/app/src/')
+          .startsWith('packages/ui/app-styles/')
       )
         checkDeclarations(postcss.parse(text, { from: path }), path, true)
       return
@@ -239,6 +245,25 @@ export async function checkDesignSystem(args = []) {
       }
     }
     const visitShortcut = (node) => {
+      if (
+        shortcutsOnly &&
+        ts
+          .normalizePath(relative(repository, path))
+          .startsWith('packages/app/src/')
+      ) {
+        if (
+          ts.isImportDeclaration(node) &&
+          ts.isStringLiteralLike(node.moduleSpecifier)
+        )
+          checkStylesheetImport(node.moduleSpecifier.text, node)
+        if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0] &&
+          ts.isStringLiteralLike(node.arguments[0])
+        )
+          checkStylesheetImport(node.arguments[0].text, node)
+      }
       if (path !== resolve(repository, 'packages/core/src/byte-size.ts')) {
         const unit = /^(?:[KMGT]i?B|B)$/u
         const unitTable =
@@ -336,7 +361,7 @@ export async function checkDesignSystem(args = []) {
           'Class names must be statically declared in the shared stylesheet',
         )
     }
-    const checkStylesheetImport = (specifier, node) => {
+    function checkStylesheetImport(specifier, node) {
       if (
         /\.(?:css|scss|sass|less)(?:[?#]|$)/iu.test(specifier) &&
         specifier !== '@dinkster/ui/styles.css' &&
@@ -485,6 +510,8 @@ export async function checkDesignSystem(args = []) {
         report(path, line, `Class ${name} is not in the shared stylesheet`)
   }
   for (const directory of sources) await visitDirectory(directory)
+  if (!args.length)
+    await visitDirectory(resolve(repository, 'packages/ui/app-styles'), true)
   if (!args.length)
     for (const name of ['app', 'canvas', 'client', 'core', 'widgets'])
       await visitDirectory(resolve(repository, `packages/${name}/src`), true)

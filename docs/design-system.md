@@ -65,8 +65,9 @@ and canvas. It exports:
 `pnpm build:ui` builds `packages/ui/dist/dinkster.css`, its relative `fonts/`
 assets (including the font license), and `manifest.json` with the package
 version and SHA-256 of each file. The framework-free stylesheet is exported
-as `@dinkster/ui/styles.css`. Its classes live only in `packages/ui/styles.css`;
-the build adds the same semantic variables the app uses and expands the shared
+as `@dinkster/ui/styles.css`. Its classes live in `packages/ui/styles.css` and
+`packages/ui/app-styles`; app rules are scoped to `html[data-dinkster-app]` in
+the same output. The build adds semantic variables and expands the shared
 768px breakpoint. Consumers copy the entire distribution, not the CSS alone.
 Use `dinkster-root` on the page root and `data-density="site"` for 14px site
 text; the default density is the app's 13px. The full-width shell has a 44px

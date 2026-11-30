@@ -62,7 +62,6 @@ import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../
 import { useSignal } from '../solid-adapter.js'
 import { DEFAULT_PROJECT_ID } from '../projects.js'
 import '@dinkster/ui/styles.css'
-import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'

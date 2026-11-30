@@ -7,7 +7,6 @@ import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
-import './styles/setup.css'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
 
