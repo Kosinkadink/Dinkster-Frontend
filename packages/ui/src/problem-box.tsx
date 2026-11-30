@@ -98,6 +98,9 @@ export function ProblemBox(props: {
   )
 }
 
+/** A double-quoted name with the punctuation right after it, kept on one line unless it is wider than the line. */
+const quotedRun = /("[^"\n]+"[.,;:!?)]*)/
+
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
@@ -168,7 +171,10 @@ export function ProblemLines(props: {
               <Show when={line().rowName}>
                 {(name) => <span class="problem-box-row">{name()}: </span>}
               </Show>
-              <span class="problem-box-message">{line().message}</span>
+              <span class="problem-box-message">
+                <For each={line().message.split(quotedRun)}>{(part, index) =>
+                  index() % 2 === 1 ? <span class="problem-box-quoted">{part}</span> : part}</For>
+              </span>
             </p>
             <Show when={line().actions.length > 0}>
               <div ref={actions} class="problem-box-actions">

@@ -373,14 +373,22 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   const { panel, box, refusal, trustWrites, jobs } = await openUntrustedSecretRun(page, true)
   await expect(box.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
   await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
-  // Beside a wrapped sentence the action would read as part of it, so it takes its own line at the right.
-  const boxText = (await box.locator('.problem-box-text').boundingBox())!
-  const boxAction = (await box.locator('.problem-box-actions').boundingBox())!
-  const boxLine = (await box.getByTestId('problem-box-line').boundingBox())!
-  const textLines = await box.locator('.problem-box-message').evaluate((message) => message.getClientRects().length)
-  expect(textLines).toBeGreaterThan(1)
-  expect(boxAction.y).toBeGreaterThanOrEqual(boxText.y + boxText.height - 1)
-  expect(boxLine.x + boxLine.width - (boxAction.x + boxAction.width)).toBeLessThan(12)
+  // Beside a wrapped sentence the action would read as part of it, so it takes
+  // its own line at the right; a quoted name moves to the next line whole.
+  await expect(box.locator('.problem-box-quoted')).toHaveText('"image-host".')
+  await expect.poll(() => box.evaluate((element) => {
+    const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+    const message = element.querySelector('.problem-box-message')!
+    const text = rect('.problem-box-text')
+    const action = rect('.problem-box-actions')
+    const line = rect('[data-testid="problem-box-line"]')
+    return {
+      messageWraps: message.getClientRects().length > 1,
+      quotedOnOneLine: rect('.problem-box-quoted').height <= parseFloat(getComputedStyle(message).lineHeight) + 0.5,
+      actionBelow: action.y >= text.y + text.height - 1,
+      actionAtRight: line.right - action.right < 12,
+    }
+  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: true, actionAtRight: true })
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
   await box.screenshot({ path: testInfo.outputPath('untrusted-machine-node-box.png'), animations: 'disabled' })
   await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
