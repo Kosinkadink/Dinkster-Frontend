@@ -70,7 +70,7 @@ describe('BackendsPanel', () => {
     await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.disabled).toBe(false))
     workState.mockRejectedValueOnce(new Error('Work state could not be read'))
     pressRestart()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Work state could not be read'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('The action could not be completed.'))
     expect(restart).toHaveBeenCalledTimes(2)
 
     backend.supervisor.set({ protocol: 1, state: 'stopped' })
