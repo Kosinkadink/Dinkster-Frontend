@@ -274,7 +274,8 @@ export function BoardCard(props: {
       if (source() && !projection().error && props.card.autoSize === true)
         props.entry.session.dispatch({ command: 'board.card.fit', params: { id: props.card.id, height } })
     }}
-    onOpen={props.onOpen} onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}>
+    onOpen={props.onOpen} openBlueprint={props.card.source.kind === 'pack'}
+    onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}>
     <For each={[...rows().keys()]}>{(key) => {
       const row = () => rows().get(key)!
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
