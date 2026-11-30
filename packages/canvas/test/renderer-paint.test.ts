@@ -305,6 +305,84 @@ function fixtureScene(kind: 'withMismatch' | 'clean' = 'withMismatch'): Scene {
   })
 }
 
+it('morphs a fold with its wire attached while committed hit geometry changes immediately', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const scene = fixtureScene('clean')
+    const target = scene.nodes.find((node) => node.id === 'c2')!
+    const closed = { ...target, layout: { ...target.layout,
+      height: target.layout.headerHeight, minimized: true as const, rows: [],
+      pins: target.layout.pins.map((pin) => ({ ...pin, y: target.layout.headerHeight / 2 })),
+    } }
+    const next = { ...scene, nodes: scene.nodes.map((node) => node.id === target.id ? closed : node),
+      links: scene.links.map((link) => ({ ...link, y2: closed.y + closed.layout.pins[0]!.y })),
+    }
+    renderer.setScene(scene)
+    renderer.setScene(next, true)
+    now = 75
+    renderer.renderNow()
+    const painted = renderer.nodeForPaint(closed)
+    expect(renderer.getScene().nodes.find((node) => node.id === target.id)?.layout.height).toBe(closed.layout.height)
+    expect(painted.layout.height).toBeGreaterThan(closed.layout.height)
+    expect(painted.layout.height).toBeLessThan(target.layout.height)
+    const wire = calls.find((call) => call.method === 'bezierCurveTo' && call.args[4] === next.links[0]!.x2)!
+    expect(wire.args[5]).toBe(painted.y + painted.layout.pins[0]!.y)
+    // A second disclosure starts at the visible shape, not the previous target.
+    renderer.setScene(scene, true)
+    renderer.renderNow()
+    expect(renderer.nodeForPaint(target).layout.height).toBeCloseTo(painted.layout.height)
+    renderer.setReducedMotion(true)
+    renderer.renderNow()
+    expect(renderer.nodeForPaint(target).layout.height).toBe(target.layout.height)
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
+it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const full = fixtureScene('clean')
+    const scene = { ...full, nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2') }
+    const source = { ...scene, nodes: scene.nodes.filter((node) => node.id === 'lat'), links: [] }
+    renderer.setScene(source)
+    renderer.setScene(scene, true)
+    renderer.renderNow()
+    expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+    expect(calls.some((call) => call.method === 'scale' && Number(call.args[0]) < 1)).toBe(true)
+    calls.length = 0
+    now = 40
+    renderer.renderNow()
+    expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+    calls.length = 0
+    now = 180
+    renderer.renderNow()
+    const curve = calls.find((call) => call.method === 'bezierCurveTo')!
+    expect(Number(curve.args[4])).toBeGreaterThan(scene.links[0]!.x1)
+    expect(Number(curve.args[4])).toBeLessThan(scene.links[0]!.x2)
+    calls.length = 0
+    renderer.setReducedMotion(true)
+    renderer.renderNow()
+    expect(calls.find((call) => call.method === 'bezierCurveTo')?.args.slice(4)).toEqual([scene.links[0]!.x2, scene.links[0]!.y2])
+    renderer.setReducedMotion(false)
+    renderer.setScene(source)
+    renderer.setScene(scene)
+    calls.length = 0
+    renderer.renderNow()
+    expect(calls.find((call) => call.method === 'bezierCurveTo')?.args.slice(4)).toEqual([scene.links[0]!.x2, scene.links[0]!.y2])
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 function paintWithTokens(scene: Scene, tokens: DesignTokens, setup?: (r: CanvasRenderer) => void): PaintCall[] {
   const { ctx, calls } = recordingCtx()
   const renderer = new CanvasRenderer(fakeCanvas(ctx), tokens)

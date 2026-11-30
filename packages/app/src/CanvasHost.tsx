@@ -5098,7 +5098,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const replaced = key !== sceneKey || (repositioned !== undefined ? scene !== built : !scenesEqual(scene, built))
       if (replaced) {
         scene = built
-        renderer.setScene(scene)
+        renderer.setScene(scene, previousBuild?.key === key && previousBuild.pathKey === pathKey && previousBuild.registry === shown)
         setSceneVersion((version) => version + 1)
         controller.setSelectionOwner(key)
         if (keptSelection) controller.setSelection(...keptSelection)

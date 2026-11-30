@@ -3,12 +3,23 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
 /** Fixed paint geometry shared with layout and hit testing. */
 export const canvasPaintTokens = {
+  motion: {
+    fold: productMotion.fold,
+    foldRows: productMotion.foldRows,
+    foldRowsDelay: productMotion.foldRowsDelay,
+    nodePlace: productMotion.nodePlace,
+    nodeScale: productMotion.nodeScale,
+    wireDelay: productMotion.wireDelay,
+    wireDraw: productMotion.wireDraw,
+    easeOutCurve: productMotion.easeOutCurve,
+    sample: productMotionProgress,
+  },
   detailMinScale: 0.3,
   attachedMaxWidth: CANVAS_ATTACHED_MAX_WIDTH,
   imageOpacityScale: IMAGE_OPACITY_MAX,
@@ -530,6 +541,7 @@ export const canvasPaintTokens = {
     valueGap: canvasSemanticTokens.space[8],
   },
   opacity: {
+    hidden: 0,
     ghost: canvasSemanticTokens.interaction.disabledOpacity,
     scopeDim: 0.72,
   },

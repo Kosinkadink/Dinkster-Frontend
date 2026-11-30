@@ -26,6 +26,7 @@
     "reduced": 0,
     "easing": "cubic-bezier(0.2, 0, 0, 1)",
     "curve": [0.2, 0.7, 0.2, 1],
+    "easeOutCurve": [0, 0, 0.58, 1],
     "panelOpen": 120,
     "panelClose": 90,
     "panelOffset": 12,

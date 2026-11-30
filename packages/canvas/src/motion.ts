@@ -1,0 +1,98 @@
+import type { LayoutRow, NodeLayout } from './layout.js'
+import { canvasPaintTokens } from './tokens.js'
+
+const productMotion = canvasPaintTokens.motion
+const productMotionProgress = productMotion.sample
+
+export function rowMotionKey(row: LayoutRow): string {
+  switch (row.kind) {
+    case 'section': return `section:${row.sectionId}`
+    case 'member': return `member:${row.memberId}`
+    case 'ports': return `ports:${row.input?.portId ?? ''}:${row.output?.portId ?? ''}`
+    case 'widget': case 'editorSpace': case 'fallback': return `${row.kind}:${row.valueKey}`
+    case 'button': return `button:${row.buttonId}`
+    case 'note': return `note:${row.noteId}`
+    case 'growth': return `growth:${row.construct}`
+  }
+}
+
+/** Values and ordinary reflow are immediate; only disclosure changes morph. */
+export function foldChanged(from: NodeLayout, to: NodeLayout): boolean {
+  const state = (layout: NodeLayout) => JSON.stringify([
+    layout.minimized === true,
+    layout.preview?.folded === true,
+    layout.textOutput?.folded === true,
+    layout.rows.filter((row) => row.kind === 'section').map((row) => [row.sectionId, row.collapsed]),
+    layout.rows.filter((row) => row.kind === 'editorSpace').map(rowMotionKey),
+    layout.lines?.map((line) => [line.key, line.folded]),
+  ])
+  return state(from) !== state(to)
+}
+
+export interface FoldPaint {
+  readonly layout: NodeLayout
+  readonly rowOpacity: ReadonlyMap<LayoutRow, number>
+  readonly rowClip: ReadonlyMap<LayoutRow, { y: number; height: number }>
+  readonly arrows: ReadonlyMap<string, number>
+}
+
+/** Keep stable row identities while the enclosing boxes and pin anchors reflow. */
+export function foldForPaint(from: NodeLayout, to: NodeLayout, elapsed: number, initial?: FoldPaint): FoldPaint {
+  const progress = productMotionProgress(elapsed / productMotion.fold)
+  const fade = Math.max(0, Math.min(1, (elapsed - productMotion.foldRowsDelay) / productMotion.foldRows))
+  const mix = (a: number, b: number) => a + (b - a) * progress
+  const fromRows = new Map(from.rows.map((row) => [rowMotionKey(row), row]))
+  const toRows = new Map(to.rows.map((row) => [rowMotionKey(row), row]))
+  const boxes = [...to.boxes ?? [], ...from.boxes?.filter((box) => !to.boxes?.some((next) => next.id === box.id)) ?? []].map((box) => {
+    const old = from.boxes?.find((candidate) => candidate.id === box.id)
+    const next = to.boxes?.find((candidate) => candidate.id === box.id)
+    return { ...box, y: mix(old?.y ?? box.y, next?.y ?? to.headerHeight),
+      height: mix(old?.height ?? 0, next?.height ?? 0), width: mix(old?.width ?? box.width, next?.width ?? box.width) }
+  })
+  const rowOpacity = new Map<LayoutRow, number>()
+  const rowClip = new Map<LayoutRow, { y: number; height: number }>()
+  const rows = [...to.rows, ...from.rows.filter((row) => !toRows.has(rowMotionKey(row)))].map((row) => {
+    const before = fromRows.get(rowMotionKey(row))
+    const after = toRows.get(rowMotionKey(row))
+    const y = mix(before?.y ?? row.y, after?.y ?? row.y)
+    const projected = { ...row, y, height: mix(before?.height ?? row.height, after?.height ?? row.height),
+      ...('top' in row ? { top: y + row.top - row.y } : {}) }
+    const opacity = before === undefined ? canvasPaintTokens.opacity.hidden : initial?.rowOpacity.get(before) ?? 1
+    rowOpacity.set(projected, opacity + ((after === undefined ? 0 : 1) - opacity) * fade)
+    const source = after === undefined ? from : to
+    const enclosing = source.boxes?.filter((box) => row.y >= box.y && row.y < box.y + box.height &&
+      !(row.kind === 'section' && row.sectionId === box.id)).sort((a, b) => b.depth - a.depth)[0]
+    const box = boxes.find((box) => box.id === enclosing?.id)
+    if (box !== undefined) {
+      const header = source.rows.find((row) => row.kind === 'section' && row.sectionId === box.id)
+      const inset = header?.height ?? 0
+      rowClip.set(projected, { y: box.y + inset, height: Math.max(0, box.height - inset) })
+    }
+    return projected
+  })
+  const arrows = new Map<string, number>([['node', mix(initial?.arrows.get('node') ?? (from.minimized ? 0 : 1), to.minimized ? 0 : 1)]])
+  for (const row of rows) {
+    if (row.kind !== 'section') continue
+    const before = fromRows.get(rowMotionKey(row))
+    const after = toRows.get(rowMotionKey(row))
+    arrows.set(row.sectionId, mix(initial?.arrows.get(row.sectionId) ?? (before?.kind === 'section' && before.collapsed ? 0 : 1),
+      after?.kind === 'section' && after.collapsed ? 0 : 1))
+  }
+  const oldPins = new Map(from.pins.map((pin) => [`${pin.direction}:${pin.portId}:${pin.widgetTap === true}`, pin]))
+  const region = <T extends { y: number; height: number; width: number }>(before: T | undefined, after: T | undefined): T | undefined => {
+    const value = after ?? before
+    return value === undefined ? undefined : { ...value,
+      y: mix(before?.y ?? from.headerHeight, after?.y ?? to.headerHeight),
+      height: mix(before?.height ?? 0, after?.height ?? 0),
+      width: mix(before?.width ?? value.width, after?.width ?? value.width) }
+  }
+  const preview = region(from.preview, to.preview)
+  const textOutput = region(from.textOutput, to.textOutput)
+  const { minimized: _minimized, preview: _preview, textOutput: _textOutput, ...layout } = to
+  return { layout: { ...layout,
+    width: mix(from.width, to.width), height: mix(from.height, to.height), rows, boxes,
+    pins: to.pins.map((pin) => ({ ...pin, y: mix(oldPins.get(`${pin.direction}:${pin.portId}:${pin.widgetTap === true}`)?.y ?? pin.y, pin.y) })),
+    ...(preview === undefined ? {} : { preview }),
+    ...(textOutput === undefined ? {} : { textOutput }),
+  }, rowOpacity, rowClip, arrows }
+}

@@ -3,9 +3,9 @@ import components from '@dinkster/branding/components' with { type: 'json' }
 export const productMotion = components.motion
 
 /** Sample the shared product curve without tying canvas paint to CSS. */
-export function productMotionProgress(progress: number): number {
+export function productMotionProgress(progress: number, curve: readonly number[] = productMotion.curve): number {
   if (progress <= 0 || progress >= 1) return Math.max(0, Math.min(1, progress))
-  const [x1, y1, x2, y2] = productMotion.curve
+  const [x1, y1, x2, y2] = curve
   const coordinate = (t: number, a: number, b: number) =>
     3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * b + t ** 3
   let low = 0
