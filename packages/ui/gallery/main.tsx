@@ -361,7 +361,7 @@ function Gallery() {
                     { label: 'Folder', value: <ProductPath value="/home/alex/Dinkster/nightly" /> },
                     { label: 'Engine host', value: 'WSL2 - private Linux disk' },
                     { label: 'Build', value: 'CPU only' },
-                    { label: 'Models', value: 'On the Linux disk', note: <div class="dinkster-stack">
+                    { label: 'Models', value: 'On the Linux disk', noteAlign: 'value', note: <div class="dinkster-stack">
                       <span>Copying models</span><ProductProgress label="Copying models" value={0.3} />
                       <span>18 MB / 60 MB</span>
                     </div> },

@@ -478,6 +478,7 @@ export interface ProductProjectFact {
   value: JSX.Element
   detail?: string | undefined
   note?: JSX.Element
+  noteAlign?: 'row' | 'value'
   action?: JSX.Element
 }
 
@@ -598,7 +599,7 @@ export function ProductProjectFacts(props: {
                       {item.action}
                     </dd>
                     <Show when={item.note}>
-                      <dd class="dinkster-project-fact-note">{item.note}</dd>
+                      <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
                     </Show>
                   </div>
                 )}

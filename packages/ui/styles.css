@@ -1060,6 +1060,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-fact dt { color: var(--dinkster-text-secondary); white-space: nowrap; }
 .dinkster-project-fact dd { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); min-width: 0; margin: 0; }
 .dinkster-project-fact dd.dinkster-project-fact-note { display: block; grid-column: 1 / -1; color: var(--dinkster-text-secondary); white-space: normal; overflow-wrap: anywhere; }
+.dinkster-project-fact dd.dinkster-project-fact-note[data-align='value'] { grid-column: 2; justify-self: stretch; }
 .dinkster-project-fact-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-project-fact-value:has(.dinkster-path) { flex: 1; display: block; white-space: nowrap; overflow: visible; }
 .dinkster-project-fact-value:has(.dinkster-path) > .dinkster-page-load-answer { display: block; }
@@ -1127,6 +1128,7 @@ button.dinkster-row-main { cursor: pointer; }
     .dinkster-project-fact dt { grid-column: 1; grid-row: 1; }
     .dinkster-project-fact dd { display: contents; }
     .dinkster-project-fact dd > :not(.dinkster-project-fact-value) { grid-column: 2; grid-row: 1; justify-self: end; }
+    .dinkster-project-fact dd.dinkster-project-fact-note[data-align='value'] { grid-column: 1 / -1; }
     .dinkster-project-fact-value { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .dinkster-project-fact-value > .dinkster-page-load-answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   }
