@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
+import { build } from 'vite'
+import solid from 'vite-plugin-solid'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 declare global {
   interface Window {
@@ -18,6 +22,59 @@ const expectNoAxeViolations = async (page: Page) => {
       })),
     ),
   ).toEqual([])
+}
+
+for (const control of [
+  { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
+  { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
+  { name: 'list row', selector: 'button.dinkster-row-main', route: '#lists', key: 'Space' },
+  { name: 'workflow tab', selector: '.tab-select[tabindex="0"]', route: '#page-tabs', key: 'Home' },
+  { name: 'section tab', selector: '.product-tab[tabindex="0"]', route: '#controls', key: 'Home' },
+  { name: 'editor resize line', selector: '.dinkster-canvas-editor-resize', route: '?page=in-node-editors#canvas', key: 'ArrowDown' },
+]) {
+  test(`the ${control.name} ring follows keyboard and pointer without losing focus`, async ({ page }) => {
+    await page.goto(`/${control.route}`)
+    if (control.name === 'section tab') {
+      const result = await build({
+        configFile: false,
+        plugins: [solid()],
+        build: { write: false, lib: {
+          entry: fileURLToPath(new URL('./fixtures/control-focus.tsx', import.meta.url)),
+          name: 'controlFocus', formats: ['iife'],
+        } },
+      })
+      const output = Array.isArray(result) ? result[0] : result
+      if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
+      const script = output.output.find((item) => item.type === 'chunk')
+      if (!script) throw new Error('Missing control focus script')
+      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(() => {
+        (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
+      })
+    }
+    const target = page.locator(control.selector).first()
+    await target.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    await page.keyboard.press(control.key)
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    const ringColor = await target.evaluate((element) => getComputedStyle(element).outlineColor)
+    await target.click()
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press(control.key)
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    await expect(target).toHaveCSS('outline-color', ringColor)
+    // A press outside the control also clears the ring without requiring blur.
+    await page.getByRole('heading').first().dispatchEvent('pointerdown')
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+  })
 }
 
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {

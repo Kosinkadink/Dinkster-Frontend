@@ -14,6 +14,10 @@
   outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus);
   outline-offset: calc(var(--dinkster-space-4) / 2);
 }
+:root[data-control-focus='pointer'] .dinkster-root :focus-visible:not(input, textarea, [contenteditable]),
+:root[data-control-focus='pointer'] .dinkster-root :is(.dinkster-segment, .dinkster-project-row, .workflow-queue-cancel):has(:focus-visible),
+:root[data-control-focus='pointer'] .dinkster-check:focus-visible + :is(.product-checkbox-mark, .product-radio-mark) { outline: none; }
+:root[data-control-focus='pointer'] .dinkster-canvas-curve .dinkster-canvas-curve-border { stroke: var(--dinkster-border-strong); }
 .dinkster-root [hidden] { display: none !important; }
 /* One quiet scrollbar for every surface: no track, a rounded thumb 1 px clear of each side that brightens under the pointer and while dragged. */
 *::-webkit-scrollbar { width: var(--dinkster-scrollbar-size); height: var(--dinkster-scrollbar-size); }
