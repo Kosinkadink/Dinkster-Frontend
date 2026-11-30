@@ -8572,6 +8572,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     } else if ((action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') && line.row !== undefined) {
                       closeProblemBox()
                       problemBoxHost?.editField(open.nodeId, line.row)
+                    } else if (action === 'trust-machine') {
+                      closeProblemBox()
+                      props.app.openMachineTrust(line.problem!.diagnostic.data!['machine'] as string)
                     } else if (action === 'locate-asset') {
                       const data = line.problem!.diagnostic.data
                       closeProblemBox()
