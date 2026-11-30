@@ -29,10 +29,10 @@ function mount(inspection: VideoInspection) {
 }
 
 it.each([
-  ['exact', 24, 24, '24 frames', 'Frame 0 of 24', '24 fps'],
-  ['header', 24, 23.976, '24 frames', 'Frame 0 of 24', '23.976 fps'],
-  ['estimated', 1, 24, 'about 1 frame', 'Frame 0 of about 1', '24 fps'],
-  [undefined, 24, 24, 'about 24 frames', 'Frame 0 of about 24', '24 fps'],
+  ['exact', 24, 24, '24 frames', 'Frame 0 - 24 frames', '24 fps'],
+  ['header', 24, 23.976, '24 frames', 'Frame 0 - 24 frames', '23.976 fps'],
+  ['estimated', 1, 24, 'about 1 frame', 'Frame 0 - about 1 frame', '24 fps'],
+  [undefined, 24, 24, 'about 24 frames', 'Frame 0 - about 24 frames', '24 fps'],
 ] as const)('shows readable timing and frame counts for %s counts', async (frameCountKind, frameCount, fps, countText, frameText, rateText) => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -74,17 +74,17 @@ it('preserves pending and displayed indexed frames across equivalent media and a
   setPreferences({ ...preferences() })
   expect(next.getAttribute('aria-disabled')).toBe('true')
   frame.resolve({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame' })
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 - 24 frames'))
   setMedia({ ...media() })
   setPreferences({ ...preferences() })
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 - 24 frames')
   expect(root.querySelector('[data-testid="video-preview-frame"]')).not.toBeNull()
   setPreferences({ ...preferences(), autoplay: false })
   setPreferences({ ...preferences(), autoplay: true })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
   expect(root.querySelector('[data-testid="video-preview-frame"]')).toBeNull()
   next.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 of 24'))
+  await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toContain('Frame 0 - 24 frames'))
   setMedia({ ...media(), src: 'blob:replacement' })
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:00 - 24 frames')
   expect(root.querySelector('[data-testid="video-preview-frame"]')).toBeNull()
