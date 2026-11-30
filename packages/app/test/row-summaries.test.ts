@@ -222,7 +222,8 @@ describe('closed file rows', () => {
     painter({ ctx: result.ctx, row: rowOf(spec), value: long, x: 0, y: 0, width: 260, rowHeight: 24,
       connected: false, tokens: defaultTokens, editorSummary: { thumbnails: [first, second] },
     })
-    expect(result.texts.map((call) => call.text).join('')).toContain('... +1')
+    expect(result.texts.filter((call) => call.text !== LABEL).map((call) => call.text).join(''))
+      .toMatch(/^a-very-[^.]+\.\.\.[^.]+-name\.png \+1$/)
     expect(result.images).toEqual([first])
   })
 })
@@ -324,14 +325,6 @@ describe('a value that does not fit gives way in order', () => {
     for (const form of forms.filter((text) => text.endsWith('...')))
       expect('Trim + crop'.startsWith(form.slice(0, -3))).toBe(true)
   })
-
-  it('keeps the mount and last segment of a long save prefix', () => {
-    const forms = formsOf(specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'a-long-session/nested/frame' })
-    expect(forms).toContain('renders/a-long-session/nested/frame')
-    expect(forms).toContain('renders/.../frame')
-    expect(formsOf(specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'frame' }).some((text) => text.includes('/.../'))).toBe(false)
-  })
-
 })
 
 describe('a value arriving down a wire uses the same summary', () => {

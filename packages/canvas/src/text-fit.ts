@@ -120,6 +120,40 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
   return `${text.slice(0, lo)}${ELLIPSIS}`
 }
 
+/** Share the stem's room between its beginning and end, keeping the extension whole. */
+export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  const width = Math.floor(maxWidth)
+  if (!Number.isFinite(width) || width <= 0) return ''
+  const cache = cacheFor(ctx).fits
+  const key = `file\u0000${ctx.font}\u0000${width}\u0000${text}`
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  let fitted = text
+  if (measureWidth(ctx, text) > width) {
+    const characters = Array.from(text)
+    const dot = characters.lastIndexOf('.')
+    const extension = dot > 0 ? characters.length - dot : 0
+    const candidate = (kept: number): string => {
+      const tail = extension + Math.floor((kept - extension) / 2)
+      return characters.slice(0, kept - tail).join('') + ELLIPSIS + characters.slice(-tail).join('')
+    }
+    let low = extension + 2
+    let high = characters.length - 1
+    fitted = ''
+    if (low <= high && measureWidth(ctx, candidate(low)) <= width) {
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        if (measureWidth(ctx, candidate(middle)) <= width) low = middle
+        else high = middle - 1
+      }
+      fitted = candidate(low)
+    }
+  }
+  evict(cache)
+  cache.set(key, fitted)
+  return fitted
+}
+
 /**
  * Wrap one canonical line into measured visual lines. Word boundaries are
  * preferred, while a single overlong token breaks at the widest fitting

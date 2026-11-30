@@ -3425,6 +3425,7 @@ export class AppState {
       backend: () => this.collabBackend()?.baseUrl,
       mediaConnection: (baseUrl) => activeProjectId() === boardProject
         ? this.backends.get().find((backend) => backend.baseUrl === baseUrl)?.connection : undefined,
+      uploadLimits: (baseUrl) => this.backends.get().find((backend) => backend.baseUrl === baseUrl)?.registry.get()?.uploadLimits,
       onConflict: (id, message) => this.reportProblems(id, [diag('warning', 'collab', 'board.session.conflict', message)]),
     })
     this.workspaceEvents = options?.workspaceEvents ?? (
@@ -9966,6 +9967,7 @@ export class AppState {
     readonly document: WorkflowDocument
     readonly registry: SchemaRegistry | undefined
     readonly extensions: number
+    readonly locale: string
     readonly selections: Map<string, { result?: SelectionExecutionScopes | undefined }>
   }>()
   private readonly pendingSelectionScopes = new Map<
@@ -9980,13 +9982,14 @@ export class AppState {
     const document = tab.store.doc
     const registry = this.registryForTab(tab)
     const extensions = this.extensionRevision.get()
+    const locale = activeLocale.get().tag
     const selection = JSON.stringify([...nodeIds].sort())
     let cached = this.selectionScopePreviews.get(tab)
     // Node positions and styling cannot change an execution closure. Keep the
     // answer across view-only commands, but never across semantic changes.
     const sameDocument = cached !== undefined && sameExecutionDocument(cached.document, document)
-    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions) {
-      cached = { document, registry, extensions, selections: new Map() }
+    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions || cached.locale !== locale) {
+      cached = { document, registry, extensions, locale, selections: new Map() }
       this.selectionScopePreviews.set(tab, cached)
     }
     const previous = cached.selections.get(selection)
@@ -10104,27 +10107,27 @@ export class AppState {
     const inspectedBetween = inspect(betweenCandidate)
     const inspectedFromOnwards = inspect(fromOnwardsCandidate)
     const upToReason = analysis.first.length === 0 || selectedCycle
-      ? 'selection is inside a cycle'
+      ? t('canvas.hover.scope.selectionCycle')
       : upToRootCycle || inspectedUpTo?.cyclic
-        ? 'upstream of the selection contains a cycle'
+        ? t('canvas.hover.scope.upstreamCycle')
         : !inspectedUpTo
-          ? 'selection has no executable targets'
+          ? t('canvas.hover.scope.noTargets')
         : undefined
     const fromOnwardsReason = outputIds.length === 0
-      ? 'no output node is downstream of the selection'
+      ? t('canvas.hover.scope.noOutput')
       : outputRootCycle || inspectedFromOnwards?.cyclic
-        ? 'the downstream output execution closure contains a cycle'
+        ? t('canvas.hover.scope.downstreamCycle')
         : !inspectedFromOnwards
-          ? 'selection has no executable targets'
+          ? t('canvas.hover.scope.noTargets')
         : undefined
     const betweenReason = selectedCycle
-      ? 'the selected range execution closure contains a cycle'
+      ? t('canvas.hover.scope.rangeCycle')
       : !analysis.contiguous
-        ? 'requires a contiguous multi-node selection'
+        ? t('canvas.hover.scope.contiguous')
         : !inspectedBetween
-          ? 'selection has no executable targets'
+          ? t('canvas.hover.scope.noTargets')
           : inspectedBetween.cyclic
-            ? 'the selected range execution closure contains a cycle'
+            ? t('canvas.hover.scope.rangeCycle')
             : undefined
     const upTo = upToReason === undefined ? inspectedUpTo?.scope : undefined
     const between = betweenReason === undefined ? inspectedBetween?.scope : undefined

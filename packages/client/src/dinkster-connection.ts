@@ -56,6 +56,7 @@ import {
   typeDisplayNamesForCatalog,
   typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
+  uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
   validateDinksterGraph,
@@ -1055,8 +1056,13 @@ export interface MountLocations {
   readonly importMount?: string | null
 }
 
+export type AssetLocation =
+  | { readonly storage: 'vault'; readonly path: string }
+  | { readonly storage: 'mount'; readonly path: string; readonly mount: string; readonly virtualPath: string }
+
 export interface MountSettings {
   readonly mounts: readonly MountDescriptor[]
+  readonly importMount?: string
   readonly revision?: string
   readonly outputMount?: string
   readonly activeOutputMount?: string
@@ -1255,6 +1261,12 @@ export interface MediaAssetRef extends JsonObject {
 export interface AssetUploadDestination {
   readonly mount?: string
   readonly folder?: string
+}
+
+/** Browser-transmitted bytes, not server validation or publication progress. */
+export interface AssetUploadProgress {
+  readonly sent: number
+  readonly total: number | null
 }
 
 /** Ingest history is advisory metadata, not authority to resolve a location. */
@@ -2125,6 +2137,7 @@ export class DinksterConnection {
   private readonly project: string | undefined
   private readonly keepSchemas: ((payload: DinksterNodesPayload) => void) | undefined
   private readonly fetchFn: FetchLike
+  private readonly browserUploadProgress: boolean
   private readonly registryFetchFn: FetchLike
   private readonly registryStaticUrl: () => string
   private readonly normalizer: DinksterNormalizer
@@ -2186,6 +2199,8 @@ export class DinksterConnection {
     const authenticatedFetch = config.token !== undefined || config.actorKind !== undefined
       ? credentialFetch(config, fetchFn)
       : fetchFn
+    // XHR cannot enforce redirect:error or replace a caller's transport.
+    this.browserUploadProgress = config.fetchFn === undefined && config.token === undefined && config.actorKind === undefined
     this.fetchFn = async (url, init) => {
       const principal = this.principalRequests.signal
       const signal = init?.signal === undefined || init.signal === null
@@ -3425,20 +3440,74 @@ export class DinksterConnection {
     return requested.map((digest) => assets.get(digest)!)
   }
 
+  private async uploadAssetBytes(url: string, file: File, headers: HeadersInit, options: {
+    readonly signal?: AbortSignal
+    readonly onProgress?: (progress: AssetUploadProgress) => void
+  }): Promise<Response> {
+    options.signal?.throwIfAborted()
+    if (!options.onProgress || !this.browserUploadProgress || typeof XMLHttpRequest === 'undefined') {
+      return this.fetchFn(url, {
+        method: 'POST', headers, body: file,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      })
+    }
+    const principal = this.principalRequests.signal
+    const signal = options.signal ? AbortSignal.any([principal, options.signal]) : principal
+    return new Promise<Response>((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      const abort = () => request.abort()
+      const cleanup = () => {
+        signal.removeEventListener('abort', abort)
+        request.onload = request.onerror = request.onabort = null
+        request.upload.onprogress = null
+      }
+      const fail = (error: unknown) => { cleanup(); reject(error) }
+      request.onload = () => {
+        try {
+          signal.throwIfAborted()
+          const response = new Response(request.responseText || null, {
+            status: request.status,
+            headers: { 'Content-Type': request.getResponseHeader('Content-Type') ?? 'application/json' },
+          })
+          cleanup()
+          resolve(response)
+        } catch (error) { fail(error) }
+      }
+      request.onerror = () => fail(new Error('File upload failed'))
+      request.onabort = () => fail(signal.reason ?? new DOMException('File upload cancelled', 'AbortError'))
+      request.upload.onprogress = (event) => {
+        if (signal.aborted) return
+        try { options.onProgress?.({ sent: event.loaded, total: event.lengthComputable ? event.total : null }) }
+        catch (error) { fail(error); request.abort() }
+      }
+      try {
+        request.open('POST', url)
+        new Headers(headers).forEach((value, name) => request.setRequestHeader(name, value))
+        signal.addEventListener('abort', abort, { once: true })
+        signal.throwIfAborted()
+        request.send(file)
+      } catch (error) { fail(error) }
+    })
+  }
+
   /** Import a named file into the current project's writable folder, not the workflow vault. */
   async uploadNamedAsset(
     file: File,
-    options: AssetUploadDestination & { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: AssetUploadDestination & {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name,
       ...(this.project !== undefined ? { project: this.project } : {}),
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets?${query}`, {
-      method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets?${query}`, file,
+      { 'Content-Type': file.type || 'application/octet-stream' }, options)
     if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
@@ -3528,10 +3597,13 @@ export class DinksterConnection {
     file: File,
     options: AssetUploadDestination & {
       readonly scope: string
-      readonly kind: 'media/image' | 'media/audio' | 'media/video'
+      readonly kind: 'media/image' | 'media/audio' | 'media/video' | 'media/model3d'
+      readonly mediaType?: string
       readonly name: string
       readonly expectedDigest?: string
       readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
     },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, kind: options.kind, name: options.name,
@@ -3539,14 +3611,9 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const headers = new Headers({ 'Content-Type': file.type })
+    const headers = new Headers({ 'Content-Type': options.mediaType ?? file.type })
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/media?${query}`, {
-      method: 'POST',
-      headers,
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
   }
@@ -3554,15 +3621,17 @@ export class DinksterConnection {
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
   async uploadLatentAsset(
     file: File,
-    options: { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/latent?${query}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-comfy-latent' },
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/latent?${query}`, file,
+      { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
   }
@@ -3825,7 +3894,10 @@ export class DinksterConnection {
 
   /** Fetch opaque asset bytes without corrupting images through text decoding. */
   async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, signal ? { signal } : undefined)
+    // Large binary previews must not depend on the browser's HTTP cache capacity.
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, {
+      cache: 'no-store', ...(signal ? { signal } : {}),
+    })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await requestFailure(res)
     return res.arrayBuffer()
@@ -4032,7 +4104,7 @@ export class DinksterConnection {
     const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, { signal })
     if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { mounts?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
+    const payload = await res.json() as { mounts?: unknown; importMount?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
     // Compatibility: a response without the field (older backend) decodes
     // as false - read-only; a present non-boolean is a protocol error.
     if (payload.mountChangesAllowed !== undefined && typeof payload.mountChangesAllowed !== 'boolean') {
@@ -4074,6 +4146,7 @@ export class DinksterConnection {
         (row['source'] === undefined || typeof row['source'] === 'string') &&
         (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
     })
+    if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
     if (payload.outputMount != null && typeof payload.outputMount !== 'string') throw new Error('GET /api/mounts: malformed output mount')
     if (payload.activeOutputMount != null && typeof payload.activeOutputMount !== 'string') throw new Error('GET /api/mounts: malformed active output mount')
@@ -4083,6 +4156,7 @@ export class DinksterConnection {
       mounts,
       ...(typeof payload.revision === 'string' ? { revision: payload.revision } : {}),
       mountChangesAllowed: payload.mountChangesAllowed === undefined ? false : payload.mountChangesAllowed,
+      ...(typeof payload.importMount === 'string' ? { importMount: payload.importMount } : {}),
       ...(typeof payload.outputMount === 'string' ? { outputMount: payload.outputMount } : {}),
       ...(typeof payload.activeOutputMount === 'string' ? { activeOutputMount: payload.activeOutputMount } : {}),
       ...(typeof payload.restartRequired === 'boolean' ? { restartRequired: payload.restartRequired } : {}),
@@ -4091,16 +4165,27 @@ export class DinksterConnection {
   }
 
   async fetchAssetLocations(digest: string, signal?: AbortSignal): Promise<readonly string[]> {
+    return (await this.fetchAssetLocationDetails(digest, signal)).map((location) => location.path)
+  }
+
+  async fetchAssetLocationDetails(digest: string, signal?: AbortSignal): Promise<readonly AssetLocation[]> {
     const query = new URLSearchParams({ digest, scope: 'local', project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations?${query}`, signal === undefined ? undefined : { signal })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown) => {
+    return payload.locations.map((value: unknown): AssetLocation => {
       if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
         throw new Error('GET asset locations: malformed location')
       }
-      return (value as { path: string }).path
+      const row = value as Record<string, unknown>
+      const path = row['path'] as string
+      if (row['storage'] === 'vault') return { storage: 'vault', path }
+      if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
+          row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
+        return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+      }
+      throw new Error('GET asset locations: malformed location')
     })
   }
 
@@ -5145,6 +5230,7 @@ export function buildDinksterRegistry(
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
+  const uploadLimits = uploadLimitsFromDinksterWire(raw)
   const packs = packsFromDinksterWire(raw)
   const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
   const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
@@ -5168,6 +5254,7 @@ export function buildDinksterRegistry(
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
+    ...(uploadLimits !== undefined ? { uploadLimits } : {}),
     ...(extensionSnapshotPair !== undefined ? { extensionSnapshotPair } : {}),
     ...(epoch !== undefined ? { epoch } : {}),
     ...(raw.composing === true ? { composing: true as const } : {}),
