@@ -514,7 +514,7 @@ it('replaces an inserted-on wire with two complete wires in every arrival frame'
             return [{ from: start.args.map(Number), to: call.args.slice(4).map(Number) }]
           })
         }
-        const complete = (links: typeof inserted.links) => expect(endpoints()).toEqual(links.map((link) => ({
+        const complete = (links: Scene['links']) => expect(endpoints()).toEqual(links.map((link) => ({
           from: [link.x1, link.y1], to: [link.x2, link.y2],
         })))
         renderer.setReducedMotion(reduced)
