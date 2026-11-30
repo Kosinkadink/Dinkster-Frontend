@@ -334,7 +334,7 @@ export function SettingsDialog(props: {
     if (!request) return
     setQuery('')
     setCapture(undefined)
-    const definition = definitions().find((entry) => entry.id === request.id)
+    const definition = request.category === 'machines' ? undefined : definitions().find((entry) => entry.id === request.id)
     setGroup(definition ? location(definition).group : request.category === 'keybindings' ? 'shortcuts' : request.category.startsWith('backend:') ? 'engine' : request.category.startsWith('pack:') ? 'packs' : request.category)
     if (request.category === 'machines') setFocusMachine(request.id)
     else focus(request.id)
@@ -489,8 +489,8 @@ export function SettingsDialog(props: {
           <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
           <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
         </>}</For></Show>
-        <Show when={group() === 'machines' && props.machines}>{(machines) => <MachineTrustSettings connection={machines().connection}
-          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={machines().onTrusted}
+        <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
+          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
           onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />

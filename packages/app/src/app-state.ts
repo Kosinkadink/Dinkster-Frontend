@@ -2800,12 +2800,13 @@ export class AppState {
   }
 
   /**
-   * The person trusted this machine: the refusals that named it no longer
-   * hold, and the engine checks again on the next Run.
+   * The person trusted this engine's machine: the refusals that named it no
+   * longer hold, and the engine checks again on the next Run.
    */
-  machineTrusted(machine: string): void {
-    this.problems.update((problems) => problems.some((problem) => isMachineRefusal(problem, machine))
-      ? problems.filter((problem) => !isMachineRefusal(problem, machine)) : problems)
+  machineTrusted(backend: Backend, machine: string): void {
+    const refused = (problem: OwnedDiagnostic): boolean => isMachineRefusal(problem, machine) &&
+      this.tabs.get().some((tab) => tab.id === problem.owner && this.backendForTab(tab) === backend)
+    this.problems.update((problems) => problems.some(refused) ? problems.filter((problem) => !refused(problem)) : problems)
   }
 
   /**

@@ -52,7 +52,11 @@ export function MachineTrustSettings(props: {
 
   createEffect(() => {
     const name = props.focusMachine
-    if (name === undefined || !machines().some((machine) => machine.name === name)) return
+    if (name === undefined || page.value() === undefined) return
+    if (!machines().some((machine) => machine.name === name)) {
+      props.onFocused?.()
+      return
+    }
     queueMicrotask(() => {
       const row = root.querySelector<HTMLElement>(`[data-machine="${CSS.escape(name)}"]`)
       const control = row?.querySelector<HTMLElement>('[role="switch"]') ?? row?.querySelector<HTMLElement>('output')
@@ -73,19 +77,19 @@ export function MachineTrustSettings(props: {
     <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
       <ProductSettingsSection title={message('machineSettings.title')}>
         <p class="dinkster-settings-note">{message('machineSettings.description')}</p>
-        <Index each={machines()}>{(machine) => {
-          const id = () => `machine-trust-${machine().name}`
+        <Index each={machines()}>{(machine, index) => {
+          const id = `machine-trust-${index}`
           const rowError = () => error()?.name === machine().name ? error()!.text : undefined
           return <div data-machine={machine().name}>
-            <ProductSettingRow id={id()} label={label(machine())} description={status(machine())} error={rowError()}
+            <ProductSettingRow id={id} label={label(machine())} description={status(machine())} error={rowError()}
               modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
               copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
               menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
               <Show when={machine().canChangeTrust && machine().machineId !== null} fallback={
-                <output id={id()} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
+                <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
               }>
-                <ProductSwitch id={id()} label={message('machineSettings.trust', { name: machine().name })}
-                  aria-describedby={`${id()}-description${rowError() === undefined ? '' : ` ${id()}-error`}`}
+                <ProductSwitch id={id} label={message('machineSettings.trust', { name: machine().name })}
+                  aria-describedby={`${id}-description${rowError() === undefined ? '' : ` ${id}-error`}`}
                   checked={machine().trusted} onChange={(trusted) => { void change(machine(), trusted) }} />
               </Show>
             </ProductSettingRow>

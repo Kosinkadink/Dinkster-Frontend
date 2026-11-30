@@ -309,11 +309,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             if (fix !== undefined && !fix.disabled) void runFix(fix)
             return
           }
+          if (action === 'trust-machine') {
+            props.app.openMachineTrust(problem.diagnostic.data!['machine'] as string)
+            return
+          }
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'trust-machine') props.app.openMachineTrust(diagnostic.data!['machine'] as string)
-          else if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
+          if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })

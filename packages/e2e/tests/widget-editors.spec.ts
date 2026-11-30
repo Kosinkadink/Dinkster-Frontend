@@ -330,6 +330,7 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
   await page.route('/api/machines/*/trust', (route) => {
     const body = route.request().postDataJSON() as { machineId: string; trusted: boolean }
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/RipperPC/trust')
     trustWrites.push(body)
     const machine = machines.find((entry) => entry.machineId === body.machineId)
     if (machine === undefined || trustWrites.length === 1) {
@@ -374,9 +375,14 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
   await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
-  await box.getByRole('button', { name: 'Trust this machine', exact: true }).click()
   const settings = page.getByTestId('machine-trust-settings')
   const control = settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })
+  await refusal.getByRole('button', { name: 'Trust this machine', exact: true }).click()
+  await expect(control).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await refusal.locator('.problem-box-text').click()
+  await box.getByRole('button', { name: 'Trust this machine', exact: true }).click()
   await expect(control).toBeFocused()
   await expect(control).toHaveAttribute('aria-checked', 'false')
   await expect(settings.locator('[data-machine="local"]')).toContainText('This machine')
@@ -401,6 +407,10 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({})
   await page.getByTestId('queue-button').click()
   await expect.poll(() => jobs.length).toBe(2)
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.executionsForTab(app.activeTab()!).length
+  })).toBe(1)
   await expect(refusal).toHaveCount(0)
 })
 
