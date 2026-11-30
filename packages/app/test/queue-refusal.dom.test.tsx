@@ -128,21 +128,21 @@ it('pressing Queue on an invalid graph shows the Problems summary and opens its 
     diag('info', 'validation', 'info.two', 'Second note'),
     diag('info', 'validation', 'info.three', 'Third note'),
   ])
-  expect(root.querySelector('[data-testid="queue-refusal-toast"]')).toBeNull()
+  expect(root.querySelector('.dinkster-toast-message[data-kind="error"]')).toBeNull()
   expect(app.dock.state.get().zones.right.open).toBe(false)
   queue.click()
-  await vi.waitFor(() => expect(root.querySelector('[data-testid="queue-refusal-toast"]')).not.toBeNull())
-  const toast = root.querySelector('[data-testid="queue-refusal-toast"]')!
+  await vi.waitFor(() => expect(root.querySelector('.dinkster-toast-message[data-kind="error"]')).not.toBeNull())
+  const toast = root.querySelector('.dinkster-toast-message[data-kind="error"]')!
   expect(app.problems.get().some((problem) => problem.severity === 'error')).toBe(true)
-  expect(toast.textContent).toContain('Workflow not queued')
-  expect(toast.textContent).toContain('3 problems, worst severity error')
-  expect(toast.textContent).toContain('Errors: 1; warnings: 2; info: 3')
+  expect(toast.textContent).toContain('Run refused')
+  expect(toast.querySelector('.dinkster-toast-detail')?.textContent).toBe('3 problems')
+  expect(toast.querySelector('.dinkster-toast-lifetime')).toBeNull()
   const open = [...toast.querySelectorAll('button')].find((button) => button.textContent === 'Show problems')!
   open.click()
   await vi.waitFor(() => expect(root.querySelector('[data-testid="problems-panel"]')).not.toBeNull())
   expect(app.dock.state.get().zones.right.open).toBe(true)
   expect(root.querySelector('[data-testid="problems-panel"]')!.closest('[role="tabpanel"]')!.hasAttribute('hidden')).toBe(false)
-  expect(root.querySelector('[data-testid="queue-refusal-toast"]')).toBeNull()
+  expect(root.querySelector('.dinkster-toast-message[data-kind="error"]')).toBeNull()
 })
 
 it('queues a clean graph and shows only reported node counts in its finished run details', async () => {
@@ -156,7 +156,7 @@ it('queues a clean graph and shows only reported node counts in its finished run
   })
   queue.click()
   await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(1))
-  expect(root.querySelector('[data-testid="queue-refusal-toast"]')).toBeNull()
+  expect(root.querySelector('.dinkster-toast-message[data-kind="error"]')).toBeNull()
   app.store.apply({ kind: 'started', execution, timestamp: 1000 })
   app.store.apply({ kind: 'completed', execution, timestamp: 31000 })
   setPanelOpen(app.panels, app.dock, 'runs', 'right', true)
@@ -172,4 +172,64 @@ it('queues a clean graph and shows only reported node counts in its finished run
     n0: { state: 'done' }, n1: { state: 'cached' }, n2: { state: 'cached' },
   } })
   await vi.waitFor(() => expect(facts().textContent).toContain('1 nodes ran, 2 from cache'))
+})
+
+it('keeps repeated operation feedback in the shared stack without inserting it into the status row', async () => {
+  const { app, root } = await fixture(true)
+  const row = root.querySelector('[data-testid="status-bar"]')!
+  const before = row.textContent
+  app.showTransientStatus('Saved')
+  app.showTransientStatus('Saved')
+  app.showTransientStatus('Download started')
+  await vi.waitFor(() => expect(root.querySelectorAll('.dinkster-toast-message')).toHaveLength(3))
+  expect([...root.querySelectorAll('.dinkster-toast-message')].map((element) => element.textContent)).toEqual([
+    'Saved', 'Saved', 'Download started',
+  ])
+  expect(row.textContent).toBe(before)
+  expect(row.querySelector('.dinkster-toast-message')).toBeNull()
+  root.querySelector<HTMLButtonElement>('.dinkster-toast-message button')!.click()
+  await vi.waitFor(() => expect(root.querySelectorAll('.dinkster-toast-message')).toHaveLength(2))
+  expect(app.toastNotifications.get().map((item) => item.message)).toEqual(['Saved', 'Download started'])
+  app.dispose()
+})
+
+it.each([undefined, 'Connection lost'])('shows sharing progress and its result as toasts: %s', async (error) => {
+  const { app, root } = await fixture(true)
+  let finish!: (error: string | undefined) => void
+  vi.spyOn(app, 'shareActiveTab').mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  root.querySelector(`[data-testid="tab-bar"] [data-tab-id="${app.activeTab()!.id}"]`)!.dispatchEvent(
+    new MouseEvent('contextmenu', { clientX: 20, clientY: 20, bubbles: true, cancelable: true }),
+  )
+  const share = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === 'Share')!
+  expect(share).toBeDefined()
+  vi.useFakeTimers()
+  try {
+    share.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    const progress = root.querySelector('.dinkster-toast-message')!
+    expect(progress.textContent).toContain('Sharing...')
+    expect(progress.querySelector('.dinkster-toast-subject')?.textContent).toBe('Queue feedback')
+    expect(progress.querySelector('.dinkster-toast-lifetime')).toBeNull()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(root.querySelector('.dinkster-toast-message')).toBe(progress)
+    app.showTransientStatus('Another operation')
+    finish(error)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(progress.querySelector('.dinkster-message-copy > span:first-child')?.textContent).toBe(
+      error === undefined ? 'Shared' : 'Share failed: Connection lost',
+    )
+    expect([...root.querySelectorAll('.dinkster-toast-message')]).toHaveLength(2)
+    expect(root.querySelector('.dinkster-toast-message')).toBe(progress)
+    expect(progress.querySelector('.dinkster-toast-lifetime') !== null).toBe(error === undefined)
+    expect(root.querySelector('[data-testid="status-bar"]')?.textContent).not.toContain('Sharing')
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(progress.hasAttribute('data-leaving')).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(progress.hasAttribute('data-leaving')).toBe(error === undefined)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(progress.isConnected).toBe(error !== undefined)
+  } finally {
+    app.dispose()
+    vi.useRealTimers()
+  }
 })

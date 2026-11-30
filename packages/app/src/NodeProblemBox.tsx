@@ -9,6 +9,37 @@ import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
 import { problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
+export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
+  const actionLabel = (action: ProblemBoxAction): string => action === 'edit-field'
+    ? message('problemBox.editField')
+    : action === 'review-model' ? message('problems.action.reviewModel')
+    : action === 'model-management' ? message('problems.action.modelManagement')
+    : action === 'model-storage' ? message('problems.action.modelStorage')
+    : action === 'show-log' ? message('problemBox.showLog')
+    : action === 'dismiss-run' ? message('problemBox.dismiss')
+    : message('problems.action.locateAsset')
+  return lines.map((line) => ({
+    key: line.key,
+    kind: line.kind,
+    ...(line.row === undefined ? {} : { row: line.row }),
+    ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
+    message: line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
+      ? line.problem.diagnostic.hiddenRequiredField !== undefined
+        ? message('problemBox.requiredHidden')
+        : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      : line.message,
+    ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
+    actions: line.fix === undefined
+      ? line.actions.map((action) => ({ id: action, label: actionLabel(action) }))
+      : [{
+        id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
+        label: problemFixLabel(line.fix, message),
+        labels: problemFixLabels(line.fix, message),
+        disabled: line.fix.state === 'storing',
+      }],
+  }))
+}
+
 export function NodeProblemBox(props: {
   readonly x: number
   readonly y: number
@@ -25,36 +56,7 @@ export function NodeProblemBox(props: {
   readonly ref?: (element: HTMLDivElement) => void
 }) {
   const message = useAppMessage()
-  const actionLabel = (action: ProblemBoxAction): string => action === 'edit-field'
-    ? message('problemBox.editField')
-    : action === 'review-model' ? message('problems.action.reviewModel')
-    : action === 'model-management' ? message('problems.action.modelManagement')
-    : action === 'model-storage' ? message('problems.action.modelStorage')
-    : action === 'show-log' ? message('problemBox.showLog')
-    : action === 'dismiss-run' ? message('problemBox.dismiss')
-    : message('problems.action.locateAsset')
-  // A required input never given a value or a wire reads as the row's own sentence.
-  const lineText = (line: ProblemBoxLine): string =>
-    line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
-      ? line.problem.diagnostic.hiddenRequiredField !== undefined
-        ? message('problemBox.requiredHidden')
-        : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
-      : line.message
-  const viewLines = (): readonly ProblemBoxViewLine[] => props.lines.map((line) => ({
-    key: line.key,
-    kind: line.kind,
-    ...(line.row === undefined ? {} : { row: line.row }),
-    ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
-    message: lineText(line),
-    actions: line.fix === undefined
-      ? line.actions.map((action) => ({ id: action, label: actionLabel(action) }))
-      : [{
-        id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
-        label: problemFixLabel(line.fix, message),
-        labels: problemFixLabels(line.fix, message),
-        disabled: line.fix.state === 'storing',
-      }],
-  }))
+  const viewLines = () => problemBoxViewLines(props.lines, message)
   const lineOf = (view: ProblemBoxViewLine | undefined): ProblemBoxLine | undefined =>
     view === undefined ? undefined : props.lines.find((line) => line.key === view.key)
   return (

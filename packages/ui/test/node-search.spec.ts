@@ -258,18 +258,38 @@ test('picked requirements keep order, require all types and support individual o
   }
 })
 
+test('keyboard menus survive queued scroll events but close when their anchor moves', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 180 })
+  await page.goto('/#node-search')
+  const trigger = page.getByRole('button', { name: 'Choose example type', exact: true })
+  await trigger.scrollIntoViewIfNeeded()
+  await trigger.focus()
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  const scroll = await page.evaluate(() => [window.scrollX, window.scrollY])
+  await trigger.evaluate((button) => new Promise<void>((resolve) => {
+    document.addEventListener('scroll', () => requestAnimationFrame(() => resolve()), { once: true })
+    const offset = window.scrollY > 0 ? -1 : 1
+    window.scrollBy(0, offset)
+    window.scrollBy(0, -offset)
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  }))
+  const menu = page.getByRole('menu', { name: 'Type label examples', exact: true })
+  await expect(menu.getByRole('menuitem', { name: 'Image input', exact: true })).toBeFocused()
+  expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual(scroll)
+  await page.evaluate(() => window.scrollBy(0, -40))
+  await expect(menu).toHaveCount(0)
+})
+
 test('custom menu content keeps string names, separate descriptions and selection behavior', async ({ page }) => {
   for (const width of [240, 360, 600]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/#node-search')
-    await page.clock.install()
     const trigger = page.getByRole('button', { name: 'Choose example type', exact: true })
     await expect(trigger).toHaveText('image')
     await expect(trigger).not.toHaveAttribute('title')
     await trigger.scrollIntoViewIfNeeded()
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
     await trigger.hover()
-    await page.clock.fastForward(1000)
     await expect(page.getByRole('tooltip')).toHaveText('Choose an example type')
     await trigger.click()
     await expect(page.getByRole('tooltip')).toHaveCount(0)
