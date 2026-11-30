@@ -2589,6 +2589,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         name: 'Reroute',
         category: 'utility',
         kind: 'utility',
+        acceptsAnyType: true,
+        givesAnyType: true,
         fields: [{ text: 'Reroute', weight: 3 }, { text: 'utility junction dot', weight: 1 }],
       },
     ]
