@@ -650,6 +650,8 @@ export async function checkDesignSystem(args = []) {
             )
           if (
             hasMember(node.left, 'className') ||
+            (hasMember(node.left, 'baseVal') &&
+              hasMember(node.left.expression, 'className')) ||
             (hasMember(node.left, 'value') &&
               hasMember(node.left.expression, 'classList'))
           )
@@ -664,6 +666,53 @@ export async function checkDesignSystem(args = []) {
         }
         if (ts.isCallExpression(node)) {
           const [first, second] = node.arguments
+          if (
+            hasMember(node.expression, 'assign') &&
+            first &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(first),
+              'className',
+            ) &&
+            checker.getPropertyOfType(
+              checker.getTypeAtLocation(first),
+              'setAttribute',
+            )
+          )
+            for (const properties of node.arguments.slice(1)) {
+              if (!ts.isObjectLiteralExpression(properties)) {
+                report(
+                  path,
+                  line(properties),
+                  'Declare copied DOM properties explicitly',
+                )
+                continue
+              }
+              for (const property of properties.properties) {
+                const names =
+                  property.name &&
+                  (ts.isComputedPropertyName(property.name)
+                    ? values(property.name.expression)
+                    : [property.name.text])
+                if (!names)
+                  report(
+                    path,
+                    line(property),
+                    'Declare copied DOM properties explicitly',
+                  )
+                else if (names.includes('className')) {
+                  if (ts.isPropertyAssignment(property))
+                    check(property.initializer, true)
+                  else if (ts.isShorthandPropertyAssignment(property))
+                    check(property.name, true)
+                  else
+                    report(
+                      path,
+                      line(property),
+                      'Assign shared class names explicitly',
+                    )
+                }
+              }
+            }
           const namespaced = hasMember(node.expression, 'setAttributeNS')
           const attribute = namespaced ? second : first
           const value = namespaced ? node.arguments[2] : second
@@ -722,6 +771,30 @@ export async function checkDesignSystem(args = []) {
           )
             report(path, line(node), 'Use explicit shared classList names')
         }
+        if (
+          ['setAttribute', 'setAttributeNS'].some((method) =>
+            hasMember(node, method),
+          ) &&
+          !(ts.isCallExpression(node.parent) && node.parent.expression === node)
+        )
+          report(path, line(node), 'Call DOM attribute methods directly')
+        if (
+          hasMember(node, 'className') &&
+          checker.getPropertyOfType(
+            checker.getTypeAtLocation(node),
+            'baseVal',
+          ) &&
+          !(
+            hasMember(node.parent, 'baseVal') &&
+            ts.isBinaryExpression(node.parent.parent) &&
+            node.parent.parent.left === node.parent
+          )
+        )
+          report(
+            path,
+            line(node),
+            'Assign SVG class names explicitly through baseVal',
+          )
         ts.forEachChild(node, visit)
       }
       visit(source)
