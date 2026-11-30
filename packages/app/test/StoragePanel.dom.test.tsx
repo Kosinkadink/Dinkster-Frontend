@@ -190,7 +190,7 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
   const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('Other sub-folders'))!
   expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
-  expect(otherFolders().textContent).toContain('3')
+  expect(otherFolders().textContent).toContain('4')
   expect(root.querySelector('[data-model-child]')).toBeNull()
   expect(root.textContent).not.toContain('Show these models')
   otherFolders().click()
