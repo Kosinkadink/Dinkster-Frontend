@@ -37,7 +37,7 @@ describe('BackendsPanel', () => {
     const workState = vi.spyOn(backend.connection, 'fetchMemoryStatus').mockImplementation(async () => ({
       devices: {}, queue: { ...queue, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     }))
-    const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(undefined)
+    const restart = vi.spyOn(app, 'restartEngine').mockResolvedValue(true)
     const pressRestart = () => root.querySelector<HTMLButtonElement>('[data-testid="backend-engine-restart"]')!.click()
     const confirmation = () => document.querySelector<HTMLDialogElement>('dialog')
 
@@ -214,7 +214,7 @@ describe('BackendsPanel', () => {
     backend.schemaState.set({ status: 'error', message: 'raw.schema.failure' })
     backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'raw.engine.detail', engine: { exitCode: 2 } })
     let finish!: () => void
-    vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    vi.spyOn(app, 'restartEngine').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(true) }))
     const { root } = mount(app)
     button(root, 'Add backend').click()
     const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!

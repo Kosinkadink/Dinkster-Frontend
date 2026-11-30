@@ -84,7 +84,7 @@ test('wired number rows and open editor facts keep the declared step without cha
       }, links: { wire: { id: 'wire', from: { node: 'source', port: 'FLOAT' }, to: { node: 'sink', port: 'value' } } },
       nets: {}, reroutes: {}, nextOrdinal: 4 } },
       view: { graphs: { g0: { nodes: {
-        source: { position: { x: 50, y: 100 } }, sink: { position: { x: 400, y: 100 } }, facts: { position: { x: 50, y: 350 } },
+        source: { position: { x: 50, y: 100 } }, sink: { position: { x: 400, y: 100 }, size: { width: 360, height: 0 } }, facts: { position: { x: 50, y: 350 } },
       } } } },
     } as never, 'Number rows')
     window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
@@ -112,6 +112,16 @@ test('wired number rows and open editor facts keep the declared step without cha
     return text
   })
   await expect.poll(paintedNumbers).toContain('2.0')
+  for (const [incoming, shown] of [[0.5019607843137255, '0.502'], [1.23456789, '1.2346'], [-0.0000102, '-0.0000102'], [2, '2.0']] as const) {
+    await page.evaluate(async (incoming) => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'source', inputId: 'value', value: incoming,
+      } })
+    }, incoming)
+    await expect.poll(paintedNumbers).toContain(shown)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.source!.values.value)).toBe(incoming)
+  }
   const facts = await rowPoint(page, 'facts', 'value')
   await page.mouse.click(facts.x, facts.y)
   await expect(field(page)).toHaveValue('1')
@@ -226,7 +236,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     text: getComputedStyle(element).color,
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
-  await search.press('Escape')
   await search.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
