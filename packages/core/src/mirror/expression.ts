@@ -395,6 +395,33 @@ const COMPARE_OPERATORS: Record<string, (a: ExpressionScalar, b: ExpressionScala
   '>=': (a, b) => compareScalars(a, b) >= 0,
 }
 
+function compareValues(left: EvalValue, right: EvalValue, op: CompareKind): boolean {
+  const numeric = (value: EvalValue): value is ExpressionScalar =>
+    typeof value === 'bigint' || typeof value === 'number' || typeof value === 'boolean'
+  if (numeric(left) && numeric(right)) return COMPARE_OPERATORS[op]!(left, right)
+  if (typeof left === 'string' && typeof right === 'string') {
+    // Python orders Unicode code points, not JavaScript's UTF-16 code units.
+    const a = Array.from(left, (char) => char.codePointAt(0)!)
+    const b = Array.from(right, (char) => char.codePointAt(0)!)
+    let order = Math.sign(a.length - b.length)
+    for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+      if (a[index] !== b[index]) { order = Math.sign(a[index]! - b[index]!); break }
+    }
+    return COMPARE_OPERATORS[op]!(order, 0n)
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+      const a = left[index] as ExpressionScalar | undefined
+      const b = right[index] as ExpressionScalar | undefined
+      if (a === undefined || b === undefined) throw new ExpressionInputUnknown('comparison')
+      if (!compareValues(a, b, '==')) return op === '==' ? false : op === '!=' ? true : compareValues(a, b, op)
+    }
+    return COMPARE_OPERATORS[op]!(left.length, right.length)
+  }
+  if (op === '==' || op === '!=') return op === '==' ? left === right : left !== right
+  fail('comparison requires compatible operands')
+}
+
 // ---------------------------------------------------------------------------
 // Rounding with CPython semantics
 
@@ -561,6 +588,42 @@ function pyInt(value: ExpressionScalar): bigint {
   if (typeof value === 'bigint') return value
   if (typeof value === 'boolean') return toBigInt(value)
   return BigInt(Math.trunc(value))
+}
+
+function mathInt(args: readonly EvalValue[]): bigint {
+  if (args.length > 2) fail(`function int received ${args.length} arguments`)
+  if (args.length === 0) return 0n
+  const value = args[0]!
+  if (typeof value !== 'string') {
+    if (args.length === 2) fail('int with an explicit base requires a string')
+    return pyInt(requireScalar(value))
+  }
+  const rawBase = args.length === 2 ? requireScalar(args[1]!) : 10n
+  if (!isIntLike(rawBase)) fail('int base must be an integer')
+  let base = Number(toBigInt(rawBase))
+  if (base !== 0 && (base < 2 || base > 36)) fail('int base must be 0 or between 2 and 36')
+  let text = value.trim().toLowerCase()
+  // Python accepts additional Unicode decimal digits; do not misdiagnose them.
+  if (/[^\x00-\x7f]/.test(text)) throw new ExpressionInputUnknown('Unicode integer')
+  const negative = text.startsWith('-')
+  if (text.startsWith('-') || text.startsWith('+')) text = text.slice(1)
+  const prefixBase = text.startsWith('0x') ? 16 : text.startsWith('0o') ? 8 : text.startsWith('0b') ? 2 : 0
+  const automaticDecimal = base === 0 && prefixBase === 0
+  if (base === 0) base = prefixBase || 10
+  if (prefixBase === base) {
+    text = text.slice(2)
+    if (text.startsWith('_')) text = text.slice(1)
+  }
+  if (!/^[0-9a-z](?:_?[0-9a-z])*$/.test(text)) fail('cannot convert string to int')
+  const digits = text.replaceAll('_', '')
+  if (automaticDecimal && digits.startsWith('0') && /[1-9a-z]/.test(digits)) fail('cannot convert string to int')
+  let result = 0n
+  for (const char of digits) {
+    const digit = parseInt(char, 36)
+    if (digit >= base) fail('cannot convert string to int')
+    result = result * BigInt(base) + BigInt(digit)
+  }
+  return requireScalar(negative ? -result : result) as bigint
 }
 
 function mathUnary(operation: (x: number) => number): (value: ExpressionScalar) => number {
@@ -1120,10 +1183,14 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       return result
     }
     case 'cmp': {
-      let left = requireScalar(evaluate(node.left))
+      let left = evaluate(node.left)
       for (let index = 0; index < node.ops.length; index += 1) {
-        const right = requireScalar(evaluate(node.comparators[index]!))
-        if (!COMPARE_OPERATORS[node.ops[index]!]!(left, right)) return false
+        const right = evaluate(node.comparators[index]!)
+        const op = node.ops[index]!
+        const matches = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION
+          ? compareValues(left, right, op)
+          : COMPARE_OPERATORS[op]!(requireScalar(left), requireScalar(right))
+        if (!matches) return false
         left = right
       }
       return true
@@ -1138,8 +1205,10 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       // 'constructor' or 'toString' are not expression functions.
       const spec = Object.hasOwn(FUNCTIONS, node.func) ? FUNCTIONS[node.func] : undefined
       if (spec === undefined) fail(`unknown expression function '${node.func}'`)
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.func === 'int') {
+        return mathInt(node.args.map(evaluate))
+      }
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.args.length === 0) {
-        if (node.func === 'int') return 0n
         if (node.func === 'float') return 0
       }
       if (node.args.length < spec.minArgs || node.args.length > spec.maxArgs) {
@@ -1150,13 +1219,8 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
         if (node.func === 'sum') return variadicSum(args, true)
         if (node.func === 'round' && args[1] === null) return pyRound([args[0]!])
       }
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
-        (node.func === 'int' || node.func === 'float') && typeof args[0] === 'string') {
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.func === 'float' && typeof args[0] === 'string') {
         const text = args[0].trim()
-        if (node.func === 'int') {
-          if (!/^[+-]?[0-9](?:_?[0-9])*$/.test(text)) fail('cannot convert string to int')
-          return requireScalar(BigInt(text.replaceAll('_', '')))
-        }
         if (!/^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/.test(text)) {
           fail('cannot convert string to float')
         }
