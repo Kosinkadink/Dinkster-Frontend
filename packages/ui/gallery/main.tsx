@@ -76,6 +76,7 @@ import {
   ProductNotice,
   ProductPanelMessage,
   ProductProgress,
+  ProductProjectFacts,
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
@@ -353,6 +354,25 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#setup-components'}>
+              <Section title="Independent facts blocks" components="ProductProjectFacts, ProductProgress">
+                <div class="dinkster-projects-viewport">
+                <ProductProjectFacts label="Installation facts" columns={[
+                  [
+                    { label: 'Folder', value: <ProductPath value="/home/alex/Dinkster/nightly" /> },
+                    { label: 'Engine host', value: 'WSL2 - private Linux disk' },
+                    { label: 'Build', value: 'CPU only' },
+                    { label: 'Models', value: 'On the Linux disk', note: <div class="dinkster-stack">
+                      <span>Copying models</span><ProductProgress label="Copying models" value={0.3} />
+                      <span>18 MB / 60 MB</span>
+                    </div> },
+                  ],
+                  [
+                    { label: 'Version', value: '1.0' },
+                    { label: 'Size', value: '3 MB', note: 'Installed software only. Models, outputs and workflows are not counted.' },
+                  ],
+                ]} />
+                </div>
+              </Section>
               <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
                 <ProductPanel fill="quiet">
                   <ProductTable variant="quiet" label="Installed packs" columns={[
