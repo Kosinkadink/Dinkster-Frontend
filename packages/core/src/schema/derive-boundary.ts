@@ -65,6 +65,7 @@ export interface SchemaResolver {
   (nodeType: string): NodeSchema | undefined
   readonly forEditorRole?: (role: string) => NodeSchema | undefined
   readonly typeDisplayNames?: import('./type-presentation.js').TypeDisplayNames | undefined
+  readonly typeAcceptance?: () => import('./type-relations.js').TypeAcceptance | undefined
 }
 
 export interface DeriveResult {
