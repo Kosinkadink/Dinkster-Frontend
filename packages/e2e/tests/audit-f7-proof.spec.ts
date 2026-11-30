@@ -93,7 +93,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
 
   await close.click()
   await expect(dialog).toBeVisible()
-  await dialog.getByTestId('modal-close').click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(close).toBeFocused()
   expect(await activeSnapshot(page)).toEqual(dirty)
