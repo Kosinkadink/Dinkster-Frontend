@@ -2479,6 +2479,7 @@
   "wsl.folderDescription": "Models and packs on Windows drives cannot be used from WSL2. After set up, \"Copy Windows model folder\" copies them over.",
   "wsl.readFailed": "Could not read the WSL2 operation. Check again before starting another operation.",
   "wsl.copyReadFailed": "Could not read the copy's progress.",
+  "wsl.unknownStart": "A WSL2 operation was started and its outcome is not known.",
   "wsl.hostDescription": "WSL2 - private Linux disk",
   "wsl.copyModels": "Copy Windows model folder",
   "wsl.copyCompleted": "Model folder copied to the Linux disk.",

@@ -74,7 +74,7 @@ export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 
     }, 750)
     onCleanup(() => { stale = true; clearTimeout(timer) })
   })
-  return { job, busy, changing, failedRead, start, cancel, retry: () => setFailedRead(false) }
+  return { job, busy, changing, failedRead, unresolvedStart, start, cancel, retry: () => setFailedRead(false) }
 }
 
 export function WslJobProgress(props: { readonly control: ReturnType<typeof createWslJob> }) {
@@ -115,7 +115,8 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const [dismissed, setDismissed] = createSignal(false)
   createEffect(() => { if (!control.failedRead()) setDismissed(false) })
   return <div class="dinkster-stack">
-    <Show when={!control.busy() || control.failedRead() && !control.job()}><ProductTextButton label={message('wsl.copyModels')} disabled={props.disabled || control.failedRead()}
+    <Show when={control.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
+    <Show when={!props.disabled && !control.busy()}><ProductTextButton label={message('wsl.copyModels')}
       onClick={() => { void control.start() }} /></Show>
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && !dismissed()}><ProductErrorBanner onDismiss={() => setDismissed(true)}>{message('wsl.copyReadFailed')}

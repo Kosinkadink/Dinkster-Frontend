@@ -192,11 +192,11 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
           <ProductTextButton label={message('projects.facts.showInFolder')} disabled={openingFolder()} onClick={() => { void openFolder() }} />
         </Show> },
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
+        { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
         ...(facts.host.kind === 'wsl' && copyModels ? [{
           label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
           note: copyModels,
         }] : []),
-        { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
       ],
       [
         { label: message('installations.version'), value: facts.build?.version ?? message('installations.noSelectedBuild') },

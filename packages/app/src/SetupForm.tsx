@@ -209,6 +209,7 @@ export function SetupForm(props: {
           }</ProductField></Show>
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
+            <Show when={preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
               <Show when={wslStatus()!.available} fallback={<>
                 <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
@@ -299,7 +300,7 @@ export function SetupForm(props: {
               <>
                 <Show when={hostReady() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton disabled={busy()} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={hostReady() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton disabled={busy()} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={(host() === 'wsl' || plan().variant && !plan().refusal) && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!hostReady() || !setup.canStart() || busy() || typedRoot() !== plan().root} onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={hostReady() && !preparation.busy() && plan().variant && !plan().refusal && setup.job()?.state !== 'completed'}><ProductButton intent="add" fill="solid" disabled={!setup.canStart() || busy() || typedRoot() !== plan().root} onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><ProductButton disabled={setup.changing() || setup.job()?.state === 'cancelling'} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show>
           </div>

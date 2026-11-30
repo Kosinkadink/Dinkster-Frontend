@@ -79,7 +79,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   choose('wsl')
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(status.detail)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   expect(document.querySelector('[aria-label="Install to"]')).toBeNull()
   status = { ...status, available: true }
   button('Check again').click()
@@ -87,7 +87,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   button('Prepare Linux environment').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Downloading Linux environment')
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   expect(document.querySelector<HTMLInputElement>('input[value="windows"]')!.disabled).toBe(true)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -98,7 +98,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   status = { ...status, ready: true }
   nativeJob = { ...nativeJob, state: 'completed' }
   await vi.advanceTimersByTimeAsync(750)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   expect(roots).not.toContain(root)
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
@@ -112,7 +112,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(plan.root)
   choose('wsl')
   await vi.advanceTimersByTimeAsync(0)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
   button('Set up').click()
@@ -145,6 +145,8 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   button('Copy Windows model folder').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('A WSL2 operation was started and its outcome is not known.')
+  expect(button('Copy Windows model folder').disabled).toBe(false)
   copy = { id: 'copy-job', operation: 'copy-models', state: 'running', progress: { stage: 'copying-models', completed: 3072, total: 8192 } }
   button('Copy Windows model folder').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -220,6 +222,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   remount()
   await vi.advanceTimersByTimeAsync(0)
   expect(button(action)).toBeUndefined()
+  expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
   rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
@@ -228,33 +231,29 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   if (operation === 'prepare') {
     button('Check again').click()
     await vi.advanceTimersByTimeAsync(0)
-    expect(button('Set up').disabled).toBe(true)
-    expect(button(action)).toBeUndefined()
-  } else {
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(button('Set up')).toBeUndefined()
   }
+  expect(button(action)).toBeUndefined()
   document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
   await vi.advanceTimersByTimeAsync(750)
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
+  expect(button(operation === 'prepare' ? 'Set up' : action)).toBeUndefined()
+  expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
   if (operation === 'copy-models') {
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
     await vi.advanceTimersByTimeAsync(0)
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
     await vi.advanceTimersByTimeAsync(0)
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(button(action)).toBeUndefined()
   }
   remount()
   await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
     expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
     expect(button(action)).toBeUndefined()
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
   } else {
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(button(action)).toBeUndefined()
   }
   expect(starts).toBe(1)
   if (operation === 'prepare') {
@@ -264,15 +263,15 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
       all: [{ root: '/wsl', name: 'WSL', engine: 'main' }], engine: 'stopped',
     }) }} />, document.body)
     await vi.advanceTimersByTimeAsync(0)
-    const copy = button('Copy Windows model folder')
-    expect(!copy || copy.disabled).toBe(true)
-    copy?.click()
+    expect(button('Copy Windows model folder')).toBeUndefined()
+    expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
   } else {
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
     expect(button('Prepare Linux environment')).toBeUndefined()
-    expect(document.querySelector<HTMLButtonElement>('.setup-actions button')!.disabled).toBe(true)
+    expect(document.querySelector('.setup-actions button')).toBeNull()
+    expect(document.body.textContent).toContain('A WSL2 operation was started and its outcome is not known.')
   }
   await vi.advanceTimersByTimeAsync(0)
   expect(starts).toBe(1)
