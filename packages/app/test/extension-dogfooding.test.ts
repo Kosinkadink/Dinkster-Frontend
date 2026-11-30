@@ -44,7 +44,7 @@ describe('core extension door dogfooding', () => {
     command.run()
     await vi.waitFor(() => expect(app.store.get(ref)?.status).toBe('cancelled'))
     expect(command.enabled?.()).toBe(false)
-    expect(app.transientStatus.get()).toBe('Cancelled')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Cancelled')
   })
 
   it('preserves live command properties through the public command door', () => {
@@ -68,10 +68,10 @@ describe('core extension door dogfooding', () => {
     const node = { documentId: 'doc', graphId: 'g0', id: 'n0', type: 'X', title: 'Example' }
     expect(mode.decorate({ ...node, mode: 'active' })).toBeUndefined()
     expect(mode.decorate({ ...node, mode: 'muted' })?.badges).toEqual([
-      expect.objectContaining({ id: 'core.mode.muted', glyph: 'Muted', variant: 'label', interactive: false }),
+      expect.objectContaining({ id: 'core.mode.muted', glyph: 'Muted', placement: 'above', icon: 'volume-x', interactive: false }),
     ])
     expect(mode.decorate({ ...node, mode: 'bypassed' })?.badges).toEqual([
-      expect.objectContaining({ id: 'core.mode.bypassed', glyph: 'Bypassed', variant: 'label', interactive: false }),
+      expect.objectContaining({ id: 'core.mode.bypassed', glyph: 'Bypassed', placement: 'above', icon: 'forward', interactive: false }),
     ])
   })
 })

@@ -100,7 +100,7 @@ describe('SubgraphDefinitionsDialog', () => {
     expect(app.activeTab()!.store.doc.graphs.orphanChild).toBeUndefined()
     expect(app.activeTab()!.store.doc.graphs.used).toBeDefined()
     await vi.waitFor(() => expect(app.modalPanel.get()).toBe(''))
-    expect(app.transientStatus.get()).toBe('Removed 2 unused subgraph definitions')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Removed 2 unused subgraph definitions')
     dispose()
     app.dispose()
   })
@@ -120,7 +120,7 @@ describe('SubgraphDefinitionsDialog', () => {
     button.click()
     expect(button.disabled).toBe(true)
     expect(app.modalPanel.get()).toBe('subgraph-definitions')
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
     expect(app.activeTab()!.store.doc.graphs.orphan).toBeDefined()
     button.click()
     expect(pending).toHaveBeenCalledOnce()
@@ -129,7 +129,7 @@ describe('SubgraphDefinitionsDialog', () => {
     expect(app.activeTab()!.store.doc.graphs.orphan === undefined).toBe(accepted)
     if (!accepted) {
       expect(app.modalPanel.get()).toBe('subgraph-definitions')
-      expect(app.transientStatus.get()).toBeUndefined()
+      expect(app.toastNotifications.get()).toEqual([])
     }
     dispose()
     app.dispose()
@@ -152,7 +152,7 @@ describe('SubgraphDefinitionsDialog', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(app.modalPanel.get()).toBe('settings')
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
     dispose()
     app.dispose()
   })
@@ -167,7 +167,7 @@ describe('SubgraphDefinitionsDialog', () => {
     document.body.append(root)
     const dispose = render(() => <SubgraphDefinitionsDialog app={app} />, root)
 
-    expect(root.querySelector('[data-state="empty"] strong')?.textContent).toBe('No unused definitions')
+    expect(root.querySelector('[data-state="empty"]')?.textContent).toContain('No unused definitions')
     expect(root.textContent).toContain('Every subgraph definition is reachable')
     expect(root.querySelector('[data-testid="confirm-subgraph-cleanup"]')).toBeNull()
     root.querySelector<HTMLDetailsElement>('.subgraph-retained-definitions')!.open = true

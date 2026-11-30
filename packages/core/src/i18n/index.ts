@@ -83,7 +83,7 @@ function pluralBlockAt(message: string, start: number): PluralBlock | undefined 
         ? { end: cursor + 1, name: header[1]!, choices }
         : undefined
     }
-    const category = /^(zero|one|two|few|many|other)\s*\{/u.exec(message.slice(cursor))
+    const category = /^(=-?\d+(?:\.\d+)?|zero|one|two|few|many|other)\s*\{/u.exec(message.slice(cursor))
     if (category === null) return undefined
     cursor += category[0].length
     const bodyStart = cursor
@@ -129,7 +129,7 @@ function formatMessage(message: string, params: MessageParams): string {
       rendered += message.slice(start, block.end)
     } else {
       const category = new Intl.PluralRules(activeLocale.get().tag).select(count)
-      rendered += interpolate(block.choices[category] ?? block.choices['other']!, params).replaceAll('#', formatNumber(count))
+      rendered += interpolate(block.choices[`=${count}`] ?? block.choices[category] ?? block.choices['other']!, params).replaceAll('#', formatNumber(count))
     }
     cursor = block.end
   }

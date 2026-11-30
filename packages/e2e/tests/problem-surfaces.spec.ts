@@ -61,7 +61,7 @@ test.beforeEach(async ({ page, proofDocument }) => {
     window.__dinksterTest!.app.registerSchemas([
       {
         type: 'ProofNode', displayName: 'Proof Node', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'steps', displayName: 'Steps', type: { kind: 'concrete', name: 'INT' }, optional: false }],
+        body: [{ kind: 'input', id: 'steps', displayName: 'Steps', type: { kind: 'concrete', name: 'INT' }, optional: false }],
       },
     ])
     // Two disconnected nodes: no links, so the solver contributes no
@@ -93,13 +93,13 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
       : "Pack 'modifier' cannot receive a resident value from pack 'models' in another process; admit the pack to the shared inference process or use the owner's node through an engine-run node on a reference."
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1,
-      dinkster: { version: 'resident-process-test', schemaWire: 1, graphFeatures: ['regions', 'typedLiteral'] },
+      dinkster: { version: 'resident-process-test', schemaWire: 2, graphFeatures: ['regions', 'typedLiteral'] },
       nodes: {
-        'proof.model': { displayName: 'Loaded model', pack: 'models', interface: [
-          { role: 'output', id: 'model', type: { kind: 'concrete', types: ['MODEL'] } },
+        'proof.model': { displayName: 'Loaded model', pack: 'models', body: [
+          { kind: 'output', id: 'model', type: { kind: 'concrete', types: ['MODEL'] } },
         ], residentAffinity: { types: ['MODEL'], routes: [{ process: 'models', pack: 'models', worker: 'local' }] } },
-        'proof.modify': { displayName: 'Model modifier', pack: 'modifier', outputNode: true, interface: [
-          { role: 'input', id: 'model', required: true, type: { kind: 'concrete', types: ['MODEL'] } },
+        'proof.modify': { displayName: 'Model modifier', pack: 'modifier', outputNode: true, body: [
+          { kind: 'input', id: 'model', required: true, type: { kind: 'concrete', types: ['MODEL'] } },
         ], ...(state === 'host-refused' ? { unavailableReason: reason } : {}),
         residentAffinity: { types: ['MODEL'], routes: [{ process: state === 'isolated' ? 'isolated' : 'models', pack: 'modifier', worker: 'local' }] } },
       },
@@ -154,13 +154,15 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
       const point = await page.evaluate(() => {
         const renderer = window.__dinksterTest!.renderer!
         const node = renderer.getScene().nodes.find((node) => node.id === 'target')!
+        const tab = renderer.getNodeBadgeLayout(node).find((entry) => 'glyph' in entry.badge && entry.badge.glyph === 'Unavailable')
+        if (!tab) throw new Error("no Unavailable tab on 'target'")
         const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
         const viewport = renderer.getViewport()
-        return { x: rect.left + (node.x + node.layout.width - 12) * viewport.scale + viewport.x,
-          y: rect.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y }
+        return { x: rect.left + (tab.x + tab.width / 2) * viewport.scale + viewport.x,
+          y: rect.top + (tab.y + tab.height / 2) * viewport.scale + viewport.y }
       })
       await page.mouse.click(point.x, point.y)
-      await expect(page.getByTestId('badge-problem-detail')).toContainText(reason)
+      await expect(page.getByTestId('problem-box-line').first()).toContainText(reason)
     } else await expect(panel).not.toContainText('residentProcessBoundary')
     expect(submissions).toBe(0)
     const path = test.info().outputPath(`resident-${state}.png`)
@@ -190,27 +192,29 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
   })
 }
 
-test('Selection only follows canvas selection without changing the full problem count', async ({ page }) => {
+test('Selection follows canvas selection without changing the full problem count', async ({ page }) => {
   await reportTwoProblems(page)
   await widenRail(page)
   const tab = railTab(page, 'problems')
   await tab.click()
   const panel = page.getByTestId('problems-panel')
-  await expect(panel.locator('details.problem')).toHaveCount(2)
+  const blocks = panel.locator('.dinkster-problem-block')
+  await expect(blocks).toHaveCount(2)
   const revisionBefore = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await panel.getByRole('checkbox', { name: 'Selection only' }).check()
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Nothing selected')
-  await expect(panel.locator('details.problem')).toHaveCount(0)
+  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
+  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
+  await expect(panel).toContainText('No problems in the selection')
+  await expect(blocks).toHaveCount(0)
   await expect(tab.getByTestId('panel-indicator').locator('[aria-hidden="true"]')).toHaveText('2')
   await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection(['source']) })
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Source proof')
-  await expect(panel.locator('details.problem')).toHaveCount(1)
-  await expect(panel.locator('details.problem')).toContainText('proof.sourceBroken')
+  await expect(blocks).toHaveCount(1)
+  await expect(panel.getByRole('group', { name: 'Source proof' })).toContainText('Source node proof problem.')
   await capture(page, 'problems-selection-node')
   await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection([]) })
-  await expect(panel.locator('details.problem')).toHaveCount(0)
-  await panel.getByRole('checkbox', { name: 'Selection only' }).uncheck()
-  await expect(panel.locator('details.problem')).toHaveCount(2)
+  await expect(blocks).toHaveCount(0)
+  await panel.locator('.dinkster-segment').filter({ hasText: /^Workflow$/ }).click()
+  await expect(panel.getByRole('radio', { name: 'Workflow' })).toBeChecked()
+  await expect(blocks).toHaveCount(2)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revisionBefore)
 })
 
@@ -271,19 +275,18 @@ test('the whole-document list navigates to a problem\'s owning context', async (
   await widenRail(page)
   await railTab(page, 'problems').click()
   const problemsPanel = page.getByTestId('problems-panel')
-  await expect(problemsPanel.locator('details.problem')).toHaveCount(2)
+  await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(2)
   await capture(page, 'problems-tab-whole-document')
 
-  const row = problemsPanel.locator('details.problem', { hasText: 'proof.targetSuspicious' })
-  await row.locator('summary').click()
-  await expect(row.getByRole('button', { name: 'Show in focused' })).toHaveCount(0)
-  await row.getByRole('button', { name: 'Show on canvas' }).click()
+  // Clicking a node's block selects that node; the panel stays open.
+  await problemsPanel.getByRole('group', { name: 'Target proof' }).click()
   await expect(railTab(page, 'problems')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
-  await problemsPanel.getByRole('checkbox', { name: 'Selection only' }).check()
-  await expect(problemsPanel.getByTestId('problems-selection')).toHaveText('Target proof')
-  await expect(problemsPanel.locator('details.problem')).toHaveCount(1)
-  await expect(problemsPanel.locator('details.problem')).toContainText('proof.targetSuspicious')
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual(['target'])
+  await problemsPanel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
+  await expect(problemsPanel.getByRole('radio', { name: 'Selection' })).toBeChecked()
+  await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(1)
+  await expect(problemsPanel.getByRole('group', { name: 'Target proof' })).toContainText('Target node proof problem.')
 })
 
 test('rail tabs, counts, and problem navigation stay keyboard and screen-reader accessible', async ({ page }) => {

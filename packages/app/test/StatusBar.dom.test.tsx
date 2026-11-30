@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
 import { render } from 'solid-js/web'
 import { createSignal as solidSignal } from 'solid-js'
-import { asPromptId, type Signal } from '@dinkster/core'
-import type { ConnectionStatus, MemoryStatus } from '@dinkster/client'
+import { asPromptId, setLocale, type Signal } from '@dinkster/core'
+import type { ConnectionStatus, MemoryStatus, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppState } from '../src/app-state.js'
 import { StatusBar } from '../src/StatusBar.js'
+import { installAssetConsent } from '../src/dialog-requests.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 let app: AppState
 let dispose: (() => void) | undefined
 
 afterEach(() => {
+  setLocale('en')
   dispose?.(); app.dispose(); vi.restoreAllMocks(); document.body.replaceChildren(); localStorage.clear()
 })
 
@@ -24,6 +26,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   const status = backend.connection.status as Signal<ConnectionStatus>
   status.set('connected')
   const [problem, setProblem] = solidSignal<{ count: number; severity: 'error'; label: string }>()
+  const [setupStatus, setSetupStatus] = solidSignal<'not-set-up' | 'setting-up'>()
   const opened: string[] = []
   const root = document.createElement('div')
   document.body.append(root)
@@ -33,7 +36,8 @@ it('counts only the focused workflow and opens its explanatory panels without to
     vi.spyOn(owner.connection, 'fetchMemoryStatus').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
   }
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={problem}
-    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined} transient={() => undefined}
+    setupStatus={setupStatus}
+    context={() => '2 nodes, 1 selected'} visible={() => true} placement={() => undefined}
     extensions={<span>Extension state</span>} openPanel={(id) => opened.push(id)} openRuns={() => opened.push('workflow')}
     openAppLog={() => opened.push('app-log')} />, root)
   expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
@@ -60,9 +64,56 @@ it('counts only the focused workflow and opens its explanatory panels without to
   root.querySelector<HTMLButtonElement>('[data-testid="status-problems"]')!.click()
   expect(opened).toEqual(['workflow', 'backends', 'backends', 'problems'])
   expect(root.textContent).toContain('Extension state')
+  backend.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 0 })
+  setSetupStatus('not-set-up')
+  app.backendsTick.update((value) => value + 1)
+  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('not set up')
+  expect(root.textContent).not.toContain('Loading schemas')
+  backend.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 1 })
+  setSetupStatus('setting-up')
+  app.backendsTick.update((value) => value + 1)
+  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('setting up')
+  setSetupStatus(undefined)
+  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('No engine is running')
+  backend.supervisor.set(undefined)
   status.set('disconnected')
   app.backendsTick.update((value) => value + 1)
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  setLocale('zh-CN')
+  for (const [state, words] of [
+    ['connecting', '\u6b63\u5728\u8fde\u63a5'],
+    ['reconnecting', '\u6b63\u5728\u91cd\u65b0\u8fde\u63a5'],
+    ['disconnected', '\u5df2\u65ad\u5f00\u8fde\u63a5'],
+    ['connected', '\u5df2\u8fde\u63a5'],
+  ] as const) {
+    status.set(state)
+    app.backendsTick.update((value) => value + 1)
+    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe(`\u672c\u5730: ${words}`)
+    if (state !== 'connected') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+  }
+  status.set('reconnecting')
+  app.backendsTick.update((value) => value + 1)
+  setLocale('fr-FR')
+  expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe('Local: reconnecting')
+  setLocale('en')
+  status.set('disconnected')
+  app.backendsTick.update((value) => value + 1)
+  backend.schemaState.set({ status: 'loading' })
+  for (const [state, words, dot] of [
+    ['stopped', 'No engine is running', 'no-engine'],
+    ['starting', 'Dinkster is starting...', 'starting'],
+    ['failed', 'Engine failed', 'failed'],
+  ] as const) {
+    backend.supervisor.set({ protocol: 1, state })
+    expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('data-state')).toBe(dot)
+    expect(root.querySelector('.status-catalog')).toBeNull()
+  }
+  backend.supervisor.set({ protocol: 1, state: 'ready' })
+  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  expect(root.querySelector('.status-catalog')).toBeNull()
+  status.set('connected')
+  expect(root.querySelector('.status-catalog')?.textContent).toContain('Loading schemas...')
 })
 
 it('combines connected backend work, opens App log and withdraws stale work on disconnect', async () => {
@@ -76,14 +127,29 @@ it('combines connected backend work, opens App log and withdraws stale work on d
     vi.spyOn(owner.connection, 'fetchMemoryStatus').mockResolvedValue({ devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [] })
     ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
   }
+  let mounts: MountDescriptor[] = []
+  let changed = () => {}
+  vi.mocked(backend.connection.fetchMountSettings).mockImplementation(async () => ({ mounts, mountChangesAllowed: true }))
+  vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
   const open = vi.fn()
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => app.activeTab()} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={() => {}} openRuns={() => {}} openAppLog={open} />, root)
   const background = () => root.querySelector<HTMLButtonElement>('[data-testid="status-background"]')
   expect(background()).toBeNull()
+  mounts = [{ id: 'browser-reading', mode: 'read', state: 'scanning', scanProgress: {
+    filesDone: 1, filesTotal: 2, bytesDone: 21, bytesTotal: 43, elapsedSeconds: 1, waitingForRun: true,
+  } }]
+  changed()
+  await vi.waitFor(() => expect(background()?.textContent).toContain('browser-reading: waiting for the run'))
+  mounts = mounts.map((mount) => ({ ...mount, scanProgress: { ...mount.scanProgress!, waitingForRun: false } }))
+  changed()
+  await vi.waitFor(() => expect(background()?.textContent).toContain('Reading browser-reading: 1 / 2 files'))
+  mounts = [{ id: 'browser-reading', mode: 'read', state: 'ready', entryCount: 2 }]
+  changed()
+  await vi.waitFor(() => expect(background()).toBeNull())
   backend.composition.set({ done: 2, total: 7 })
   other.composition.set({ done: 4, total: 5 })
   await vi.waitFor(() => expect(background()?.textContent).toContain('2 tasks'))
@@ -91,9 +157,61 @@ it('combines connected backend work, opens App log and withdraws stale work on d
   expect(background()?.getAttribute('aria-label')).toContain('Other backend: composing packs 4/5')
   background()!.click()
   expect(open).toHaveBeenCalledOnce()
+  const requirements = ['first.safetensors', 'second.safetensors'].map((name) => ({ name, kind: 'model/vae' }))
+  const jobs: ModelDownloadJob[] = []
+  const selection = { ...requirements[0]!, project: 'studio', provider: 'huggingface' as const,
+    source: 'https://huggingface.co/example/model', repo: 'example/model', revision: 'a'.repeat(40),
+    file: 'weights.safetensors', sha256: 'b'.repeat(64), size: 8192, license: 'test',
+    destination: '/models/vae/first.safetensors', mount: 'models' }
+  vi.mocked(backend.connection.fetchModelDownloads).mockImplementation(async () => ({ instance: 'test', jobs: [...jobs] }))
+  vi.spyOn(backend.connection, 'planModelDownload').mockImplementation(async (requirement) => ({ ...selection,
+    ...requirement, status: 'consent-required', planId: requirement.name }))
+  vi.spyOn(backend.connection, 'startModelDownload').mockImplementation(async () => {
+    const job: ModelDownloadJob = { ...selection, jobId: 'download', status: 'downloading', received: 1536 }
+    jobs.push(job)
+    return job
+  })
+  vi.spyOn(backend.connection, 'cancelModelDownload').mockImplementation(async () => {
+    jobs[0] = { ...jobs[0]!, status: 'cancelled' }
+    return jobs[0]
+  })
+  const controller = app.modelDownloadsFor(backend, 'studio')
+  installAssetConsent({ models: requirements, slot: app.assetConsent,
+    modelDownloads: { controller, connection: backend.connection, project: 'studio' } })
+  await app.assetConsent.get()!.reviewModel!(0)
+  await app.assetConsent.get()!.reviewModel!(1)
+  await app.assetConsent.get()!.downloadModels!([0, 1])
+  expect(background()?.textContent).toContain('4 tasks')
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 1.5 of 8 KB')
+  expect(background()?.getAttribute('aria-label')).toContain('Waiting to download second.safetensors')
+  expect(app.assetConsent.get()?.models?.[0]?.job?.received).toBe(1536)
+  app.assetConsent.set(undefined)
+  expect(background()?.textContent).toContain('4 tasks')
+  jobs[0] = { ...jobs[0]!, received: 3072 }
+  await controller.refresh()
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 3 of 8 KB')
+  expect(controller.rows.get()[0]?.job?.received).toBe(3072)
+  jobs[0] = { ...jobs[0]!, received: 8192 }
+  await app.modelDownloadsFor(backend, 'another-project').refresh()
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading first.safetensors, 8 of 8 KB')
+  await controller.cancel(requirements[1]!)
+  expect(background()?.textContent).toContain('3 tasks')
+  expect(background()?.getAttribute('aria-label')).not.toContain('second.safetensors')
+  jobs.push({ ...selection, name: 'external.safetensors', jobId: 'external', size: 0, received: 0, status: 'downloading' })
+  await controller.refresh()
+  expect(background()?.getAttribute('aria-label')).toContain('Downloading external.safetensors, 0 B')
+  expect(background()?.getAttribute('aria-label')).not.toMatch(/of 0 B|0 B \/ 0 B/)
+  await controller.cancel(requirements[0]!)
+  expect(background()?.textContent).toContain('3 tasks')
+  expect(background()?.getAttribute('aria-label')).not.toContain('first.safetensors')
   ;(other.connection.status as Signal<ConnectionStatus>).set('disconnected')
-  expect(background()?.textContent).toContain('composing packs 2/7')
+  expect(background()?.textContent).toContain('2 tasks')
+  expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')
   expect(background()?.getAttribute('aria-label')).not.toContain('Other backend')
+  jobs[1] = { ...jobs[1]!, status: 'completed' }
+  await app.modelDownloadsFor(backend, 'another-project').refresh()
+  expect(background()?.getAttribute('aria-label')).not.toContain('external.safetensors')
+  expect(background()?.getAttribute('aria-label')).toContain('composing packs 2/7')
   ;(backend.connection.status as Signal<ConnectionStatus>).set('disconnected')
   expect(background()).toBeNull()
 })
@@ -117,11 +235,11 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => undefined} problems={() => undefined}
-    context={() => undefined} visible={() => true} placement={() => undefined} transient={() => undefined} extensions={null}
+    context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
     openPanel={(id) => opened.push(id)} openRuns={() => {}} openAppLog={() => {}} />, root)
   await vi.waitFor(() => expect(root.querySelector('[data-testid="status-memory"]')).not.toBeNull())
   const memoryButton = root.querySelector<HTMLButtonElement>('[data-testid="status-memory"]')!
-  expect(memoryButton.textContent).toContain('1.8 KiB / 2.0 KiB')
+  expect(memoryButton.textContent).toContain('1.8 KB / 2 KB')
   expect(memoryButton.getAttribute('aria-label')).toContain('cuda:0')
   expect(memoryButton.getAttribute('aria-label')).toContain('cuda:1')
   expect(memoryButton.getAttribute('aria-label')).not.toContain('cuda:2')

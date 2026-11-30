@@ -23,8 +23,9 @@
  */
 
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
-import type { CollectionEntry, CollectionSource } from '@dinkster/core'
+import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
+import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -38,6 +39,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
+import { pageLoadFailure } from './request-failure.js'
 
 const PAGE_SIZE = 24
 const DEBOUNCE_MS = 120
@@ -58,12 +60,31 @@ export function CollectionPanel(props: {
     readonly selectedId: () => string
     readonly select: (id: string) => void
   }) => JSX.Element
+  /** A host-owned path replaces the default source, breadcrumb and view controls. */
+  readonly navigation?: (controls: {
+    readonly selectedId: () => string
+    readonly select: (id: string) => void
+    readonly folder: () => string
+    readonly navigate: (path: string) => void
+    readonly query: () => string
+    readonly mode: () => CollectionViewMode
+    readonly setMode: (mode: CollectionViewMode) => void
+  }) => JSX.Element
+  readonly recursive?: boolean
+  readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
+  /** Hosts own the transfer format; collections only expose the row gesture. */
+  readonly drag?: {
+    readonly enabled: (entry: CollectionEntry, owner?: string) => boolean
+    readonly start: (entry: CollectionEntry, event: DragEvent, owner?: string) => void
+  }
   /** Optional handler for per-entry actions (entry.actions clicks). */
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
+  /** Host actions placed after the view toggle, scoped to the selected source. */
+  readonly toolbarActions?: (sourceId: string) => JSX.Element
   /**
    * `owner` is the COMMITTED page's owner (CollectionPage owner): the
    * backend whose entries are actually on screen, not whatever backend is
@@ -74,6 +95,9 @@ export function CollectionPanel(props: {
   readonly onSourceAction?: (sourceId: string, actionId: string, owner?: string) => void
   /** Bump to re-fetch the current page (live corpus changed upstream). */
   readonly refreshTick?: () => number
+  readonly pageSize?: number
+  /** Scroll continuation is opt-in; other hosts retain the Load more control. */
+  readonly pagination?: 'button' | 'scroll'
   /**
    * Source picker presentation: 'tabs' (default, panel hosts) or 'select'
    * (compact embeddings like widget popups, aria-label "Source").
@@ -84,7 +108,8 @@ export function CollectionPanel(props: {
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
-  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element) => JSX.Element
+  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
+    scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
@@ -95,8 +120,12 @@ export function CollectionPanel(props: {
   readonly searchPriority?: 'toolbar' | 'primary'
   readonly searchLabel?: string
   readonly searchPlaceholder?: string
+  readonly countLabel?: (count: number, total: number) => string
+  readonly errorMessage?: string
   readonly renderState?: (state: CollectionPanelState) => JSX.Element
   readonly entryFallback?: (entry: CollectionEntry) => JSX.Element
+  /** An editor shown in place of an entry's title, such as while it is renamed; undefined shows the title. */
+  readonly titleEditor?: (entry: CollectionEntry) => JSX.Element | undefined
   /** Exact-match filter values applied before the first page loads. */
   readonly initialFilters?: Readonly<Record<string, string>>
   /**
@@ -108,6 +137,8 @@ export function CollectionPanel(props: {
   readonly pick?: {
     readonly pickable: (entry: CollectionEntry) => boolean
     readonly onPick: (entry: CollectionEntry) => void
+    /** Select first; Enter or double-click commits. The host supplies the use button in its rail. */
+    readonly confirm?: boolean
     /** Keep informational or disabled entries visible. Hidden remains the default. */
     readonly visible?: (entry: CollectionEntry) => boolean
     /**
@@ -135,6 +166,8 @@ export function CollectionPanel(props: {
    * Receives the selected entry; re-renders on every selection change.
    */
   readonly detailRail?: (entry: CollectionEntry | undefined) => JSX.Element
+  /** Inline in name view, below the grid in picture view; other hosts keep a rail. */
+  readonly detailPlacement?: 'rail' | 'inline'
   /** Escape pressed anywhere inside the panel. */
   readonly onEscape?: () => void
 }) {
@@ -152,8 +185,10 @@ export function CollectionPanel(props: {
   const [items, setItems] = createSolidSignal<readonly CollectionEntry[]>([])
   const [cursor, setCursor] = createSolidSignal<string | undefined>(undefined)
   const [total, setTotal] = createSolidSignal<number | undefined>(undefined)
+  const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
-  const [error, setError] = createSolidSignal<string | undefined>(undefined)
+  const [error, setError] = createSolidSignal<PageLoadError | undefined>(undefined)
+  const pageLoad = createPageLoad<CollectionPage>()
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
   // the replacement resolves, but page-scoped actions must not treat them
@@ -161,20 +196,11 @@ export function CollectionPanel(props: {
   const [pageOwner, setPageOwner] = createSolidSignal<string | undefined>(undefined)
   const [selectedId, setSelectedId] = createSolidSignal<string | undefined>(undefined)
   const [expandedIds, setExpandedIds] = createSolidSignal<ReadonlySet<string>>(new Set())
-  const [armedAction, setArmedAction] = createSolidSignal<string>()
   const instanceId = createUniqueId()
   const resultsId = `collection-results-${instanceId}`
   const descriptionId = `collection-description-${instanceId}`
   let rootEl: HTMLDivElement | undefined
   let searchEl: HTMLInputElement | undefined
-  let actionArmTimer: ReturnType<typeof setTimeout> | undefined
-  createEffect(() => {
-    const selection = `${sourceId()}:${selectedId() ?? ''}`
-    void selection
-    if (actionArmTimer !== undefined) clearTimeout(actionArmTimer)
-    actionArmTimer = undefined
-    setArmedAction(undefined)
-  })
   const clearSearch = (): void => {
     if (searchEl === undefined || searchEl.value === '') return
     searchEl.value = ''
@@ -249,6 +275,8 @@ export function CollectionPanel(props: {
     ...(pickGroupChildren(entry) === undefined && expandedIds().has(entry.id) ? visibleChildren(entry) : []),
   ])
 
+  const mixedKinds = (): boolean => new Set(navigableItems().map((entry) => entry.kind).filter((kind) => kind !== undefined)).size > 1
+
   const selectedEntry = (): CollectionEntry | undefined => navigableItems().find((e) => e.id === selectedId())
   const selectedElementId = (): string | undefined => {
     const selected = selectedId()
@@ -259,12 +287,15 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (error() !== undefined) return { ...common, kind: 'error', message: error() }
-    if (loading()) return { ...common, kind: 'loading' }
+    if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
+    if (loading()) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
     return { ...common, kind: 'empty' }
   }
+
+  const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
+  const showCount = (): boolean => !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
   const searchDescription = (): string => {
     const state = panelState()
@@ -289,6 +320,7 @@ export function CollectionPanel(props: {
   // sources stop wasted transfers, but a source that ignores the signal
   // still cannot overwrite newer results.
   let generation = 0
+  let loadedScope = ''
   let controller: AbortController | undefined
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
   // One-shot: armed until a fresh page in the navigated folder contains
@@ -321,18 +353,24 @@ export function CollectionPanel(props: {
     const cur = append ? cursor() : undefined
     const req = {
       query: query().trim(),
-      limit: PAGE_SIZE,
+      limit: props.pageSize ?? PAGE_SIZE,
       filters: filters(),
       signal: controller.signal,
+      ...(props.recursive !== undefined ? { recursive: props.recursive } : {}),
+      ...(props.sort !== undefined ? { sort: props.sort } : {}),
       ...(src.folders === true && folder() !== '' ? { folder: folder() } : {}),
       ...(cur !== undefined ? { cursor: cur } : {}),
     }
+    const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) }))
-      .then((page) => {
+    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })), { retainValue: scope === loadedScope })
+      .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
+        if (pageLoad.error()) throw pageLoad.error()
+        const page = pageLoad.value()!
+        loadedScope = scope
         // Preserve row focus across refreshed pages. If the row disappears,
         // use the roving stop; never steal focus from a nested control.
         const active = document.activeElement
@@ -343,7 +381,9 @@ export function CollectionPanel(props: {
         setItems(append ? [...new Map([...items(), ...page.items].map((entry) => [entry.id, entry])).values()] : page.items)
         setCursor(page.cursor)
         setTotal(page.total)
+        setDisabledActions(page.disabledActions ?? [])
         setPageOwner(page.owner)
+        setError(page.error === undefined ? undefined : new PageLoadError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
         setLoading(false)
         if (!append && pendingInitialSelection !== undefined && selectedId() === undefined) {
           const match = pendingInitialSelection
@@ -361,13 +401,14 @@ export function CollectionPanel(props: {
       })
       .catch((reason: unknown) => {
         if (gen !== generation) return // superseded (incl. our own abort)
-        if (!append) {
+        if (scope !== loadedScope) {
           setItems([])
-          setPageOwner(undefined)
+          setTotal(undefined)
         }
+        if (!append) setPageOwner(undefined)
         setCursor(undefined)
         setLoading(false)
-        setError(reason instanceof Error ? reason.message : String(reason))
+        setError(pageLoadFailure(reason, props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
       })
   }
 
@@ -380,6 +421,8 @@ export function CollectionPanel(props: {
     const s = sourceId()
     const f = JSON.stringify(filters())
     folder()
+    props.recursive
+    props.sort
     props.refreshTick?.()
     const typed = q !== lastQuery && s === lastSource
     void f
@@ -398,7 +441,6 @@ export function CollectionPanel(props: {
   })
   onCleanup(() => {
     if (debounceTimer !== undefined) clearTimeout(debounceTimer)
-    if (actionArmTimer !== undefined) clearTimeout(actionArmTimer)
     generation++ // orphan any in-flight page
     controller?.abort()
   })
@@ -419,11 +461,12 @@ export function CollectionPanel(props: {
     })
   }
 
-  const focusEntry = (id: string | undefined): void => {
+  const focusEntry = (id: string | undefined, focus = true): void => {
     if (id === undefined) return
-    const entry = rootEl?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`)
+    const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
+      .find((element) => element.dataset.entry === id)
     if (entry == null) return
-    entry.focus({ preventScroll: true })
+    if (focus) entry.focus({ preventScroll: true })
     const viewport = entry.closest<HTMLElement>('.collection-items')
     if (viewport === null) return
     const entryRect = entry.getBoundingClientRect()
@@ -431,6 +474,22 @@ export function CollectionPanel(props: {
     if (entryRect.bottom > viewportRect.bottom) viewport.scrollTop += entryRect.bottom - viewportRect.bottom
     else if (entryRect.top < viewportRect.top) viewport.scrollTop -= viewportRect.top - entryRect.top
   }
+
+  createEffect(() => {
+    if (!props.detailRail) return
+    selectedId()
+    loading()
+    const viewport = rootEl?.querySelector('.collection-items')
+    if (!viewport) return
+    const observer = new ResizeObserver(() => focusEntry(selectedId(), false))
+    observer.observe(viewport)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    if (!props.detailRail) return
+    const id = selectedId()
+    queueMicrotask(() => focusEntry(id, false))
+  })
 
   // Roving tab index: exactly one row is Tab-reachable - the selected row,
   // or the first visible row when nothing is selected. Every other row is
@@ -444,8 +503,8 @@ export function CollectionPanel(props: {
 
   /** Activate an entry: folders navigate; pick mode selects and hands the
    * pickable entry to onPick immediately; panel mode toggles selection +
-   * onActivate. */
-  const activate = (entry: CollectionEntry): void => {
+   * onActivate. Confirming pickers wait for Enter or double-click. */
+  const activate = (entry: CollectionEntry, commit = false): void => {
     if (entry.folder !== undefined) {
       navigateFolder(entry.folder.path)
       return
@@ -454,7 +513,7 @@ export function CollectionPanel(props: {
     if (props.pick) {
       if (!props.pick.pickable(entry)) return
       setSelectedId(entry.id)
-      props.pick.onPick(entry)
+      if (!props.pick.confirm || commit) props.pick.onPick(entry)
       return
     }
     setSelectedId(selectedId() === entry.id ? undefined : entry.id)
@@ -484,7 +543,7 @@ export function CollectionPanel(props: {
       const entry = rows[index]
       if (entry) {
         event.preventDefault()
-        activate(entry)
+        activate(entry, !props.pick?.confirm || selectedId() === entry.id)
       }
       return
     }
@@ -513,8 +572,8 @@ export function CollectionPanel(props: {
       <For each={p.entry.details ?? []}>
         {(d) => (
           <>
-            <dt>{d.label}</dt>
-            <dd>{d.text}</dd>
+            <dt title={d.title}>{d.label}</dt>
+            <dd title={d.title}>{d.text}</dd>
           </>
         )}
       </For>
@@ -526,32 +585,18 @@ export function CollectionPanel(props: {
   const Actions = (p: { entry: CollectionEntry }) => (
     <div class="collection-actions" data-testid="collection-actions">
       <For each={p.entry.actions ?? []}>
-        {(a) => {
-          const key = () => `${sourceId()}:${p.entry.id}:${a.id}`
-          const armed = () => a.id === 'delete' && armedAction() === key()
-          return <button
-              class="collection-action"
-              data-testid="collection-action"
-              data-action={a.id}
-              data-tone={a.id === 'delete' ? 'danger' : 'accent'}
-              aria-pressed={a.id === 'delete' ? armed() : undefined}
-              onClick={(e) => {
-                e.stopPropagation()
-                if (a.id === 'delete' && !armed()) {
-                  setArmedAction(key())
-                  if (actionArmTimer !== undefined) clearTimeout(actionArmTimer)
-                  actionArmTimer = setTimeout(() => setArmedAction(undefined), 4000)
-                  return
-                }
-                if (actionArmTimer !== undefined) clearTimeout(actionArmTimer)
-                actionArmTimer = undefined
-                setArmedAction(undefined)
-                props.onAction?.(sourceId(), p.entry, a.id)
-              }}
-            >
-              {armed() ? message('collection.action.confirmDelete') : a.label}
-            </button>
-        }}
+        {(a) => <button
+          class="collection-action"
+          data-testid="collection-action"
+          data-action={a.id}
+          data-tone={a.id === 'delete' || a.id === 'remove' ? 'danger' : 'accent'}
+          onClick={(e) => {
+            e.stopPropagation()
+            props.onAction?.(sourceId(), p.entry, a.id)
+          }}
+        >
+          {a.label}
+        </button>}
       </For>
     </div>
   )
@@ -566,35 +611,52 @@ export function CollectionPanel(props: {
       id={`${resultsId}-entry-${navigableItems().findIndex((entry) => entry.id === p.entry.id)}`}
       classList={{
         'collection-entry': true,
+        'dinkster-list-row': mode() === 'list',
         'collection-child': p.child === true,
         selected: highlighted(p.entry),
+        'collection-entry-open': props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId(),
         folder: p.entry.folder !== undefined,
         disabled: props.pick !== undefined && p.entry.folder === undefined && !props.pick.pickable(p.entry),
       }}
       data-testid="collection-entry"
       data-entry={p.entry.id}
       role="option"
+      draggable={props.drag?.enabled(p.entry, pageOwner()) === true}
+      onDragStart={(event) => {
+        if (!props.drag) return
+        if ((event.target as Element).closest('button, input, textarea, a') ||
+            !props.drag.enabled(p.entry, pageOwner())) { event.preventDefault(); return }
+        props.drag.start(p.entry, event, pageOwner())
+      }}
       aria-selected={highlighted(p.entry)}
       aria-disabled={props.pick !== undefined && p.entry.folder === undefined && !props.pick.pickable(p.entry) ? 'true' : undefined}
-      data-tooltip-label={`${p.entry.title}${p.entry.subtitle ? `\n${p.entry.subtitle}` : ''}`}
+      // A host that draws its own entry content already shows these facts, and the tooltip would cover the rows under it.
+      data-tooltip-label={props.entryContent === undefined ? `${p.entry.title}${p.entry.subtitle ? `\n${p.entry.subtitle}` : ''}` : undefined}
       tabindex={p.entry.id === rovingId() ? '0' : '-1'}
       onClick={() => activate(p.entry)}
+      onDblClick={() => { if (props.pick?.confirm) activate(p.entry, true) }}
     >
+      <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>
       <Thumb entry={p.entry} />
       <div class="collection-text">
-        <span class="collection-title">{p.entry.title}</span>
+        <Show when={props.titleEditor?.(p.entry)} fallback={<span class="collection-title">{p.entry.title}</span>}>
+          {(editor) => editor()}
+        </Show>
         <Show when={p.entry.subtitle}>
           <span class="collection-subtitle">{p.entry.subtitle}</span>
         </Show>
-        <Show when={(p.entry.badges ?? []).length > 0}>
+        <Show when={(p.entry.badges ?? []).length > 0 || (mixedKinds() && p.entry.kind !== undefined)}>
           <span class="collection-badges">
+            <Show when={mixedKinds() && p.entry.kind !== undefined}>
+              <span class="collection-badge" data-badge={p.entry.kind}>{p.entry.kind}</span>
+            </Show>
             <For each={p.entry.badges}>{(b) => <span class="collection-badge" data-badge={b.toLocaleLowerCase()}>{b}</span>}</For>
           </span>
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />)}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <button
@@ -612,11 +674,17 @@ export function CollectionPanel(props: {
           {message(expandedIds().has(p.entry.id) ? 'collection.action.hideRuns' : 'collection.action.showRuns')}
         </button>
       </Show>
-      <Show when={props.entryContent === undefined && p.entry.id === selectedId() && (p.entry.details ?? []).length > 0}>
+      <Show when={props.entryContent === undefined && props.detailRail === undefined && p.entry.id === selectedId() && p.entry.description}>
+        <p>{p.entry.description}</p>
+      </Show>
+      <Show when={props.variant !== 'select' && props.entryContent === undefined && props.detailRail === undefined && p.entry.id === selectedId() && (p.entry.details ?? []).length > 0}>
         <Details entry={p.entry} />
       </Show>
       <Show when={props.entryContent === undefined && p.entry.id === selectedId() && (p.entry.actions ?? []).length > 0}>
         <Actions entry={p.entry} />
+      </Show>
+      </>}>
+        <div class="collection-inline-detail" onClick={(event) => event.stopPropagation()}>{props.detailRail?.(p.entry)}</div>
       </Show>
     </div>
   )
@@ -641,6 +709,7 @@ export function CollectionPanel(props: {
   }
 
   const SourceControl = () => (
+    <Show when={props.sources.length > 1 || props.sourceRail !== undefined}>
     <Show
       when={props.variant === 'select'}
       fallback={
@@ -675,6 +744,7 @@ export function CollectionPanel(props: {
         onSelect={(option) => switchSource(option.value)}
       />
     </Show>
+    </Show>
   )
 
   const FilterControls = () => (
@@ -698,22 +768,22 @@ export function CollectionPanel(props: {
       data-testid={stateProps.state.kind === 'error' ? 'collection-error' : 'collection-empty'}
       data-collection-state={stateProps.state.kind}
     >
+      <Show when={stateProps.state.kind !== 'error'} fallback={
+        <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
+          ? <ProductTextButton data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)} label={message('common.tryAgain')} /> : undefined} />
+      }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState
-          tone={stateProps.state.kind === 'error' ? 'error' : stateProps.state.kind === 'loading' ? 'loading' : 'empty'}
+          tone={stateProps.state.kind === 'loading' ? 'loading' : 'empty'}
           title={stateProps.state.kind === 'loading'
             ? message('collection.state.loading')
-            : stateProps.state.kind === 'error'
-              ? stateProps.state.message
-              : stateProps.state.kind === 'no-match'
+            : stateProps.state.kind === 'no-match'
                 ? message('collection.state.noMatches')
                 : stateProps.state.kind === 'no-compatible'
                   ? message('collection.state.noAvailable')
                   : message('collection.state.empty')}
         />
       )}
-      <Show when={stateProps.state.kind === 'error'}>
-        <ProductButton type="button" data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)}>{message('templateGallery.retry')}</ProductButton>
       </Show>
     </div>
   )
@@ -743,7 +813,7 @@ export function CollectionPanel(props: {
         ariaLabel={props.searchLabel ?? message('collection.search.label')}
         testId="collection-search"
         clearTestId="collection-search-clear"
-        variant={props.searchPriority === 'primary' ? 'surface' : 'toolbar'}
+        variant={props.navigation !== undefined || props.searchPriority !== 'primary' ? 'toolbar' : 'surface'}
         inputRef={(element) => { searchEl = element }}
         onClear={clearSearch}
         onInput={(event) => setQuery(event.currentTarget.value)}
@@ -766,7 +836,7 @@ export function CollectionPanel(props: {
             )}</For>
           </div>
         </Show>
-        <SourceControl />
+        <Show when={props.navigation === undefined}><SourceControl /></Show>
         <Show when={(source()?.filters ?? []).length > 0}>
           <details class="collection-filter-disclosure">
             <summary>{message('collection.filter.title')}</summary>
@@ -774,7 +844,7 @@ export function CollectionPanel(props: {
           </details>
         </Show>
       </>
-    : <><SourceControl /><FilterControls /><SearchControl /></>
+    : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>
 
   return (
     <div
@@ -782,10 +852,12 @@ export function CollectionPanel(props: {
       data-testid="collection-panel"
       data-layout={visibleItems().length <= 3 && cursor() === undefined ? 'sparse' : 'filled'}
       data-search-priority={props.searchPriority ?? 'toolbar'}
+      data-detail-placement={props.detailPlacement ?? 'rail'}
       ref={rootEl}
       onKeyDown={keydown}
     >
       <div class="collection-toolbar">
+        <Show when={!firstLoadFailed() || props.navigation !== undefined} fallback={<SourceControl />}>
         <Controls />
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
@@ -793,14 +865,14 @@ export function CollectionPanel(props: {
               class="collection-source-action"
               data-testid="collection-source-action"
               data-action={a.id}
-              disabled={loading()}
+              disabled={loading() || disabledActions().includes(a.id)}
               onClick={() => props.onSourceAction?.(sourceId(), a.id, pageOwner())}
             >
               {a.label}
             </button>
           )}
         </For>
-        <Show when={props.listOnly !== true}><button
+        <Show when={props.listOnly !== true && props.navigation === undefined}><button
           class="collection-mode"
           data-testid="collection-mode"
           data-tooltip-label={message(mode() === 'list' ? 'collection.mode.grid' : 'collection.mode.list')}
@@ -811,9 +883,12 @@ export function CollectionPanel(props: {
             <Icon icon={Grid2X2} />
           </Show>
         </button></Show>
+        {props.toolbarActions?.(sourceId())}
+        </Show>
       </div>
 
-      <Show when={source()?.folders === true}>
+      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode })}
+      <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
           <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>
           <For each={folder().split('/').filter(Boolean)}>
@@ -835,11 +910,11 @@ export function CollectionPanel(props: {
 
       <Show when={error() !== undefined && visibleItems().length > 0}>
         <div class="collection-continuation-error">
-          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error() }} />
+          <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>
       </Show>
 
-      <div class="collection-content">
+      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival="fade">
         <Show
           when={visibleItems().length > 0}
           fallback={
@@ -850,10 +925,15 @@ export function CollectionPanel(props: {
         >
           <div
             id={resultsId}
-            classList={{ 'collection-items': true, grid: mode() === 'grid', list: mode() === 'list' }}
+            classList={{ 'collection-items': true, grid: mode() === 'grid', list: mode() === 'list', 'dinkster-list-rows': mode() === 'list' }}
             data-testid="collection-items"
             data-mode={mode()}
             role="listbox"
+            onScroll={(event) => {
+              const viewport = event.currentTarget
+              if (props.pagination === 'scroll' && !loading() && cursor() !== undefined
+                && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= viewport.clientHeight / 2) runPage(true)
+            }}
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
@@ -866,7 +946,10 @@ export function CollectionPanel(props: {
                     <Entry entry={entry()} />
                     <Show when={expandedIds().has(id)}>
                       <div id={`${resultsId}-group-${id}`} class="collection-children" role="group" aria-label={message('collection.group.runsIn', { title: entry().title })}>
-                        <For each={visibleChildren(entry())}>{(child) => <Entry entry={child} child />}</For>
+                        {/* Keyed by id, like the rows above, so a re-page keeps a chosen child's own state. */}
+                        <For each={visibleChildren(entry()).map((child) => child.id)}>{(childId) => (
+                          <Show when={visibleChildren(entry()).find((child) => child.id === childId)}>{(child) => <Entry entry={child()} child />}</Show>
+                        )}</For>
                       </div>
                     </Show>
                   </>
@@ -877,16 +960,20 @@ export function CollectionPanel(props: {
             </For>
           </div>
         </Show>
-        {props.detailRail?.(selectedEntry())}
+        <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
+          {props.detailRail?.(selectedEntry())}
+        </Show>
       </div>
 
-      <div class="collection-footer">
-        <Show when={total() !== undefined}>
+      <Show when={showCount() || cursor() !== undefined}>
+      <div class="collection-footer" data-count={showCount() ? '' : undefined}>
+        <Show when={showCount()}>
           <span class="collection-total" data-testid="collection-total">
-            {message('collection.result.total', { count: items().length, total: total()! })}
+            {props.countLabel?.(items().filter((entry) => entry.folder === undefined).length, total()!)
+              ?? message('collection.result.total', { count: items().filter((entry) => entry.folder === undefined).length, total: total()! })}
           </span>
         </Show>
-        <Show when={cursor() !== undefined}>
+        <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>
           <button
             class="collection-more"
             data-testid="collection-more"
@@ -897,6 +984,7 @@ export function CollectionPanel(props: {
           </button>
         </Show>
       </div>
+      </Show>
     </div>
   )
 }

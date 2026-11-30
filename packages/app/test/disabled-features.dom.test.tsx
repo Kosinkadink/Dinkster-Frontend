@@ -1,7 +1,8 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createSignal, type SharedSessionStatus, type Signal } from '@dinkster/core'
-import type { ConnectionStatus, DocsPage } from '@dinkster/client'
+import { createSignal, DINKSTER_SCHEMA_WIRE_VERSION, type SharedSessionStatus, type Signal } from '@dinkster/core'
+import { buildDinksterRegistry } from '@dinkster/client'
+import type { ConnectionStatus } from '@dinkster/client'
 import { App } from '../src/App.js'
 import { AppState, type CollabTabState } from '../src/app-state.js'
 
@@ -23,6 +24,46 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('retains the loaded Library page and selection when a dock resize is committed', async () => {
+  app = new AppState()
+  const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
+  vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+  const ids = Array.from({ length: 25 }, (_, index) => `pack-${String(index + 1).padStart(2, '0')}`)
+  backend.registry.set(buildDinksterRegistry(backend.id, {
+    schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+    dinkster: { version: '1.0.0', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION },
+    packs: Object.fromEntries(ids.map((id) => [id, { displayName: id }])),
+    nodes: Object.fromEntries(ids.map((id) => [id, { displayName: id, pack: id, signature: id, body: [] }])),
+  }))
+  vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
+  ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <App app={app} />, host)
+  host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
+  const library = () => document.querySelector('[data-testid="library-overlay"]')!
+  await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(24))
+  library().querySelector<HTMLButtonElement>('[data-testid="collection-more"]')!.click()
+  await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25))
+  library().querySelector<HTMLElement>('[data-entry="pack-25"]')!.click()
+  expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
+
+  app.shell.previewSize('left', 559)
+  app.shell.commitSize('left')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25)
+  expect(library().querySelector('[data-entry="pack-25"]')?.getAttribute('aria-selected')).toBe('true')
+  expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
+  expect(library().querySelector('[data-source="boards"]')).not.toBeNull()
+  app.settings.set('features.board.enabled', false)
+  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).toBeNull())
+  app.settings.set('features.board.enabled', true)
+  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).not.toBeNull())
+})
+
 it('replaces Assets backend ownership and rejects pending old file locations when the tab target changes', async () => {
   app = new AppState()
   const old = app.backends.get()[0]!
@@ -38,9 +79,12 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   let resolveOld!: (paths: string[]) => void
   const pending = new Promise<string[]>((resolve) => { resolveOld = resolve })
   for (const [backend, assets] of [[old, [first, delayed]], [next, [current]]] as const) {
-    vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
-    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: assets.map((asset) => ({ asset, aliases: [asset.name], observations: [] })) })
-    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue(assets.map(({ digest }) => ({ digest, status: 'available' as const })))
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({ connection: backend.id, hash: 'assets-test', schemas: new Map(), diagnostics: [], resolve: () => undefined })
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+    const mounts = [{ id: 'output', mode: 'readwrite' as const, state: 'ready' as const }]
+    vi.spyOn(backend.connection, 'listMounts').mockResolvedValue(mounts)
+    vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts, outputMount: 'output', mountChangesAllowed: false })
+    vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [...assets] })
   }
   vi.spyOn(old.connection, 'fetchAssetLocations').mockImplementation((digest) => digest === delayed.digest ? pending : Promise.resolve(['/old/output/old.bin']))
   vi.spyOn(next.connection, 'fetchAssetLocations').mockResolvedValue(['/next/output/current.bin'])
@@ -60,7 +104,7 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const select = (name: string) => [...host.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((row) => row.textContent?.includes(name))!
   await vi.waitFor(() => expect(select(first.name)).toBeDefined())
   select(first.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"]')?.textContent).toContain('/old/output/old.bin'))
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/old/output/old.bin"]')).not.toBeNull())
   select(delayed.name).click()
   await vi.waitFor(() => expect(old.connection.fetchAssetLocations).toHaveBeenCalledWith(delayed.digest))
 
@@ -70,16 +114,16 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(select(first.name)).toBeUndefined()
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull()
   select(current.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"]')?.textContent).toContain('/next/output/current.bin'))
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/next/output/current.bin"]')).not.toBeNull())
   resolveOld(['/old/output/delayed.bin'])
   await pending
   await Promise.resolve()
   const locations = host.querySelector('[data-testid="asset-file-location"]')!
-  expect(locations.textContent).toContain('Next workstation')
-  expect(locations.textContent).not.toContain('/old/')
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy server path')!.click()
+  expect(locations.querySelector('button[title="/next/output/current.bin"]')).not.toBeNull()
+  expect(locations.querySelector('button[title^="/old/"]')).toBeNull()
+  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
   await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/next/output/current.bin'))
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show file on this computer')!.click()
+  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!.click()
   await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://next.test:9000/', { digest: current.digest, scope: 'local', project: 'default' }))
   expect(revealFile).toHaveBeenCalledTimes(1)
 })
@@ -127,7 +171,6 @@ it('does not expose obsolete environment management when an older Desktop host s
   document.body.append(host)
   const bridge = {
     locale: async () => 'en',
-    status: async () => ({ phase: 'running' as const, detail: 'Ready' }),
     info: vi.fn(),
     exportSnapshot: vi.fn(),
     importSnapshot: vi.fn(),
@@ -143,6 +186,35 @@ it('does not expose obsolete environment management when an older Desktop host s
   expect(host.querySelector('[data-modal="desktop-management"]')).toBeNull()
 })
 
+it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and shared menu hints on %s', async (platform) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  app = new AppState()
+  const backend = app.backends.get()[0]!
+  backend.templatesEnabled.set(true)
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <App app={app} />, host)
+  const modifiers = { ctrlKey: true }
+  const count = app.tabs.get().length
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '!', code: 'Digit1', shiftKey: true, ...modifiers }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '@', code: 'Digit2', shiftKey: true, ...modifiers }))
+  expect(app.tabs.get()).toHaveLength(count)
+  expect(host.querySelector('[data-testid="templates-page"]')).toBeNull()
+  const blankKey = new KeyboardEvent('keydown', { key: platform === 'MacIntel' ? 'Dead' : 'n', code: 'KeyN', altKey: true, cancelable: true })
+  window.dispatchEvent(blankKey)
+  expect(blankKey.defaultPrevented).toBe(true)
+  expect(app.tabs.get()).toHaveLength(count + 1)
+  const templateKey = new KeyboardEvent('keydown', { key: platform === 'MacIntel' ? '\u2020' : 't', code: 'KeyT', altKey: true, cancelable: true })
+  window.dispatchEvent(templateKey)
+  expect(templateKey.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).not.toBeNull())
+  host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
+  await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(2))
+  expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+N', 'Alt+T'])
+  app.keybindings.set('workflow.new', 'Alt+Shift+N')
+  await vi.waitFor(() => expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+Shift+N', 'Alt+T']))
+})
+
 it('does not register disabled template surfaces and withdraws enabled surfaces', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!
@@ -152,67 +224,70 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
 
   const expectDisabled = () => {
     expect(app.commands.get('workflow.openTemplateGallery')).toBeUndefined()
+    expect(app.keybindings.combo('workflow.openTemplateGallery')).toBeUndefined()
     expect(app.settings.list().some((setting) => setting.id === 'templates.registryUrl')).toBe(false)
-    expect(host.querySelector('.template-gallery-open')).toBeNull()
-    expect(host.querySelector('[data-testid="template-gallery"]')).toBeNull()
+    expect(host.querySelector('[data-testid="template-empty-canvas"]')).toBeNull()
+    expect(host.querySelector('[data-testid="templates-page"]')).toBeNull()
+    expect(app.pages.tabs().some((tab) => tab.id === 'page:templates')).toBe(false)
   }
   expectDisabled()
+  host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow']))
+  host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
   backend.templatesEnabled.set(true)
   expect(app.commands.get('workflow.openTemplateGallery')).toBeDefined()
   expect(app.settings.list().some((setting) => setting.id === 'templates.registryUrl')).toBe(true)
+  const count = app.tabs.get().length
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="template-empty-canvas"]')?.textContent).toBe('Double-click to add a nodeor start from a template'))
+  host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
+  expect(app.tabs.get()).toHaveLength(count)
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template']))
+  ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'Blank workflow')!.click()
+  expect(app.tabs.get()).toHaveLength(count + 1)
+  expect(host.querySelector('[role="menuitem"]')).toBeNull()
+  host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
+  ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'From a template')!.click()
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).not.toBeNull())
+  const templateTab = app.pages.tabs().find((tab) => tab.id === 'page:templates')!
+  app.commands.get('workflow.openTemplateGallery')!.run()
+  expect(app.pages.tabs().filter((tab) => tab.id === templateTab.id)).toHaveLength(1)
+  expect(host.querySelector('[data-testid="template-empty-canvas"]')).toBeNull()
+  app.pages.close(templateTab.id)
+  host.querySelector<HTMLButtonElement>('[data-testid="template-empty-canvas"] button')!.click()
+  expect(app.pages.tabs().some((tab) => tab.id === 'page:templates')).toBe(true)
+  app.pages.close('page:templates')
+  backend.registry.set({ connection: backend.id, schemas: new Map(), diagnostics: [], hash: 'templates-test', resolve: () => undefined })
+  const tab = app.activeTab()!
+  expect((await app.dispatchTo(tab, { command: 'node.add', params: { graphId: tab.store.doc.root, type: 'TestNode', position: { x: 12, y: 34 } } })).ok).toBe(true)
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="template-empty-canvas"]')).toBeNull())
+  expect(tab.store.undo()).toBe(true)
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="template-empty-canvas"]')).not.toBeNull())
   backend.templatesEnabled.set(false)
   await vi.waitFor(expectDisabled)
 })
 
-it('shows Learn for any connected guide catalog and rejects stale availability', async () => {
+it('keeps the project name from the stopped first frame until the engine is ready', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"mounts":[]}', {
     headers: { 'Content-Type': 'application/json' },
   }))
   app = new AppState()
   const active = app.backends.get()[0]!
-  const guides = app.addBackend('http://guides.test:9000', 'Guide server', false)!
-  const guide = {
-    kind: 'guide' as const, pack: 'guide-pack', id: 'first-guide', defaultLocale: 'en',
-    locales: { en: { title: 'First guide', summary: 'Read this guide.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-  }
-  for (const backend of [active, guides]) {
-    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({
-      connection: backend.id, hash: 'empty', schemas: new Map(), diagnostics: [], resolve: () => undefined,
-    })
-    vi.spyOn(backend.connection, 'listDocs').mockResolvedValue({ docs: [] })
-  }
-  const status = guides.connection.status as Signal<ConnectionStatus>
   const host = document.createElement('div')
   document.body.append(host)
-  dispose = render(() => <App app={app} />, host)
-  const toggle = () => host.querySelector<HTMLButtonElement>('[data-testid="learn-toggle"]')
-  expect(toggle()).toBeNull()
-  status.set('connected')
-  await vi.waitFor(() => expect(guides.schemaState.get().status).toBe('ready'))
-  expect(toggle()).toBeNull()
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [guide] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(toggle()).not.toBeNull())
-  expect(app.backendForTab(app.activeTab()!)).toBe(active)
-
-  let resolveOld!: (page: DocsPage) => void
-  vi.mocked(guides.connection.listDocs).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
-  guides.refreshDiagnostics()
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(toggle()).toBeNull())
-  resolveOld({ docs: [guide] })
-  await Promise.resolve()
-  expect(toggle()).toBeNull()
-
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [guide] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(toggle()).not.toBeNull())
-  guides.refreshDiagnostics()
-  status.set('disconnected')
-  await Promise.resolve()
-  expect(toggle()).toBeNull()
-  expect(guides.guidesAvailable.get()).toBe(false)
+  active.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 1 })
+  dispose = render(() => <App app={app} initialProjectName="Bookshop diorama" />, host)
+  expect(host.querySelector('[data-testid="learn-toggle"]')).toBeNull()
+  expect(host.querySelector('[data-testid="projects-button"]')).toBeNull()
+  expect(host.textContent).toContain('Bookshop diorama')
+  expect(host.querySelector('[data-testid="engine-banner"]')).toBeNull()
+  expect(host.querySelector('[data-testid="engine-start"]')).not.toBeNull()
+  active.supervisor.set({ protocol: 1, state: 'starting', progress: { done: 2, total: 5 } })
+  expect(host.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting engine40%')
+  active.supervisor.set({ protocol: 1, state: 'ready' })
+  expect(host.querySelector('[data-testid="engine-start"]')).toBeNull()
+  expect(host.textContent).not.toContain('Starting engine')
+  expect(host.querySelector('[data-testid="queue-button"]')).not.toBeNull()
+  expect(host.textContent).toContain('Bookshop diorama')
 })
 
 it('renders backend targeting, review state and live shared-session tooltip hints', async () => {
@@ -234,17 +309,18 @@ it('renders backend targeting, review state and live shared-session tooltip hint
   expect(app.tabTargets.get().get(app.activeTab()!.id)).toBe(remote.id)
 
   expect(host.querySelector('[data-testid="review-upgrades-toggle"]')).toBeNull()
-  app.settingsOpenRequest.set({ category: 'execution', id: 'execution.reviewUpgrades' })
-  app.modalPanel.set('settings')
+  app.openSettings({ category: 'automaticFixes', id: 'execution.reviewUpgrades' })
   const review = host.querySelector<HTMLButtonElement>('#setting-execution\\.reviewUpgrades')!
   expect(review).not.toBeNull()
-  expect(review.getAttribute('aria-checked')).toBe('false')
+  expect(review.textContent).toContain('Apply')
   review.click()
+  ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Ask me')!.click()
   expect(app.settings.get('execution.reviewUpgrades')).toBe(true)
-  expect(review.getAttribute('aria-checked')).toBe('true')
+  expect(review.textContent).toContain('Ask me')
   review.click()
+  ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Apply')!.click()
   expect(app.settings.get('execution.reviewUpgrades')).toBe(false)
-  app.modalPanel.set('')
+  app.pages.close('page:settings')
 
   const backends = host.querySelector<HTMLButtonElement>('[data-testid="backends-sidebar-toggle"]')!
   expect(backends.getAttribute('aria-pressed')).toBe('false')

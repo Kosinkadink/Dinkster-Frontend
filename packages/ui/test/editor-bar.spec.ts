@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { chooseOption } from '../../e2e/choices.js'
 
 test('project menu lists the current project, at most eight others, and its actions', async ({
   page,
@@ -11,8 +12,10 @@ test('project menu lists the current project, at most eight others, and its acti
   })
   const menu = page.getByRole('menu', { name: 'Projects', exact: true })
   const status = page.getByRole('status')
+  const tooltip = page.getByRole('tooltip')
+  await page.clock.install()
 
-  await page.getByLabel('Other projects').selectOption('many')
+  await chooseOption(page.getByLabel('Other projects'), 'More than 8 projects')
   await trigger.click()
   await expect(
     menu.getByRole('menuitemcheckbox', { name: 'Film grain tests' }),
@@ -40,11 +43,17 @@ test('project menu lists the current project, at most eight others, and its acti
     .getByRole('menuitem', { name: 'Valley matte paintings', exact: true })
     .hover()
   await expect(open).toHaveCSS('opacity', '1')
+  await open.hover()
+  await page.clock.fastForward(1000)
+  await expect(open).not.toHaveAttribute('title')
+  await expect(tooltip).toHaveText('Open in a new window')
   await open.click()
   await expect(menu).toBeHidden()
+  await expect(tooltip).toHaveCount(0)
   await expect(status).toHaveText('Opened p-1 in a window')
 
   // The row's action is reached with the arrow keys and shows while focused.
+  await page.mouse.move(0, 0)
   await trigger.focus()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
@@ -62,11 +71,13 @@ test('project menu lists the current project, at most eight others, and its acti
       name: 'Open in a new window: Teapot product shots',
     }),
   ).toHaveCSS('opacity', '1')
+  await expect(tooltip).toHaveText('Open in a new window')
   await page.keyboard.press('ArrowUp')
+  await expect(tooltip).toHaveCount(0)
   await page.keyboard.press('Enter')
   await expect(status).toHaveText('Switched to p-0')
 
-  await page.getByLabel('Other projects').selectOption('loading')
+  await chooseOption(page.getByLabel('Other projects'), 'Loading')
   await trigger.click()
   await expect(menu.getByRole('menuitem')).toHaveText([
     'All projects',
@@ -74,7 +85,7 @@ test('project menu lists the current project, at most eight others, and its acti
   ])
   await page.keyboard.press('Escape')
 
-  await page.getByLabel('Other projects').selectOption('failed')
+  await chooseOption(page.getByLabel('Other projects'), 'Could not be loaded')
   await trigger.click()
   await expect(menu).toContainText('Projects could not be loaded')
   await menu.getByRole('menuitem', { name: 'All projects' }).click()
@@ -85,15 +96,42 @@ test('a long project name ends in an ellipsis at 160 px and keeps its full name'
   page,
 }) => {
   await page.goto('/#editor-bar')
+  await page.clock.install()
+  const tooltip = page.getByRole('tooltip')
+  const short = page.getByRole('region', { name: 'Editor' }).getByRole('button', { name: 'Film grain tests', exact: true })
+  await short.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(0)
   const name = 'An exceptionally long project name beyond the visible limit'
   await page.getByLabel('Project name').fill(name)
   const trigger = page
     .getByRole('region', { name: 'Editor' })
     .getByRole('button', { name, exact: true })
-  await expect(trigger).toHaveAttribute('title', name)
+  await expect(trigger).not.toHaveAttribute('title')
   const text = trigger.locator('.dinkster-project-name')
   await expect(text).toHaveCSS('text-overflow', 'ellipsis')
   expect((await text.boundingBox())!.width).toBe(160)
+  await page.mouse.move(0, 0)
+  await trigger.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText(name)
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await trigger.click()
+  await trigger.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(0)
+  const menu = page.getByRole('menu', { name: 'Projects', exact: true })
+  await menu.getByRole('menuitem', { name: 'Teapot product shots', exact: true }).hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveCount(0)
+  const row = menu.getByRole('menuitemcheckbox', { name, exact: true })
+  await row.hover()
+  await page.clock.fastForward(1000)
+  await expect(tooltip).toHaveText(name)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(tooltip).toHaveCount(0)
 })
 
 test('the left bar account menu opens beside the bar, upward from its trigger', async ({
@@ -107,8 +145,18 @@ test('the left bar account menu opens beside the bar, upward from its trigger', 
     ['signed-in', 'Account menu: Alex Rivers', 'Account menu'],
     ['signing-in', 'Signing in', 'Signing in'],
   ] as const) {
-    await page.getByLabel('Account', { exact: true }).selectOption(state)
+    await chooseOption(
+      page.getByLabel('Account', { exact: true }),
+      state === 'signed-in' ? 'Signed in' : 'Signing in',
+    )
     const trigger = rail.getByRole('button', { name, exact: true })
+    await trigger.scrollIntoViewIfNeeded()
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    )
     await trigger.click()
     const menu = page.getByRole('menu', { name: menuName, exact: true })
     await expect(menu).toBeVisible()
@@ -122,6 +170,17 @@ test('the left bar account menu opens beside the bar, upward from its trigger', 
     await expect(trigger).toHaveCSS('border-radius', '999px')
     await page.keyboard.press('Escape')
     await expect(trigger).toBeFocused()
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      const before = await page.evaluate(() => [window.scrollX, window.scrollY])
+      await trigger.press(key)
+      const items = menu.getByRole('menuitem')
+      await expect(key === 'ArrowDown' ? items.first() : items.last()).toBeFocused()
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await expect(menu).toBeVisible()
+      expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual(before)
+      await page.keyboard.press('Escape')
+      await expect(trigger).toBeFocused()
+    }
   }
 })
 
@@ -147,7 +206,12 @@ test('the logo sits over the left bar and the panel switches sit at the right en
   await expect(logo.locator('svg')).toHaveCount(0)
   await expect(project.locator('svg')).toHaveCount(2)
   for (const platform of ['browser', 'win32', 'linux', 'darwin']) {
-    await page.getByLabel('Platform', { exact: true }).selectOption(platform)
+    await chooseOption(
+      page.getByLabel('Platform', { exact: true }),
+      { browser: 'Browser', win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[
+        platform
+      ]!,
+    )
     const mark = (await logo.boundingBox())!
     const start = (await project.boundingBox())!.x
     if (platform === 'darwin') {
@@ -175,13 +239,15 @@ test('the logo sits over the left bar and the panel switches sit at the right en
     ])
   }
   // With the left bar hidden, the macOS logo follows the window buttons.
-  await page.getByLabel('Left bar', { exact: true }).uncheck()
+  await page.getByText('Left bar', { exact: true }).click()
+  await expect(page.getByLabel('Left bar', { exact: true })).not.toBeChecked()
   await expect(bar.getByRole('button', { name: 'Dinkster menu' })).toBeVisible()
   expect((await project.boundingBox())!.x).toBeGreaterThan(
     (await logo.boundingBox())!.x,
   )
-  await page.getByLabel('Left bar', { exact: true }).check()
-  await page.getByLabel('Platform', { exact: true }).selectOption('linux')
+  await page.getByText('Left bar', { exact: true }).click()
+  await expect(page.getByLabel('Left bar', { exact: true })).toBeChecked()
+  await chooseOption(page.getByLabel('Platform', { exact: true }), 'Linux')
   const arrow = project.locator('svg').last()
   const rest = await arrow.evaluate((node) => getComputedStyle(node).color)
   await project.hover()

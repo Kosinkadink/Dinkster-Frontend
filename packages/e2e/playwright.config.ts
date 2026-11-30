@@ -44,9 +44,7 @@ const BACKEND_SERIAL_SPECS = [
   'reconnect.spec.ts',
   'reroutes.spec.ts',
   'seed-controller.spec.ts',
-  'selectors.spec.ts',
   'smoke.spec.ts',
-  'value-source.spec.ts',
   // Native (:8765) writers: library records, uploads, runs; run-history
   // clears the whole local scope.
   'workflow-library.spec.ts',
@@ -65,6 +63,7 @@ const BACKEND_SERIAL_SPECS = [
   'collab-noodle-presence.spec.ts',
   'dynamic-combo-native-live.spec.ts',
   'string-split-output-lifecycle.spec.ts',
+  'text-preview-live.spec.ts',
   'curve-editor.spec.ts',
   'trellis2-official-workflow-live.spec.ts',
   'audio-recording-live.spec.ts',
@@ -73,7 +72,6 @@ const BACKEND_SERIAL_SPECS = [
   'bounding-box-live.spec.ts',
   'image-compare-live.spec.ts',
   'camera-angle-live.spec.ts',
-  'resolution-live.spec.ts',
   'save-target-live.spec.ts',
   'video-edit.spec.ts',
   'glsl-shader.spec.ts',
@@ -87,7 +85,7 @@ const BACKEND_SERIAL_SPECS = [
   'local-assets-live.spec.ts',
 ]
 
-const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts']
+const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']
 
 export default defineConfig({
   testDir: './tests',
@@ -110,6 +108,7 @@ export default defineConfig({
         ...NATIVE_STARTUP_SPECS,
         'extension-contract-pack.spec.ts',
         'product-surface-visuals.spec.ts',
+        'plain-http-startup.spec.ts',
       ].map((f) => `tests/${f}`),
     },
     {

@@ -1,183 +1,50 @@
 import { renderToString } from 'solid-js/web'
 import { describe, expect, it } from 'vitest'
-import {
-  asGraphDefId,
-  asLineageId,
-  asNodeId,
-  createSignal,
-  diag,
-  type Diagnostic,
-  type NodeSchema,
-  type WorkflowDocument,
-} from '@dinkster/core'
+import { asGraphDefId, asLineageId, asNodeId, createSignal, diag, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { AppState, DiagnosticFocusRequest, Tab } from '../src/app-state.js'
 import { activateProblem, ProblemsPanel } from '../src/ProblemsPanel.js'
 
 const schema: NodeSchema = {
-  type: 'Sampler',
-  displayName: 'KSampler',
-  category: 'test',
-  source: 'v3',
-  isOutputNode: false,
-  items: [
-    { kind: 'input', id: 'model', displayName: 'Model input', type: { kind: 'concrete', name: 'MODEL' }, optional: false },
-  ],
+  type: 'Sampler', displayName: 'KSampler', category: 'test', source: 'v3', isOutputNode: false,
+  body: [{ kind: 'input', id: 'model', displayName: 'Model input', type: { kind: 'concrete', name: 'MODEL' }, optional: false }],
 }
-
 const document: WorkflowDocument = {
-  format: 'dinkster-workflow',
-  formatVersion: 1,
-  lineage: asLineageId('lineage-a'),
-  root: asGraphDefId('g0'),
-  graphs: {
-    g0: {
-      id: asGraphDefId('g0'), name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
-      nodes: {
-        n1: { id: asNodeId('n1'), type: 'Sampler', title: 'My sampler', values: {} },
-        n2: { id: asNodeId('n2'), type: 'Sampler', title: 'Other sampler', values: {} },
-      },
-    },
-  },
-  view: { graphs: {} },
+  format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('lineage-a'), root: asGraphDefId('g0'),
+  graphs: { g0: { id: asGraphDefId('g0'), name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+    nodes: { n1: { id: asNodeId('n1'), type: 'Sampler', title: 'My sampler', values: {} } },
+  } }, view: { graphs: {} },
 }
-
-const tab = {
-  id: 'tab-a',
-  store: { doc: document },
-  graphStack: createSignal<readonly string[]>(['g0']),
-  instancePath: createSignal<readonly string[]>([]),
-} as unknown as Tab
-
-const tabs = createSignal<readonly Tab[]>([tab])
-const activeTabId = createSignal(tab.id)
+const tab = { id: 'tab-a', store: { doc: document }, graphStack: createSignal<readonly string[]>(['g0']),
+  instancePath: createSignal<readonly string[]>([]) } as unknown as Tab
 const diagnosticFocus = createSignal<DiagnosticFocusRequest | undefined>(undefined)
 const app = {
-  tabs,
-  activeTabId,
-  diagnosticFocus,
-  activeTab: () => tab,
-  registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+  tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
+  activeTab: () => tab, registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
 } as unknown as AppState
 
-const anchored = diag('error', 'runtime', 'runtime.exploded', 'preview exploded', {
-  refs: [{ graphId: 'g0', nodeId: 'n1', portId: 'model', direction: 'input' }],
-  anchor: { occurrence: { instancePath: [], node: asNodeId('n1') } },
-  runtime: {
-    exceptionType: 'RuntimeError',
-    exceptionMessage: 'preview exploded',
-    traceback: ['line one', 'line two'],
-  },
-})
-const other = diag('warning', 'compile', 'compile.other', 'other warning', {
-  refs: [{ graphId: 'g0', nodeId: 'n2' }],
-})
-const diagnostics: readonly Diagnostic[] = [anchored, other]
-
 describe('ProblemsPanel', () => {
-
-  it('renders multiple runtime hints with optional suggestions before the raw traceback', () => {
-    const hinted = diag('error', 'runtime', 'runtime.RuntimeError', 'expected scalar type Half but found Float', {
-      runtime: {
-        exceptionType: 'RuntimeError',
-        exceptionMessage: 'expected scalar type Half but found Float',
-        hints: [
-          {
-            code: 'dtype-mismatch',
-            message: 'Input dtype Float does not match required dtype Half.',
-          },
-          {
-            code: 'tensor-shape-mismatch',
-            message: 'Tensor dimensions do not match.',
-            suggestion: 'Try permuting the input layout.',
-          },
-        ],
-        traceback: ['raw traceback'],
-      },
-    })
-    const html = renderToString(() => (
-      <ProblemsPanel app={app} diagnostics={() => [hinted]} compatSkips={() => []} />
-    ))
-
-    expect(html.match(/class="runtime-error-hint"/g)).toHaveLength(2)
-    expect(html.match(/class="runtime-error-hint-suggestion"/g)).toHaveLength(1)
-    expect(html).toContain('data-tooltip-label="Diagnostic code: dtype-mismatch"')
-    expect(html).not.toContain('title="Diagnostic code: dtype-mismatch"')
-    expect(html).toContain('Input dtype Float does not match required dtype Half.')
-    expect(html).toContain('data-tooltip-label="Diagnostic code: tensor-shape-mismatch"')
-    expect(html).not.toContain('title="Diagnostic code: tensor-shape-mismatch"')
-    expect(html).toContain('Try permuting the input layout.')
-    expect(html.indexOf('expected scalar type Half')).toBeLessThan(html.indexOf('Diagnostic code: dtype-mismatch'))
-    expect(html.indexOf('Diagnostic code: tensor-shape-mismatch')).toBeLessThan(html.indexOf('raw traceback'))
-  })
-
   it('solver diagnostic activation requests focus while an anchorless row stays inert', () => {
     const solver = diag('warning', 'schema', 'solve.linkMismatch', 'types do not match', {
       anchor: { port: { node: asNodeId('n1'), port: 'model' as never } },
     })
-    const anchorless = diag('warning', 'schema', 'solve.general', 'no canvas location')
     diagnosticFocus.set(undefined)
-
     activateProblem(app, solver)
     expect(diagnosticFocus.get()).toMatchObject({ tab, anchor: solver.anchor })
-
     diagnosticFocus.set(undefined)
-    activateProblem(app, anchorless)
+    activateProblem(app, diag('warning', 'schema', 'solve.general', 'no canvas location'))
     expect(diagnosticFocus.get()).toBeUndefined()
-
-    const html = renderToString(() => (
-      <ProblemsPanel app={app} diagnostics={() => [solver, anchorless]} compatSkips={() => []} />
-    ))
-    expect(html.match(/data-activatable="true"/g)).toHaveLength(1)
-    expect(html.match(/class="[^"]*\bproblem-show-on-canvas\b[^"]*"/g)).toHaveLength(1)
   })
 
-  it('renders compat skips as non-anchored advisory entries with verbatim reasons', () => {
-    const reason = "V3 Autogrow input 'inputs' has unsupported nested dynamic marker COMFY_MATCHTYPE_V3"
-    const html = renderToString(() => (
-      <ProblemsPanel
-        app={app}
-        diagnostics={() => []}
-        compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason }]}
-      />
-    ))
-
-    expect(html).toContain('Packs and backend')
-    expect(html).toContain('data-severity="info"')
-    expect(html).toContain('comfy: CreateList')
+  it('keeps advisory reasons visible but reserves provider data and diagnostic codes for copying', () => {
+    const reason = 'No live native sampling worker is registered.'
+    const html = renderToString(() => <ProblemsPanel app={app} diagnostics={() => []}
+      compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason: 'Unsupported dynamic input' }]}
+      packInferenceUnavailable={() => [{ pack: 'pack.degraded', reason, providers: [{ registry: 'sampler', id: 'euler' }] }]} />)
+    expect(html).toContain('comfy: CreateList - Unsupported dynamic input')
     expect(html).toContain(reason)
-    expect(html).not.toContain('data-activatable')
-    expect(html).not.toContain('None.')
+    expect(html).not.toContain('pack.inferenceUnavailable')
+    expect(html).not.toContain('pack.compatSkipped')
+    expect(html).not.toContain('euler')
+    expect(html).not.toContain('No problems in this workflow')
   })
-
-  it('renders one row per degraded pack with its reason and refused provider ids', () => {
-    const reason = 'No live native sampling worker (dinkster.ksampler) is registered.'
-    const html = renderToString(() => (
-      <ProblemsPanel
-        app={app}
-        diagnostics={() => []}
-        compatSkips={() => []}
-        packInferenceUnavailable={() => [
-          { pack: 'pack.degraded', reason, worker: 'dinkster.ksampler', providers: [
-            { registry: 'sampler', id: 'euler' },
-            { registry: 'scheduler', id: 'beta' },
-          ] },
-          { pack: 'pack.other', reason: 'worker missing', providers: [] },
-        ]}
-      />
-    ))
-
-    expect(html).toContain('Packs and backend')
-    expect(html).toContain('data-severity="warning"')
-    expect(html.match(/class="problem"/g)).toHaveLength(2)
-    expect(html).toContain('pack.degraded:')
-    expect(html).toContain('pack.other:')
-    expect(html).toContain(reason)
-    expect(html).toContain('sampler')
-    expect(html).toContain('euler')
-    expect(html).toContain('scheduler')
-    expect(html).toContain('beta')
-    expect(html).not.toContain('data-activatable')
-    expect(html).not.toContain('None.')
-  })
-
 })

@@ -61,7 +61,7 @@ async function open(
     window.actions = [];
     window.view = accountView({root:document.getElementById('root'), config:{providers:['github','google']},
       onAction: async control => { window.actions.push(control.text); await new Promise(resolve => { window.finish = resolve }); },
-      onNavigate: id => { window.navigated = id; window.model.state.loading = true; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.render(window.model); },
+      onNavigate: id => { window.navigated = id; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.load(window.model, () => new Promise(resolve => { window.finishRead = () => resolve(window.model); })); },
       onChange: (id, value) => { window.changed = {id, value}; }
     }); window.view.render(window.model);
   </script></body></html>`,
@@ -70,6 +70,30 @@ async function open(
   await page.goto('/fixture')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
+
+test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
+  await open(page)
+  const fail = async (status = 503) => page.evaluate(async (status) => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => { throw Object.assign(new Error('Server details'), { status }) })
+  }, status)
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('account-first-failure.png') })
+  await page.evaluate(async () => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => current.model)
+  })
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await page.screenshot({ path: testInfo.outputPath('account-refresh-failure.png') })
+  await fail(403)
+  await expect(page.getByRole('alert')).toHaveText('Could not load account. You do not have access.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+})
 
 test('captures reject missing product fonts rather than saving fallback pixels', async ({
   page,
@@ -119,6 +143,64 @@ test('templates fetch renderer dependencies before service controllers run', asy
   }
 })
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`Save stays readable while enabling and disabling (${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion })
+    await open(page)
+    await expect(
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled()
+    const contrasts = await page
+      .getByLabel('Display name')
+      .evaluate(async (input: HTMLInputElement) => {
+        const save = document.querySelector<HTMLButtonElement>(
+          'button[type="submit"]',
+        )!
+        const ratios: number[] = []
+        const sample = () => {
+          const style = getComputedStyle(save)
+          const luminances = [style.color, style.backgroundColor].map((color) =>
+            color
+              .match(/[\d.]+/g)!
+              .slice(0, 3)
+              .map(Number)
+              .map((channel) => channel / 255)
+              .map((channel) =>
+                channel <= 0.04045
+                  ? channel / 12.92
+                  : ((channel + 0.055) / 1.055) ** 2.4,
+              )
+              .reduce(
+                (sum, channel, index) =>
+                  sum + channel * [0.2126, 0.7152, 0.0722][index]!,
+                0,
+              ),
+          )
+          ratios.push(
+            (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05),
+          )
+        }
+        sample()
+        for (const value of ['Alice Example', 'Alice']) {
+          input.value = value
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          sample()
+          for (let frame = 0; frame < 12; frame++) {
+            await new Promise(requestAnimationFrame)
+            sample()
+          }
+        }
+        return ratios
+      })
+    expect(Math.min(...contrasts)).toBeGreaterThanOrEqual(4.5)
+    await expect(
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled()
+  })
+}
+
 for (const width of [1280, 1440, 1920, 390]) {
   test(`profile shared shell and keyboard labels at ${width}px`, async ({
     page,
@@ -141,6 +223,13 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeEnabled()
+    await page
+      .getByRole('button', { name: 'Save', exact: true })
+      .evaluate(async (button) => {
+        await Promise.all(
+          button.getAnimations().map((animation) => animation.finished),
+        )
+      })
     await page.addScriptTag({ content: axe.source })
     expect(
       await page.evaluate(
@@ -204,6 +293,11 @@ for (const width of [1280, 1440, 1920, 390]) {
     const card = page.locator('.dinkster-auth-card')
     await expect(card).toBeVisible()
     expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(200)
+    expect(
       await card.evaluate((element) => element.getBoundingClientRect().width),
     ).toBe(Math.min(440, width - 32))
     await expect(page.locator('.dinkster-auth-footer')).toContainText(
@@ -245,6 +339,105 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(
       page.getByRole('button', { name: 'Sign in', exact: true }),
     ).toBeDisabled()
+  })
+}
+
+for (const motion of ['no-preference', 'reduce'] as const) {
+  test(`sign-in card stays anchored and grows downward with ${motion} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await page.setViewportSize({ width: 390, height: 220 })
+    const model: AccountModel = {
+      ...structuredClone(profile),
+      screen: {
+        id: 'sign-in',
+        layout: 'card',
+        blocks: [{ t: 'h1', text: 'Sign in' }],
+      },
+    }
+    await open(page, model)
+    const before = await page.locator('.dinkster-auth-card').boundingBox()
+    expect(before).not.toBeNull()
+    expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(48)
+    const samples = await page.evaluate(async () => {
+      const current = window as unknown as {
+        model: AccountModel
+        view: {
+          load(
+            model: AccountModel,
+            read: () => Promise<AccountModel>,
+          ): Promise<void>
+        }
+      }
+      const next = structuredClone(current.model)
+      next.screen.blocks.push(
+        { t: 'p', text: 'Enter your account details.' },
+        { t: 'field', id: 'username', label: 'Username or email' },
+        { t: 'field', id: 'password', kind: 'password', label: 'Password' },
+        { t: 'button', text: 'Sign in', press: 'commits' },
+      )
+      void current.view.load(current.model, async () => next)
+      const frames: {
+        top: number
+        bottom: number
+        heading: number
+        logo: number
+      }[] = []
+      const start = performance.now()
+      while (performance.now() - start < 350) {
+        await new Promise(requestAnimationFrame)
+        const card = document
+          .querySelector('.dinkster-auth-card')!
+          .getBoundingClientRect()
+        frames.push({
+          top: card.top,
+          bottom: card.bottom,
+          heading: document.querySelector('h1')!.getBoundingClientRect().top,
+          logo: document
+            .querySelector('.dinkster-wordmark')!
+            .getBoundingClientRect().top,
+        })
+      }
+      return frames
+    })
+    expect(new Set(samples.map((frame) => frame.top)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.heading)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.logo)).size).toBe(1)
+    const final = samples.at(-1)!.bottom
+    expect(final).toBeGreaterThan(before!.y + before!.height + 100)
+    if (motion === 'no-preference') {
+      expect(
+        samples.some(
+          (frame) =>
+            frame.bottom > before!.y + before!.height + 1 &&
+            frame.bottom < final - 1,
+        ),
+      ).toBe(true)
+    } else {
+      expect(
+        samples.every(
+          (frame) =>
+            frame.bottom === before!.y + before!.height ||
+            frame.bottom === final,
+        ),
+      ).toBe(true)
+    }
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+    const paragraph = page.getByText('Enter your account details.', {
+      exact: true,
+    })
+    await expect(paragraph).toHaveCSS('margin-top', '0px')
+    await expect(paragraph).toHaveCSS('margin-bottom', '0px')
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight > innerHeight,
+      ),
+    ).toBe(true)
   })
 }
 
@@ -537,8 +730,8 @@ test('pending actions keep focus and cannot repeat; service refusal keeps entere
   await expect(save).toBeDisabled()
   await expect(page.getByRole('status')).toContainText('Saved.')
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
-  expect(
-    await page.evaluate(
+  await expect.poll(
+    () => page.evaluate(
       () => (window as unknown as { model: AccountModel }).model.state.flash,
     ),
   ).toBeNull()
@@ -625,7 +818,7 @@ test('navigation marks current immediately during loading', async ({
     'page',
   )
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading...' }),
+    page.getByRole('status').filter({ hasText: 'Loading account...' }),
   ).toBeVisible()
   await expect(page.getByLabel('Display name')).toHaveCount(0)
 })

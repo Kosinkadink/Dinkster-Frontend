@@ -12,7 +12,7 @@ describe('transient palette preview node', () => {
   it('uses schema defaults and the first combo option without touching external state', () => {
     const schema: NodeSchema = {
       type: 'PreviewNode', displayName: 'Preview Node', category: 'test', source: 'v3', isOutputNode: false,
-      items: [
+      body: [
         { kind: 'input', id: 'count', optional: false, type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 3 } },
         { kind: 'input', id: 'mode', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'COMBO', options: { options: ['fast', 'slow'] } } },
       ],
@@ -20,7 +20,7 @@ describe('transient palette preview node', () => {
     const node = transientPreviewNode(schema)
 
     expect(node).toMatchObject({ type: 'PreviewNode', title: 'Preview Node', values: { count: 3, mode: 'fast' } })
-    expect(schema.items[1]).not.toHaveProperty('value')
+    expect(schema.body[1]).not.toHaveProperty('value')
 
     const preview = palettePreviewLayout(schema, defaultTokens, (text) => text.length * 8, () => undefined)
     expect(preview.node).toEqual(node)
@@ -51,6 +51,34 @@ describe('palette row identity', () => {
       accessible: 'Preview as Text, ComfyUI, comfy/utilities, comfy.PreviewAny',
     })
     expect(paletteEntryIdentity(unique, duplicates)).toEqual({ accessible: 'Save Target' })
+  })
+
+  it('labels duplicate saved blueprints without exposing their record ids', () => {
+    const saved: PaletteEntry = {
+      type: 'blueprint:saved/record-one', name: 'Image helpers', category: 'This project',
+      kind: 'blueprint', fields: [],
+      blueprint: { recordId: 'record-one', descriptor: { id: 'record-one', name: 'Image helpers', digest: 'blake3:one' } },
+    }
+    const other: PaletteEntry = {
+      ...saved, type: 'blueprint:saved/record-two',
+      blueprint: { recordId: 'record-two', descriptor: { id: 'record-two', name: 'Image helpers', digest: 'blake3:two' } },
+    }
+    const pack: PaletteEntry = {
+      ...saved, type: 'blueprint:helpers/image', pack: 'Image pack', category: 'Images',
+      blueprint: { packId: 'helpers', descriptor: { id: 'image', name: 'Image helpers', digest: 'sha256:pack' } },
+    }
+    const duplicates = duplicatePaletteNames([saved, other, pack])
+    for (const entry of [saved, other]) {
+      expect(paletteEntryIdentity(entry, duplicates)).toEqual({
+        visible: 'This project - Blueprint', accessible: 'Image helpers, This project, Blueprint',
+      })
+    }
+    expect(paletteEntryIdentity(pack, duplicates)).toEqual({
+      visible: 'Image pack - Images - blueprint:helpers/image',
+      accessible: 'Image helpers, Image pack, Images, blueprint:helpers/image',
+    })
+    expect(paletteEntryIdentity(saved, new Set())).toEqual({ accessible: 'Image helpers' })
+    expect([saved.type, other.type]).toEqual(['blueprint:saved/record-one', 'blueprint:saved/record-two'])
   })
 
   it('omits fabricated pack context when a duplicate schema has no pack metadata', () => {

@@ -220,9 +220,12 @@ if __name__ == "__main__":
     mode.add_argument("--tag")
     mode.add_argument("--dev", action="store_true")
     args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    for checker in ("check-design-system.mjs", "check-raw-controls.mjs"):
+        subprocess.run(["node", str(root / "scripts" / checker)], cwd=root, check=True)
     print(
         build(
-            Path(__file__).resolve().parents[1],
+            root,
             args.dist,
             args.output,
             args.tag,

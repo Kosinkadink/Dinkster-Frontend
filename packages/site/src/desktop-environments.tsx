@@ -1,5 +1,6 @@
 import { For, Show, createSignal, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
+import { formatByteSize, uuidv4 } from '@dinkster/core'
 import {
   ProductButton,
   ProductCheckbox,
@@ -12,12 +13,14 @@ import {
   ProductListRow,
   ProductLoading,
   ProductNotice,
+  ProductPanelMessage,
   ProductPage,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextArea,
   ProductTextInput,
+  ProductTextButton,
   ProductToast,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
@@ -43,7 +46,6 @@ const defaults = {
   kind: 'release',
   operation: 'setup',
   engine: 'main',
-  gpus: '',
   port: '3639',
   variant: '',
   mirrors: '',
@@ -73,11 +75,6 @@ const lines = (value: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-const devices = (value: string) =>
-  value
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean)
 const isWsl = (value: string) =>
   /^\/\/wsl(?:\.localhost|\$)\/dinkster-desktop-/i.test(
     value.replaceAll('\\', '/'),
@@ -89,6 +86,7 @@ function Environments() {
     readonly DesktopEnvironment[]
   >([])
   const [values, setValues] = createSignal({ ...defaults })
+  const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
   const [remote, setRemote] = createSignal({
     name: '',
     url: '',
@@ -96,6 +94,7 @@ function Environments() {
   })
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
   const [bindingBaseline, setBindingBaseline] = createSignal('')
@@ -129,7 +128,7 @@ function Environments() {
     environment?: DesktopEnvironment
   }>()
   const [advanced, setAdvanced] = createSignal(false)
-  let identity = `project-${crypto.randomUUID()}`
+  let identity = `project-${uuidv4()}`
   let sandboxCheck = 0
   const field = (key: Field) => values()[key].trim()
   const bindingState = () =>
@@ -139,7 +138,7 @@ function Environments() {
       channel: field('channel'),
       kind: field('kind'),
       engine: field('engine'),
-      gpus: field('gpus'),
+      gpus: assignedGpus(),
       port: field('port'),
       developmentEngine: field('developmentEngine'),
       developmentInference: field('developmentInference'),
@@ -174,9 +173,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       [key]: value,
-      ...(gpus === undefined ? {} : { gpus: gpus.join(',') }),
     }))
-    if (['root', 'channel', 'mirrors', 'gpus'].includes(key)) clearHardware()
+    if (gpus !== undefined) setAssignedGpus(gpus)
+    if (['root', 'channel', 'mirrors'].includes(key)) clearHardware()
     if (key === 'root') resetSandbox()
     if (key === 'host') {
       setValues((current) => ({ ...current, root: '' }))
@@ -201,7 +200,8 @@ function Environments() {
       await action(bridge)
       setError(undefined)
     } catch (cause) {
-      setError(
+      if (action === refresh) setLoadFailed(true)
+      else setError(
         cause instanceof Error
           ? cause.message
           : 'The environment operation failed. Review the environment before retrying.',
@@ -210,8 +210,10 @@ function Environments() {
       setBusy(false)
     }
   }
-  const refresh = async (host: EnvironmentBridge) =>
+  const refresh = async (host: EnvironmentBridge) => {
     setEnvironments((await host.list()).projects)
+    setLoadFailed(false)
+  }
   onMount(() => {
     void perform(refresh)
   })
@@ -258,7 +260,6 @@ function Environments() {
           ? 'update'
           : 'setup',
       engine: engine?.id ?? 'main',
-      gpus: engine?.kind === 'local' ? engine.gpus.join(',') : '',
       port: String(engine?.kind === 'local' ? (engine.port ?? 3639) : 3639),
       developmentEngine: project?.development?.engine ?? '',
       developmentInference: project?.development?.inference ?? '',
@@ -268,6 +269,7 @@ function Environments() {
       developmentFrontendGit: project?.development?.frontendSource ?? '',
       developmentFrontendDev: project?.development?.frontendDev ?? '',
     })
+    setAssignedGpus(engine?.kind === 'local' ? engine.gpus : [])
     setSandbox(project?.sandboxPacks === true)
     setAllowRemoteDev(project?.development?.allowFrontendDevRemote === true)
     setFieldErrors({})
@@ -324,7 +326,7 @@ function Environments() {
           id: engine,
           name: engine,
           kind: 'local',
-          gpus: devices(field('gpus')),
+          gpus: assignedGpus(),
           port: Number(field('port')),
         },
       ],
@@ -444,7 +446,7 @@ function Environments() {
       operation: 'catalog',
       channel: field('channel') as 'stable' | 'nightly',
       mirrors: lines(field('mirrors')),
-      gpus: devices(field('gpus')),
+      gpus: assignedGpus(),
     })
     setVariants(
       result.plan.choices.map((choice) => ({
@@ -457,11 +459,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       variant: result.plan.selected ?? '',
-      gpus:
-        result.plan.selected && result.plan.gpus
-          ? result.plan.gpus.join(',')
-          : current.gpus,
     }))
+    if (result.plan.selected && result.plan.gpus)
+      setAssignedGpus(result.plan.gpus)
     setHardware(
       [
         ...result.hardware.gpus.map(
@@ -499,6 +499,7 @@ function Environments() {
           props.multiline ? (
             <ProductTextArea
               {...attrs}
+              spellcheck={false}
               value={values()[props.field]}
               disabled={busy()}
               rows={3}
@@ -541,12 +542,9 @@ function Environments() {
             {...attrs}
             value={values()[props.field]}
             disabled={busy()}
-            onChange={(event) => change(props.field, event.currentTarget.value)}
-          >
-            <For each={props.options}>
-              {([value, label]) => <option value={value}>{label}</option>}
-            </For>
-          </ProductSelect>
+            onChange={(value) => change(props.field, value)}
+            options={props.options.map(([value, label]) => ({ value, label }))}
+          />
         )}
       </ProductField>
     )
@@ -568,6 +566,8 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
+        <Show when={loadFailed()}><ProductPanelMessage tone="error" message="Could not load environments"
+          action={<ProductTextButton label="Try again" disabled={busy()} onClick={() => void perform(refresh)} />} /></Show>
         <Show when={error()}>
           {(message) => (
             <ProductErrorBanner onDismiss={() => setError(undefined)}>
@@ -578,6 +578,7 @@ function Environments() {
         <Show when={busy()}>
           <ProductLoading label="Waiting for Desktop to finish the environment operation..." />
         </Show>
+        <Show when={!loadFailed()}>
         <ProductSection title="Saved environments">
           <ProductList label="Saved environments">
             <For
@@ -650,28 +651,15 @@ function Environments() {
                 {...attrs}
                 value={values().selected}
                 disabled={busy()}
-                onChange={(event) =>
+                onChange={(value) =>
                   select(
                     environments().find(
-                      (entry) => entry.id === event.currentTarget.value,
+                      (entry) => entry.id === value,
                     ),
                   )
                 }
-              >
-                <option value="" selected={!values().selected}>
-                  New local environment
-                </option>
-                <For each={environments().filter((entry) => entry.root)}>
-                  {(entry) => (
-                    <option
-                      value={entry.id}
-                      selected={values().selected === entry.id}
-                    >
-                      {entry.name}
-                    </option>
-                  )}
-                </For>
-              </ProductSelect>
+                options={[{ value: '', label: 'New local environment' }, ...environments().filter((entry) => entry.root).map((entry) => ({ value: entry.id, label: entry.name }))]}
+              />
             )}
           </ProductField>
           <Text field="name" label="Environment name" maxLength={128} />
@@ -796,11 +784,6 @@ function Environments() {
               </Show>
               <Text field="engine" label="Engine name" maxLength={64} />
               <Text
-                field="gpus"
-                label="Assigned NVIDIA devices"
-                description="Comma-separated device identifiers. Empty means explicit CPU assignment, not automatic CPU selection."
-              />
-              <Text
                 field="port"
                 label="Supervisor port"
                 description="A whole number from 1 to 65535. Additional engines need distinct ports."
@@ -831,7 +814,7 @@ function Environments() {
                   <ProductNotice>
                     {choice().reason}
                     {choice().downloadBytes !== undefined
-                      ? ` Download: ${choice().downloadBytes!.toLocaleString()} bytes (reported by dinkster-env).`
+                      ? ` Download: ${formatByteSize(choice().downloadBytes!)} (reported by dinkster-env).`
                       : ''}
                   </ProductNotice>
                 )}
@@ -1037,7 +1020,7 @@ function Environments() {
                   await refresh(host)
                   setValues((current) => ({ ...current, selected: project.id }))
                   setBindingBaseline(bindingState())
-                  identity = `project-${crypto.randomUUID()}`
+                  identity = `project-${uuidv4()}`
                   setNotification({
                     message:
                       'Binding saved. Opening it starts the existing snapshot without installing packages.',
@@ -1100,7 +1083,7 @@ function Environments() {
                         if (saved && result.operation !== 'cleanup')
                           select(saved, field('engine'))
                         setReview({ result })
-                        identity = `project-${crypto.randomUUID()}`
+                        identity = `project-${uuidv4()}`
                         setNotification({
                           message:
                             result.operation === 'cleanup'
@@ -1157,14 +1140,11 @@ function Environments() {
                 {...attrs}
                 value={remote().channel}
                 disabled={busy()}
-                onChange={(event) =>
-                  setRemote({ ...remote(), channel: event.currentTarget.value })
+                onChange={(value) =>
+                  setRemote({ ...remote(), channel: value })
                 }
-              >
-                <For each={channels}>
-                  {([value, label]) => <option value={value}>{label}</option>}
-                </For>
-              </ProductSelect>
+                options={channels.map(([value, label]) => ({ value, label }))}
+              />
             )}
           </ProductField>
           <ProductButton
@@ -1173,7 +1153,7 @@ function Environments() {
             onClick={() =>
               void perform(async (host) => {
                 await host.save({
-                  id: `project-${crypto.randomUUID()}`,
+                  id: `project-${uuidv4()}`,
                   name: remote().name.trim(),
                   channel: remote().channel as 'stable' | 'nightly',
                   engines: [
@@ -1197,6 +1177,7 @@ function Environments() {
             Save remote binding
           </ProductButton>
         </ProductDisclosure>
+        </Show>
         <ProductToast
           notification={notification()}
           onDismiss={() => setNotification(undefined)}
@@ -1209,12 +1190,7 @@ function Environments() {
               onDismiss={() => {
                 if (!busy()) setRemoving(undefined)
               }}
-            >
-              <ProductNotice>
-                Remove the saved binding for {environment().name}? Environment
-                files, projects and snapshots are not deleted.
-              </ProductNotice>
-              <div class="dinkster-actions">
+              action={
                 <ProductButton
                   intent="remove"
                   fill="solid"
@@ -1235,13 +1211,12 @@ function Environments() {
                 >
                   Remove binding
                 </ProductButton>
-                <ProductButton
-                  disabled={busy()}
-                  onClick={() => setRemoving(undefined)}
-                >
-                  Cancel
-                </ProductButton>
-              </div>
+              }
+            >
+              <ProductNotice>
+                Remove the saved binding for {environment().name}? Environment
+                files, projects and snapshots are not deleted.
+              </ProductNotice>
             </ProductDialog>
           )}
         </Show>
@@ -1329,7 +1304,7 @@ function environmentDetails(result: EnvironmentResult): string {
   if (result.space) {
     const space = result.space
     const bytes = (value: number | null) =>
-      value === null ? 'unavailable' : `${value.toLocaleString()} bytes`
+      value === null ? 'unavailable' : formatByteSize(value)
     label.push(
       `Environment: ${space.project}`,
       `Shared store: ${space.store ?? 'unavailable'}`,

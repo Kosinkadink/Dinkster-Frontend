@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const PROOF = '/tmp/dinkster-31-form-language'
 
@@ -7,7 +7,7 @@ async function installStartup(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'form-language-e2e', schemaWire: 1 },
+    dinkster: { version: 'form-language-e2e', schemaWire: 2 },
     nodes: {},
   } }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
@@ -18,7 +18,7 @@ async function openNumericWidget(page: Page): Promise<void> {
   await page.evaluate(async () => {
     window.__dinksterTest!.app.registerSchemas([{
       type: 'FormLanguageWidget', displayName: 'Form language', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{
+      body: [{
         kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false,
         widget: { widgetType: 'INT', options: { min: 0, max: 100, step: 5 }, default: 5 },
       }],
@@ -66,18 +66,21 @@ test('settings validation stays associated and contained at wide and narrow size
     step: 1,
   }))
   await page.getByTestId('settings-button').click()
-  await page.getByRole('searchbox', { name: 'Search settings' }).fill('Maximum visible suggestions')
+  await page.getByRole('combobox', { name: 'Search settings', exact: true }).fill('Maximum visible suggestions')
   const row = page.locator('[data-setting-id="proof.maximumSuggestions"]')
   const input = row.getByRole('spinbutton')
   await input.fill('999')
   await input.press('Enter')
   await expect(row.getByRole('alert')).toHaveText('Enter 20 or less.')
-  await expect(input).toHaveAttribute('aria-describedby', /proof\.maximumSuggestions-message/)
+  const errorId = await row.getByRole('alert').getAttribute('id')
+  expect(errorId).toBeTruthy()
+  expect((await input.getAttribute('aria-describedby'))?.split(' ')).toContain(errorId)
   await page.screenshot({ path: `${PROOF}/after-settings-1600x950.png`, fullPage: true })
 
   await page.setViewportSize({ width: 360, height: 640 })
+  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await expect(row).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   await page.screenshot({ path: `${PROOF}/after-settings-360x640.png`, fullPage: true })
   await input.press('Escape')
@@ -93,13 +96,12 @@ test('widget validation and a busy asset decision remain usable on a narrow view
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
   await openNumericWidget(page)
   const editor = page.getByTestId('widget-editor')
-  const input = editor.getByRole('textbox', { name: 'Value' })
+  const input = editor.getByRole('textbox', { name: 'count', exact: true })
   await input.fill('not a number')
-  await input.press('Enter')
-  await expect(editor.getByRole('alert')).toContainText('exact integer')
+  await expect(editor.getByRole('alert')).toContainText('Not a number')
   await expect(input).toHaveAttribute('aria-invalid', 'true')
   await page.screenshot({ path: `${PROOF}/after-widget-1366x768.png`, fullPage: true })
-  await page.getByTestId('widget-editor-cancel').click()
+  await input.press('Escape')
 
   await page.setViewportSize({ width: 360, height: 640 })
   await page.evaluate(() => {

@@ -1,0 +1,83 @@
+/**
+ * The node's problem box in the editor: the product's ProblemBox with the
+ * app's wording. The host owns where it hangs, when it opens and closes, and
+ * what an action does.
+ */
+
+import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
+import { useAppMessage } from './locale.js'
+import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
+import { problemFixLabel, problemFixLabels } from './problem-fixes.js'
+
+export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
+  const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
+    ? message('problems.action.setSecret')
+    : action === 'replace-secret' ? message('problems.action.replaceSecret')
+    : action === 'edit-field' ? message('problemBox.editField')
+    : action === 'review-model' ? message('problems.action.reviewModel')
+    : action === 'model-management' ? message('problems.action.modelManagement')
+    : action === 'model-storage' ? message('problems.action.modelStorage')
+    : action === 'show-log' ? message('problemBox.showLog')
+    : action === 'dismiss-run' ? message('problemBox.dismiss')
+    : message('problems.action.locateAsset')
+  return lines.map((line) => ({
+    key: line.key,
+    kind: line.kind,
+    ...(line.row === undefined ? {} : { row: line.row }),
+    ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
+    message: line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
+      ? line.problem.diagnostic.hiddenRequiredField !== undefined
+        ? message('problemBox.requiredHidden')
+        : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      : line.message,
+    ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
+    actions: line.fix === undefined
+      ? line.actions.map((action) => ({ id: action, label: actionLabel(action) }))
+      : [{
+        id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
+        label: problemFixLabel(line.fix, message),
+        labels: problemFixLabels(line.fix, message),
+        disabled: line.fix.state === 'storing',
+      }],
+  }))
+}
+
+export function NodeProblemBox(props: {
+  readonly x: number
+  readonly y: number
+  readonly maxWidth: number
+  readonly minWidth: number
+  readonly nodeId: string
+  readonly nodeTitle: string
+  readonly lines: readonly ProblemBoxLine[]
+  readonly lastRun?: boolean
+  /** The line whose row the pointer is on, or that Show on canvas picked. */
+  readonly highlighted?: string | undefined
+  readonly onPointLine: (line: ProblemBoxLine | undefined) => void
+  readonly onAction: (line: ProblemBoxLine, action: ProblemBoxAction) => void
+  readonly ref?: (element: HTMLDivElement) => void
+}) {
+  const message = useAppMessage()
+  const viewLines = () => problemBoxViewLines(props.lines, message)
+  const lineOf = (view: ProblemBoxViewLine | undefined): ProblemBoxLine | undefined =>
+    view === undefined ? undefined : props.lines.find((line) => line.key === view.key)
+  return (
+    <ProblemBox
+      nodeId={props.nodeId}
+      label={message('problemBox.label', { node: props.nodeTitle })}
+      lines={viewLines()}
+      {...(props.lastRun ? { notice: message('problems.lastRun.changedSince') } : {})}
+      {...(props.highlighted === undefined ? {} : { highlighted: props.highlighted })}
+      x={props.x}
+      y={props.y}
+      maxWidth={props.maxWidth}
+      minWidth={props.minWidth}
+      onPointLine={(view) => props.onPointLine(lineOf(view))}
+      onAction={(view, action) => {
+        const line = lineOf(view)
+        if (line !== undefined) props.onAction(line, action as ProblemBoxAction)
+      }}
+      {...(props.ref === undefined ? {} : { ref: props.ref })}
+    />
+  )
+}

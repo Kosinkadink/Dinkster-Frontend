@@ -12,6 +12,8 @@
  *   writes the CURRENT schema default EXPLICITLY into node.values - never
  *   deletes the key, which would silently track future defaults and break
  *   exact reproduction.
+ * - A field that declares `automatic` is the exception: reset removes its
+ *   stored value, which makes it automatic again.
  * - Multi-widget resets dispatch ONE node.setValues = one undo step.
  * - Only MODIFIED widgets are written (unmodified ones stay as they are -
  *   absent keys are not pinned by someone else's reset).
@@ -19,12 +21,15 @@
  *   disabled when none of them are modified.
  */
 
-import { documentNodeResolver } from '../compile/compile.js'
+import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
+import { primitiveOf } from '../primitive.js'
+import { isProjectDefaultTarget, isSaveTarget } from '../schema/save-target.js'
 import type { Json } from '../format/document.js'
-import { elaborateInterface } from '../schema/elaborate.js'
+import { buildGraphConnectivity, elaborateInterface } from '../schema/elaborate.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { resettableWidgetsOf, type ResettableWidget } from '../schema/modified.js'
-import type { MenuContext, MenuContribution, MenuItem } from './contract.js'
+import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
+import type { MenuActionItem, MenuContext, MenuContribution } from './contract.js'
 
 const GROUP = '80-values'
 
@@ -38,7 +43,7 @@ function resettableOf(
   if (!base) return undefined
   const node = ctx.doc.graphs[ctx.graphId]?.nodes[nodeId]
   if (!node) return undefined
-  const schema = documentNodeResolver(ctx.doc, base)(ctx.graphId, node)
+  const schema = documentNodeResolver(ctx.doc, base, documentPrimitiveResolver(ctx.doc, base))(ctx.graphId, node)
   if (!schema) return undefined
   return resettableWidgetsOf(elaborateInterface(schema, node), node.values)
 }
@@ -50,16 +55,20 @@ function resetItem(
   label: string,
   nodeId: string,
   widgets: readonly ResettableWidget[],
-): MenuItem {
+): MenuActionItem {
   const modified = widgets.filter((w) => w.modified)
   const values: Record<string, Json> = {}
-  for (const w of modified) values[w.valueKey] = w.defaultValue
+  const unset: string[] = []
+  for (const w of modified) {
+    if (w.defaultValue === undefined) unset.push(w.valueKey)
+    else values[w.valueKey] = w.defaultValue
+  }
   return {
     id,
     label,
     action: {
       kind: 'command',
-      invocation: { command: 'node.setValues', params: { graphId: ctx.graphId, nodeId, values } },
+      invocation: { command: 'node.setValues', params: { graphId: ctx.graphId, nodeId, values, ...(unset.length > 0 ? { unset } : {}) } },
     },
     ...(modified.length === 0 ? { disabled: true } : {}),
   }
@@ -68,6 +77,56 @@ function resetItem(
 export function resetMenuContributions(
   getResolver: () => SchemaResolver | undefined,
 ): readonly MenuContribution[] {
+  const editorReset: MenuContribution = {
+    id: 'core.editor.reset',
+    targets: ['saveTarget'],
+    group: GROUP,
+    resolve(ctx) {
+      if (ctx.target.kind !== 'saveTarget') return []
+      const target = ctx.target
+      const base = getResolver()
+      const graph = ctx.doc.graphs[ctx.graphId]
+      const node = graph?.nodes[target.nodeId]
+      if (!base || !graph || !node) return []
+      const schema = documentNodeResolver(ctx.doc, base, documentPrimitiveResolver(ctx.doc, base))(ctx.graphId, node)
+      if (!schema) return []
+      const connectivity = buildGraphConnectivity(graph)(node.id)
+      const elaborated = elaborateInterface(schema, node, connectivity)
+      const editor = elaborated.items.find((item) => item.kind === 'editor' && item.id === target.inputId)
+      if (editor?.kind === 'editor') {
+        const ids = target.part === undefined ? Object.values(editor.parts.writes)
+          : [editor.parts.writes[target.part]]
+        const widgets = resettableWidgetsOf(elaborated, node.values, effectiveWidgetDefault).filter((widget) =>
+          ids.includes(widget.item.spec.id) && !connectivity.isInputConnected(widget.item.spec.id) &&
+          !widget.item.readOnly && !widget.item.disabled)
+        return widgets.some((widget) => widget.modified)
+          ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, widgets)] : []
+      }
+      // Older schemas store both parts in one SAVE_TARGET input.
+      const widget = resettableWidgetsOf(elaborated, node.values).find((widget) =>
+        widget.item.spec.id === target.inputId)
+      if (!widget) return []
+      if (connectivity.isInputConnected(target.inputId) || widget.item.readOnly || widget.item.disabled)
+        return []
+      if (target.part === undefined) return widget.modified
+        ? [resetItem(ctx, 'core.editor.reset', 'Reset to default', node.id, [widget])] : []
+      const stored = node.values[widget.valueKey] ?? widget.defaultValue
+      const declared = widget.defaultValue
+      if ((!isSaveTarget(stored) && !isProjectDefaultTarget(stored)) ||
+          (!isSaveTarget(declared) && !isProjectDefaultTarget(declared))) return []
+      const key = target.part === 'name' ? 'prefix' : 'mount'
+      const value: Record<string, Json> = { ...stored }
+      const partDefault = key === 'prefix' ? declared.prefix : isSaveTarget(declared) ? declared.mount : undefined
+      if (partDefault === undefined) delete value[key]
+      else value[key] = partDefault
+      if (key === 'prefix' ? stored.prefix === partDefault : (isSaveTarget(stored) ? stored.mount : undefined) === partDefault) return []
+      return [{ id: 'core.editor.reset', label: 'Reset to default', action: {
+        kind: 'command', invocation: { command: 'node.setValues', params: {
+          graphId: ctx.graphId, nodeId: node.id, values: { [widget.valueKey]: value },
+        } },
+      } }]
+    },
+  }
   const widgetReset: MenuContribution = {
     id: 'core.widget.reset',
     targets: ['widget'],
@@ -76,7 +135,7 @@ export function resetMenuContributions(
       if (ctx.target.kind !== 'widget') return []
       const t = ctx.target
       const widgets = resettableOf(ctx, t.nodeId, getResolver)
-      // Widget rows carry the elaborated key as inputId (spec.id post-rewrite).
+      // Widget rows carry the flattened id (spec.id) as inputId.
       const w = widgets?.find((r) => r.item.spec.id === t.inputId)
       if (!w) return []
       return [resetItem(ctx, 'core.widget.reset', 'Reset to default', t.nodeId, [w])]
@@ -115,5 +174,45 @@ export function resetMenuContributions(
     },
   }
 
-  return [widgetReset, sectionReset, nodeReset]
+  // A primitive's own limit fields: Pin the range writes the worked-out
+  // minimum, maximum and step into them; Use connected fields empties them,
+  // so the range follows the fields the primitive feeds again.
+  const primitiveRange: MenuContribution = {
+    id: 'core.primitive.range',
+    targets: ['node', 'widget'],
+    group: GROUP,
+    resolve(ctx) {
+      const t = ctx.target
+      if (t.kind !== 'node' && t.kind !== 'widget') return []
+      const base = getResolver()
+      const node = ctx.doc.graphs[ctx.graphId]?.nodes[t.nodeId]
+      const schema = base && node ? base(node.type) : undefined
+      const shape = schema && primitiveOf(schema)
+      if (!base || !node || !shape || (t.kind === 'widget' && t.inputId !== shape.value.id)) return []
+      const numeric = (['min', 'max', 'step'] as const).flatMap((limit) => {
+        const inputId = shape.limits[limit]
+        return inputId === undefined ? [] : [[limit, inputId] as const]
+      })
+      if (numeric.length === 0) return []
+      const effective = documentPrimitiveResolver(ctx.doc, base)(ctx.graphId, node)
+      const pinned: Record<string, Json> = {}
+      for (const [limit, inputId] of numeric) {
+        const value = effective?.spec?.options[limit]
+        if (effective?.derived.has(limit) && typeof value === 'number') pinned[inputId] = value
+      }
+      const explicit = numeric.filter(([, inputId]) => node.values[inputId] !== undefined).map(([, inputId]) => inputId)
+      const setValues = (values: Record<string, Json>, unset: readonly string[]) => ({
+        kind: 'command' as const,
+        invocation: { command: 'node.setValues', params: { graphId: ctx.graphId, nodeId: t.nodeId, values, unset: [...unset] } },
+      })
+      return [
+        { id: 'core.primitive.pinRange', label: 'Pin the range', action: setValues(pinned, []),
+          ...(Object.keys(pinned).length === 0 ? { disabled: true } : {}) },
+        { id: 'core.primitive.useConnected', label: 'Use connected fields', action: setValues({}, explicit),
+          ...(explicit.length === 0 ? { disabled: true } : {}) },
+      ]
+    },
+  }
+
+  return [widgetReset, sectionReset, nodeReset, primitiveRange, editorReset]
 }

@@ -15,6 +15,7 @@ import {
   executionKey,
   isControlEvent,
   parseOccurrenceKey,
+  type AutomaticValueRecord,
   type CompileArtifact,
   type ConnectionId,
   type Diagnostic,
@@ -73,6 +74,7 @@ export interface PreviewRing {
 export interface ExecutionLogEntry {
   readonly level: 'info' | 'warning'
   readonly message: string
+  readonly code?: string
   /** Backend emit time when stamped, else client arrival time (epoch ms). */
   readonly timestamp: number
   /** Absent on run-level records not attributed to one node. */
@@ -82,9 +84,25 @@ export interface ExecutionLogEntry {
   readonly pythonLevel?: string
   /** Per-job envelope sequence number; strictly increasing within a run. */
   readonly seq: number
+  readonly rewriteId?: string
+  /** Newest applied rewrite; seq and timestamp keep the first observation. */
+  readonly updatedSeq?: number
 }
 
-/** Content-addressed file retained by a completed execution. */
+/** One retained progress line per runtime node, separate from printed logs. */
+export interface ExecutionProgressReport {
+  readonly step?: number
+  readonly total?: number
+  readonly text?: string
+  readonly startedAt: number
+  readonly updatedAt: number
+  readonly initialStep?: number
+  /** Last ordinary log before this line began; resolves same-millisecond ties. */
+  readonly afterLogSeq?: number
+  readonly endedAt?: number
+}
+
+/** Content-addressed file retained by an execution, including partial saves. */
 export interface ExecutionArtifact {
   readonly nodeId: string
   readonly digest: string
@@ -103,6 +121,8 @@ export interface ExecutionState {
   readonly status: ExecutionStatus
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
+  /** Reports retain their original position and final facts after node exit. */
+  readonly progressReports?: Readonly<Record<string, ExecutionProgressReport>>
   /** runtime node id -> one root-absence explanation. */
   readonly blockedNodes: Readonly<Record<string, NodeBlockedReason>>
   /** runtime parent id -> children created by that parent. */
@@ -127,19 +147,46 @@ export interface ExecutionState {
   readonly valueDiagnostics?: readonly ValueDiagnostic[]
   /** Execution log records, bounded FIFO within this execution only. */
   readonly logs: readonly ExecutionLogEntry[]
+  /** Replay identities retained for twice the log window, including evicted lines. */
+  readonly logRewriteIds?: Readonly<Record<string, true>>
+  /** Explicit coded node warnings survive eviction of unrelated log lines. */
+  readonly warnings?: readonly ExecutionLogEntry[]
   /** Records discarded from the front of `logs` by the buffer cap. */
   readonly logsDropped: number
   /** Latest frame WITHOUT node attribution (legacy binary protocol). */
   readonly lastPreview?: PreviewData
   readonly errors: readonly Diagnostic[]
+  /** Refusals repaired locally; retained in history, hidden only in live editors. */
+  readonly resolvedSecretErrors?: readonly Diagnostic[]
   readonly submittedBy?: ExecutionSubmitter
   /** Server-global native run identity used to prove a persisted result. */
   readonly jobRef?: string
   /** Content digest of the exact workflow document submitted for this run. */
   readonly sourceDocument?: string
+  /** The workflow's name when the run was submitted. */
+  readonly workflowName?: string
+  /** What the run's automatic fields used, from the persisted run record. */
+  readonly automaticValues?: readonly AutomaticValueRecord[]
   readonly queuedAt: number
   readonly startedAt?: number
   readonly endedAt?: number
+}
+
+function rejectedSecretName(state: ExecutionState, diagnostic: Diagnostic): string | undefined {
+  const input = diagnostic.runtime?.hints?.find((hint) => hint.code === 'secret-rejected')?.inputId
+  const runtimeId = diagnostic.data?.['runtimeId']
+  if (input === undefined || typeof runtimeId !== 'string') return undefined
+  const name = state.artifact?.prompt[runtimeId]?.inputs[input]
+  return typeof name === 'string' ? name : undefined
+}
+
+function namedSecretError(state: ExecutionState, error: Diagnostic): Diagnostic {
+  const name = rejectedSecretName(state, error)
+  if (name === undefined || error.runtime === undefined) return error
+  const message = `The service refused the secret ${JSON.stringify(name)}.`
+  if (error.message === message) return error
+  return { ...error, message, runtime: { ...error.runtime, exceptionMessage: message,
+    hints: (error.runtime.hints ?? []).map((hint) => hint.code === 'secret-rejected' ? { ...hint, message } : hint) } }
 }
 
 /** Retract the provisional "results unknown" warning once disproven. */
@@ -374,6 +421,24 @@ export class ExecutionStore {
     return this.map.get(executionKey(ref))
   }
 
+  /** A successful replacement repairs existing refusals, not future failures or run history. */
+  resolveSecretErrors(connection: ConnectionId, name: string, target?: {
+    readonly execution: ExecutionRef; readonly runtimeId: string; readonly inputId: string
+  }): void {
+    for (const state of this.map.values()) {
+      if (state.ref.connection !== connection || (target !== undefined && state.key !== executionKey(target.execution))) continue
+      const resolved = new Set(state.resolvedSecretErrors)
+      for (const error of state.errors) {
+        if (rejectedSecretName(state, error) === name && (target === undefined ||
+          (error.data?.['runtimeId'] === target.runtimeId && error.runtime?.hints?.some((hint) =>
+            hint.code === 'secret-rejected' && hint.inputId === target.inputId)))) resolved.add(error)
+      }
+      if (resolved.size !== (state.resolvedSecretErrors?.length ?? 0)) {
+        this.put({ ...state, resolvedSecretErrors: [...resolved] })
+      }
+    }
+  }
+
   /**
    * Record a locally submitted execution with its artifact. WS events for
    * this execution may have arrived BEFORE the /prompt response resolved
@@ -383,7 +448,7 @@ export class ExecutionStore {
     ref: ExecutionRef,
     artifact: CompileArtifact,
     now: number = Date.now(),
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
   ): void {
     const key = executionKey(ref)
     // A fresh local submission is a new, confirmed run - never late chatter.
@@ -391,7 +456,8 @@ export class ExecutionStore {
     this.unconfirmed.delete(key)
     const existing = this.map.get(key)
     if (existing) {
-      this.put({ ...existing, artifact, ...identity })
+      const state = { ...existing, artifact, ...identity }
+      this.put({ ...state, errors: state.errors.map((error) => namedSecretError(state, error)) })
       return
     }
     // A fresh entry must not inherit a loss verdict left by an evicted
@@ -434,13 +500,16 @@ export class ExecutionStore {
     readonly outputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
     readonly artifacts: readonly ExecutionArtifact[]
     readonly submittedBy?: ExecutionSubmitter
+    readonly automaticValues?: readonly AutomaticValueRecord[]
     readonly jobRef: string
     readonly sourceDocument: string
+    readonly workflowName?: string
     readonly queuedAt: number
     readonly endedAt: number
   }): void {
     const key = executionKey(state.ref)
     if (!this.canRestoreCompleted(state.ref)) return
+    const previous = this.get(state.ref)
     this.recentlyEvicted.delete(key)
     this.unconfirmed.delete(key)
     this.provisionallyLost.delete(key)
@@ -458,12 +527,17 @@ export class ExecutionStore {
       artifactsHydrated: true,
       previews: {},
       activities: [],
-      logs: [],
-      logsDropped: 0,
+      logs: previous?.logs ?? [],
+      logsDropped: previous?.logsDropped ?? 0,
+      ...(previous?.logRewriteIds === undefined ? {} : { logRewriteIds: previous.logRewriteIds }),
+      ...(previous?.progressReports === undefined ? {} : { progressReports: previous.progressReports }),
+      ...(previous?.warnings === undefined ? {} : { warnings: previous.warnings }),
       errors: [],
       ...(state.submittedBy === undefined ? {} : { submittedBy: state.submittedBy }),
+      ...(state.automaticValues === undefined || state.automaticValues.length === 0 ? {} : { automaticValues: state.automaticValues }),
       jobRef: state.jobRef,
       sourceDocument: state.sourceDocument,
+      ...(state.workflowName === undefined ? {} : { workflowName: state.workflowName }),
       queuedAt: state.queuedAt,
       endedAt: state.endedAt,
     })
@@ -582,6 +656,24 @@ export class ExecutionStore {
         const nodes = event.snapshot
           ? mergeSnapshotNodes(state.nodes, event.nodes)
           : { ...state.nodes, ...liveNodes }
+        const progressReports = { ...state.progressReports }
+        for (const [nodeId, progress] of Object.entries(event.nodes)) {
+          const previous = progressReports[nodeId]
+          if (!event.snapshot && progress.report !== undefined) {
+            const first = previous === undefined || previous.endedAt !== undefined
+            progressReports[nodeId] = {
+              ...progress.report,
+              startedAt: first ? event.timestamp : previous.startedAt,
+              updatedAt: event.timestamp,
+              afterLogSeq: first ? state.logs.at(-1)?.seq ?? -1 : previous.afterLogSeq ?? -1,
+              ...(first
+                ? progress.report.step === undefined ? {} : { initialStep: progress.report.step }
+                : previous.initialStep === undefined ? {} : { initialStep: previous.initialStep }),
+            }
+          } else if (previous !== undefined && previous.endedAt === undefined && TERMINAL_NODE_STATES.has(nodes[nodeId]!.state)) {
+            progressReports[nodeId] = { ...previous, endedAt: event.timestamp }
+          }
+        }
         if (this.provisionallyLost.delete(state.key)) {
           // Live node progress disproves the provisional loss verdict just
           // like 'started' does (a resumed run's first event after a gap can
@@ -591,11 +683,12 @@ export class ExecutionStore {
             ...revived,
             status: 'running',
             nodes,
+            progressReports,
             errors: withoutLostDiagnostics(state.errors),
           })
           return
         }
-        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes })
+        this.put({ ...state, status: state.status === 'queued' ? 'running' : state.status, nodes, progressReports })
         return
       }
       case 'nodeBlocked':
@@ -702,6 +795,25 @@ export class ExecutionStore {
         return
       }
       case 'log': {
+        const rewriteKey = event.rewriteId === undefined ? undefined
+          : JSON.stringify([event.runtimeNodeId, event.origin, event.rewriteId])
+        const previous = rewriteKey === undefined ? undefined : state.logs.find((entry) => entry.rewriteId === event.rewriteId &&
+          entry.runtimeNodeId === event.runtimeNodeId && entry.origin === event.origin)
+        if (previous !== undefined) {
+          const newer = event.seq > (previous.updatedSeq ?? previous.seq)
+          const earlier = event.seq < previous.seq
+          if (!newer && !earlier) return
+          const replacement: ExecutionLogEntry = {
+            ...previous,
+            ...(newer ? { message: event.message, updatedSeq: event.seq } : {}),
+            ...(earlier ? { seq: event.seq, timestamp: event.emittedAt ?? event.timestamp } : {}),
+          }
+          const logs = state.logs.filter((entry) => entry !== previous)
+          const index = logInsertionIndex(logs, replacement.seq)
+          this.put({ ...state, logs: [...logs.slice(0, index), replacement, ...logs.slice(index)] })
+          return
+        }
+        if (rewriteKey !== undefined && state.logRewriteIds?.[rewriteKey]) return
         // The envelope seq identifies a record exactly, so a delivery whose
         // seq is already retained is a duplicate (a second window normalizing
         // the same wire event, a broadcast echo, or a replay of an applied
@@ -713,16 +825,32 @@ export class ExecutionStore {
         // were already tallied in logsDropped when they were evicted.
         const index = logInsertionIndex(state.logs, event.seq)
         if (index < 0) return
-        if (index === 0 && state.logs.length >= EXECUTION_LOG_CAP) return
         const entry: ExecutionLogEntry = {
           level: event.level,
           message: event.message,
+          ...(event.code === undefined ? {} : { code: event.code }),
           timestamp: event.emittedAt ?? event.timestamp,
           seq: event.seq,
           ...(event.runtimeNodeId !== undefined ? { runtimeNodeId: event.runtimeNodeId } : {}),
           ...(event.origin !== undefined ? { origin: event.origin } : {}),
           ...(event.logger !== undefined ? { logger: event.logger } : {}),
           ...(event.pythonLevel !== undefined ? { pythonLevel: event.pythonLevel } : {}),
+          ...(event.rewriteId === undefined ? {} : { rewriteId: event.rewriteId, updatedSeq: event.seq }),
+        }
+        const logRewriteIds = rewriteKey === undefined ? state.logRewriteIds
+          : Object.fromEntries([...Object.entries(state.logRewriteIds ?? {}), [rewriteKey, true as const]].slice(-EXECUTION_LOG_CAP * 2))
+        const previousWarning = state.warnings?.find((warning) => warning.runtimeNodeId === entry.runtimeNodeId && warning.code === entry.code)
+        const warnings = event.level === 'warning' && event.code !== undefined && event.origin === undefined && event.runtimeNodeId !== undefined &&
+          (previousWarning === undefined || previousWarning.seq < entry.seq)
+          ? [...(state.warnings ?? []).filter((warning) => warning !== previousWarning), entry].slice(-EXECUTION_LOG_CAP)
+          : state.warnings
+        if (index === 0 && state.logs.length >= EXECUTION_LOG_CAP) {
+          if (warnings !== state.warnings || logRewriteIds !== state.logRewriteIds) this.put({
+            ...state,
+            ...(warnings === undefined ? {} : { warnings }),
+            ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
+          })
+          return
         }
         const inserted = [...state.logs.slice(0, index), entry, ...state.logs.slice(index)]
         const dropped = Math.max(0, inserted.length - EXECUTION_LOG_CAP)
@@ -730,6 +858,8 @@ export class ExecutionStore {
           ...state,
           logs: dropped > 0 ? inserted.slice(dropped) : inserted,
           logsDropped: state.logsDropped + dropped,
+          ...(logRewriteIds === undefined ? {} : { logRewriteIds }),
+          ...(warnings === undefined ? {} : { warnings }),
         })
         return
       }
@@ -747,7 +877,7 @@ export class ExecutionStore {
               ),
             }
           : { ...state.nodes }
-        const diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
+        let diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
           runtime: event.detail,
           anchor: {
             execution: event.execution,
@@ -755,6 +885,7 @@ export class ExecutionStore {
           },
           ...(event.runtimeNodeId ? { data: { runtimeId: event.runtimeNodeId } } : {}),
         })
+        diagnostic = namedSecretError(state, diagnostic)
         const base = this.provisionallyLost.delete(state.key)
           ? withoutLostDiagnostics(state.errors)
           : state.errors
@@ -823,11 +954,18 @@ export class ExecutionStore {
     this.put({ ...state, outputs: merged })
   }
 
-  /** Install the completed job's authoritative, already-decoded artifact list. */
+  /** Install the terminal job's authoritative, already-decoded artifact list. */
   hydrateArtifacts(ref: ExecutionRef, artifacts: readonly ExecutionArtifact[]): void {
     const state = this.map.get(executionKey(ref))
     if (!state) return
     this.put({ ...state, artifacts: [...artifacts], artifactsHydrated: true })
+  }
+
+  /** Attach what the run's automatic fields used, from its persisted record. */
+  hydrateAutomaticValues(ref: ExecutionRef, automaticValues: readonly AutomaticValueRecord[]): void {
+    const state = this.map.get(executionKey(ref))
+    if (!state) return
+    this.put({ ...state, automaticValues })
   }
 
   /** Attach the server-authenticated principal that submitted this job. */

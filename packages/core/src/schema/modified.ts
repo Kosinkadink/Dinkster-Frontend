@@ -11,7 +11,8 @@
  *
  * Eligibility (what "resettable" means):
  * - widget-backed inputs rendered as widgets (forceInput = socket, excluded);
- * - the widget declares a schema default (no default = nothing to reset);
+ * - a default is available (explicit schema defaults unless the caller
+ *   supplies the editor's effective defaults);
  * - controller-slotted widgets (control_after_generate / _refresh) are
  *   EXCLUDED: their values advance by design on every queue, so comparing
  *   them to the default is permanent noise, not signal;
@@ -24,6 +25,7 @@
 
 import { canonicalJson } from '../compile/hash.js'
 import type { Json } from '../format/document.js'
+import type { WidgetSpec } from './model.js'
 import {
   materializeFramesOf,
   valueKeyOf,
@@ -35,8 +37,12 @@ export interface ResettableWidget {
   readonly item: ElaboratedInput
   /** node.values key (valueKeyOf) - the reset write target. */
   readonly valueKey: string
-  /** The live schema default - the reset write value. */
-  readonly defaultValue: Json
+  /**
+   * The live schema default - the reset write value. Absent on a field that
+   * declares `automatic`: reset removes its stored value, so it follows its
+   * formula or lookup again.
+   */
+  readonly defaultValue?: Json
   /** Stored value differs (canonical JSON) from the live default. */
   readonly modified: boolean
 }
@@ -53,6 +59,7 @@ const jsonEquals = (a: Json | undefined, b: Json | undefined): boolean =>
 export function resettableWidgetsOf(
   elaborated: ElaboratedInterface,
   values: Readonly<Record<string, Json>>,
+  getDefault: (widget: WidgetSpec) => Json | undefined = (widget) => widget.default as Json | undefined,
 ): readonly ResettableWidget[] {
   const out: ResettableWidget[] = []
   for (const item of elaborated.items) {
@@ -60,14 +67,19 @@ export function resettableWidgetsOf(
     const widget = item.spec.widget
     if (widget === undefined || item.spec.forceInput === true) continue
     if (item.origin.kind === 'selector') continue
-    if (widget.default === undefined || widget.controller !== undefined) continue
+    const defaultValue = getDefault(widget)
+    if (defaultValue === undefined || widget.controller !== undefined) continue
     const ghost =
       (item.origin.kind === 'member' && item.origin.ghost === true) ||
       item.ancestry?.some((a) => a.ghost) === true
     if (ghost || materializeFramesOf(elaborated.items, item) !== undefined) continue
     const valueKey = valueKeyOf(item)
     const stored = values[valueKey]
-    const defaultValue = widget.default as Json
+    if (item.spec.automatic !== undefined) {
+      // Any stored value fixes an automatic field, even one equal to the default.
+      out.push({ item, valueKey, modified: stored !== undefined })
+      continue
+    }
     out.push({
       item,
       valueKey,

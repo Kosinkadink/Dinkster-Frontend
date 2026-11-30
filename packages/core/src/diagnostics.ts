@@ -48,6 +48,7 @@ export interface RuntimeErrorHint {
   readonly code: string
   readonly message: string
   readonly suggestion?: string
+  readonly inputId?: string
 }
 
 /** Runtime error payload preserved verbatim from the server. */
@@ -82,6 +83,8 @@ export interface Diagnostic {
   readonly code: string
   /** Human-readable message. */
   readonly message: string
+  /** Canonical identities retained when the visible message uses presentation names. */
+  readonly accessibleDescription?: string
   /**
    * This condition prevents execution even when its severity is deliberately
    * non-error (for example, a required API input that the backend will
@@ -91,6 +94,8 @@ export interface Diagnostic {
   readonly blocksExecution?: true
   /** Ephemeral presentation hints; never part of the workflow document. */
   readonly refs?: readonly DiagnosticRef[]
+  /** Label for a required field the node hides; not diagnostic detail data. */
+  readonly hiddenRequiredField?: string
   readonly anchor?: DiagnosticAnchor
   readonly runtime?: RuntimeErrorDetail
   /** Extra structured data for tooling; must be JSON-serializable. */
@@ -102,7 +107,7 @@ export const diag = (
   origin: DiagnosticOrigin,
   code: string,
   message: string,
-  rest?: Partial<Pick<Diagnostic, 'blocksExecution' | 'refs' | 'anchor' | 'runtime' | 'data'>>,
+  rest?: Partial<Pick<Diagnostic, 'accessibleDescription' | 'blocksExecution' | 'refs' | 'hiddenRequiredField' | 'anchor' | 'runtime' | 'data'>>,
 ): Diagnostic => ({ severity, origin, code, message, ...rest })
 
 /** Error severity always blocks; selected non-errors opt in explicitly. */

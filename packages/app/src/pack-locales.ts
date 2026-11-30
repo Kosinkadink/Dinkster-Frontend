@@ -2,8 +2,9 @@ import type { SchemaRegistry } from '@dinkster/client'
 import {
   schemaForEditorRole,
   type InputSpec,
-  type InterfaceItem,
   type NodeSchema,
+  type OptionRow,
+  type OutputSpec,
   type PackInfo,
   type WidgetSpec,
 } from '@dinkster/core'
@@ -19,6 +20,7 @@ export interface PackLocaleNode {
   readonly inputs?: Readonly<Record<string, PackLocalePort>>
   readonly outputs?: Readonly<Record<string, PackLocalePort>>
   readonly combos?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  readonly messages?: Readonly<Record<string, string>>
 }
 
 export interface PackLocaleCatalog {
@@ -88,12 +90,18 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
 
   const nodes = decodeTable(root['nodes'], 'catalog.nodes', (value, where): PackLocaleNode => {
     const node = asRecord(value, where)
-    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos'], where)
+    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos', 'messages'], where)
     if (Object.keys(node).length === 0) throw new Error(`${where} must be non-empty`)
     const displayName = optionalText(node['displayName'], `${where}.displayName`)
     const description = optionalText(node['description'], `${where}.description`)
     const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort)
     const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort)
+    const messages = node['messages'] === undefined ? undefined : Object.fromEntries(
+      Object.entries(asRecord(node['messages'], `${where}.messages`)).map(([source, translation]) => {
+        text(source, `${where}.messages key`)
+        return [source, text(translation, `${where}.messages.${source}`)]
+      }),
+    )
     const combos = decodeTable(node['combos'], `${where}.combos`, (value, comboWhere) => {
       const options = asRecord(value, comboWhere)
       if (Object.keys(options).length === 0) throw new Error(`${comboWhere} must be non-empty`)
@@ -108,6 +116,7 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
       ...(inputs !== undefined ? { inputs } : {}),
       ...(outputs !== undefined ? { outputs } : {}),
       ...(combos !== undefined ? { combos } : {}),
+      ...(messages !== undefined ? { messages } : {}),
     }
   })
 
@@ -209,35 +218,11 @@ const translatedInput = (
 ): InputSpec => {
   const port = portFor(input.id)
   const widget = translatedWidget(input.widget, (value) => comboLabelFor(input.id, value))
-  const dynamic = input.dynamic
-  const translatedDynamic = dynamic?.kind === 'dynamicCombo'
-    ? {
-        ...dynamic,
-        options: dynamic.options.map((option) => ({
-          ...option,
-          inputs: option.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-        })),
-      }
-    : dynamic?.kind === 'dynamicSlot'
-      ? {
-          ...dynamic,
-          inputs: dynamic.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-          ...(dynamic.variants !== undefined ? {
-            variants: dynamic.variants.map((variant) => ({
-              ...variant,
-              inputs: variant.inputs.map((nested) => translatedInput(nested, portFor, comboLabelFor)),
-            })),
-          } : {}),
-        }
-      : dynamic?.kind === 'autogrow'
-        ? { ...dynamic, template: dynamic.template.map((nested) => translatedInput(nested, portFor, comboLabelFor)) }
-        : undefined
   return {
     ...input,
     ...(port?.displayName !== undefined ? { displayName: port.displayName } : {}),
     ...(port?.doc !== undefined ? { tooltip: port.doc } : {}),
     ...(widget === undefined ? {} : { widget }),
-    ...(translatedDynamic === undefined ? {} : { dynamic: translatedDynamic }),
   }
 }
 
@@ -246,6 +231,10 @@ const translateSchema = (
   catalogs: readonly PackLocaleCatalog[],
 ): NodeSchema => {
   const nodeFor = (catalog: PackLocaleCatalog) => catalog.nodes?.[schema.type]
+  const messageFor = (source: string): string => first(catalogs, (catalog) => {
+    const messages = nodeFor(catalog)?.messages
+    return messages !== undefined && Object.hasOwn(messages, source) ? messages[source] : undefined
+  }) ?? source
   const portFor = (direction: 'inputs' | 'outputs', id: string): PackLocalePort | undefined => {
     const displayName = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.displayName)
     const doc = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.doc)
@@ -258,14 +247,50 @@ const translateSchema = (
   }
   const comboLabelFor = (id: string, value: string): string | undefined =>
     first(catalogs, (catalog) => nodeFor(catalog)?.combos?.[id]?.[value])
-  const items = schema.items.map((item): InterfaceItem => {
-    if (item.kind === 'input') return translatedInput(item, (id) => portFor('inputs', id), comboLabelFor)
-    if (item.kind !== 'output') return item
-    const port = portFor('outputs', item.id)
+  const translatedOutput = (output: OutputSpec): OutputSpec => {
+    const port = portFor('outputs', output.id)
     return {
-      ...item,
+      ...output,
       ...(port?.displayName !== undefined ? { displayName: port.displayName } : {}),
       ...(port?.doc !== undefined ? { tooltip: port.doc } : {}),
+    }
+  }
+  const translatedPort = <T extends InputSpec | OutputSpec>(row: T): T =>
+    (row.kind === 'input' ? translatedInput(row, (id) => portFor('inputs', id), comboLabelFor) : translatedOutput(row as OutputSpec)) as T
+  // Ports are looked up by their own id at any depth of the body.
+  const translatedRows = <T extends OptionRow>(rows: readonly T[]): T[] => rows.map((row): T => {
+    switch (row.kind) {
+      case 'input':
+      case 'output':
+        return translatedPort(row) as T
+      case 'section':
+        return { ...row, rows: translatedRows(row.rows) }
+      case 'row':
+        return { ...row, rows: translatedRows(row.rows) }
+      case 'group':
+        return {
+          ...row,
+          ...(row.value !== undefined ? { value: translatedPort(row.value) } : {}),
+          ...(row.member !== undefined ? { member: translatedRows(row.member) } : {}),
+        }
+      case 'choice':
+        return {
+          ...row,
+          shared: translatedRows(row.shared),
+          options: row.options.map((option) => ({ ...option, rows: translatedRows(option.rows) })),
+        }
+      case 'typeChoice':
+        return {
+          ...row,
+          rows: translatedRows(row.rows),
+          ...(row.variants !== undefined
+            ? { variants: row.variants.map((variant) => ({ ...variant, rows: translatedRows(variant.rows) })) }
+            : {}),
+        }
+      case 'described':
+        return { ...row, kinds: row.kinds.map(translatedPort) }
+      default:
+        return row
     }
   })
   const description = first(catalogs, (catalog) => nodeFor(catalog)?.description)
@@ -275,7 +300,12 @@ const translateSchema = (
     ...schema,
     displayName: first(catalogs, (catalog) => nodeFor(catalog)?.displayName) ?? schema.displayName,
     ...(description !== undefined ? { description } : {}),
-    items,
+    body: translatedRows(schema.body),
+    ...(schema.validate === undefined ? {} : { validate: schema.validate.map((rule) => ({
+      ...rule,
+      message: messageFor(rule.message),
+      ...(rule.fixLabel === undefined ? {} : { fixLabel: messageFor(rule.fixLabel) }),
+    })) }),
     ...(searchTerms.length > 0 ? { searchTerms } : {}),
   }
 }
@@ -316,7 +346,9 @@ export function overlayPackLocales(
       const resolved = registry.resolve(type)
       return resolved === undefined ? undefined : schemas.get(resolved.type)
     }, {
+      typeAcceptance: () => registry.resolve.typeAcceptance?.(),
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+      ...(registry.typeDisplayNames === undefined ? {} : { typeDisplayNames: registry.typeDisplayNames }),
     }),
   }
 }

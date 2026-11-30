@@ -246,7 +246,7 @@ describe('encode/decode read boundary (FR11)', () => {
 describe('DockLayout persistence', () => {
   it('drops removed core panels without moving surviving core or extension panels', () => {
     const raw = JSON.stringify({ v: 2, zones: {
-      left: { sections: [{ tabs: ['context', 'library', 'pack.tools'], activeTab: 'context' }], split: 0.5, open: true },
+      left: { sections: [{ tabs: ['context', 'learn', 'library', 'pack.tools'], activeTab: 'learn' }], split: 0.5, open: true },
       right: { sections: [{ tabs: ['queue', 'outputs', 'problems'], activeTab: 'outputs' }], split: 0.5, open: true },
       bottom: { sections: [{ tabs: ['execution-log', 'logs'], activeTab: 'execution-log' }], split: 0.5, open: true },
     } })

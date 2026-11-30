@@ -88,13 +88,14 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'text-completion-proof', schemaWire: 1 },
+    dinkster: { version: 'text-completion-proof', schemaWire: 2 },
     packs: {},
     nodes: {},
   } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ status: 502, body: 'no v1 backend' }))
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)
   // Ownership admission cannot cross a connection lifetime change.
@@ -135,7 +136,7 @@ test.beforeEach(async ({ page }) => {
         category: 'utilities/primitive',
         source: 'v3',
         isOutputNode: false,
-        items: [textInput(false)],
+        body: [textInput(false)],
       },
       {
         type: 'dinkster.string_multiline',
@@ -144,7 +145,7 @@ test.beforeEach(async ({ page }) => {
         source: 'v3',
         isOutputNode: false,
         searchVisibility: 'hidden',
-        items: [textInput(true)],
+        body: [textInput(true)],
       },
     ])
     return await window.__dinksterTest!.app.openDocument({
@@ -179,8 +180,8 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   const palette = page.getByTestId('node-palette')
   await expect(palette).toBeVisible()
   await page.getByTestId('palette-search').fill('Text')
-  await expect(palette.locator('[data-node-type="dinkster.string"]')).toHaveCount(1)
-  await expect(palette.locator('[data-node-type="dinkster.string_multiline"]')).toHaveCount(0)
+  await expect(palette.locator('[data-key="entry:dinkster.string"]')).toHaveCount(1)
+  await expect(palette.locator('[data-key="entry:dinkster.string_multiline"]')).toHaveCount(0)
   await page.screenshot({
     path: `${TEXT_WIDGET_PROOF_DIR}/01-consolidated-text-picker.png`,
     animations: 'disabled',
@@ -190,11 +191,15 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   const singlePoint = await textRow(page)
   await page.mouse.click(singlePoint.x, singlePoint.y)
   const compactEditor = page.getByTestId('widget-editor')
-  await expect(compactEditor).toHaveAttribute('data-editor-surface', 'popover')
+  await expect(compactEditor).toHaveAttribute('data-editor-surface', 'in-row')
   await expect(compactEditor.locator('input')).toBeVisible()
+  await expect(compactEditor.locator('input')).toHaveAttribute('spellcheck', 'false')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
+  await expect(compactEditor.locator('input')).toHaveJSProperty('spellcheck', false)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
   await expect(compactEditor.locator('textarea')).toHaveCount(0)
   await page.screenshot({
-    path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-compact-popover.png`,
+    path: `${TEXT_WIDGET_PROOF_DIR}/02-single-line-in-row.png`,
     animations: 'disabled',
   })
   await page.keyboard.press('Escape')
@@ -225,6 +230,14 @@ test('ordinary Text uses a compact editor and switches views only from its conte
     }
   })).toEqual({ value: '', view: 'multiline' })
 
+  const fullBox = await openEditor(page)
+  await expect(fullBox).toHaveAttribute('spellcheck', 'true')
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', false))
+  await expect(fullBox).toHaveJSProperty('spellcheck', false)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.textSpellcheck', true))
+  await expect(fullBox).toHaveJSProperty('spellcheck', true)
+  await page.keyboard.press('Escape')
+
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() => {
     const row = window.__dinksterTest!.renderer!.getScene().nodes[0]!.layout.rows.find((candidate) => candidate.kind === 'widget')!
@@ -253,7 +266,7 @@ test('Math Expression saves invalid text and reports the error in its accessible
         kind: 'expression', precision: 'bounded',
         tolerance: { relative: 1e-12 }, grammarVersion: 1,
       },
-      items: [
+      body: [
         {
           kind: 'input', id: 'expression',
           type: { kind: 'concrete', name: 'STRING' }, optional: false,
@@ -264,17 +277,14 @@ test('Math Expression saves invalid text and reports the error in its accessible
                 { value: 'sin', label: 'sin()', insertText: 'sin(', detail: 'Function', kind: 'identifier' },
                 { value: '+', label: '+', insertText: '+', detail: 'Operator', kind: 'operator' },
               ],
-              inputFamilies: ['values'],
             },
           },
         },
         {
-          kind: 'input', id: 'values', type: { kind: 'wildcard' }, optional: false,
-          dynamic: {
-            kind: 'autogrow',
-            template: [{ kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false }],
-            naming: { kind: 'names', names: 'abcdefghijklmnopqrstuvwxyz'.split(''), min: 1 },
-          },
+          kind: 'group', id: 'values',
+          value: { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false },
+          keys: { kind: 'named', names: 'abcdefghijklmnopqrstuvwxyz'.split('') },
+          grows: 'link', minMembers: 1,
         },
         { kind: 'output', id: 'float', type: { kind: 'concrete', name: 'FLOAT' } },
         { kind: 'output', id: 'int', type: { kind: 'concrete', name: 'INT' } },
@@ -302,6 +312,7 @@ test('Math Expression saves invalid text and reports the error in its accessible
   const textarea = editor.locator('textarea')
   const suggestions = page.getByTestId('suggestion-surface')
 
+  await expect(textarea).toHaveAttribute('spellcheck', 'false')
   await textarea.fill('s')
   await expect(suggestions.getByRole('option')).toContainText('sin()')
   await expect(suggestions.getByRole('option')).toContainText('Function')
@@ -312,12 +323,6 @@ test('Math Expression saves invalid text and reports the error in its accessible
   await textarea.press('Enter')
   await expect(textarea).toHaveValue('sin(')
   await expect(page.getByRole('alert')).toHaveCount(0)
-
-  await textarea.fill('b')
-  await expect(suggestions.getByRole('option')).toContainText('b')
-  await expect(suggestions.getByRole('option')).toContainText('Input')
-  await suggestions.getByRole('option').click()
-  await expect(textarea).toHaveValue('b')
 
   await textarea.fill('a +')
   await expect(textarea).not.toHaveAttribute('aria-invalid', 'true')

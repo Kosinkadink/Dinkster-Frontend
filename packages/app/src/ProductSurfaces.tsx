@@ -1,4 +1,5 @@
 import { Show, type JSX } from 'solid-js'
+import { ProductPanelMessage } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
   readonly title: JSX.Element
@@ -26,12 +27,11 @@ export function ProductPanelHeader(props: {
   )
 }
 
-export type ProductEmptyStateTone = 'empty' | 'loading' | 'error'
+export type ProductEmptyStateTone = 'empty' | 'loading' | 'warning' | 'error'
 
 export function ProductEmptyState(props: {
   readonly title: JSX.Element
   readonly hint?: JSX.Element
-  readonly icon?: JSX.Element
   readonly action?: JSX.Element
   readonly tone?: ProductEmptyStateTone
   readonly class?: string
@@ -42,28 +42,10 @@ export function ProductEmptyState(props: {
     <div
       class={`product-empty-state${props.class ? ` ${props.class}` : ''}`}
       data-tone={tone()}
-      data-testid={props.testId}
-      role={
-        tone() === 'error'
-          ? 'alert'
-          : tone() === 'loading'
-            ? 'status'
-            : undefined
-      }
-      aria-live={tone() === 'loading' ? 'polite' : undefined}
     >
-      <Show when={props.icon !== undefined}>
-        <span class="product-empty-state-icon" aria-hidden="true">
-          {props.icon}
-        </span>
-      </Show>
-      <strong>{props.title}</strong>
-      <Show when={props.hint !== undefined}>
-        <span class="product-empty-state-hint">{props.hint}</span>
-      </Show>
-      <Show when={props.action !== undefined}>
-        <div class="product-empty-state-action">{props.action}</div>
-      </Show>
+      <ProductPanelMessage tone={props.tone === 'empty' ? undefined : props.tone}
+        testId={props.testId} message={<>{props.title}<Show when={props.hint !== undefined}>{' '}{props.hint}</Show></>}
+        action={props.action} />
     </div>
   )
 }

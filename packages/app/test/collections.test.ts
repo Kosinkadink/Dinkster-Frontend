@@ -11,12 +11,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { asPromptId, DINKSTER_SCHEMA_WIRE_VERSION, executionKey, type DinksterNodesPayload, type ExecutionRef } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { AppState } from '../src/app-state.js'
-import { historySource, packsSource, readCollectionViewMode, safeLocalStorage, templateAssetLines, writeCollectionViewMode } from '../src/collections.js';
+import { historySource, packsSource, readCollectionViewMode, safeLocalStorage, templateAssetLines, templatesSource, writeCollectionViewMode } from '../src/collections.js';
 (globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
 const nodesPayload: DinksterNodesPayload = {
   schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
-  dinkster: { version: '0.9.0', schemaWire: 1 },
+  dinkster: { version: '0.9.0', schemaWire: 2 },
   packs: {
     core: { displayName: 'Dinkster Core', version: '1.2.0' },
     'vhs.video': {
@@ -32,9 +32,9 @@ const nodesPayload: DinksterNodesPayload = {
     'dev.local': { displayName: 'Scratch Pack', source: 'local:/home/u/pack' },
   },
   nodes: {
-    'std.a': { displayName: 'A', pack: 'core', signature: 's1', interface: [] },
-    'std.b': { displayName: 'B', pack: 'core', signature: 's2', interface: [] },
-    'vhs.load': { displayName: 'Load Video', pack: 'vhs.video', signature: 's3', interface: [] },
+    'std.a': { displayName: 'A', pack: 'core', signature: 's1', body: [] },
+    'std.b': { displayName: 'B', pack: 'core', signature: 's2', body: [] },
+    'vhs.load': { displayName: 'Load Video', pack: 'vhs.video', signature: 's3', body: [] },
   },
 }
 
@@ -93,17 +93,17 @@ describe('packsSource', () => {
     loadDinksterSchemas()
     const page = await packsSource(app).page({ query: '', limit: 10 })
     // Unfiltered browse is title-sorted.
-    expect(page.items.map((e) => e.id)).toEqual(['core', 'dev.local', 'vhs.video'])
-    expect(page.total).toBe(3)
+    expect(page.items.map((e) => e.id)).toEqual(['core', 'vhs.video'])
+    expect(page.total).toBe(2)
 
     const core = page.items[0]!
     expect(core.title).toBe('Dinkster Core')
-    expect(core.subtitle).toBe('core')
-    expect(core.badges).toEqual(['v1.2.0', '2 nodes'])
+    expect(core.subtitle).toBeUndefined()
+    expect(core.badges).toBeUndefined()
     expect(core.thumbUrl).toBeUndefined()
 
-    const vhs = page.items[2]!
-    expect(vhs.badges).toEqual(['VHS', 'v3.1.4', 'registry', '1 node', '1 asset'])
+    const vhs = page.items[1]!
+    expect(vhs.badges).toBeUndefined()
     expect(vhs.thumbUrl).toBeUndefined()
     expect(vhs.thumbRender).toBeDefined()
     const icon = vi.spyOn(app.backends.get()[0]!.connection, 'fetchPackIcon').mockResolvedValue(new Blob(['icon pixels']))
@@ -113,13 +113,9 @@ describe('packsSource', () => {
     abort.abort()
     expect(resolveObjectURL(iconUrl)).toBeUndefined()
     icon.mockRestore()
-    expect(vhs.details).toContainEqual({ label: 'backend', text: app.backends.get()[0]!.label })
     expect(vhs.details).toContainEqual({ label: 'publisher', text: 'kosinkadink' })
-    expect(vhs.details).toContainEqual({ label: 'digest', text: 'sha256:' + 'b'.repeat(64) })
-    expect(vhs.details).toContainEqual({ label: 'asset: Video VAE', text: 'model/vae - 1.5 MiB' })
-
-    const dev = page.items[1]!
-    expect(dev.badges).toEqual(['local', '0 nodes'])
+    expect(JSON.parse(vhs.diagnostics!)).toMatchObject({ artifactDigest: 'sha256:' + 'b'.repeat(64), backend: app.backends.get()[0]!.label })
+    expect(vhs.details).toContainEqual({ label: 'asset: Video VAE', text: 'model/vae - 1.5 MB' })
   })
 
   it('ranks the whole corpus for a query, not a loaded page', async () => {
@@ -134,7 +130,7 @@ describe('packsSource', () => {
     const source = packsSource(app)
     expect((await source.page({ query: '', limit: 10 })).items).toEqual([])
     loadDinksterSchemas()
-    expect((await source.page({ query: '', limit: 10 })).items).toHaveLength(3)
+    expect((await source.page({ query: '', limit: 10 })).items).toHaveLength(2)
   })
 })
 
@@ -143,12 +139,46 @@ describe('templateAssetLines', () => {
     loadDinksterSchemas()
     expect(templateAssetLines({
       pack: 'vhs.video', id: 'starter', name: 'Starter', digest: 'sha256:x', assets: ['vae', 'missing-id'],
-    }, app.backends.get()[0])).toEqual(['Video VAE - model/vae - 1.5 MiB', 'missing-id'])
+    }, app.backends.get()[0])).toEqual(['Video VAE - model/vae - 1.5 MB', 'missing-id'])
+  })
+
+  it('keeps model names intact and counts overlapping model and asset requirements once', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      ...nodesPayload,
+      packs: {
+        native: { displayName: 'Native', assets: [
+          { id: 'vae', name: 'Video - VAE', digest: 'blake3:vae', size: 1572864 },
+          { id: 'dit', name: 'Video DiT', digest: 'blake3:dit', size: 5242880 },
+        ] },
+      },
+    }))
+    vi.spyOn(backend.connection, 'listTemplates').mockResolvedValue({ templates: [{
+      pack: 'native', id: 'starter', name: 'Video starter', digest: 'sha256:a',
+      tags: ['video'], models: ['Video - VAE', 'unknown-size'], assets: ['vae', 'dit', 'undeclared'],
+    }] })
+    vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
+      query, candidates: query === 'Video - VAE'
+        ? [{ digest: 'blake3:vae', name: query, confidence: 'name', held: true }]
+        : [],
+    })))
+    const page = await templatesSource(app).page({ query: 'video', limit: 10 })
+    expect(page.items[0]?.details?.filter((item) => item.label === 'model missing').map((item) => item.text))
+      .toEqual(['unknown-size', 'Video DiT', 'undeclared'])
+    expect(page.items[0]?.ref).toMatchObject({
+      template: { tags: ['video'] },
+      models: [
+        { name: 'Video - VAE', here: true, size: 1572864 },
+        { name: 'unknown-size', here: false },
+        { name: 'Video DiT', here: false, size: 5242880 },
+        { name: 'undeclared', here: false },
+      ],
+    })
   })
 })
 
 describe('historySource', () => {
-  it('lists executions newest-first with status badges and key ids', async () => {
+  it('lists executions newest-first with state and keeps diagnostic values off screen', async () => {
     const first = runRef('p-early')
     const second = runRef('p-late')
     app.store.apply({ kind: 'started', execution: first, timestamp: 1000 })
@@ -163,17 +193,21 @@ describe('historySource', () => {
 
     const page = await historySource(app).page({ query: '', limit: 10 })
     expect(page.items.map((e) => e.id)).toEqual([executionKey(second), executionKey(first)])
-    expect(page.items[0]!.badges).toContain('running')
-    expect(page.items[1]!.badges).toContain('completed')
-    expect(page.items[1]!.subtitle).toContain('p-early')
-    expect(page.items[1]!.badges).toContain('External execution')
-    expect(page.items[1]!.badges).toContain('Snapshot unavailable')
-    expect(page.items[1]!.badges).not.toContain('Local snapshot')
-    expect(page.items[1]!.details).toContainEqual({ label: 'backend', text: app.connection.id })
-    expect(page.items[0]!.details).toContainEqual({ label: 'node sampler', text: 'running - Native - render-box' })
+    expect(page.items[0]!.subtitle).toMatch(/^Running, /)
+    expect(page.items[1]!.subtitle).toMatch(/^Completed, /)
+    expect(page.items[1]!.subtitle).not.toContain('p-early')
+    expect(page.items[1]!.badges).toBeUndefined()
+    expect(JSON.parse(page.items[0]!.diagnostics!)).toMatchObject({ nodes: { sampler: { worker: 'render-box' } } })
+    expect(page.items.every((entry) => entry.details?.every((detail) => detail.label !== 'nodes'))).toBe(true)
+
+    app.store.apply({ kind: 'nodeStates', execution: second, timestamp: 3500, nodes: {
+      sampler: { state: 'done' }, firstCache: { state: 'cached' }, secondCache: { state: 'cached' },
+    } })
+    const measured = await historySource(app).page({ query: '', limit: 10 })
+    expect(measured.items[0]!.details).toContainEqual({ label: 'nodes', text: '1 nodes ran, 2 from cache' })
   })
 
-  it('surfaces error counts as a badge', async () => {
+  it('shows failed state and keeps errors in the copied diagnostics', async () => {
     const ref = runRef('p-err')
     app.store.apply({ kind: 'started', execution: ref, timestamp: 1 })
     app.store.apply({
@@ -183,7 +217,8 @@ describe('historySource', () => {
       detail: { exceptionType: 'RuntimeError', exceptionMessage: 'boom', traceback: [] },
     })
     const page = await historySource(app).page({ query: '', limit: 10 })
-    expect(page.items[0]!.badges).toContain('1 error')
+    expect(page.items[0]!.subtitle).toMatch(/^Failed, /)
+    expect(JSON.parse(page.items[0]!.diagnostics!).errors).toHaveLength(1)
   })
 
   it('labels an entry admitted from mid-run chatter unconfirmed instead of queued', async () => {
@@ -198,12 +233,11 @@ describe('historySource', () => {
     })
     const page = await historySource(app).page({ query: '', limit: 10 })
     const row = page.items.find((item) => item.id === executionKey(phantom))!
-    expect(row.badges).toContain('unconfirmed')
-    expect(row.badges).not.toContain('queued')
-    expect(row.details).toContainEqual({ label: 'status', text: 'unconfirmed' })
+    expect(row.subtitle).toMatch(/^Unconfirmed, /)
+    expect(row.details).toContainEqual({ label: 'state', text: 'Unconfirmed' })
     // An observed run start confirms the entry and restores real status.
     app.store.apply({ kind: 'started', execution: phantom, timestamp: 2 })
     const after = await historySource(app).page({ query: '', limit: 10 })
-    expect(after.items.find((item) => item.id === executionKey(phantom))!.badges).toContain('running')
+    expect(after.items.find((item) => item.id === executionKey(phantom))!.subtitle).toMatch(/^Running, /)
   })
 })

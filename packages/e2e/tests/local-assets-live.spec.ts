@@ -23,7 +23,7 @@ async function openPicker(page: Page): Promise<void> {
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 
-test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ page, request }, info) => {
+test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ context, page, request }, info) => {
   const response = await request.post(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/assets?scope=local&name=workflow-presence-${Date.now()}.bin`, {
     headers: { 'Content-Type': 'application/octet-stream' }, data: Buffer.from('workflow presence fixture'),
   })
@@ -42,7 +42,7 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'WorkflowAssetPresence', displayName: 'Workflow asset presence', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+      body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
         widget: { widgetType: 'ASSET', kind: 'asset/file', options: {}, default: null } }],
     }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'workflow-asset-presence', root: 'g0',
@@ -62,13 +62,17 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
     .filter((entry) => entry.code === 'asset.availability.missing').map((entry) => entry.code))).toEqual(['asset.availability.missing'])
   await openRailPanel(page, 'Problems')
-  const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'is missing on' })
+  const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
   await expect(problem).toHaveCount(1)
   await expect(problem).toContainText(missing.name)
-  await expect(problem).toContainText('g0/absent/file [1]')
-  await problem.locator('summary').click()
-  await expect(problem).toContainText('Original workstation')
-  await expect(problem).toContainText('/recorded/location/workflow-presence.bin')
+  // Where the asset was recorded is bug-report detail: Copy details carries it, the line does not.
+  await expect(problem).not.toContainText('/recorded/location/workflow-presence.bin')
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await problem.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details' }).click()
+  const details = await page.evaluate(() => navigator.clipboard.readText())
+  expect(details).toContain('Original workstation')
+  expect(details).toContain('/recorded/location/workflow-presence.bin')
   for (const width of [1440, 600]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(problem).toBeVisible()
@@ -123,26 +127,24 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
       finishPlan = () => route.fulfill({ status: 503, json: { error: 'Requirements service unavailable' } })
     })
     await page.goto('/')
-    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.schemaState.get().status)).toBe('ready')
     await waitForWorkspaceReady(page)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.schemaState.get().status)).toBe('ready')
     await page.evaluate(async (state) => {
       const app = window.__dinksterTest!.app
       const assetType = { kind: 'concrete', name: 'ASSET' } as const
-      const file = { kind: 'input', id: 'file#name', type: assetType, optional: false,
+      const file = { kind: 'input', id: 'file', type: assetType, optional: false,
         widget: { widgetType: 'ASSET', kind: 'asset/file', options: {}, default: null } } as const
       app.registerSchemas([{
         type: 'UnavailableAssetInput', displayName: 'Unavailable asset input', category: 'test', source: 'v3', isOutputNode: false,
-        items: state === 'retired' ? [] : [{
-          kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'STRING' }, optional: true,
-          dynamic: { kind: 'dynamicCombo', defaultOption: 'empty', options: [
-            { key: 'empty', inputs: [] }, { key: 'file', inputs: [file] },
-          ] },
+        body: state === 'retired' ? [] : [{
+          kind: 'choice', id: 'choice', required: true, default: 'empty', shared: [],
+          options: [{ key: 'empty', rows: [] }, { key: 'file', rows: [file] }],
         }],
       }, {
         type: 'AssetInputProducer', displayName: 'Asset input producer', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'output', id: 'out', type: assetType }],
+        body: [{ kind: 'output', id: 'out', type: assetType }],
       }])
-      const key = state === 'retired' ? 'file#name' : 'choice.[file].file%23name'
+      const key = state === 'retired' ? 'file' : 'choice.file'
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: `unavailable-asset-${state}`, root: 'g0',
         graphs: { g0: { id: 'g0', name: 'root', nodes: {
           target: { id: 'target', type: 'UnavailableAssetInput', values: { [key]: {
@@ -151,7 +153,7 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
           } }, ...(state === 'retired' ? {} : { dynamic: { choice: { selected: state === 'linked' ? 'file' : 'empty' } } }) },
           source: { id: 'source', type: 'AssetInputProducer', values: {} },
         }, links: state === 'linked' ? {
-          wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'target', port: 'choice.[file].file#name' } },
+          wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'target', port: 'choice.file' } },
         } : {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
         view: { graphs: { g0: { nodes: {
           target: { position: { x: 400, y: 200 } }, source: { position: { x: 80, y: 200 } },
@@ -162,17 +164,16 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
     if (state === 'linked') {
       const row = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
         .find((node) => node.id === 'target')!.layout.rows.find((row) => row.kind === 'widget' && row.inputId !== 'choice'))
-      expect(row!.inputId).toBe('choice.[file].file%23name')
+      expect(row!.inputId).toBe('choice.file')
     }
     await openRailPanel(page, 'Problems')
-    const problem = page.getByTestId('problems-panel').locator('details.problem', { hasText: 'is missing on' })
+    const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
     if (state === 'inactive') await expect.poll(() => finishPlan !== undefined).toBe(true)
-    await problem.locator('summary').click()
     if (state === 'inactive') {
       await finishPlan!()
-      await expect(page.getByTestId('problems-panel')).toContainText('workflow.requirementsUnavailable')
-      await expect(problem).toHaveJSProperty('open', true)
+      await expect(page.getByTestId('problems-panel')).toContainText('Workflow requirement plan unavailable.')
+      await expect(problem).toHaveCount(1)
     }
     await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
     await expect(page.getByTestId('gesture-refusal-toast')).toContainText('This stored asset has no editable ASSET row')
@@ -235,7 +236,7 @@ for (const fixture of [
       const app = window.__dinksterTest!.app
       app.registerSchemas([{
         type: 'LocalCatalogProof', displayName: 'Local catalog proof', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+        body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', kind, options: { accept: [mime] }, default: null } }],
       }])
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'local-catalog-proof', root: 'g0',
