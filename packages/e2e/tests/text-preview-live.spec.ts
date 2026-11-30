@@ -47,10 +47,15 @@ test('completed text previews preserve exact strings after running and reloading
     }, 'Text previews')
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     await app.enableWorkspaceAuthority()
-    app.settings.set('execution.mirrorPreviews', false)
+    app.settings.set('execution.mirrorPreviews', true)
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.9 })
   }, expected)
   await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return ['decimal', 'numeric', 'json'].map((id) => renderer.getNodeOutputTexts()[id]?.text ?? null)
+  })).toEqual([null, expected.numeric, expected.json])
+  await page.screenshot({ path: testInfo.outputPath('before-run-text-previews.png') })
   await page.getByTestId('queue-button').click()
   await expect.poll(() => page.evaluate(() =>
     [...window.__dinksterTest!.app.store.executions.get().values()].map((run) => run.status),
@@ -61,7 +66,6 @@ test('completed text previews preserve exact strings after running and reloading
     return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, run.nodes[id]?.outputs?.STRING?.value]))
   })
   expect(recorded).toEqual(expected)
-  await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
   const rendered = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, {
@@ -71,6 +75,7 @@ test('completed text previews preserve exact strings after running and reloading
   })
   const expectedRendered = Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, previewStatus: null }]))
   await expect.poll(rendered).toEqual(expectedRendered)
+  await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
   await page.reload()
   await waitForWorkspaceReady(page)
   await expect.poll(rendered).toEqual(expectedRendered)
