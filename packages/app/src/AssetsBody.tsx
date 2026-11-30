@@ -4,7 +4,7 @@ import type { CollectionPageRequest, CollectionSource, MessageParams } from '@di
 import { PageLoadError, ProductIconButton, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { Grid2X2, List } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
-import { assetCollectionSource } from './asset-browser/collection-adapter.js'
+import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
 import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { AssetEntryContent } from './asset-browser/presentation.js'
@@ -236,7 +236,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               selectedId={selectedId()} selectedLabel={sources().find((source) => source.id === selectedId())?.label}
               options={sources().map((source) => {
                 const count = mounts().find((mount) => source.id === `mount:${mount.id}`)?.entryCount
-                return { id: source.id, label: `${source.label}${count === undefined ? '' : ` (${count})`}`, value: source.id }
+                return { id: source.id, label: `${source.label}${count === undefined ? '' : ` ${count}`}`, value: source.id,
+                  labelContent: count === undefined ? source.label : <>{source.label} <span class="asset-mount-count">{count}</span></> }
               })}
               onReselect={() => navigate('')}
               onSelect={(option) => { setRecursive(true); select(option.value) }} />
@@ -255,7 +256,16 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
             </div>
           </nav>
         </>}}
-        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())} entryContent={(entry) => <AssetEntryContent entry={entry()} />}
+        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
+        entryContent={(entry, _selected, _actions, scope) => {
+          const folder = () => {
+            const path = assetItemOf(entry())?.virtualPath?.replace(/^mounts\//, '').split('/').slice(0, -1) ?? []
+            if (scope.sourceId() === 'all-mounts') return path.join('/')
+            if (!recursive()) return undefined
+            return path.slice(1 + scope.folder().split('/').filter(Boolean).length).join('/')
+          }
+          return <AssetEntryContent entry={entry()} folder={folder()} />
+        }}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />

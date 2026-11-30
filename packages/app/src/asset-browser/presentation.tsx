@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import { AudioLines, Box, ChevronRight, File, Film, Folder, Image as ImageIcon } from 'lucide-solid'
 import { CollectionImage } from '../CollectionImage.js'
+import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
@@ -23,7 +24,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     title={formatCollectionDate(props.value * 1000)}>{label()}</time>
 }
 
-export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
+export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string }) {
   const [dimensions, setDimensions] = createSignal<string>()
   return <>
     <CollectionImage entry={props.entry} class="collection-thumb" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
@@ -45,10 +46,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry }) {
             <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
           </span>
         </Show>
-        <Show when={assetItemOf(props.entry)?.virtualPath}>{(path) => <span class="asset-entry-folder"
-          title={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}>
-          {path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}
-        </span>}</Show>
+        <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>
       </div>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>

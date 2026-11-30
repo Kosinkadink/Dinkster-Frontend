@@ -160,8 +160,8 @@ describe('Assets dock body', () => {
       }
       expect(rows[0]!.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
       expect(rows[1]!.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.000Z')
-      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('input/landscape')
-      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('input/portrait')
+      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('landscape')
+      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
@@ -246,8 +246,8 @@ describe('Assets dock body', () => {
       expect(root.querySelectorAll('[data-entry]')).toHaveLength(61)
       expect(root.querySelector('.collection-footer')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
-      expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input (2)')
-      expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output (61)')
+      expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input 2')
+      expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output 61')
       expect(document.querySelector('[data-option-id="mount:models"]')).toBeNull()
       expect(document.querySelector('[data-option-id="mount:missing"]')).toBeNull()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()
@@ -324,7 +324,7 @@ describe('Assets dock body', () => {
           expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640 x 480')
           const details = root.querySelector('[data-testid="asset-rail-details"]')!
           expect(details.textContent).toContain('PNG image')
-          expect([...details.querySelectorAll('dt')].map((label) => label.textContent)).toEqual(['File type', 'Digest'])
+          expect([...details.querySelectorAll('dt')].map((label) => label.textContent)).toEqual(['File type', 'Checksum'])
           root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
           expect(localStorage.getItem('dinkster.assetBrowser.view.v1')).toBe('grid')
           expect(root.querySelector('.collection-content > [data-testid="asset-selection-summary"]')).not.toBeNull()
@@ -398,6 +398,41 @@ describe('Assets dock body', () => {
       rootLink.click()
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '', recursive: false }))
       expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
+    } finally { dispose() }
+  })
+
+  it('shows only relative subfolders for recursive scoped rows and mount roots under All mounts', async () => {
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }, { id: 'output', mode: 'read', state: 'ready' }],
+      listMountEntries: async (_mount: string | undefined, request: { recursive?: boolean; path?: string }) => {
+        const folder = request.path ?? ''
+        const paths = folder === '' ? ['trips/root.txt', 'trips/2026/lisbon/a.txt', 'trips/2025/oslo/b.txt']
+          : request.recursive ? ['trips/root.txt', 'trips/2026/lisbon/a.txt', 'trips/2025/oslo/b.txt'] : ['trips/root.txt']
+        return { entries: paths.map((path) => ({ virtualPath: `mounts/input/${path}`, name: path.split('/').at(-1)!, digest: `blake3:${path}`, size: 7, mediaType: 'text/plain' })),
+          ...(folder === '' && request.recursive === false ? { entries: [], folders: ['trips'] } : {}) }
+      },
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    const folders = () => [...root.querySelectorAll('.asset-entry-folder')].map((node) => node.textContent)
+    const depth = (recursive: boolean) => {
+      const input = root.querySelector<HTMLInputElement>(`[aria-label="Folder depth"] input[value="${recursive}"]`)!
+      input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await vi.waitFor(() => expect(folders()).toEqual(['input/trips', 'input/trips/2026/lisbon', 'input/trips/2025/oslo']))
+      root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
+      document.querySelector<HTMLElement>('[data-option-id="mount:input"]')!.click()
+      depth(false)
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:input:trips"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="mount:input:trips"]')!.click()
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      expect(folders()).toEqual([])
+      depth(true)
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(3))
+      expect(folders()).toEqual(['2026/lisbon', '2025/oslo'])
+      expect(root.querySelector('[data-entry="mount:input:mounts/input/trips/root.txt"] .asset-entry-folder')).toBeNull()
     } finally { dispose() }
   })
 

@@ -328,6 +328,9 @@
 .asset-path-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .asset-path-segments > [aria-current] { color: var(--dinkster-text-primary); }
 .asset-path-segments button { font-family: inherit; }
+.asset-path-parents .dinkster-menu-trigger { min-height: 0; padding: 0; border: 0; gap: 0; color: var(--dinkster-text-secondary); text-decoration: underline dotted; text-underline-offset: var(--dinkster-space-4); }
+.asset-path-parents .dinkster-menu-trigger > .dinkster-icon { display: none; }
+.asset-mount-count { color: var(--dinkster-text-muted); }
 .asset-source-name { white-space: nowrap; }
 .asset-view-switch { display: flex; flex: none; margin-left: auto; }
 .asset-view-switch [aria-pressed='true'] { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }
@@ -379,6 +382,7 @@
 .asset-selection-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--dinkster-space-4) var(--dinkster-space-12); margin: 0; }
 .asset-selection-facts dt { color: var(--dinkster-text-muted); }
 .asset-selection-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.asset-selection-facts .asset-modified-time { color: inherit; font: inherit; }
 .asset-selection-folder { font-family: var(--dinkster-font-mono); }
 .asset-selection-quiet-facts { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .asset-selection-summary .asset-selection-quiet-facts { display: none; }
@@ -701,7 +705,7 @@
   white-space: nowrap;
 }
 .asset-entry-folder { display: none; }
-.assets-panel .collection-items.list .asset-entry-folder { display: block; margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--dinkster-font-mono); }
+.assets-panel .collection-items.list .asset-entry-folder { display: block; margin-left: auto; min-width: 0; overflow: hidden; font-family: var(--dinkster-font-mono); }
 .assets-panel .collection-items.grid .collection-entry.selected {
   border-color: var(--dinkster-border-strong);
   background: var(--dinkster-surface-selected);

@@ -108,7 +108,8 @@ export function CollectionPanel(props: {
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
-  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element) => JSX.Element
+  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
+    scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
@@ -364,7 +365,7 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })))
+    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })), { retainValue: scope === loadedScope })
       .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
         if (pageLoad.error()) throw pageLoad.error()
@@ -655,7 +656,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />)}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <button
