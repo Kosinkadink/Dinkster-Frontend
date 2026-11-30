@@ -29,7 +29,7 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductImageUnavailable } from '@dinkster/ui'
+import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
@@ -526,6 +526,10 @@ export function App(props: {
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
   const settingsTick = useSignal(app.settings.changed)
+  const textSpellcheck = (): boolean => {
+    settingsTick()
+    return app.settings.get<boolean>('canvas.textSpellcheck')
+  }
   const defaultRegistry = useSignal(app.registry)
   const searchShortcut = (): string | undefined => {
     settingsTick()
@@ -3416,7 +3420,7 @@ export function App(props: {
   )
 
   return (
-    <>
+    <ProductSpellcheckProvider enabled={textSpellcheck()}>
       <Show
         when={nativePanelDescriptor()}
         keyed
@@ -3825,7 +3829,7 @@ export function App(props: {
         />
       )}</For>
       </Show>
-    </>
+    </ProductSpellcheckProvider>
   )
 }
 

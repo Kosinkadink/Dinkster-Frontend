@@ -14,7 +14,7 @@ import {
 } from '@dinkster/core'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
 import { Check, X } from 'lucide-solid'
-import { ProductShortcutText } from '@dinkster/ui'
+import { ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
 import { ProductSlider } from '../ProductSlider.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
@@ -46,8 +46,9 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   const ed = host.ed
   const list = ed.spec?.widgetType === 'LIST'
   const text = ed.spec?.widgetType === 'STRING'
+  const spellingEnabled = useProductSpellcheck()
   const spellcheck = (): boolean => {
-    if (!text) return false
+    if (!text || !spellingEnabled()) return false
     if (ed.target.kind !== 'input') return true
     const node = ed.tab.store.doc.graphs[ed.graphId]?.nodes[ed.target.nodeId]
     const schema = node === undefined ? undefined : host.app.registryForTab?.(ed.tab)?.resolve(node.type)
