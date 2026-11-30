@@ -363,9 +363,6 @@
 .assets-panel > .product-empty-state { justify-items: center; text-align: center; background: none; border: 0; color: var(--dinkster-text-secondary); }
 .assets-panel .collection-state .product-empty-state strong { color: var(--dinkster-text-primary); }
 .assets-panel .collection-state { display: grid; justify-items: center; }
-.assets-panel .collection-state[data-collection-state='error'] { display: flex; align-items: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-control); background: var(--dinkster-danger-background); }
-.assets-panel .collection-state[data-collection-state='error'] > .dinkster-message { flex: 1; min-width: 0; padding: 0; background: none; }
-.assets-panel .collection-state[data-collection-state='error'] > .product-button { flex: none; padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: var(--dinkster-space-4); }
 .asset-selection-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--dinkster-space-4) var(--dinkster-space-12); margin: 0; }
 .asset-selection-facts dt { color: var(--dinkster-text-muted); }
 .asset-selection-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
