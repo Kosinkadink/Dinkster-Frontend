@@ -1769,51 +1769,6 @@ describe('glsl image estimate overlay', () => {
     expect(estimate).not.toHaveBeenCalled()
   })
 
-  it('a node override off suppresses that node alone when the setting is on', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: false } },
-    } as GraphDef
-    const m = deriveSceneOverlays({ ...mirrorBase(), def: overridden, imageEstimator: { estimate, dispose: () => {} } })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override on estimates that node alone when the setting is off', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      mirrorPreviews: false,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toEqual(expect.objectContaining({ state: 'estimate' }))
-    expect(estimate).toHaveBeenCalledTimes(1)
-    // a2 has no override: it follows the disabled setting.
-    expect(m.previews['a2']).toBeUndefined()
-  })
-
-  it('a node override never bypasses the frozen-tab rule', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      frozen: true,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
   it('yields to current-proof imagery on the mirrored node itself', () => {
     const a1Source: PreviewSource = { key: 'preview:a1', outputId: 'image', load: () => Promise.reject(new Error('unused')) }
     const decodedOwn = { image: {} as CanvasImageSource, width: 2, height: 2 }

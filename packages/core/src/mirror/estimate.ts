@@ -51,8 +51,6 @@ export interface MirrorEstimate {
 export type MirrorEstimateMap = ReadonlyMap<string, MirrorEstimate>
 
 export interface MirrorEstimateOptions {
-  /** Per-node global/override gate. Disabled mirrors cannot feed downstream mirrors. */
-  readonly enabled?: (nodeId: string) => boolean
   /**
    * Current producer values that may safely participate in a new estimate.
    * The caller owns provenance and must omit stale or otherwise unproven data.
@@ -184,7 +182,7 @@ export function deriveMirrorEstimates(
     }
 
     const node = def.nodes[nodeId]
-    if (!node || options.enabled?.(nodeId) === false) return finish()
+    if (!node) return finish()
     const schema = resolveSchema(node.type)
     if (!schema || (!supportsExpressionMirror(schema) && !supportsFormulaMirror(schema))) return finish()
     const inputs = inputsOfNode(nodeId)

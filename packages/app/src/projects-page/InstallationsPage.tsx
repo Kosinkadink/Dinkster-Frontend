@@ -1,10 +1,9 @@
-import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Ellipsis } from 'lucide-solid'
 import {
   createPageLoad,
   PageLoadError,
   ProductButton,
-  ProductEmptyState,
   ProductErrorBanner,
   ProductList,
   ProductListRow,
@@ -220,6 +219,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
 
 export function InstallationsView(props: {
   readonly source: Pick<ProjectsSource, 'installations'>
+  readonly installationRoot?: string | undefined
   readonly onEngine?: (engine: { state?: EngineState; open?: PageInstallation; notSetUp: boolean }) => void
   readonly onSetupStatusChange?: (status: SetupStatus | undefined) => void
 }) {
@@ -240,6 +240,13 @@ export function InstallationsView(props: {
   const [engineChanging, setEngineChanging] = createSignal(false)
   const [engineError, setEngineError] = createSignal<string>()
   const [revisions, setRevisions] = createSignal<ReadonlyMap<string, number>>(new Map())
+  createEffect(on(() => props.installationRoot, (root) => {
+    if (!root) return
+    setChosen(root)
+    setSettingUp(false)
+    setDeveloping(undefined)
+    setNarrowDetail(true)
+  }))
   const jobStatus = (job: SetupJob) => {
     if (job.state === 'completed' && (job.operation === 'check' || job.operation === 'cleanup')) {
       const status = job.result?.status
@@ -324,6 +331,9 @@ export function InstallationsView(props: {
         <ProductProjectListHeader id={heading} title={message('projects.place.installations')}
           newLabel={message('setup.start')} onNew={() => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setSettingUp(true); setNarrowDetail(true) }} />
         <ProductPageAnswer page={page}>
+          <Show when={!page.error() && page.value()?.all.length === 0}>
+            <ProductPanelMessage message={message('installations.empty')} />
+          </Show>
           <ProductProjectRows labelledBy={heading} loadingLabel={message('installations.loading')}
             projects={page.value()?.all.map((row) => {
               const job = jobFor(row.root)
@@ -357,7 +367,7 @@ export function InstallationsView(props: {
             void refresh()
           }} />
         }>
-          <Show when={developing()} keyed fallback={<Show when={selected()} fallback={<ProductEmptyState message={message('projects.open.noInstallation')} />}>
+          <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
                 <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
