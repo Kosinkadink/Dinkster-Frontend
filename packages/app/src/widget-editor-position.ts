@@ -90,12 +90,13 @@ export function mediaScreenRect(
   preview: EditorWorldRect,
   viewport: EditorViewport,
   canvas: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  nodeScale = 1,
 ): EditorWorldRect | undefined {
   const rect = {
-    x: canvas.left + (node.x + preview.x) * viewport.scale + viewport.x,
-    y: canvas.top + (node.y + preview.y) * viewport.scale + viewport.y,
-    width: preview.width * viewport.scale,
-    height: preview.height * viewport.scale,
+    x: canvas.left + (node.x + node.width / 2 + (preview.x - node.width / 2) * nodeScale) * viewport.scale + viewport.x,
+    y: canvas.top + (node.y + node.height / 2 + (preview.y - node.height / 2) * nodeScale) * viewport.scale + viewport.y,
+    width: preview.width * viewport.scale * nodeScale,
+    height: preview.height * viewport.scale * nodeScale,
   }
   if (rect.x + rect.width <= canvas.left || rect.y + rect.height <= canvas.top ||
       rect.x >= canvas.left + canvas.width || rect.y >= canvas.top + canvas.height) return undefined
@@ -184,19 +185,25 @@ export function contrastingTextColor(background: string): '#000000' | '#ffffff' 
 }
 
 /** Fixed-position style for a node overlay, clipped to the canvas rect. */
-export function overlayClipStyle(rect: EditorWorldRect, canvasEl: HTMLCanvasElement, covers: readonly EditorWorldRect[] = []): Record<string, string> {
+export function overlayClipStyle(rect: EditorWorldRect, canvasEl: HTMLCanvasElement, covers: readonly EditorWorldRect[] = [], bounds?: EditorWorldRect): Record<string, string> {
   const canvas = canvasEl.getBoundingClientRect()
-  const top = Math.max(0, canvas.top - rect.y)
-  const right = Math.max(0, rect.x + rect.width - (canvas.left + canvas.width))
-  const bottom = Math.max(0, rect.y + rect.height - (canvas.top + canvas.height))
-  const left = Math.max(0, canvas.left - rect.x)
+  const top = Math.max(0, Math.max(canvas.top, bounds?.y ?? canvas.top) - rect.y)
+  const right = Math.max(0, rect.x + rect.width - Math.min(canvas.left + canvas.width, bounds === undefined ? Infinity : bounds.x + bounds.width))
+  const bottom = Math.max(0, rect.y + rect.height - Math.min(canvas.top + canvas.height, bounds === undefined ? Infinity : bounds.y + bounds.height))
+  const left = Math.max(0, Math.max(canvas.left, bounds?.x ?? canvas.left) - rect.x)
   const box = { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }
+  if (top + bottom >= rect.height || left + right >= rect.width)
+    return { ...box, 'clip-path': `inset(${rect.height}px ${rect.width}px)` }
   if (covers.length === 0) return { ...box, 'clip-path': `inset(${top}px ${right}px ${bottom}px ${left}px)` }
   // What is drawn in front of the overlay on the canvas, given in screen
   // pixels, is cut out of it, so the canvas shows through those holes.
   const square = (x0: number, y0: number, x1: number, y1: number): string => `M ${x0} ${y0} H ${x1} V ${y1} H ${x0} Z`
-  const holes = covers.map((cover) => square(
-    Math.max(left, cover.x - rect.x), Math.max(top, cover.y - rect.y),
-    Math.min(rect.width - right, cover.x + cover.width - rect.x), Math.min(rect.height - bottom, cover.y + cover.height - rect.y)))
+  const holes = covers.flatMap((cover) => {
+    const x0 = Math.max(left, cover.x - rect.x)
+    const y0 = Math.max(top, cover.y - rect.y)
+    const x1 = Math.min(rect.width - right, cover.x + cover.width - rect.x)
+    const y1 = Math.min(rect.height - bottom, cover.y + cover.height - rect.y)
+    return x1 <= x0 || y1 <= y0 ? [] : [square(x0, y0, x1, y1)]
+  })
   return { ...box, 'clip-path': `path(evenodd, "${[square(left, top, rect.width - right, rect.height - bottom), ...holes].join(' ')}")` }
 }

@@ -1011,7 +1011,8 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.textContent).toContain('catalog unavailable'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models Try again'))
+    expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
     expect(refresh.disabled).toBe(false)
@@ -1020,10 +1021,18 @@ describe('ASSET widget modal integration', () => {
     search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(mounted.root.textContent).not.toContain('No matching models')
     search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    mounted.connection.listMountEntries.mockImplementation(async (...args) => {
+      if (args[0] === 'left') throw new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable')
+      return readEntries(...args)
+    })
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    await modelChoices(mounted.root, 1)
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Try again')
+    expect(mounted.root.textContent).toContain('shared.safetensors')
     mounted.connection.listMountEntries.mockImplementation(readEntries)
-    refresh.click()
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
     await modelChoices(mounted.root, 2)
-    expect(mounted.root.textContent).not.toContain('catalog unavailable')
+    expect(mounted.root.querySelector('[role="alert"]')).toBeNull()
     mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
     refresh.click()
     await vi.waitFor(() => expect(mounted.root.textContent).toContain('No models yet'))
