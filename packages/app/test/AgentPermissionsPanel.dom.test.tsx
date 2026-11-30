@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal, registerCatalog, setLocale } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
+import { DinksterConnection, PrincipalsError, RequestFailure, type Delegation, type PrincipalSummary } from '@dinkster/client'
 import { AgentPermissionsPanel } from '../src/AgentPermissionsPanel.js'
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
@@ -96,7 +96,7 @@ describe('AgentPermissionsPanel', () => {
       finishPermission({ execute: true })
       await flush()
       expect(root.querySelector('[data-category="execute"]')?.getAttribute('aria-checked')).toBe('false')
-      connection.fetchPrincipals.mockRejectedValueOnce(new RequestFailure('GET', '/api/principals', 403))
+      connection.fetchPrincipals.mockRejectedValueOnce(new PrincipalsError(403))
       connection.principalGeneration.set(3)
       await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
       expect(button('Try again')).toBeUndefined()
