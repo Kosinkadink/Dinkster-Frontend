@@ -357,7 +357,7 @@
   border: none;
   color: var(--dinkster-info-foreground);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--dinkster-type-canvas-size);
   padding: 2px 4px;
 }
 

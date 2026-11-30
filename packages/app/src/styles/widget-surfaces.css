@@ -498,7 +498,7 @@
   border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
   padding: 2px 10px;
-  font: 12px/1.4 var(--dinkster-font-family);
+  font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
   cursor: pointer;
 }
 .banner-button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
@@ -519,7 +519,7 @@
   border: 1px solid var(--dinkster-border-subtle);
   border-radius: 6px;
   outline: none;
-  font: 12px/1.4 var(--dinkster-font-family);
+  font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
   color: var(--dinkster-text-primary);
 }
 
