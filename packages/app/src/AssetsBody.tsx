@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { failureMessage } from './request-failure.js'
+import { ProductTextButton } from '@dinkster/ui'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import { formatByteSize, type CollectionSource, type MessageParams } from '@dinkster/core'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
@@ -181,11 +182,10 @@ function AssetSourceControl(props: {
 }
 
 function assetState(state: CollectionPanelState, message: AssetMessage) {
-  const source = state.sourceLabel === 'All assets' ? message('assets.source.all') : state.sourceLabel
-  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} hint={message('assets.state.loading.detail', { source })} />
-  if (state.kind === 'no-compatible') return <ProductEmptyState title={message('assets.state.noCompatible.title')} hint={message('assets.state.noCompatible.detail')} />
-  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')} />
-  return <ProductEmptyState title={message('assets.state.empty.title')} hint={message('assets.state.empty.detail', { source })} />
+  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} />
+  if (state.kind === 'no-compatible') return <ProductEmptyState title={message('assets.state.noCompatible.title')} />
+  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} />
+  return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
 
 export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined }) {
@@ -285,8 +285,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return (
     <div class="assets-panel" data-testid="assets-overlay">
       <Show when={outputUnconfigured()}>
-        <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} hint={message('outputMountSettings.configureHint')} action={
-          <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>
+        <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
+          <ProductTextButton onClick={() => props.onOpenStorage?.()} label={message('storagePanel.title')} />
         } />
       </Show>
       <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>
@@ -312,6 +312,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               searchPriority="primary"
               searchLabel={message('assets.search')}
               searchPlaceholder={message('assets.search')}
+              errorMessage={message('panel.assetsLoadFailed')}
               renderState={(state) => assetState(state, message)}
               entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
               detailRail={(entry) => <AssetEntrySelection entry={entry} adapters={presentedAdapters()} backendId={props.backendId}

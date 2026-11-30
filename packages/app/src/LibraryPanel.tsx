@@ -214,47 +214,47 @@ function LibraryDetailRail(props: {
 function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
   const source = () => props.state.sourceLabel.toLocaleLowerCase()
   if (props.state.kind === 'loading') {
-    return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} hint={props.message('library.state.loading.directDetail', { source: props.state.sourceLabel, backend: props.backend.label })} />
+    return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} />
   }
   if (props.state.kind === 'no-match') {
-    return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: source() })} hint={props.message('library.state.noMatch.directDetail')} />
+    return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: source() })} />
   }
   if (props.state.kind === 'no-compatible') {
-    return <ProductEmptyState title={props.message('library.state.noCompatible.title')} hint={props.message('library.state.noCompatible.detail')} />
+    return <ProductEmptyState title={props.message('library.state.noCompatible.title')} />
   }
   if (props.state.sourceLabel === 'Packs') {
-    return <ProductEmptyState title={props.message('library.state.noPacks.title')} hint={props.message('library.state.noPacks.detail', { backend: props.backend.label })} />
+    return <ProductEmptyState title={props.message('library.state.noPacks.title')} />
   }
   if (props.state.sourceLabel === 'Templates') {
-    return <ProductEmptyState title={props.message('library.state.noTemplates.title')} hint={props.message('library.state.noTemplates.detail', { backend: props.backend.label })} />
+    return <ProductEmptyState title={props.message('library.state.noTemplates.title')} />
   }
   if (props.state.sourceLabel === 'Blueprints') {
-    return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} hint={props.message('library.state.noBlueprints.detail')} />
+    return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
-      ? <ProductEmptyState title={props.message('library.state.savedBoardsUnavailable.title')} hint={props.message('library.state.savedBoardsUnavailable.detail')} />
-      : <ProductEmptyState title={props.message('library.state.noSavedBoards.title')} hint={props.message('library.state.noSavedBoards.detail', { backend: props.backend.label })} />
+      ? <ProductEmptyState title={props.message('library.state.savedBoardsUnavailable.title')} />
+      : <ProductEmptyState title={props.message('library.state.noSavedBoards.title')} />
   }
   if (props.backend.protocol === 'v1') {
-    return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} hint={props.message('library.state.savedWorkflowsUnavailable.detail')} />
+    return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
   }
-  return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} hint={props.message('library.state.noSavedWorkflows.detail', { backend: props.backend.label })} />
+  return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} />
 }
 
 function ActivityState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
   const durable = props.state.sourceLabel === 'Runs'
   const noun = () => props.message(durable ? 'library.activity.durableRuns' : 'library.activity.localSnapshots')
   if (props.state.kind === 'loading') {
-    return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: noun() })} hint={durable ? props.message('library.state.loading.runsDetail', { backend: props.backend.label }) : props.message('library.state.loading.historyDetail')} />
+    return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: noun() })} />
   }
   if (props.state.kind === 'no-match') {
-    return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: noun() })} hint={props.message(durable ? 'library.state.noMatch.runsDetail' : 'library.state.noMatch.historyDetail')} />
+    return <ProductEmptyState title={props.message('library.state.noMatch.title', { source: noun() })} />
   }
   if (durable && props.backend.protocol === 'v1') {
-    return <ProductEmptyState title={props.message('library.state.durableRunsUnavailable.title')} hint={props.message('library.state.durableRunsUnavailable.detail')} />
+    return <ProductEmptyState title={props.message('library.state.durableRunsUnavailable.title')} />
   }
-  return <ProductEmptyState title={props.message('library.state.none.title', { source: noun() })} hint={durable ? props.message('library.state.noRuns.detail', { backend: props.backend.label }) : props.message('library.state.noSnapshots.detail')} />
+  return <ProductEmptyState title={props.message('library.state.none.title', { source: noun() })} />
 }
 
 function inheritedState(state: CollectionPanelState, message: LibraryMessage) {

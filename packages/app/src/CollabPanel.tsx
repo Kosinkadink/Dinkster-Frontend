@@ -531,7 +531,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         } />
 
         <Show when={listState() === 'loading'}>
-          <ProductEmptyState tone="loading" testId="collab-loading" title="Loading shared sessions" hint="Checking this backend for sessions you can join." icon={<span class="collab-spinner" />} />
+          <ProductEmptyState tone="loading" testId="collab-loading" title="Loading shared sessions" />
         </Show>
         <Show when={listState() === 'unavailable'}>
           <ProductEmptyState testId="collab-no-backend" title="No collaboration backend" hint="Connect a Dinkster backend to discover and host shared sessions." />

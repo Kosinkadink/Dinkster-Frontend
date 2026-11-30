@@ -119,7 +119,7 @@ describe('ActivityLog', () => {
 
     setEntries([])
     await flush()
-    expect(root.querySelector('[data-testid="activity-log-empty"]')?.textContent).toBe('[Noch keine Aktivitat][Verbindungs- und Ausfuhrungsereignisse erscheinen hier.]')
+    expect(root.querySelector('[data-testid="activity-log-empty"]')?.textContent).toBe('[Noch keine Aktivitat]')
     expect(root.querySelector('[role="log"]')).toBe(log)
     dispose()
   })

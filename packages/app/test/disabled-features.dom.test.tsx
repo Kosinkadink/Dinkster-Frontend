@@ -36,6 +36,9 @@ it('retains the loaded Library page and selection when a dock resize is committe
     packs: Object.fromEntries(ids.map((id) => [id, { displayName: id }])),
     nodes: Object.fromEntries(ids.map((id) => [id, { displayName: id, pack: id, signature: id, body: [] }])),
   }))
+  vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
+  ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
   const host = document.createElement('div')
   document.body.append(host)
   dispose = render(() => <App app={app} />, host)
@@ -76,6 +79,8 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   let resolveOld!: (paths: string[]) => void
   const pending = new Promise<string[]>((resolve) => { resolveOld = resolve })
   for (const [backend, assets] of [[old, [first, delayed]], [next, [current]]] as const) {
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({ connection: backend.id, hash: 'assets-test', schemas: new Map(), diagnostics: [], resolve: () => undefined })
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
     vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
     vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: assets.map((asset) => ({ asset, aliases: [asset.name], observations: [] })) })
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue(assets.map(({ digest }) => ({ digest, status: 'available' as const })))
