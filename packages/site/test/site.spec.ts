@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '../../e2e/visual.js'
 import axe from 'axe-core'
 import type { AccountModel } from '../src/account.js'
+import type { AuthorizationConfig } from '../src/authorization.js'
 
 const profile: AccountModel = {
   screen: {
@@ -744,6 +745,7 @@ for (const width of [1280, 1440, 1920, 390])
       await expect(page.locator('input[name="consent_token"]')).toHaveValue(
         'test-consent-only',
       )
+      await expect(page.getByRole('textbox')).toHaveCount(0)
       const requests: string[] = []
       await page.route('**/authorize', async (route) => {
         requests.push(route.request().postData() ?? '')
@@ -759,3 +761,153 @@ for (const width of [1280, 1440, 1920, 390])
         `consent_token=test-consent-only&action=${choice === 'Allow' ? 'approve' : 'deny'}`,
       )
     })
+
+function authorizationPage(config: Partial<AuthorizationConfig>) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), ${JSON.stringify(
+    {
+      clientName: 'Dinkster',
+      scopes: [
+        'openid',
+        'profile',
+        'email',
+        'offline_access',
+        'machines:manage',
+      ],
+      consentToken: 'test-consent-only',
+      ...config,
+    },
+  )});</script></body></html>`
+}
+
+for (const width of [1280, 390])
+  test(`machine sign-in requires the code Dinkster shows and keeps a wrong one at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true }),
+      }),
+    )
+    const requests: string[] = []
+    await page.route('**/authorize', async (route) => {
+      requests.push(route.request().postData() ?? '')
+      await route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({
+          machineCode: true,
+          machineCodeError: 'code-wrong',
+        }),
+      })
+    })
+    await page.goto('/fixture')
+    const code = page.getByLabel(
+      'Code shown by Dinkster on the computer you are signing in',
+    )
+    await expect(code).toBeFocused()
+    await expect(code).toHaveValue('')
+    await expect(code).toHaveAttribute('autocomplete', 'off')
+    await expect(
+      page.getByText(
+        'If someone sent you a code or a link to this page, choose Deny.',
+      ),
+    ).toBeVisible()
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-${width}.png`,
+      fullPage: true,
+    })
+    const allow = page.getByRole('button', { name: 'Allow', exact: true })
+    await expect(allow).toBeEnabled()
+    await allow.click()
+    await expect(page.getByRole('alert')).toHaveText(
+      'Enter the code Dinkster is showing.',
+    )
+    await expect(code).toBeFocused()
+    expect(requests).toEqual([])
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-empty-${width}.png`,
+      fullPage: true,
+    })
+    await code.pressSequentially('kq7m 2xp')
+    await code.press('ArrowLeft')
+    await code.pressSequentially('d')
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await code.press('Enter')
+    await expect
+      .poll(() => requests)
+      .toEqual([
+        'user_code=KQ7M-2XDP&consent_token=test-consent-only&action=approve',
+      ])
+    await expect(page.getByRole('alert')).toHaveText(
+      'That is not the code Dinkster is showing.',
+    )
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await expect(code).toBeFocused()
+    await page.addScriptTag({ content: axe.source })
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as unknown as { axe: typeof axe }).axe.run())
+            .violations,
+      ),
+    ).toEqual([])
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-wrong-${width}.png`,
+      fullPage: true,
+    })
+    await page.reload()
+    await expect(code).toHaveValue('')
+  })
+
+test('machine sign-in can be denied without a code', async ({ page }) => {
+  await page.route('**/fixture', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: authorizationPage({ machineCode: true }),
+    }),
+  )
+  const requests: string[] = []
+  await page.route('**/authorize', async (route) => {
+    requests.push(route.request().postData() ?? '')
+    await route.fulfill({ body: 'Denied' })
+  })
+  await page.goto('/fixture')
+  await page.getByRole('button', { name: 'Deny', exact: true }).click()
+  await expect
+    .poll(() => requests)
+    .toEqual(['user_code=&consent_token=test-consent-only&action=deny'])
+})
+
+for (const width of [1280, 390])
+  test(`a stopped machine sign-in offers nothing to allow at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true, machineStopped: true }),
+      }),
+    )
+    await page.goto('/fixture')
+    await expect(
+      page.getByRole('heading', { name: 'This sign-in was stopped' }),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        'Nothing was allowed. To sign in, start again from Dinkster on your computer.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    await expect(page.getByRole('button')).toHaveCount(0)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-stopped-${width}.png`,
+      fullPage: true,
+    })
+  })
