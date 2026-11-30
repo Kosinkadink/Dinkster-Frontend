@@ -352,6 +352,30 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#setup-components'}>
+              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
+                <ProductPanel fill="quiet">
+                  <ProductTable variant="quiet" label="Installed packs" columns={[
+                    { label: 'Pack', cell: (row: { name: string; graphics: string; count: string }) => row.name },
+                    { label: 'Graphics card', cell: (row) => row.graphics },
+                    { label: 'Internet', cell: (row) => <ProductTextButton label={row.count} onClick={() => complete('Addresses opened')} /> },
+                  ]} rows={[
+                    { name: 'requesting-pack', graphics: 'Uses it', count: '3 addresses' },
+                    { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
+                  ]} />
+                </ProductPanel>
+              </Section>
+              <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
+                <ProductList variant="plain" label="Allowed internet addresses">
+                  <ProductListRow title={<span class="dinkster-mono">https://models.example.com</span>} description="Asked by the pack"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                  <ProductListRow title={<span class="dinkster-mono">https://mirror.example.com</span>} description="Added by you"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                </ProductList>
+                <ProductField label="Allow another address">{(attributes) => <div class="dinkster-actions" data-layout="input">
+                  <ProductTextInput {...attributes} placeholder="https://" />
+                  <ProductButton onClick={() => complete('Address allowed')}>Allow</ProductButton>
+                </div>}</ProductField>
+              </Section>
               <Section title="Filled setup blocks" components="ProductPanel, ProductFacts, ProductDisclosure">
                 <ProductPanel fill="quiet">
                   <ProductFacts label="Installation location" items={[

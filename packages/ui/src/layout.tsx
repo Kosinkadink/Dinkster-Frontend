@@ -615,12 +615,14 @@ export function ProductListRow(props: {
 
 export function ProductTable<T>(props: {
   label: string
+  variant?: 'quiet'
   columns: readonly { label: string; cell: (row: T) => JSX.Element }[]
   rows: readonly T[]
 }) {
   return (
     <div
       class="dinkster-table-scroll"
+      data-variant={props.variant}
       role="region"
       aria-label={props.label}
       tabindex="0"
