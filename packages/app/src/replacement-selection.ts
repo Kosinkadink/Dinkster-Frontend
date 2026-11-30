@@ -5,10 +5,12 @@ import {
   canonicalTypeIdOf,
   cardinalityOf,
   constructRowOf,
+  constructShapeKey,
   defaultValuesOf,
   elaborateInterface,
   initialDynamicStateOf,
   resolveBoundaryRoute,
+  scopeRowsOf,
   typesCompatible,
   type CommandInvocation,
   type DynamicPortState,
@@ -77,18 +79,86 @@ export interface ReplacementSlotMapping {
   readonly wires: readonly SceneLink[]
 }
 
+interface ReplacementConstructMapping {
+  readonly side: 'inputs' | 'outputs'
+  readonly itemId: string
+  readonly node: string
+  readonly port: string
+  readonly target: string
+}
+
+function replacementConstructMappings(
+  graph: GraphDef,
+  selection: ReadonlySet<string>,
+  schema: NodeSchema,
+  resolve: (type: string) => NodeSchema | undefined,
+): readonly ReplacementConstructMapping[] | undefined {
+  const mappings: ReplacementConstructMapping[] = []
+  for (const side of ['inputs', 'outputs'] as const) {
+    for (const item of boundaryItems(graph.boundary, side)) {
+      // A shared construct must retain all its deliveries, not just its primary.
+      if (item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node))) return undefined
+      const binding = item.binds
+      if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
+      const previous = resolve(graph.nodes[binding.node]!.type)
+      const direction = side === 'inputs' ? 'input' : 'output'
+      const before = previous && resolveBoundaryRoute(previous, binding, direction)
+      const beforeRow = before?.ok ? constructRowOf(before.route) : undefined
+      if (!before?.ok || beforeRow === undefined) return undefined
+      const candidates = [
+        binding.port,
+        ...(!binding.port.includes('.')
+          ? scopeRowsOf(schema.body).flatMap((row) =>
+              row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ? [row.id] : [],
+            )
+          : []),
+      ]
+      const target = candidates.find((port) => {
+        if (
+          mappings.some(
+            (mapping) => mapping.target === port || mapping.target.startsWith(`${port}.`) || port.startsWith(`${mapping.target}.`),
+          )
+        )
+          return false
+        const after = resolveBoundaryRoute(schema, { ...binding, port: port as typeof binding.port }, direction)
+        const afterRow = after.ok ? constructRowOf(after.route) : undefined
+        return (
+          after.ok &&
+          afterRow !== undefined &&
+          constructShapeKey(beforeRow) === constructShapeKey(afterRow) &&
+          canonicalJson(before.route.hops as unknown as Json) === canonicalJson(after.route.hops as unknown as Json)
+        )
+      })
+      if (target === undefined) return undefined
+      mappings.push({ side, itemId: item.id, node: binding.node, port: binding.port, target })
+    }
+  }
+  return mappings
+}
+
 /** Match the fresh node's real pins, keeping an old output's entire fan-out together. */
 export function replacementSlotMappings(
   scene: Pick<Scene, 'nodes' | 'links'>,
   selection: ReadonlySet<string>,
   schema: NodeSchema,
+  graph: GraphDef,
+  resolve: (type: string) => NodeSchema | undefined,
 ): {
   readonly mappings: readonly ReplacementSlotMapping[]
   readonly losses: readonly SceneLink[]
   readonly dynamic: Readonly<Record<string, DynamicPortState>>
+  readonly constructs: readonly ReplacementConstructMapping[] | undefined
 } {
   const values = defaultValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
+  const constructs = replacementConstructMappings(graph, selection, schema, resolve)
+  for (const mapping of constructs ?? []) {
+    for (const [path, state] of Object.entries(graph.nodes[mapping.node]!.dynamic ?? {})) {
+      if (path === mapping.port || path.startsWith(`${mapping.port}.`)) {
+        dynamic[mapping.target + path.slice(mapping.port.length)] = state
+      } else if (mapping.port.startsWith(`${path}.`)) dynamic[path] = state
+    }
+  }
   const mappings: ReplacementSlotMapping[] = []
   const losses: SceneLink[] = []
   const connectedInputs = new Set<string>()
@@ -166,6 +236,15 @@ export function replacementSlotMappings(
       const candidates = ordered.map((group) =>
         targets
           .map((target, index) => ({ target, index }))
+          .filter(({ target }) => {
+            const owner = constructs?.find(
+              (mapping) => mapping.node === group.node && (group.port === mapping.port || group.port.startsWith(`${mapping.port}.`)),
+            )
+            if (owner !== undefined) return target.address.port === owner.target + group.port.slice(owner.port.length)
+            return !constructs?.some(
+              (mapping) => target.address.port === mapping.target || target.address.port.startsWith(`${mapping.target}.`),
+            )
+          })
           .filter(({ target }) =>
             group.wires.every((wire) => {
               const remoteType = (direction === 'input' ? wire.fromType : (wire.toType ?? wire.fromType)) ?? { kind: 'wildcard' as const }
@@ -240,7 +319,7 @@ export function replacementSlotMappings(
       break
     }
   }
-  return { mappings, losses, dynamic }
+  return { mappings, losses, dynamic, constructs }
 }
 
 /** Rewire before deleting the old nodes so deletion only removes unmapped and internal wires. */
@@ -251,43 +330,9 @@ export function replacementSelectionInvocation(
   nodeId: string,
   position: { readonly x: number; readonly y: number },
   plan: ReturnType<typeof replacementSlotMappings>,
-  resolve: (type: string) => NodeSchema | undefined,
 ): CommandInvocation | undefined {
   const graphId = graph.id
-  const constructInvocations: CommandInvocation[] = []
-  const dynamic = { ...plan.dynamic }
-  for (const side of ['inputs', 'outputs'] as const) {
-    for (const item of boundaryItems(graph.boundary, side)) {
-      const binding = item.binds
-      if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
-      const previous = resolve(graph.nodes[binding.node]!.type)
-      const direction = side === 'inputs' ? 'input' : 'output'
-      const before = previous && resolveBoundaryRoute(previous, binding, direction)
-      const after = resolveBoundaryRoute(schema, binding, direction)
-      if (!before?.ok || !after.ok) return undefined
-      const beforeRow = constructRowOf(before.route)
-      const afterRow = constructRowOf(after.route)
-      // Keep the entire exposed interface, not just the currently visible pins.
-      // A different shape must not silently change callers of the subgraph.
-      if (beforeRow === undefined || afterRow === undefined ||
-          canonicalJson(beforeRow as unknown as Json) !== canonicalJson(afterRow as unknown as Json) ||
-          canonicalJson(before.route.hops as unknown as Json) !== canonicalJson(after.route.hops as unknown as Json)) return undefined
-      constructInvocations.push({ command: 'boundary.setBinding', params: {
-        graphId, side, itemId: item.id, node: nodeId, port: binding.port, construct: true,
-      } })
-      for (const [path, state] of Object.entries(graph.nodes[binding.node]!.dynamic ?? {})) {
-        if (path !== binding.port && !path.startsWith(`${binding.port}.`) && !binding.port.startsWith(`${path}.`)) continue
-        const planned = dynamic[path]
-        dynamic[path] = {
-          ...state, ...planned,
-          ...(state.members === undefined && planned?.members === undefined ? {} : {
-            members: [...new Set([...(state.members ?? []), ...(planned?.members ?? [])])],
-          }),
-          ...(state.seq === undefined && planned?.seq === undefined ? {} : { seq: Math.max(state.seq ?? 0, planned?.seq ?? 0) }),
-        }
-      }
-    }
-  }
+  if (plan.constructs === undefined) return undefined
   const invocations: CommandInvocation[] = [
     {
       command: 'node.add',
@@ -296,10 +341,15 @@ export function replacementSelectionInvocation(
         type: schema.type,
         position,
         values: defaultValuesOf(schema) as Record<string, Json>,
-        dynamic: dynamic as unknown as Json,
+        dynamic: plan.dynamic as unknown as Json,
       },
     },
-    ...constructInvocations,
+    ...plan.constructs.map(
+      ({ side, itemId, target }): CommandInvocation => ({
+        command: 'boundary.setBinding',
+        params: { graphId, side, itemId, node: nodeId, port: target, construct: true },
+      }),
+    ),
   ]
   const rebound = new Set<string>()
   for (const mapping of plan.mappings) {

@@ -2540,7 +2540,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (owner === undefined || entry.schema === undefined) return undefined
     let plan = owner.plans.get(entry.schema)
     if (plan === undefined) {
-      plan = replacementSlotMappings(owner.scene, owner.nodeIds, entry.schema)
+      const reg = props.app.registryForTab(owner.tab)
+      plan = replacementSlotMappings(owner.scene, owner.nodeIds, entry.schema, owner.document.graphs[owner.graphId]!,
+        reg ? documentResolver(owner.document, reg.resolve) : () => undefined)
       owner.plans.set(entry.schema, plan)
     }
     return plan
@@ -4788,10 +4790,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const graph = tab.store.doc.graphs[graphId]!
       const nodeId = tab.store.predictedNodeId(graphId)
       if (nodeId === undefined) return
-      const reg = props.app.registryForTab(tab)
       const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
-        { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan,
-        reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined)
+        { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
       if (invocation === undefined) {
         showGestureRefusal([diag('warning', 'validation', 'replacement.constructBoundary', message('palette.replace.constructUnavailable'))])
         return

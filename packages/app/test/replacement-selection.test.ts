@@ -71,10 +71,8 @@ function fixture(
   const store = new DocumentStore(document, coreCommandRegistry())
   const replace = (selected: readonly string[], target: NodeSchema) => {
     const selection = new Set(selected)
-    const plan = replacementSlotMappings(scene(store.doc), selection, target)
-    const invocation = replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan, (type) =>
-      byType.get(type),
-    )
+    const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type))
+    const invocation = replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
     expect(invocation).toBeDefined()
     const outcome = store.dispatch(invocation!)
     expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
@@ -133,11 +131,11 @@ describe('replace a node or selection', () => {
       },
     )
     const selection = new Set(['old'])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, target)
+    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, (type) =>
+      [source, old, target].find((schema) => schema.type === type),
+    )
     const outcome = test.store.dispatch(
-      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan, (type) =>
-        [source, old, target].find((schema) => schema.type === type),
-      )!,
+      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)!,
     )
     expect(outcome.ok).toBe(false)
     expect(outcome.diagnostics.map((item) => item.code)).toContain('occurrence.topology.definitionReferenced')
@@ -174,14 +172,35 @@ describe('replace a node or selection', () => {
     const port = nested ? 'batches.batch5.images' : 'images'
     const dynamic = { [port]: { members: ['image7'], seq: 8 }, ...(nested ? { batches: { members: ['batch5'], seq: 6 } } : {}) }
     const old = schema('old', body)
-    const target = schema('target', body)
-    const resolve = (type: string) => [old, target].find((schema) => schema.type === type)
-    const test = fixture([old, target], { old: 'old' }, [], {
-      nodes: { old: { id: 'old', type: 'old', values: { saved: 'old value' }, dynamic } },
-      boundary: {
-        body: [{ kind: direction, id: 'publicImages', displayName: 'Public images', binds: { kind: 'construct', node: 'old', port } }],
+    const targetPort = nested ? port : 'pictures'
+    const target = schema('target', [
+      direction === 'input' ? input('unused', 'IMAGE') : output('unused', 'IMAGE'),
+      ...body.map((row) =>
+        row.kind === 'group' && !nested
+          ? { ...row, id: 'pictures', displayName: 'Replacement images', tooltip: 'The same interface with a new label.' }
+          : row,
+      ),
+    ])
+    const remote = schema('remote', [input('in', 'IMAGE'), output('out', 'IMAGE')])
+    const resolve = (type: string) => [old, target, remote].find((schema) => schema.type === type)
+    const test = fixture(
+      [old, target, remote],
+      { old: 'old', remote: 'remote' },
+      [
+        direction === 'input'
+          ? link('memberWire', 'remote', 'out', 'old', `${port}.image7`)
+          : link('memberWire', 'old', `${port}.image7`, 'remote', 'in'),
+      ],
+      {
+        nodes: {
+          old: { id: 'old', type: 'old', values: { saved: 'old value' }, dynamic },
+          remote: { id: 'remote', type: 'remote', values: {} },
+        },
+        boundary: {
+          body: [{ kind: direction, id: 'publicImages', displayName: 'Public images', binds: { kind: 'construct', node: 'old', port } }],
+        },
       },
-    })
+    )
     const before = deriveBoundarySchema(test.document.graphs.g0!, resolve)
     expect(before.diagnostics).toEqual([])
     expect(test.replace(['old'], target).losses).toEqual([])
@@ -191,18 +210,50 @@ describe('replace a node or selection', () => {
         kind: direction,
         id: 'publicImages',
         displayName: 'Public images',
-        binds: { kind: 'construct', node: 'n100', port },
+        binds: { kind: 'construct', node: 'n100', port: targetPort },
       },
     ])
-    expect(after.nodes.n100!.dynamic).toMatchObject(dynamic)
+    expect(after.nodes.n100!.dynamic![targetPort]).toEqual({ members: ['image7'], seq: 8 })
+    if (nested) expect(after.nodes.n100!.dynamic!.batches).toEqual(dynamic.batches)
+    expect(direction === 'input' ? after.links.memberWire!.to : after.links.memberWire!.from).toEqual({
+      node: 'n100',
+      port: `${targetPort}.image7`,
+    })
     expect(after.nodes.n100!.values).not.toHaveProperty('saved')
-    expect(deriveBoundarySchema(after, resolve).schema).toEqual(before.schema)
+    expect(deriveBoundarySchema(after, resolve).diagnostics).toEqual([])
+    expect(deriveBoundarySchema(after, resolve).schema!.body).toMatchObject([
+      { kind: 'group', id: 'publicImages', displayName: 'Public images', interiorMembers: 1, keys: group.keys },
+    ])
     test.undo()
-    const incompatible = schema('incompatible', [{ ...group, value: input('image', 'MASK') }])
     const selection = new Set(['old'])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, incompatible)
+    const replay = new DocumentStore(test.document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    const sharedPlan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve)
+    const invocation = replacementSelectionInvocation(
+      test.document.graphs.g0!,
+      selection,
+      target,
+      'n0-peer',
+      { x: 80, y: 130 },
+      sharedPlan,
+    )!
+    const outcome = replay.dispatch({ ...invocation, actor: 'peer' })
+    expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
+    expect(replay.doc.graphs.g0!.boundary!.body).toMatchObject([
+      { id: 'publicImages', binds: { kind: 'construct', node: 'n0-peer', port: targetPort } },
+    ])
+    expect(direction === 'input' ? replay.doc.graphs.g0!.links.memberWire!.to : replay.doc.graphs.g0!.links.memberWire!.from).toEqual({
+      node: 'n0-peer',
+      port: `${targetPort}.image7`,
+    })
+    expect(replay.doc.graphs.g0!.nodes['n0-peer']!.dynamic![targetPort]).toEqual({ members: ['image7'], seq: 8 })
+    expect(replay.undo()).toBe(true)
+    expect(replay.doc.graphs.g0!.nodes).toEqual(test.document.graphs.g0!.nodes)
+    expect(replay.doc.graphs.g0!.boundary).toEqual(test.document.graphs.g0!.boundary)
+    expect(replay.doc.graphs.g0!.links).toEqual(test.document.graphs.g0!.links)
+    const incompatible = schema('incompatible', [{ ...group, value: input('image', 'MASK') }])
+    const plan = replacementSlotMappings(test.scene(test.document), selection, incompatible, test.document.graphs.g0!, resolve)
     expect(
-      replacementSelectionInvocation(test.document.graphs.g0!, selection, incompatible, 'n100', { x: 80, y: 130 }, plan, resolve),
+      replacementSelectionInvocation(test.document.graphs.g0!, selection, incompatible, 'n100', { x: 80, y: 130 }, plan),
     ).toBeUndefined()
     expect(test.store.canUndo).toBe(false)
   })

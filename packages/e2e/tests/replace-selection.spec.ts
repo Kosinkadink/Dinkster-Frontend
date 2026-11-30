@@ -48,15 +48,29 @@ for (const [lossCount, mode] of [
             {
               type: 'ReplaceOld',
               displayName: 'Original image',
-              body: [input('image'), input('detail'), ...extraInputs, output, ...constructs],
+              body: [
+                input('image'),
+                input('detail'),
+                ...extraInputs,
+                output,
+                ...(lossCount === 1 ? [{ ...output, id: 'detail' }] : []),
+                ...constructs,
+              ],
             },
             {
               type: 'ReplaceLossless',
               displayName: 'Keep every wire',
-              body: [input('image'), input('detail'), ...extraInputs, output, ...constructs],
+              body: [
+                input('image'),
+                input('detail'),
+                ...extraInputs,
+                output,
+                ...constructs.map((row) => ({ ...row, id: 'pictures', displayName: 'Replacement pictures' })),
+              ],
             },
             { type: 'ReplaceLossy', displayName: 'Image transform', body: [input('image'), output] },
-            { type: 'ReplaceSink', displayName: 'Save image', body: [input('image')] },
+            { type: 'ReplaceSink', displayName: 'Save image', body: [input('image'), ...(lossCount === 1 ? [input('detail')] : [])] },
+            { type: 'ReplaceCopySink', displayName: 'Save copy', body: [input('image')] },
           ].map((schema) => ({
             ...schema,
             category: 'Image',
@@ -82,6 +96,7 @@ for (const [lossCount, mode] of [
                     ['old', 'ReplaceOld'],
                     ...(mode === 'selection' ? [['second', 'ReplaceOld']] : []),
                     ['sink', 'ReplaceSink'],
+                    ...(lossCount === 1 ? [['copy', 'ReplaceCopySink']] : []),
                   ].map(([id, type]) => [
                     id,
                     {
@@ -99,9 +114,24 @@ for (const [lossCount, mode] of [
                         image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'old', port: 'image' } },
                         detail: {
                           id: 'detail',
-                          from: lossCount === 5 ? { reroute: 'detail-tail' } : { node: 'source', port: 'image' },
-                          to: { node: mode === 'selection' ? 'second' : 'old', port: 'detail' },
+                          from:
+                            lossCount === 1
+                              ? { node: 'old', port: 'detail' }
+                              : lossCount === 5
+                                ? { reroute: 'detail-tail' }
+                                : { node: 'source', port: 'image' },
+                          to:
+                            lossCount === 1
+                              ? { reroute: 'detail-head' }
+                              : { node: mode === 'selection' ? 'second' : 'old', port: 'detail' },
                         },
+                        ...(lossCount === 1
+                          ? {
+                              detailMiddle: { id: 'detailMiddle', from: { reroute: 'detail-head' }, to: { reroute: 'detail-tail' } },
+                              detailSink: { id: 'detailSink', from: { reroute: 'detail-tail' }, to: { node: 'sink', port: 'detail' } },
+                              detailCopy: { id: 'detailCopy', from: { reroute: 'detail-tail' }, to: { node: 'copy', port: 'image' } },
+                            }
+                          : {}),
                         ...(lossCount === 5
                           ? {
                               detailHead: { id: 'detailHead', from: { node: 'source', port: 'image' }, to: { reroute: 'detail-head' } },
@@ -128,7 +158,7 @@ for (const [lossCount, mode] of [
                         },
                       },
                 nets: {},
-                reroutes: lossCount === 5 ? { 'detail-head': { id: 'detail-head' }, 'detail-tail': { id: 'detail-tail' } } : {},
+                reroutes: lossCount > 0 ? { 'detail-head': { id: 'detail-head' }, 'detail-tail': { id: 'detail-tail' } } : {},
                 ...(constructs.length > 0
                   ? {
                       boundary: {
@@ -152,7 +182,16 @@ for (const [lossCount, mode] of [
                     old: { position: { x: 420, y: 180 } },
                     ...(mode === 'selection' ? { second: { position: { x: 600, y: 300 } } } : {}),
                     sink: { position: { x: 800, y: 100 } },
+                    ...(lossCount === 1 ? { copy: { position: { x: 800, y: 420 } } } : {}),
                   },
+                  ...(lossCount === 1
+                    ? {
+                        reroutes: {
+                          'detail-head': { position: { x: 700, y: 300 } },
+                          'detail-tail': { position: { x: 740, y: 350 } },
+                        },
+                      }
+                    : {}),
                 },
               },
             },
@@ -222,7 +261,9 @@ for (const [lossCount, mode] of [
     const row = page.locator(`[data-key="entry:${targetType}"]`)
     if (lossCount > 0) {
       await expect(row).toContainText(`loses ${lossCount} ${lossCount === 1 ? 'wire' : 'wires'}`)
-      await expect(page.getByTestId('search-preview')).toContainText('detail from Load Detail')
+      await expect(page.getByTestId('search-preview')).toContainText(
+        lossCount === 1 ? 'detail to Save image, Save copy' : 'detail from Load Detail',
+      )
       if (lossCount > 4) await expect(page.getByTestId('search-preview')).toContainText('and 2 more')
     } else await expect(row).not.toContainText('loses')
     await capture('replace-loss-preview-dark')
@@ -239,7 +280,7 @@ for (const [lossCount, mode] of [
     expect(after.nodes.second).toBeUndefined()
     const inserted = Object.values(after.nodes).find((node) => node.type === targetType)!
     expect(inserted).toBeDefined()
-    expect(Object.keys(after.nodes)).toHaveLength(3)
+    expect(Object.keys(after.nodes)).toHaveLength(lossCount === 1 ? 4 : 3)
     if (mode !== 'unwired') {
       expect(after.links.image!.to).toEqual({ node: inserted.id, port: 'image' })
       expect(after.links.result!.from).toEqual({ node: inserted.id, port: 'image' })
@@ -248,12 +289,12 @@ for (const [lossCount, mode] of [
     else if (mode !== 'unwired') {
       expect(after.links.detail!.to).toEqual({ node: inserted.id, port: 'detail' })
       expect(after.boundary!.body).toEqual([
-        { kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: inserted.id, port: 'images' } },
+        { kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: inserted.id, port: 'pictures' } },
       ])
-      expect(inserted.dynamic!.images).toEqual({ members: ['image7'], seq: 8 })
+      expect(inserted.dynamic!.pictures).toEqual({ members: ['image7'], seq: 8 })
       expect(inserted.values).not.toHaveProperty('saved')
     }
-    expect(Object.keys(after.links)).toHaveLength(mode === 'unwired' ? 0 : lossCount === 0 ? 3 : lossCount === 5 ? 4 : 2)
+    expect(Object.keys(after.links)).toHaveLength(mode === 'unwired' ? 0 : lossCount === 0 ? 3 : lossCount === 5 ? 4 : 5)
     expect(await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()])).toEqual([inserted.id])
     await capture('replace-toast-dark')
     if (lossCount > 0) await toast.getByRole('button', { name: 'Undo', exact: true }).click()

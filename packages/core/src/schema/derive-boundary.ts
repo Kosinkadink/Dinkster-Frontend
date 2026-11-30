@@ -608,7 +608,7 @@ function withStoredDefaults<T extends OptionRow>(row: T, prefix: string, node: N
 }
 
 /** A construct's shape, without its name: two constructs one row may drive must match. */
-const constructShapeKey = (row: GroupSpec | ChoiceSpec | TypeChoiceSpec | DescribedSpec): string => {
+export const constructShapeKey = (row: GroupSpec | ChoiceSpec | TypeChoiceSpec | DescribedSpec): string => {
   const { id: _id, displayName: _name, tooltip: _tooltip, ...shape } = row
   return JSON.stringify(shape)
 }
