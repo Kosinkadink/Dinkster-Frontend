@@ -481,20 +481,31 @@ export async function checkDesignSystem(args = []) {
           if (node.operatorToken.kind === ts.SyntaxKind.PlusToken)
             return combine(values(node.left), values(node.right))
           if (
-            node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-          ) {
-            const right = values(node.right)
-            return right && ['', ...right]
-          }
-          if (
             [
+              ts.SyntaxKind.AmpersandAmpersandToken,
               ts.SyntaxKind.QuestionQuestionToken,
               ts.SyntaxKind.BarBarToken,
             ].includes(node.operatorToken.kind)
           ) {
-            const left = values(node.left),
-              right = values(node.right)
-            return left && right && [...left, ...right]
+            const left = values(node.left)
+            if (!left) return undefined
+            const result = []
+            for (const value of left) {
+              const takeRight =
+                node.operatorToken.kind ===
+                ts.SyntaxKind.AmpersandAmpersandToken
+                  ? Boolean(value)
+                  : node.operatorToken.kind ===
+                      ts.SyntaxKind.QuestionQuestionToken
+                    ? value == null
+                    : !value
+              if (takeRight) {
+                const right = values(node.right)
+                if (!right) return undefined
+                result.push(...right)
+              } else result.push(value)
+            }
+            return result
           }
         }
         if (ts.isTemplateExpression(node)) {
@@ -510,28 +521,33 @@ export async function checkDesignSystem(args = []) {
             ts.isElementAccessExpression(node)) &&
           memberName(node) === 'class' &&
           componentProps(node.expression)
-        )
-          return [forwarded]
+        ) {
+          const type = checker.getTypeAtLocation(node)
+          if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+            return undefined
+          const result = [forwarded, '']
+          for (const variant of type.isUnion() ? type.types : [type]) {
+            if (variant.flags & ts.TypeFlags.Undefined) result.push(undefined)
+            if (variant.flags & ts.TypeFlags.Null) result.push(null)
+          }
+          return result
+        }
         const type = checker.getTypeAtLocation(node)
         const result = []
         for (const variant of type.isUnion() ? type.types : [type]) {
           if (variant.flags & ts.TypeFlags.StringLiteral)
             result.push(variant.value)
-          else if (
-            variant.flags &
-            (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Never)
-          )
-            result.push('')
-          else if (
-            variant.flags & ts.TypeFlags.BooleanLiteral &&
-            variant.intrinsicName === 'false'
-          )
-            result.push('')
+          else if (variant.flags & ts.TypeFlags.Undefined)
+            result.push(undefined)
+          else if (variant.flags & ts.TypeFlags.Null) result.push(null)
+          else if (variant.flags & ts.TypeFlags.Never) continue
+          else if (variant.flags & ts.TypeFlags.BooleanLiteral)
+            result.push(variant.intrinsicName === 'true')
           else return undefined
         }
         return result
       }
-      const check = (node) => {
+      const check = (node, coerce = false) => {
         const choices = values(node)
         if (!choices)
           report(
@@ -541,7 +557,9 @@ export async function checkDesignSystem(args = []) {
           )
         else
           for (const value of new Set(choices))
-            for (const name of value.split(/\s+/u).filter(Boolean))
+            for (const name of String(!coerce && value == null ? '' : value)
+              .split(/\s+/u)
+              .filter(Boolean))
               if (name !== forwarded) checkClasses(name, path, line(node))
       }
       const visit = (node) => {
@@ -590,7 +608,7 @@ export async function checkDesignSystem(args = []) {
                     'classList must declare its shared class keys explicitly',
                   )
                 else if (ts.isComputedPropertyName(property.name))
-                  check(property.name.expression)
+                  check(property.name.expression, true)
                 else checkClasses(property.name.text, path, line(property))
               }
           }
@@ -606,7 +624,7 @@ export async function checkDesignSystem(args = []) {
               memberName(node.left.expression) === 'classList')
           )
             if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-              check(node.right)
+              check(node.right, true)
             else
               report(
                 path,
@@ -624,16 +642,16 @@ export async function checkDesignSystem(args = []) {
             first.text === 'class' &&
             second
           )
-            check(second)
+            check(second, true)
           if (
             node.expression.expression &&
             memberName(node.expression.expression) === 'classList'
           ) {
             if (['add', 'remove'].includes(method))
-              node.arguments.forEach(check)
+              node.arguments.forEach((argument) => check(argument, true))
             else if (['toggle', 'contains', 'replace'].includes(method)) {
-              if (first) check(first)
-              if (method === 'replace' && second) check(second)
+              if (first) check(first, true)
+              if (method === 'replace' && second) check(second, true)
             } else
               report(path, line(node), 'Use explicit shared classList names')
           }
