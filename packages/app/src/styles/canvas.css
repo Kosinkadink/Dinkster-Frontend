@@ -284,7 +284,7 @@
   font-size: var(--dinkster-type-metadata-size);
   line-height: var(--dinkster-type-metadata-line);
 }
-.canvas-semantic-nav .dinkster-list-row-detail { display: inline; white-space: pre-line; }
+.canvas-semantic-nav .dinkster-list-row-detail { display: inline; white-space: nowrap; }
 .canvas-semantic-kind { color: var(--dinkster-text-secondary); }
 .canvas-semantic-nav .dinkster-list-row:hover:not([data-active='true']):not([aria-selected='true']) {
   background: transparent;
