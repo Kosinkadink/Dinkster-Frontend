@@ -374,6 +374,107 @@ it('keeps a folding editor behind the moving row below it in both directions', (
   }
 })
 
+it('keeps a dropped wire complete through pending placement and every arrival frame in either direction', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const offscreen = globalThis.OffscreenCanvas
+  try {
+    for (const arriving of ['lat', 'c2']) {
+      for (const [reduced, cached] of [[false, false], [false, true], [true, false], [true, true]] as const) {
+        const { ctx, calls } = recordingCtx()
+        if (cached) {
+          vi.stubGlobal('OffscreenCanvas', class {
+            private readonly paint = recordingCtx()
+            set width(_value: number) { this.paint.calls.length = 0 }
+            set height(_value: number) { this.paint.calls.length = 0 }
+            getContext() { return this.paint.ctx }
+            transferToImageBitmap() { return { paintCalls: [...this.paint.calls], close() {} } }
+          })
+          ctx.drawImage = (image) => {
+            if ('paintCalls' in image) calls.push(...image.paintCalls as PaintCall[])
+          }
+        } else vi.stubGlobal('OffscreenCanvas', undefined)
+        const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+        try {
+          const full = fixtureScene('clean')
+          const scene = { ...full,
+            nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2')
+              .map((node) => node.id === 'c2' ? { ...node, y: node.y + 80 } : node),
+            links: full.links.map((link) => ({ ...link, y2: link.y2 + 80 })),
+          }
+          const source = { ...scene, nodes: scene.nodes.filter((node) => node.id !== arriving), links: [] }
+          const wire = scene.links[0]!
+          renderer.setReducedMotion(reduced)
+          renderer.setScene(source)
+          renderer.setOverlay({ ghostLink: wire })
+          const drawnLength = () => {
+            calls.length = 0
+            renderer.renderNow()
+            const curveIndex = calls.findIndex((call) => call.method === 'bezierCurveTo')
+            expect(curveIndex).toBeGreaterThanOrEqual(0)
+            const start = calls.slice(0, curveIndex).reverse().find((call) => call.method === 'moveTo')!
+            const curve = calls[curveIndex]!
+            const [x0, y0] = start.args.map(Number)
+            const [x1, y1, x2, y2, x3, y3] = curve.args.map(Number)
+            let length = 0
+            let previous = { x: x0!, y: y0! }
+            for (let step = 1; step <= 32; step++) {
+              const t = step / 32
+              const u = 1 - t
+              const point = {
+                x: u ** 3 * x0! + 3 * u ** 2 * t * x1! + 3 * u * t ** 2 * x2! + t ** 3 * x3!,
+                y: u ** 3 * y0! + 3 * u ** 2 * t * y1! + 3 * u * t ** 2 * y2! + t ** 3 * y3!,
+              }
+              length += Math.hypot(point.x - previous.x, point.y - previous.y)
+              previous = point
+            }
+            return length
+          }
+          let drawn = drawnLength()
+          renderer.setPlacementWire(arriving, wire)
+          renderer.setOverlay({})
+          now += 40
+          expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          renderer.setScene({ ...source }, true)
+          expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          renderer.setScene(scene, true)
+          renderer.setPlacementWire(arriving, undefined)
+          const placed = now
+          for (const elapsed of [0, 16, 40, 80, 100, 140, 200, 300]) {
+            now = placed + elapsed
+            const next = drawnLength()
+            expect(next).toBeGreaterThanOrEqual(drawn)
+            drawn = next
+            const arrival = renderer.nodePresentationForPaint(arriving)
+            expect(arrival.scale).toBe(1)
+            if (elapsed === 40 && !reduced) {
+              expect(arrival.opacity).toBeGreaterThan(0)
+              expect(arrival.opacity).toBeLessThan(1)
+            } else if (reduced) expect(arrival.opacity).toBe(1)
+          }
+          renderer.setScene(source)
+          renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
+          renderer.setPlacementWire(arriving, undefined)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          renderer.setOverlay({ selection: new Set([source.nodes[0]!.id]) })
+          renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
+          renderer.setScene(source)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+        } finally { renderer.dispose() }
+      }
+    }
+  } finally {
+    clock.mockRestore()
+    vi.stubGlobal('OffscreenCanvas', offscreen)
+  }
+})
+
 it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
