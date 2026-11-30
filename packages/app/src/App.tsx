@@ -1997,6 +1997,7 @@ export function App(props: {
     storageConnection={activeBackend().connection}
     backends={backends()}
     onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    accountMachinesUrl={account.status()?.signedIn ? account.status()?.machinesUrl : undefined}
     machines={(() => { const backend = activeBackend(); return { connection: backend.connection, onTrusted: (machine: string) => app.machineTrusted(backend, machine) } })()}
     packSettings={'fetchPackSettings' in app.connection ? {
       client: app.connection,

@@ -1604,6 +1604,8 @@ export interface AccountStatus {
   readonly canStartSignIn: boolean
   readonly signInUnavailableReason: 'account-unavailable' | 'account-sign-in-requires-engine-machine' | null
   readonly signedIn: boolean
+  /** Browser account page for ending computer sign-ins, never a credential. */
+  readonly machinesUrl?: string
   /** Non-secret revision of the engine-verified browser binding, absent on older engines. */
   readonly principalRevision?: string
   readonly profile: { readonly displayName: string | null; readonly email: string | null } | null
@@ -1634,11 +1636,18 @@ function decodeAccountStatus(value: unknown): AccountStatus {
     typeof signIn !== 'object' || signIn === null ||
     !(signIn['state'] === 'idle' || signIn['state'] === 'pending' || signIn['state'] === 'failed')) throw invalid()
   const person = profile as Record<string, unknown> | null
+  const machinesUrl = row['machinesUrl']
+  if (machinesUrl !== undefined) {
+    if (typeof machinesUrl !== 'string') throw invalid()
+    const address = new URL(machinesUrl)
+    if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) throw invalid()
+  }
   return {
     available: row['available'],
     canStartSignIn: row['canStartSignIn'],
     signInUnavailableReason: reason,
     signedIn: row['signedIn'],
+    ...(typeof machinesUrl === 'string' ? { machinesUrl } : {}),
     ...(row['principalRevision'] === undefined ? {} : { principalRevision: row['principalRevision'] as string }),
     profile: person === null ? null : { displayName: text(person['displayName']), email: text(person['email']) },
     signIn: signIn['state'],
