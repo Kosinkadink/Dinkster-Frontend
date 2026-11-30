@@ -18,13 +18,6 @@ test('disabled templates have no entry points or background requests', async ({ 
     categories: { granted: [], available: [] }, settings: {},
   } }))
   await page.routeWebSocket('**/api/events*', () => {})
-  await page.route('/api/docs*', (route) => route.fulfill({ json: { docs: [{
-    pack: 'foundation', kind: 'guide', id: 'loops', defaultLocale: 'en',
-    locales: { en: { title: 'Loop guide', summary: 'Learn loops without templates.', digest: `sha256:${'1'.repeat(64)}`, assets: {} } },
-  }] } }))
-  await page.route('/api/packs/foundation/docs/pages/*', (route) => route.fulfill({
-    contentType: 'text/markdown', body: '# Loop guide\n\n```dinkster-example\ntemplate = "loop"\ncaption = "Open this workflow"\n```',
-  }))
   await page.route('/api/packs', (route) => route.fulfill({ json: { packs: [] } }))
   await page.goto('/')
   await expect.poll(() => page.evaluate(() =>
@@ -51,12 +44,6 @@ test('disabled templates have no entry points or background requests', async ({ 
   await page.mouse.move(800, 450)
   await page.screenshot({ path: testInfo.outputPath('disabled-library.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
-  await page.getByTestId('learn-toggle').click()
-  await expect(page.getByTestId('learn-panel')).toBeVisible()
-  await page.locator('.learn-guide-card').click()
-  await expect(page.getByTestId('learn-panel').locator('header').getByRole('heading', { name: 'Loop guide' })).toBeVisible()
-  await expect(page.locator('.dinkster-markdown-template')).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath('disabled-learn.png'), animations: 'disabled' })
   await page.getByTestId('topbar-search').click()
   await page.getByTestId('universal-search-input').fill('> From a template')
   await expect(page.locator('[data-group="core.commands"]').getByRole('option', { name: /From a template/ })).toHaveCount(0)

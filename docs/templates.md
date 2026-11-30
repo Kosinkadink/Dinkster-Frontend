@@ -3,9 +3,8 @@
 Workflow templates are disabled by default. The backend's
 `features.templates.enabled` defaults to false. Until it reports true, the
 empty-canvas gallery button, gallery mount, universal-search command,
-Library Templates source, Learn template action and registry setting are
+Library Templates source and registry setting are
 absent. Catalog, body and thumbnail endpoints return 404 when disabled.
-Guide text remains available without template actions.
 
 The retained optional gallery behaves as follows when the backend explicitly
 enables templates. An empty workflow offers **Browse starter templates**.

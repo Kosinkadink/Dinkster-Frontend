@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
 import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
@@ -87,7 +87,7 @@ export function UniversalSearch(props: { app: AppState }) {
   createEffect(() => { searchRevision++; session.query(query()) })
 
   /** Every row drawn, in order, with what it stands for. */
-  const layout = (): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
+  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
     const chosen = kind()
     if (chosen === 'all' && !typed()) {
       const recents = searchRecents(props.app.settings)
@@ -114,18 +114,17 @@ export function UniversalSearch(props: { app: AppState }) {
         ],
       }]
     }) }
-  }
-  const refs = () => new Map(layout().groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)))
-  const currentKey = () => {
-    const all = layout().groups.flatMap((group) => group.rows.map((row) => row.key))
+  })
+  const refs = createMemo(() => new Map(layout().groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const))))
+  const currentKey = createMemo(() => {
+    const all = refs()
     const key = current()
-    return key !== undefined && all.includes(key) ? key : all[0]
-  }
+    return key !== undefined && all.has(key) ? key : all.keys().next().value
+  })
   const currentRef = () => refs().get(currentKey() ?? '')
   const hostAction = (item: SearchResult): SearchHostAction | undefined => item.action.kind === 'host' ? decodeSearchHostAction(item.action) : undefined
   /** A boolean setting a row can flip in place. */
-  const switchSetting = (item: SearchResult): string | undefined => {
-    const action = hostAction(item)
+  const switchSetting = (action: SearchHostAction | undefined): string | undefined => {
     if (action?.action !== 'settings.open' || action.params.id === undefined) return undefined
     const id = action.params.id
     return props.app.settings.list().some((definition) => definition.id === id && definition.type === 'boolean') ? id : undefined
@@ -139,9 +138,9 @@ export function UniversalSearch(props: { app: AppState }) {
       return { key: ref.key, kind: 'more', title: message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) }
     }
     const { group, item } = ref
-    const setting = switchSetting(item)
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
+    const setting = switchSetting(action)
     const base: ProductSearchRow = { key: ref.key, title: item.title, ...(icon === undefined ? {} : { icon }) }
     if (group.id === 'core.commands') return { ...base, ...(item.detail === undefined ? {} : { keys: shortcutKeys(item.detail) }) }
     if (setting !== undefined) {
@@ -161,13 +160,13 @@ export function UniversalSearch(props: { app: AppState }) {
       ...(action?.action === 'node.previewInstall' ? { detailIcon: Download } : {}),
     }
   }
-  const productGroups = (): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
+  const productGroups = createMemo((): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
     key: group.id,
     ...(group.label === '' ? {} : { label: group.label }),
     ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
     rows: group.rows.map(row),
     ...(group.note === undefined ? {} : { note: group.note }),
-  }))
+  })))
   const kinds = () => [
     { id: 'all', label: message('search.kind.all') },
     ...props.app.searchRegistry.list()
@@ -186,11 +185,13 @@ export function UniversalSearch(props: { app: AppState }) {
     if (action === 'blueprint.armPlacement') return message('search.hint.placeBlueprint')
     if (action === 'node.previewInstall') return message('search.hint.install')
     if (action === 'command.run' || ref.item.action.kind === 'command') return message('search.hint.run')
-    if (switchSetting(ref.item) !== undefined) return message('search.hint.change')
+    if (switchSetting(hostAction(ref.item)) !== undefined) return message('search.hint.change')
     return message('search.hint.open')
   }
-  const preview = () => {
-    const ref = currentRef()
+  // Canvas previews yield to row selection and rapid keyboard/pointer movement.
+  const previewRef = createDeferred(currentRef)
+  const preview = createMemo(() => {
+    const ref = previewRef()
     if (ref?.kind !== 'result' || !nodeLike(ref.item)) return undefined
     const item = ref.item
     const schema = (catalog(), searchNodeSchema(props.app, item.action))
@@ -205,7 +206,7 @@ export function UniversalSearch(props: { app: AppState }) {
         {...(notInstalled ? { flags: [message('search.notInstalled')] } : {})}
       />
     )
-  }
+  })
   /** Opens over the top bar's search box, which it hides: at the box's top, centred on it, kept inside the window. */
   const placeOverTrigger = () => {
     const box = document.querySelector('[data-testid="topbar-search"]')?.getBoundingClientRect()
@@ -231,7 +232,7 @@ export function UniversalSearch(props: { app: AppState }) {
       if (next !== undefined) setCurrent(keyOf(ref.group, next))
       return
     }
-    const setting = switchSetting(ref.item)
+    const setting = switchSetting(hostAction(ref.item))
     if (setting !== undefined) {
       props.app.settings.set(setting, !props.app.settings.get<boolean>(setting))
       recordSearchRecent(props.app.settings, `${ref.group.id}:${ref.item.id}`)

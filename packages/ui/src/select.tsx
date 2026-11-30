@@ -8,95 +8,101 @@ import {
   onMount,
   splitProps,
   type JSX,
-} from 'solid-js'
-import { Portal } from 'solid-js/web'
-import { Check, ChevronDown } from 'lucide-solid'
-import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { semanticDesignTokens } from '@dinkster/core'
-import { useFieldFocus } from './field-focus.js'
+} from "solid-js";
+import { Portal } from "solid-js/web";
+import { Check, ChevronDown } from "lucide-solid";
+import { placeFloatingSurface } from "@dinkster/core/floating-surface";
+import { semanticDesignTokens } from "@dinkster/core";
+import { useFieldFocus } from "./field-focus.js";
+import { createListPointer } from "./list-pointer.js";
 
 export interface ProductSelectOption {
-  readonly value: string
-  readonly label: string
-  readonly detail?: string
-  readonly disabled?: boolean
+  readonly value: string;
+  readonly label: string;
+  readonly detail?: string;
+  readonly disabled?: boolean;
 }
 
 export function ProductSelect(
   props: Omit<
     JSX.ButtonHTMLAttributes<HTMLButtonElement>,
-    | 'class'
-    | 'style'
-    | 'children'
-    | 'value'
-    | 'onChange'
-    | 'onSelect'
-    | 'onClick'
-    | 'onKeyDown'
-    | 'type'
-    | 'name'
-    | 'ref'
+    | "class"
+    | "style"
+    | "children"
+    | "value"
+    | "onChange"
+    | "onSelect"
+    | "onClick"
+    | "onKeyDown"
+    | "type"
+    | "name"
+    | "ref"
   > & {
-    readonly options: readonly ProductSelectOption[]
-    readonly value?: string | undefined
-    readonly onChange?: (value: string) => void
-    readonly onSelect?: (value: string) => void
-    readonly name?: string
+    readonly options: readonly ProductSelectOption[];
+    readonly value?: string | undefined;
+    readonly onChange?: (value: string) => void;
+    readonly onSelect?: (value: string) => void;
+    readonly name?: string;
   } & (
       | {
-          readonly editable: true
-          readonly ref?: JSX.InputHTMLAttributes<HTMLInputElement>['ref']
+          readonly editable: true;
+          readonly ref?: JSX.InputHTMLAttributes<HTMLInputElement>["ref"];
         }
       | {
-          readonly editable?: false
-          readonly ref?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['ref']
+          readonly editable?: false;
+          readonly ref?: JSX.ButtonHTMLAttributes<HTMLButtonElement>["ref"];
         }
     ),
 ) {
-  useFieldFocus()
+  useFieldFocus();
   const [local, button] = splitProps(props, [
-    'options',
-    'value',
-    'onChange',
-    'onSelect',
-    'name',
-    'id',
-    'disabled',
-    'ref',
-    'editable',
-  ])
-  const id = createUniqueId()
-  const triggerId = () => local.id ?? `select-${id}`
-  const listId = `select-list-${id}`
-  const optionId = (index: number) => `${listId}-${index}`
-  const [chosen, setChosen] = createSignal<string>()
+    "options",
+    "value",
+    "onChange",
+    "onSelect",
+    "name",
+    "id",
+    "disabled",
+    "ref",
+    "editable",
+  ]);
+  const id = createUniqueId();
+  const triggerId = () => local.id ?? `select-${id}`;
+  const listId = `select-list-${id}`;
+  const optionId = (index: number) => `${listId}-${index}`;
+  const [chosen, setChosen] = createSignal<string>();
   const value = () =>
     local.value ??
     chosen() ??
     local.options.find((option) => !option.disabled)?.value ??
-    ''
-  const [open, setOpen] = createSignal(false)
-  const [active, setActive] = createSignal(-1)
-  let trigger!: HTMLButtonElement | HTMLInputElement
-  let list!: HTMLDivElement
-  let typed = ''
-  let typedAt = 0
+    "";
+  const [open, setOpen] = createSignal(false);
+  const [active, setActive] = createSignal(-1);
+  const pointer = createListPointer(setActive);
+  let trigger!: HTMLButtonElement | HTMLInputElement;
+  let list!: HTMLDivElement;
+  let typed = "";
+  let typedAt = 0;
   const enabled = (index: number) =>
-    local.options[index] !== undefined && !local.options[index]!.disabled
+    local.options[index] !== undefined && !local.options[index]!.disabled;
   const initial = () => {
     const selected = local.options.findIndex(
       (option) => option.value === value(),
-    )
+    );
     return enabled(selected)
       ? selected
-      : local.options.findIndex((option) => !option.disabled)
-  }
+      : local.options.findIndex((option) => !option.disabled);
+  };
   const place = () => {
-    if (!trigger || !list) return
-    const rect = trigger.getBoundingClientRect()
-    const detailed = local.options.some((option) => option.detail !== undefined)
-    if (detailed) list.style.width = 'max-content'
-    const width = detailed ? Math.max(rect.width, list.offsetWidth) : rect.width
+    if (!trigger || !list) return;
+    const rect = trigger.getBoundingClientRect();
+    const detailed = local.options.some(
+      (option) => option.detail !== undefined,
+    );
+    if (detailed) list.style.width = "max-content";
+    const width = detailed
+      ? Math.max(rect.width, list.offsetWidth)
+      : rect.width;
     const placed = placeFloatingSurface({
       anchor: rect,
       surface: { width, height: list.scrollHeight + 2 },
@@ -106,136 +112,140 @@ export function ProductSelect(
         right: window.innerWidth,
         bottom: window.innerHeight,
       },
-      direction: 'block',
+      direction: "block",
       margin: semanticDesignTokens.space[8],
       gap: semanticDesignTokens.space[4],
       maxHeight: 280,
       preferredHeight: 160,
-    })
+    });
     Object.assign(list.style, {
       left: `${placed.left}px`,
       top: `${placed.top}px`,
       width: `${placed.width}px`,
       maxHeight: `${placed.maxHeight}px`,
-    })
-  }
+    });
+  };
   const close = () => {
-    setOpen(false)
-    typed = ''
-  }
+    setOpen(false);
+    typed = "";
+  };
   const show = (index = initial()) => {
-    if (local.disabled || !local.options.length) return
-    setActive(index)
-    setOpen(true)
-    queueMicrotask(place)
-  }
+    if (local.disabled || !local.options.length) return;
+    pointer.keyboard();
+    setActive(index);
+    setOpen(true);
+    queueMicrotask(place);
+  };
   const pick = (index: number) => {
-    if (local.disabled || !enabled(index)) return
-    const next = local.options[index]!.value
-    const previous = value()
-    setChosen(next)
-    close()
-    trigger.focus()
-    if (next !== previous) local.onChange?.(next)
-    local.onSelect?.(next)
-  }
+    if (local.disabled || !enabled(index)) return;
+    const next = local.options[index]!.value;
+    const previous = value();
+    setChosen(next);
+    close();
+    trigger.focus();
+    if (next !== previous) local.onChange?.(next);
+    local.onSelect?.(next);
+  };
   const move = (delta: -1 | 1) => {
-    const count = local.options.length
-    const start = open() ? active() : initial()
+    const count = local.options.length;
+    const start = open() ? active() : initial();
     for (let offset = 1; offset <= count; offset++) {
-      const next = (start + delta * offset + count) % count
+      const next = (start + delta * offset + count) % count;
       if (enabled(next)) {
-        if (!open()) show(next)
-        else setActive(next)
-        return
+        if (!open()) show(next);
+        else setActive(next);
+        return;
       }
     }
-  }
+  };
   const keydown = (event: KeyboardEvent) => {
-    if (event.key === 'Tab') {
-      close()
-      return
+    pointer.keyboard();
+    if (event.key === "Tab") {
+      close();
+      return;
     }
-    if (event.key === 'Escape' && open()) {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-      return
+    if (event.key === "Escape" && open()) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
     }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      move(event.key === 'ArrowDown' ? 1 : -1)
-      return
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      move(event.key === "ArrowDown" ? 1 : -1);
+      return;
     }
-    if (event.key === 'Home' || event.key === 'End') {
-      if (local.editable && !open()) return
-      event.preventDefault()
+    if (event.key === "Home" || event.key === "End") {
+      if (local.editable && !open()) return;
+      event.preventDefault();
       const last = [...local.options]
         .reverse()
-        .findIndex((option) => !option.disabled)
+        .findIndex((option) => !option.disabled);
       const next =
-        event.key === 'Home'
+        event.key === "Home"
           ? local.options.findIndex((option) => !option.disabled)
           : last < 0
             ? -1
-            : local.options.length - 1 - last
-      if (!open()) show(next)
-      else setActive(next)
-      return
+            : local.options.length - 1 - last;
+      if (!open()) show(next);
+      else setActive(next);
+      return;
     }
-    if (event.key === 'Enter' || (event.key === ' ' && !local.editable)) {
-      if (local.editable && !open()) return
-      event.preventDefault()
-      if (open()) pick(active())
-      else if (!local.editable) show()
-      return
+    if (event.key === "Enter" || (event.key === " " && !local.editable)) {
+      if (local.editable && !open()) return;
+      event.preventDefault();
+      if (open()) pick(active());
+      else if (!local.editable) show();
+      return;
     }
-    if (local.editable) return
+    if (local.editable) return;
     if (
       event.key.length !== 1 ||
       event.ctrlKey ||
       event.altKey ||
       event.metaKey
     )
-      return
-    event.preventDefault()
-    const now = performance.now()
-    typed = (now - typedAt > 500 ? '' : typed) + event.key.toLocaleLowerCase()
-    typedAt = now
-    const start = open() ? active() : initial()
+      return;
+    event.preventDefault();
+    const now = performance.now();
+    typed = (now - typedAt > 500 ? "" : typed) + event.key.toLocaleLowerCase();
+    typedAt = now;
+    const start = open() ? active() : initial();
     for (let offset = 1; offset <= local.options.length; offset++) {
-      const index = (start + offset) % local.options.length
+      const index = (start + offset) % local.options.length;
       if (
         enabled(index) &&
         local.options[index]!.label.toLocaleLowerCase().startsWith(typed)
       ) {
-        if (!open()) show(index)
-        else setActive(index)
-        break
+        if (!open()) show(index);
+        else setActive(index);
+        break;
       }
     }
-  }
+  };
   createEffect(() => {
-    const options = local.options
-    const selected = value()
-    if (local.disabled) close()
-    if (!open()) return
-    if (!enabled(active())) setActive(initial())
-    void [options, selected]
+    const options = local.options;
+    const selected = value();
+    if (local.disabled) close();
+    if (!open()) return;
+    if (!enabled(active())) setActive(initial());
+    void [options, selected];
+    pointer.shouldReveal();
     queueMicrotask(() => {
-      place()
+      place();
+      if (!pointer.shouldReveal()) return;
       const row = list?.querySelector<HTMLElement>(
         `#${CSS.escape(optionId(active()))}`,
-      )
-      if (!row) return
-      if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+      );
+      if (!row) return;
+      if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
       else if (
         row.offsetTop + row.offsetHeight >
         list.scrollTop + list.clientHeight
       )
-        list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
-    })
-  })
+        list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+    });
+  });
   onMount(() => {
     const outside = (event: Event) => {
       if (
@@ -244,25 +254,25 @@ export function ProductSelect(
         !trigger.contains(event.target) &&
         !list.contains(event.target)
       )
-        close()
-    }
+        close();
+    };
     const follow = () => {
-      if (open()) place()
-    }
-    const observer = new ResizeObserver(follow)
-    observer.observe(trigger)
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('focusin', outside)
-    window.addEventListener('resize', follow)
-    window.addEventListener('scroll', follow, true)
+      if (open()) place();
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(trigger);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside);
+    window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow, true);
     onCleanup(() => {
-      observer.disconnect()
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('focusin', outside)
-      window.removeEventListener('resize', follow)
-      window.removeEventListener('scroll', follow, true)
-    })
-  })
+      observer.disconnect();
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside);
+      window.removeEventListener("resize", follow);
+      window.removeEventListener("scroll", follow, true);
+    });
+  });
   return (
     <>
       <Show when={local.name}>
@@ -279,9 +289,9 @@ export function ProductSelect(
           <button
             {...button}
             ref={(element) => {
-              trigger = element
-              if (!props.editable && typeof props.ref === 'function')
-                props.ref(element)
+              trigger = element;
+              if (!props.editable && typeof props.ref === "function")
+                props.ref(element);
             }}
             id={triggerId()}
             class="dinkster-input dinkster-select-trigger"
@@ -292,7 +302,9 @@ export function ProductSelect(
             aria-expanded={open()}
             aria-controls={open() ? listId : undefined}
             aria-activedescendant={
-              open() && active() >= 0 ? optionId(active()) : undefined
+              open() && pointer.visible() && active() >= 0
+                ? optionId(active())
+                : undefined
             }
             onClick={() => (open() ? close() : show())}
             onKeyDown={keydown}
@@ -309,9 +321,9 @@ export function ProductSelect(
           <input
             {...(button as JSX.InputHTMLAttributes<HTMLInputElement>)}
             ref={(element) => {
-              trigger = element
-              if (props.editable && typeof props.ref === 'function')
-                props.ref(element)
+              trigger = element;
+              if (props.editable && typeof props.ref === "function")
+                props.ref(element);
             }}
             id={triggerId()}
             class="dinkster-input"
@@ -323,35 +335,41 @@ export function ProductSelect(
             aria-expanded={open()}
             aria-controls={open() ? listId : undefined}
             aria-activedescendant={
-              open() && active() >= 0 ? optionId(active()) : undefined
+              open() && pointer.visible() && active() >= 0
+                ? optionId(active())
+                : undefined
             }
             onClick={() => (open() ? close() : show())}
             onKeyDown={keydown}
             onInput={(event) => {
-              const next = event.currentTarget.value
-              setChosen(next)
-              close()
-              local.onChange?.(next)
+              const next = event.currentTarget.value;
+              setChosen(next);
+              close();
+              local.onChange?.(next);
             }}
           />
           <ChevronDown class="dinkster-icon" aria-hidden="true" />
         </span>
       </Show>
       <Show when={open()}>
-        <Portal mount={trigger.closest('dialog') ?? document.body}>
+        <Portal mount={trigger.closest("dialog") ?? document.body}>
           <div
             ref={list}
             id={listId}
             role="listbox"
             class="floating-surface dinkster-select-list"
+            onWheel={pointer.wheel}
+            onPointerLeave={pointer.leave}
+            onPointerDown={pointer.wheel}
+            onScroll={() => pointer.scroll(list)}
             data-density={
-              trigger.closest('[data-density]')?.getAttribute('data-density') ??
+              trigger.closest("[data-density]")?.getAttribute("data-density") ??
               undefined
             }
-            aria-label={button['aria-label']}
+            aria-label={button["aria-label"]}
             aria-labelledby={
-              button['aria-labelledby'] ??
-              (button['aria-label'] ? undefined : triggerId())
+              button["aria-labelledby"] ??
+              (button["aria-label"] ? undefined : triggerId())
             }
           >
             <For each={local.options}>
@@ -362,10 +380,10 @@ export function ProductSelect(
                   class="dinkster-canvas-list-option"
                   aria-selected={option.value === value()}
                   aria-disabled={option.disabled === true}
-                  data-active={index() === active()}
+                  data-active={pointer.visible() && index() === active()}
                   onPointerDown={(event) => event.preventDefault()}
-                  onPointerMove={() => {
-                    if (enabled(index())) setActive(index())
+                  onPointerMove={(event) => {
+                    if (enabled(index())) pointer.move(event, index());
                   }}
                   onClick={() => pick(index())}
                 >
@@ -374,7 +392,13 @@ export function ProductSelect(
                       {option.label}
                     </span>
                   </span>
-                  <Show when={option.detail}>{(detail) => <span class="dinkster-metadata dinkster-select-detail">{detail()}</span>}</Show>
+                  <Show when={option.detail}>
+                    {(detail) => (
+                      <span class="dinkster-metadata dinkster-select-detail">
+                        {detail()}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={option.value === value()}>
                     <Check
                       class="dinkster-canvas-list-check"
@@ -388,5 +412,5 @@ export function ProductSelect(
         </Portal>
       </Show>
     </>
-  )
+  );
 }

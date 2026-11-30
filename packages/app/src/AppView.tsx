@@ -37,6 +37,7 @@ import {
   exposedKey,
   exposedPreviewKey,
   hasPreviewSurface,
+  uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
   type CommandOutcome,
@@ -903,7 +904,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }
 
   const freshLayoutId = (kind: string): string =>
-    `app-${kind}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`
+    `app-${kind}-${uuidv4()}`
 
   const layoutGroups = (): readonly AppLayoutGroupItem[] =>
     (documentLayout()?.desktop.items ?? []).filter((item): item is AppLayoutGroupItem => item.kind === 'group')

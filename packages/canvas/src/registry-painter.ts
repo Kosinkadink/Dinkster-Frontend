@@ -269,7 +269,13 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // has in use, after the word "auto". A kept row shows its own word before
     // its value instead, and then no "auto".
     const automatic = value === undefined ? row.automatic : undefined
-    const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value : (kind.defaultValue(row.spec) as Json)
+    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+    const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
+    const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
+      : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
+    const rowAlpha = ctx.globalAlpha
+    // An unset limit stays quiet even when there is no derived number to show.
+    if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
@@ -284,7 +290,6 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     }
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
-    const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     const inRow = tokens.widgetEditing === 'in-row'
     // In-row editing draws a number's after-run mode as an icon before its value instead of the chip.
     const modeIcon = inRow && numeric && row.controllerMode !== undefined ? row.controllerMode : undefined
@@ -344,6 +349,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ? compactSummary(view, resolved, row.spec)?.text
       : row.viewId === 'core.toggle' && row.spec.widgetType === 'BOOLEAN'
         ? compactBooleanValue(resolved, row.spec.options)
+      : unsetNumber && resolved === null
+        ? ''
       : resolved === null || typeof resolved === 'object'
         ? undefined
         : formatWidgetValue(resolved, row.spec)
@@ -703,6 +710,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, thumbHeight, scrollbarWidth / 2)
       ctx.fill()
     }
+    ctx.globalAlpha = rowAlpha
   }
   return painter
 }

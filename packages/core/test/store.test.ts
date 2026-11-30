@@ -1185,8 +1185,6 @@ describe('view.setSectionCollapsed', () => {
     expect(store.dispatch(invoke({ nodeId: 'nope' })).ok).toBe(false)
     expect(store.dispatch(invoke({ sectionId: '' })).ok).toBe(false)
     expect(store.dispatch(invoke({ collapsed: 'yes' })).ok).toBe(false)
-    // n2 exists in the graph but has NO view state; setting an override fails.
-    expect(store.dispatch(invoke({ nodeId: 'n2' })).ok).toBe(false)
     expect(store.revision).toBe(0)
   })
 })

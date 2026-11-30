@@ -29,6 +29,7 @@ import {
   asNodeId,
   asPortId,
   asPromptId,
+  uuidv4,
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
@@ -784,7 +785,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
 }
 
 const randomWorkspaceId = (prefix: string): string =>
-  `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`
+  `${prefix}-${uuidv4()}`
 
 const sharedBackendClientId = (): string => {
   // Scoped per project: backend jobs and event sockets are keyed by this id,
@@ -1289,6 +1290,7 @@ export interface DiagnosticFocusRequest {
   readonly anchor: DiagnosticAnchor
   /** Mark this field without opening its editor. */
   readonly focusRow?: string
+  readonly openField?: string
   readonly openAssetInput?: string
   readonly missingAssetDigest?: string
   /** The problem Show on canvas picked; the node's box opens on its line. */
@@ -2505,7 +2507,6 @@ interface BackendBase {
   /** Execution locations advertised by the current native server life. */
   readonly workerCatalog: Signal<WorkerCatalogState>
   readonly templatesEnabled: Signal<boolean>
-  readonly guidesAvailable: Signal<boolean>
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
@@ -2582,11 +2583,9 @@ export interface ProjectNeedsReview {
   readonly owned: () => boolean
 }
 
-/** A live socket alone does not make the backend's required HTTP metadata usable. */
+/** Metadata availability is reported separately from transport connectivity. */
 export function backendConnectionStatus(backend: Backend): ConnectionStatus {
-  const status = backend.connection.status.get()
-  if (status === 'connected' && backendMetadataError(backend) !== undefined) return 'disconnected'
-  return status
+  return backend.connection.status.get()
 }
 
 export function backendMetadataError(backend: Backend): string | undefined {
@@ -2783,7 +2782,10 @@ export class AppState {
 
   openSettings(request?: { readonly category: string; readonly id: string }): void {
     this.settingsOpenRequest.set(request)
-    this.pages.open('settings')
+    if (this.pages.tabs().some((tab) => isPageTab(tab) && tab.pageId === 'settings')) {
+      this.modalPanel.set('')
+      this.pages.open('settings')
+    } else this.modalPanel.set('settings')
   }
 
   /**
@@ -3890,7 +3892,7 @@ export class AppState {
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
@@ -4138,7 +4140,7 @@ export class AppState {
       order.length === oldOrder.length && order.every((id, index) => oldOrder[index] === id) &&
       beforeActive === afterActive) return undefined
     return {
-      opId: `${this.workspaceActorId}-tabs-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+      opId: `${this.workspaceActorId}-tabs-${uuidv4()}`,
       actorId: this.workspaceActorId,
       sequence: this.workspaceMutationSequence++,
       baseRevision: this.workspaceCausalRevision,
@@ -5167,7 +5169,6 @@ export class AppState {
       comfyTranslationsUnavailable: createSignal(true),
       workerCatalog,
       templatesEnabled: createSignal(false),
-      guidesAvailable: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
         | { readonly status: 'error'; readonly message: string }
@@ -5285,7 +5286,6 @@ export class AppState {
         }),
         base.workerCatalog.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.templatesEnabled.subscribe(() => this.backendsTick.update((v) => v + 1)),
-        base.guidesAvailable.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.schemaState.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.keptRegistry.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.replacementProblems.subscribe(() => this.backendsTick.update((v) => v + 1)),
@@ -5321,7 +5321,6 @@ export class AppState {
       let freshGen = 0 // server life the held registry is known to satisfy
       let attemptGen = 0 // server life the most recent fetch was issued under
       let diagnosticsRequest = 0
-      let guidesRequest = 0
       const requestDiagnostics = (gen: number): void => {
         const request = ++diagnosticsRequest
         void connection.fetchDiagnostics().then((diagnostics) => {
@@ -5346,15 +5345,6 @@ export class AppState {
       const requestCurrentDiagnostics = (gen: number): void => {
         requestDiagnostics(gen)
         requestCompositionProblems(gen)
-        const request = ++guidesRequest
-        const current = (): boolean =>
-          !this.disposed && this.backends.get().includes(nativeBackend) &&
-          connection.status.get() === 'connected' && gen === staleGen && request === guidesRequest
-        void connection.listDocs({ kind: 'guide', limit: 1 }).then((page) => {
-          if (current()) base.guidesAvailable.set(page.docs.some((doc) => doc.kind === 'guide'))
-        }).catch(() => {
-          if (current()) base.guidesAvailable.set(false)
-        })
         void connection.fetchRuntimeSettings().then((settings) => {
           if (gen !== staleGen) return
           base.templatesEnabled.set(settings.features?.templates?.enabled === true)
@@ -5472,7 +5462,6 @@ export class AppState {
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
-        base.guidesAvailable.set(false)
         requestCurrentDiagnostics(staleGen)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
@@ -5502,7 +5491,6 @@ export class AppState {
         } else {
           staleGen += 1
           base.templatesEnabled.set(false)
-          base.guidesAvailable.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
         }
       }
@@ -7979,7 +7967,7 @@ export class AppState {
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
-      this.setSavedWorkflow(tab.id, { token: globalThis.crypto.randomUUID() })
+      this.setSavedWorkflow(tab.id, { token: uuidv4() })
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -8588,9 +8576,9 @@ export class AppState {
   private async acknowledgeSavedWorkflow(tab: Tab, record: LibraryRecord, baseUrl: string, sourceDigest: string, sourceTitle: string): Promise<void> {
     const previous = this.savedWorkflows.get(tab.id)
     const saved: WorkspaceSavedWorkflow = {
-      token: globalThis.crypto.randomUUID(), recordId: record.id, revision: record.revision, baseUrl,
+      token: uuidv4(), recordId: record.id, revision: record.revision, baseUrl,
       ownershipToken: previous?.recordId === record.id && previous.baseUrl === baseUrl
-        ? previous.ownershipToken! : globalThis.crypto.randomUUID(),
+        ? previous.ownershipToken! : uuidv4(),
       title: sourceTitle, sourceDigest,
     }
     this.setSavedWorkflow(tab.id, saved)
@@ -8651,7 +8639,7 @@ export class AppState {
       if (!available && ownsCached()) {
         // A removed or moved record must not be overwritten by a recovered draft.
         this.libraryLinks.delete(cached.id)
-        this.setSavedWorkflow(cached.id, { token: globalThis.crypto.randomUUID() })
+        this.setSavedWorkflow(cached.id, { token: uuidv4() })
         this.syncWorkspaceTabs()
         if (!dirty) {
           this.closeTab(cached.id)
@@ -8663,7 +8651,7 @@ export class AppState {
     if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
-        token: globalThis.crypto.randomUUID(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
+        token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
       this.markTabClean(tab.id)
       this.syncWorkspaceTabs()

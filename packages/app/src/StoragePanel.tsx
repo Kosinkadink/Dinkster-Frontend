@@ -179,7 +179,8 @@ export function StorageFolders(props: {
     for (const row of counts(ids)) {
       const size = row.state === 'ready' && row.folderSize?.status === 'available' ? row.folderSize : undefined
       if (row.entryCount === 0 && !size?.bytes) continue
-      const kind = row.kind && Object.hasOwn(modelKindColorMap, row.kind) ? row.kind : 'other'
+      const kind = row.kind === 'model/upscale' ? 'model/upscaler'
+        : row.kind && Object.hasOwn(modelKindColorMap, row.kind) ? row.kind : 'other'
       const value = result.get(kind) ?? { count: 0, bytes: 0, folders: new Set<string>() }
       result.set(kind, value)
       if (size && value.folders.has(size.folder)) continue
@@ -195,7 +196,8 @@ export function StorageFolders(props: {
       ...(sized ? { weight: bytes ?? 0, value: bytes === undefined
         ? message('storagePanel.modelCount', { count: count! }) : formatByteSize(bytes) } : {}),
       color: kind === 'other' ? semanticTokensForTheme(theme).text.muted : colors[modelKindColorMap[kind]!]!,
-    }]).sort((left, right) => left.kind === 'other' ? 1 : right.kind === 'other' ? -1 : right.count - left.count || left.label.localeCompare(right.label))
+    }]).sort((left, right) => left.kind === 'other' ? 1 : right.kind === 'other' ? -1
+      : (right.weight ?? right.count) - (left.weight ?? left.count) || left.label.localeCompare(right.label))
   }
   const setOutput = (mount: MountDescriptor) => void perform(() => props.connection.selectOutputMount(mount.id))
   const changeAccess = (id: string, mode: 'read' | 'readwrite') => void perform(async () => {

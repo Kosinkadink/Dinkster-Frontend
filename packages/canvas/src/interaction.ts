@@ -905,6 +905,9 @@ export class InteractionController {
   private lastResizePreview: OverlayState['resizePreview']
   private lastLinkDragPresence: LinkDragPresenceOrigin | undefined
   private readonly pointerTrace = new PointerTrace()
+  private clickPress: { pointerId: number; x: number; y: number } | undefined
+  private clickMoved = false
+  private previousClickMoved = false
   private readonly detach: () => void
 
   constructor(
@@ -1310,6 +1313,8 @@ export class InteractionController {
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
     this.lineDrop = undefined
     this.hoveredLine = undefined
+    this.hoveredTextEdge = undefined
+    this.hoveredPreviewEdge = undefined
     this.canvas.style.cursor = ''
     const pointerId = this.activePointerId
     const kind = this.gesture.kind
@@ -1657,6 +1662,11 @@ export class InteractionController {
   // -- gesture entry ---------------------------------------------------------
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.button === 0) {
+      this.previousClickMoved = this.clickMoved
+      this.clickMoved = false
+      this.clickPress = { pointerId: e.pointerId, x: e.clientX, y: e.clientY }
+    }
     this.renderer.cancelViewportAnimation()
     if (e.pointerType === 'touch') {
       this.touchPoints.set(e.pointerId, { cx: e.clientX, cy: e.clientY })
@@ -3121,6 +3131,7 @@ export class InteractionController {
   // -- gesture progress ------------------------------------------------------
 
   private onPointerMove(e: PointerEvent): void {
+    this.trackClickMovement(e)
     if (this.handleTouchNavMove(e)) return
     const ownedGesture =
       this.activePointerId === e.pointerId && this.gesture.kind !== 'idle'
@@ -3520,6 +3531,8 @@ export class InteractionController {
   // -- gesture completion ----------------------------------------------------
 
   private onPointerUp(e: PointerEvent): void {
+    this.trackClickMovement(e)
+    if (this.clickPress?.pointerId === e.pointerId) this.clickPress = undefined
     if (this.endTouchPointer(e, 'pointerup')) return
     // Only the owning pointer can complete the gesture.
     if (this.activePointerId !== undefined && e.pointerId !== this.activePointerId) return
@@ -3920,6 +3933,8 @@ export class InteractionController {
           this.textBoxFit = undefined
           this.commitTextBoxLines(scene, g.nodeId, g.valueKey, g.lines)
         }
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay() // drop the preview; scene rebuild follows commit
         return
       case 'resize': {
@@ -3948,6 +3963,8 @@ export class InteractionController {
             params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
           })
         }
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay() // drop the preview; scene rebuild follows commit
         return
       }
@@ -4772,6 +4789,12 @@ export class InteractionController {
     this.host.onContextMenu?.(menuHit, mx, my, e.clientX, e.clientY)
   }
 
+  private trackClickMovement(e: PointerEvent): void {
+    const press = this.clickPress
+    if (press?.pointerId === e.pointerId &&
+      Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) this.clickMoved = true
+  }
+
   private onDblClick(e: MouseEvent): void {
     // Every input except the navigating fingers is inert while two-finger
     // navigation owns the canvas.
@@ -4820,7 +4843,7 @@ export class InteractionController {
       // delivery noodles are excluded because their ids are synthetic and
       // splicing them has no document command to lower to.
       this.host.onLinkDoubleClick?.(linkMenuContext(hit.link, w), e.clientX, e.clientY)
-    } else if (hit.kind === 'empty') {
+    } else if (hit.kind === 'empty' && !this.clickMoved && !this.previousClickMoved) {
       this.host.onOpenPalette?.(w.x, w.y, e.clientX, e.clientY)
     }
   }
@@ -5031,11 +5054,11 @@ export class InteractionController {
     this.pushOverlay()
   }
 
-  /** The edge drawn hot: the one being dragged, else the focused one, else the hovered one. */
+  /** The edge drawn hot: the one being dragged, else the hovered one. */
   private activeTextEdge(): { readonly nodeId: string; readonly valueKey: string } | undefined {
     const g = this.gesture
     if (g.kind === 'text-box-lines') return { nodeId: g.nodeId, valueKey: g.valueKey }
-    return this.focusedTextEdge ?? this.hoveredTextEdge
+    return this.hoveredTextEdge
   }
 
   private setHoveredTextEdge(edge: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
@@ -5048,7 +5071,7 @@ export class InteractionController {
   private activePreviewEdge(): string | undefined {
     const g = this.gesture
     if (g.kind === 'resize' && g.handle === 's') return g.nodeId
-    return this.focusedPreviewEdge ?? this.hoveredPreviewEdge
+    return this.hoveredPreviewEdge
   }
 
   private setFocusedPreviewEdge(nodeId: string | undefined): void {
