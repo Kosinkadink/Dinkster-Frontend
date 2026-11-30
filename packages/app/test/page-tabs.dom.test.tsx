@@ -505,7 +505,7 @@ describe('app page tabs', () => {
         source: { kind: 'pack', packId: 'pack', blueprintId: 'saved-card', digest } })
       const packCard = root.querySelector<HTMLElement>(`[data-board-item="${entry.session.doc.order[2]}"]`)!
       packCard.querySelector<HTMLButtonElement>('[aria-label="Actions for Pack card"]')!.click()
-      expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Remove from board'])
+      expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Open blueprint', 'Remove from board'])
       packCard.querySelector<HTMLButtonElement>('[aria-label="Actions for Pack card"]')!.click()
       expect(document.querySelector('[role="menu"]')).toBeNull()
       packCard.querySelector('.dinkster-board-card-name')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
@@ -513,6 +513,19 @@ describe('app page tabs', () => {
       savedCard.querySelector<HTMLButtonElement>('[aria-label="Actions for Saved card"]')!.click()
       expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Open workflow', 'Choose inputs', 'Remove from board'])
       expect(app.tabs.get()).toEqual(tabs)
+      savedCard.querySelector<HTMLButtonElement>('[aria-label="Actions for Saved card"]')!.click()
+      const originalBoard = JSON.stringify(entry.session.doc)
+      packCard.querySelector<HTMLButtonElement>('[aria-label="Actions for Pack card"]')!.click()
+      document.querySelector<HTMLElement>('[role="menuitem"]')!.click()
+      await vi.waitFor(() => expect(app.activeTab()?.title).toBe('Pack card'))
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+      const opened = app.activeTab()!
+      expect(opened.readOnlyDocument).toBeDefined()
+      expect(opened.execution).toBeUndefined()
+      expect(opened.store.doc).toEqual(loadDocument(blueprint).document)
+      expect(app.executionList()).toEqual([])
+      expect(JSON.stringify(entry.session.doc)).toBe(originalBoard)
+      expect(app.tabs.get()).toHaveLength(tabs.length + 1)
     } finally {
       dispose()
       app.dispose()
