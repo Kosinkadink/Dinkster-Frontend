@@ -37,13 +37,14 @@ export interface DataLensContext {
 interface RecordedInlineOutput {
   readonly id: string
   readonly value: string | number | boolean
+  readonly isText: boolean
   readonly stale: boolean
 }
 
 interface RecordedOutputProjection {
   readonly rows: readonly DataPanelRow[]
   readonly inline: readonly RecordedInlineOutput[]
-  /** Number of output ids whose recorded inline values are strings, agreed or not. */
+  /** Number of STRING output ids with inline strings, agreed or not. */
   readonly stringOutputCount: number
 }
 
@@ -68,6 +69,7 @@ const entriesForNode = (
 const projectRecordedOutputs = (
   entries: readonly (readonly [string, NodeProgress])[],
   context: Pick<DataLensContext, 'frozen' | 'exactProducer' | 'typeDisplayNames'>,
+  selectedOutputIds?: readonly string[],
 ): RecordedOutputProjection => {
   const rows: DataPanelRow[] = []
   const inline: RecordedInlineOutput[] = []
@@ -75,6 +77,7 @@ const projectRecordedOutputs = (
   const outputIds: string[] = []
   for (const [, progress] of entries) {
     for (const outputId of Object.keys(progress.outputs ?? {})) {
+      if (selectedOutputIds !== undefined && !selectedOutputIds.includes(outputId)) continue
       if (!outputIds.includes(outputId)) outputIds.push(outputId)
     }
   }
@@ -82,7 +85,8 @@ const projectRecordedOutputs = (
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
     const summaries = recorded.map(([, progress]) => progress.outputs![outputId]!)
     const values = summaries.map((summary) => summary.value)
-    if (values.length > 0 && values.every((value) => typeof value === 'string')) stringOutputCount += 1
+    const isText = summaries.length > 0 && summaries.every((summary) => summary.typeId === 'STRING' && typeof summary.value === 'string')
+    if (isText) stringOutputCount += 1
     if (values.every((value) => value !== undefined)) {
       if (new Set(values).size === 1) {
         const exact =
@@ -90,7 +94,7 @@ const projectRecordedOutputs = (
           (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
         const value = values[0]!
         rows.push({ label: outputId, text: companionText(value), tone: exact ? 'value' : 'stale' })
-        inline.push({ id: outputId, value, stale: !exact })
+        inline.push({ id: outputId, value, isText, stale: !exact })
       } else {
         rows.push({ label: outputId, text: 'varies', tone: 'muted' })
       }
@@ -118,14 +122,15 @@ export interface RecordedTextOutput {
 export function recordedTextOutputForNode(
   node: Pick<SceneNode, 'id' | 'isSubgraph'>,
   context: DataLensContext,
+  selectedOutputIds?: readonly string[],
 ): RecordedTextOutput | null {
   if (node.isSubgraph) return null
   const entries = entriesForNode(node.id, context)
   if (entries === undefined || entries.length === 0) return null
-  const projection = projectRecordedOutputs(entries, context)
+  const projection = projectRecordedOutputs(entries, context, selectedOutputIds)
   if (projection.stringOutputCount !== 1) return null
   const strings = projection.inline.filter(
-    (output): output is RecordedInlineOutput & { readonly value: string } => typeof output.value === 'string',
+    (output): output is RecordedInlineOutput & { readonly value: string } => output.isText && typeof output.value === 'string',
   )
   if (strings.length !== 1) return null
   return strings[0]!.stale ? { text: strings[0]!.value, stale: true } : { text: strings[0]!.value }

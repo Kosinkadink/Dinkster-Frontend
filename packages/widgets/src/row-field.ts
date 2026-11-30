@@ -2,7 +2,8 @@ import {
   MAX_INTEGER_WIDGET_VALUE,
   MIN_INTEGER_WIDGET_VALUE,
   effectiveWidgetDefault,
-  formatWidgetValue,
+  formatReadOnlyValue,
+  formatReadOnlyWidgetValue,
   isCanonicalUnsafeInteger,
   numericStepConstraints,
   type LookedState,
@@ -52,7 +53,7 @@ const declaredLimit = (value: unknown, integer: boolean): { exact: number | bigi
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   // A type limit parsed from JSON arrives rounded to the nearest number.
   if (integer && TYPE_LIMITS.some((limit) => Number(limit) === value)) return undefined
-  return { exact: value, text: Number.isInteger(value) ? BigInt(value).toString() : String(value) }
+  return { exact: value, text: formatReadOnlyValue(value) }
 }
 
 /**
@@ -86,8 +87,8 @@ export function numberFieldFacts(
   if (rangeWords !== undefined) facts.push({ key: 'range', ...rangeWords })
   else if (range !== undefined) facts.push({ key: 'range', text: range, ...stale(['min', 'max']) })
   const stepWords = lookupWords(looked.step)
-  facts.push(stepWords !== undefined ? { key: 'step', ...stepWords } : { key: 'step', text: String(constraints.step), ...stale(['step']) })
+  facts.push(stepWords !== undefined ? { key: 'step', ...stepWords } : { key: 'step', text: typeof constraints.step === 'bigint' ? String(constraints.step) : formatReadOnlyValue(constraints.step), ...stale(['step']) })
   const fallback = effectiveWidgetDefault(spec)
-  if (fallback !== undefined) facts.push({ key: 'default', text: formatWidgetValue(fallback, spec) })
+  if (fallback !== undefined) facts.push({ key: 'default', text: formatReadOnlyWidgetValue(fallback, spec) })
   return facts
 }

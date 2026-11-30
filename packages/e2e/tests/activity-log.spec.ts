@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseRunScope, expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_ACTIVITY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -83,6 +83,59 @@ async function capture(page: Page, name: string): Promise<void> {
 
 test.beforeEach(async ({ page }) => {
   await installFixture(page)
+})
+
+test('selected log, problem and failure text keeps its normal color on neutral fill', async ({ page }, testInfo) => {
+  await page.route('**/api/history?*', (route) => route.fulfill({ status: 503, body: 'History unavailable' }))
+  await page.goto('/')
+  await setEntries(page, [{ timestamp: Date.UTC(2026, 10, 30), severity: 'info', source: 'Local', message: 'Connecting to the local engine' }])
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.reportProblems(app.activeTab()!.id, [{ severity: 'warning', origin: 'runtime', code: 'runtime.connection', message: 'Connection interrupted while loading the model' }])
+  })
+  await page.getByTestId('bottom-panel-toggle').click()
+  const surfaces = [
+    { name: 'log', selector: '.dinkster-log-message', word: 'Connecting' },
+    { name: 'problem', selector: '.problem-box-text', word: 'interrupted' },
+    { name: 'failure', selector: '[role="alert"] .dinkster-panel-message-copy', word: 'load' },
+  ]
+  for (const surface of surfaces) {
+    if (surface.name !== 'log') {
+      if (surface.name === 'failure') await page.evaluate(() => {
+        const connection = window.__dinksterTest!.app.connection as unknown as { status: { set(value: string): void } }
+        connection.status.set('connected')
+      })
+      await openRailPanel(page, surface.name === 'problem' ? 'Problems' : 'Runs')
+      if (surface.name === 'failure') await chooseRunScope(page, 'all')
+    }
+    const text = page.locator(surface.selector).filter({ hasText: surface.word }).first()
+    await expect(text).toBeVisible()
+    const point = await text.evaluate((element, word) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let node: Node | null
+      while ((node = walker.nextNode())) {
+        const start = node.textContent!.indexOf(word)
+        if (start < 0) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + word.length)
+        const rect = range.getBoundingClientRect()
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+      }
+      throw new Error(`Missing word: ${word}`)
+    }, surface.word)
+    await page.mouse.dblclick(point.x, point.y)
+    const colors = await text.evaluate((element) => {
+      const style = getComputedStyle(element)
+      const highlight = getComputedStyle(element, '::selection')
+      return { selected: window.getSelection()!.toString(), background: highlight.backgroundColor, color: highlight.color, normal: style.color, selectable: style.userSelect }
+    })
+    expect(colors.selected).toBe(surface.word)
+    expect(colors.selectable).not.toBe('none')
+    await page.screenshot({ path: testInfo.outputPath(`${surface.name}-selection.png`), animations: 'disabled' })
+    expect(colors.background).toBe('rgb(60, 69, 70)')
+    expect(colors.color).toBe(colors.normal)
+  }
 })
 
 test('semantic rows and immediate Clear preserve activity facts', async ({ page }) => {

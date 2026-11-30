@@ -8,7 +8,7 @@
  * layout-independent; the adapter owns pixels.
  */
 
-import { formatWidgetValue, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
+import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitSummary, fitSummaryParts, summaryPartsWidth, summaryThumbnailReserve, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
@@ -86,6 +86,9 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
 export function widgetValueText(registry: WidgetRegistry, viewId: string, value: Json, spec: WidgetSpec): string | null | undefined {
   const view = registry.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
   if (view === undefined) return undefined
+  if (isNumberWidget(spec) && viewId !== 'core.integerColor') {
+    return formatReadOnlyWidgetValue(value, spec)
+  }
   try {
     if (view.readout?.(value, spec).length === 0) return null
   } catch {
@@ -249,16 +252,17 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       const words = companionWords(args.companion)
+      const numeric = isNumberWidget(row.spec) && row.viewId !== 'core.integerColor'
       const compact = words === undefined && tokens.widgetRowLook === 'raised-editors'
         ? compactSummary(view, args.companion.value, row.spec)
         : undefined
       const summary = compact === undefined ? undefined : {
         ...compact,
+        ...(numeric ? { text: formatReadOnlyWidgetValue(args.companion.value, row.spec) } : {}),
         ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
-      const formatted = words ?? summary?.text ?? formatWidgetValue(args.companion.value, row.spec)
-      const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
+      const formatted = words ?? summary?.text ?? formatReadOnlyWidgetValue(args.companion.value, row.spec)
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)
@@ -657,9 +661,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             ctx.font = `italic ${ctx.font}`
           }
           const multilineAvailableWidth = Math.max(0, zoneWidth - multilineTextInset - multilinePadding)
-          // Native schemas carry the input label separately from WidgetSpec;
-          // use it when the placeholder-marked view has no display_name.
-          const texts = wrapText(ctx, placeholder && run === '' ? row.label : run, multilineAvailableWidth)
+          const texts = wrapText(ctx, run, multilineAvailableWidth)
           const firstVisualRow = ty + multilineExtraRows
           multilineExtraRows += texts.length - 1
           multilineVisualRows = Math.max(multilineVisualRows, firstVisualRow + texts.length)
