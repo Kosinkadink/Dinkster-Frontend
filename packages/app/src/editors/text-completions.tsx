@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { elabInputsOf, elaborateInterface, MATH_EXPRESSION_GRAMMAR_VERSION } from '@dinkster/core'
 import type {
   TextCompletion,
   TextCompletionInventoryLoadingState,
@@ -63,16 +64,26 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
 
   const completionContext = (): TextWidgetEditorContext | undefined => {
     if (!text || ed.spec === undefined || ed.target.kind !== 'input') return undefined
-    const nodeType = ed.tab.store.doc.graphs[ed.graphId]?.nodes[ed.target.nodeId]?.type
-    return nodeType === undefined ? undefined : {
-      graphId: ed.graphId, nodeId: ed.target.nodeId, inputId: ed.target.valueKey, nodeType, spec: ed.spec,
+    const node = ed.tab.store.doc.graphs[ed.graphId]?.nodes[ed.target.nodeId]
+    if (node === undefined) return undefined
+    let spec = ed.spec
+    const schema = host.app.registryForTab(ed.tab)?.resolve(node.type)
+    if (schema?.mirror?.kind === 'expression' && schema.mirror.grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
+      ed.target.valueKey === 'expression' && spec.textCompletions !== undefined) {
+      const names = new Set(elabInputsOf(elaborateInterface(schema, node, undefined, { promoteGhosts: false }))
+        .flatMap((input) => input.apiName === undefined ? [] : [input.apiName.split('.').at(-1)]))
+      spec = { ...spec, textCompletions: { items: spec.textCompletions.items.filter((item) =>
+        !/^[a-z]$/.test(item.value) || names.has(item.value)) } }
+    }
+    return {
+      graphId: ed.graphId, nodeId: ed.target.nodeId, inputId: ed.target.valueKey, nodeType: node.type, spec,
     }
   }
   const closeCompletions = (): void => {
     serial += 1; controller?.abort(); controller = undefined
     setSession({ status: 'idle' }); interaction.reset()
   }
-  onCleanup(closeCompletions)
+  onCleanup(() => { closeCompletions(); host.previewValue?.(undefined) })
 
   const openSession = (handle: TextCompletionInventoryRequestHandle, request: CompletionContext & { textarea: TextControl; providerByCompletion?: ReadonlyMap<TextCompletion, TextWidgetEditorExtension> }): void => {
     const requestSerial = ++serial
@@ -138,10 +149,14 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     textarea.setSelectionRange(start + text.length, start + text.length)
     closeCompletions()
     onAccepted?.(textarea)
+    host.previewValue?.(textarea.value)
   }
 
   const completionHandlers = {
-    input: (event: InputEvent & { currentTarget: TextControl }) => requestCompletions(event.currentTarget, typeof event.data === 'string' ? event.data : event.currentTarget.value.at((event.currentTarget.selectionStart ?? 0) - 1) ?? ''),
+    input: (event: InputEvent & { currentTarget: TextControl }) => {
+      host.previewValue?.(event.currentTarget.value)
+      requestCompletions(event.currentTarget, typeof event.data === 'string' ? event.data : event.currentTarget.value.at((event.currentTarget.selectionStart ?? 0) - 1) ?? '')
+    },
   }
   const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><SuggestionSurface ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
   const completionKeyDown = (event: KeyboardEvent & { currentTarget: TextControl }): boolean => interaction.onKeyDown(event, entries(), event.currentTarget, (entry) => accept(event.currentTarget, entry), closeCompletions)

@@ -131,6 +131,29 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('previews current Math Expression outputs only from the inputs the expression needs', () => {
+    const schema: NodeSchema = {
+      ...mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 2 }),
+      body: [
+        ...mathSchema().body.slice(0, 2),
+        output('FLOAT', 'FLOAT'), output('INT', 'INT'), output('BOOL', 'BOOLEAN'),
+      ],
+    }
+    const preview = (expression: string, a = -7) => deriveMirrorEstimates(graph({
+      id: 'g0',
+      nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a', 'b']) },
+    }), () => schema).get('math')
+
+    expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
+    expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('a + b')).toBeUndefined()
+    expect(preview('sum(values)')).toBeUndefined()
+    expect(preview('a', 9007199254740992)).toBeUndefined()
+    expect(preview('min(a)')).toEqual({ outputs: {}, error: 'Invalid expression: function min requires a sequence or multiple arguments' })
+    expect(preview('a +')).toEqual({ outputs: {}, error: 'Invalid expression: unexpected token' })
+    expect(preview('clamp(a, 0, 1)')).toEqual({ outputs: {}, error: "Unknown function 'clamp'" })
+  })
+
   it('computes all three scalar outputs from primitive literals', () => {
     const def = graph({
       id: 'g0',
