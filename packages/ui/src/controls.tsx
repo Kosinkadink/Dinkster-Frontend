@@ -570,6 +570,12 @@ export function ProductRadio(
   )
 }
 
+export function ProductFieldError(props: { id?: string | undefined; children: JSX.Element }) {
+  return <p id={props.id} class="dinkster-field-error" role="alert">
+    <ProductIcon icon={CircleAlert} />{props.children}
+  </p>
+}
+
 export function ProductField(props: (
   | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
@@ -598,17 +604,10 @@ export function ProductField(props: (
           return props.error ? 'true' : undefined
         },
       })}
-      <Show when={props.error || props.description}>
-        <p
-          id={`${id}-message`}
-          class={props.error ? 'dinkster-field-error' : 'dinkster-description'}
-          role={props.error ? 'alert' : undefined}
-        >
-          <Show when={props.error}>
-            <ProductIcon icon={CircleAlert} />
-          </Show>
-          {props.error || props.description}
-        </p>
+      <Show when={props.error} fallback={<Show when={props.description}>
+        <p id={`${id}-message`} class="dinkster-description">{props.description}</p>
+      </Show>}>
+        <ProductFieldError id={`${id}-message`}>{props.error}</ProductFieldError>
       </Show>
       <Show when={props.controls}>
         <div class="dinkster-field-controls">{props.controls}</div>

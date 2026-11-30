@@ -11,7 +11,7 @@ test('shortened paths reveal and copy their full value without wrapping', async 
     const path = facts.locator('code').first()
     const short = facts.locator('code').last()
     await expect(path).toHaveAttribute('data-tooltip-label', full)
-    await expect(path.getByText(/^\/home\/.*\.\.\..*\/nightly$/).filter({ visible: true })).toBeVisible()
+    await expect(path.getByText(/^(\/home(?:\/[^/]+)*\/)?\.\.\..*\/nightly$/).filter({ visible: true })).toBeVisible()
     await path.hover()
     await expect(page.getByRole('tooltip')).toHaveText(full)
     await expect(page.getByRole('tooltip').getByText(full, { exact: true })).toHaveCSS('font-family', /Noto Sans Mono/)
@@ -45,7 +45,7 @@ test('shortened paths reveal and copy their full value without wrapping', async 
     await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
     const display = page.locator('.dinkster-path-input-display')
     await expect(display).toBeVisible()
-    await expect(display.locator('[aria-hidden="true"]').last()).toHaveText(/^\/home\/.*\.\.\..*\/another-asymmetric-folder$/)
+    await expect(display.locator('[aria-hidden="true"]').last()).toHaveText(/^(\/home(?:\/[^/]+)*\/)?\.\.\..*\/another-asymmetric-folder$/)
     await input.hover()
     await expect(page.getByRole('tooltip')).toHaveText(edited)
     await expect(page.getByRole('tooltip').getByText(edited, { exact: true })).toHaveCSS('font-family', /Noto Sans Mono/)
@@ -55,6 +55,48 @@ test('shortened paths reveal and copy their full value without wrapping', async 
     await input.fill('/dk')
     await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
     await expect(display.locator('[aria-hidden="true"]').last()).toHaveText('/dk')
+  }
+})
+
+test('path fitting keeps whole folders in destination, root, tail, head order', async ({ page }) => {
+  await page.goto('/#tooltips')
+  await page.evaluate(() => document.fonts.ready)
+  const input = page.getByRole('textbox', { name: 'Editable folder', exact: true })
+  const display = page.locator('.dinkster-path-input-display .dinkster-path')
+  const visible = display.locator(':scope > span').last()
+  const linux = '/home/kosin/comfy-vibe-station/lanes/projects-path/live-installations-20261130T1458Z/home/project'
+  const windows = 'C:\\Users\\kosin\\workspaces\\installations\\models'
+  const cases: readonly [string, number, string][] = [
+    [linux, 200, linux],
+    [linux, 40, '/home/kosin/.../home/project'],
+    [linux, 22, '/home/.../home/project'],
+    [linux, 20, '/home/.../project'],
+    [linux, 17, '/home/.../project'],
+    [linux, 16, '.../home/project'],
+    [linux, 11, '.../project'],
+    [linux, 9, 'project'],
+    [linux, 6, '...ect'],
+    [windows, 33, 'C:\\Users\\...\\installations\\models'],
+    [windows, 30, 'C:\\Users\\kosin\\...\\models'],
+    [windows, 20, 'C:\\Users\\...\\models'],
+    [windows, 12, '...\\models'],
+    ['alpha/beta/gamma/delta/end', 19, 'alpha/.../delta/end'],
+    ['alpha/beta/gamma/delta/end', 24, 'alpha/beta/.../delta/end'],
+    ['/unusually-long-first/a/end', 14, '.../a/end'],
+    ['/home/kosin/project/', 18, '/home/.../project/'],
+    ['/a/b/c/d/e', 10, '/a/b/c/d/e'],
+    ['/home/very-long-destination', 12, '...stination'],
+  ]
+  for (const [value, columns, expected] of cases) {
+    await input.fill(value)
+    await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
+    await display.evaluate((element, width) => {
+      const measure = element.querySelector('.dinkster-path-measure')!
+      measure.textContent = '0'
+      element.style.width = `${measure.getBoundingClientRect().width * width + 0.1}px`
+      element.style.maxWidth = 'none'
+    }, columns)
+    await expect(visible, `${value} at ${columns} columns`).toHaveText(expected)
   }
 })
 
