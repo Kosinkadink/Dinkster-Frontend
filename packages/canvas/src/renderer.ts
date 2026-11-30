@@ -5864,7 +5864,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   // an execution-recorded value even without color.
   const prefix = estimate ? '\u2248 ' : ''
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-  const text = words ?? prefix + (row.spec.widgetType === 'FLOAT' ? formatWidgetValue(companion.value, row.spec)
+  const text = words ?? prefix + (numeric ? formatWidgetValue(companion.value, row.spec)
     : summary?.text ?? formatWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap

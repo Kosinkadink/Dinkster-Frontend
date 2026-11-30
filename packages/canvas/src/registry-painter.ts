@@ -258,7 +258,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
       const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-      const formatted = words ?? (row.spec.widgetType === 'FLOAT' ? formatWidgetValue(args.companion.value, row.spec)
+      const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
         : summary?.text ?? formatWidgetValue(args.companion.value, row.spec))
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
