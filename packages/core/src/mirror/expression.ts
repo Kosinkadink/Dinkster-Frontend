@@ -528,13 +528,14 @@ function variadicSum(args: readonly EvalValue[], compensated = false): Expressio
     ? total + correction : total)
 }
 
-function variadicExtreme(args: readonly EvalValue[], keepNew: -1 | 1): ExpressionScalar {
-  const items = unwrapVariadic(args)
+function variadicExtreme(args: readonly EvalValue[], keepNew: -1 | 1, pythonValues = false): EvalValue {
+  const items = pythonValues && args.length === 1 && typeof args[0] === 'string'
+    ? Array.from(args[0]) : unwrapVariadic(args)
   if (items.length === 0) fail('min/max of an empty sequence')
-  let best = requireScalar(items[0]!)
+  let best = pythonValues ? items[0]! : requireScalar(items[0]!)
   for (let index = 1; index < items.length; index += 1) {
-    const candidate = requireScalar(items[index]!)
-    if (compareScalars(candidate, best) === keepNew) best = candidate
+    const candidate = pythonValues ? items[index]! : requireScalar(items[index]!)
+    if (compareValues(candidate, best, keepNew === -1 ? '<' : '>')) best = candidate
   }
   return best
 }
@@ -1151,18 +1152,39 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       if (value === undefined) fail(`unknown expression name '${node.id}'`)
       return value
     }
-    case 'bin':
+    case 'bin': {
+      const left = evaluate(node.left)
+      const right = evaluate(node.right)
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
+        (typeof left === 'string' || typeof right === 'string')) {
+        if (node.op === '+' && typeof left === 'string' && typeof right === 'string') {
+          if (left.length + right.length > MAX_EXPRESSION_LENGTH) throw new ExpressionInputUnknown('string length')
+          return left + right
+        }
+        if (node.op === '*') {
+          const text = typeof left === 'string' ? left : right as string
+          const count = requireScalar(typeof left === 'string' ? right : left)
+          if (!isIntLike(count)) fail('string repetition requires an integer count')
+          const times = toBigInt(count)
+          if (times <= 0n || text.length === 0) return ''
+          if (times * BigInt(text.length) > BigInt(MAX_EXPRESSION_LENGTH)) throw new ExpressionInputUnknown('string length')
+          return text.repeat(Number(times))
+        }
+        // Unsupported string operations must not diagnose valid Python as invalid.
+        throw new ExpressionInputUnknown('string operator')
+      }
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === '**') {
-        const base = requireScalar(evaluate(node.left))
-        const exponent = requireScalar(evaluate(node.right))
+        const base = requireScalar(left)
+        const exponent = requireScalar(right)
         // simpleeval bounds the operator's base and exponent separately from pow().
         if (compareScalars(pyAbs(base), 4000000n) > 0) fail('power base exceeds the limit of 4000000')
         return pyPow(base, exponent, 4000000)
       }
       return BINARY_OPERATIONS[node.op](
-        requireScalar(evaluate(node.left)),
-        requireScalar(evaluate(node.right)),
+        requireScalar(left),
+        requireScalar(right),
       )
+    }
     case 'unary': {
       const operand = evaluate(node.operand)
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === 'not') return !truthy(operand)
@@ -1218,17 +1240,20 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION) {
         if (node.func === 'sum') return variadicSum(args, true)
         if (node.func === 'round' && args[1] === null) return pyRound([args[0]!])
+        if (node.func === 'min' || node.func === 'max') {
+          if (args.length === 1 && !Array.isArray(args[0]) && typeof args[0] !== 'string') {
+            fail(`function ${node.func} requires a sequence or multiple arguments`)
+          }
+          return variadicExtreme(args, node.func === 'min' ? -1 : 1, true)
+        }
       }
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.func === 'float' && typeof args[0] === 'string') {
         const text = args[0].trim()
+        if (/[^\x00-\x7f]/.test(text)) throw new ExpressionInputUnknown('Unicode float')
         if (!/^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/.test(text)) {
           fail('cannot convert string to float')
         }
         return requireScalar(Number(text.replaceAll('_', '')))
-      }
-      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
-        (node.func === 'min' || node.func === 'max') && args.length === 1 && !Array.isArray(args[0])) {
-        fail(`function ${node.func} requires a sequence or multiple arguments`)
       }
       return spec.apply(args)
     }
@@ -1237,13 +1262,16 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       const rawIndex = evaluate(node.index)
       const index = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && typeof rawIndex === 'boolean'
         ? toBigInt(rawIndex) : rawIndex
-      if (!Array.isArray(container) || typeof index !== 'bigint') {
+      const sequence = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && typeof container === 'string'
+        ? Array.from(container) : container
+      if (!Array.isArray(sequence) || typeof index !== 'bigint') {
         fail('subscripts require a sequence and an integer index')
       }
-      const length = BigInt(container.length)
+      const length = BigInt(sequence.length)
       const resolved = index < 0n ? index + length : index
       if (resolved < 0n || resolved >= length) fail('sequence index out of range')
-      return requireScalar(container[Number(resolved)])
+      const value = sequence[Number(resolved)] as ExpressionScalar | string | undefined
+      return typeof value === 'string' ? value : requireScalar(value)
     }
   }
 }
