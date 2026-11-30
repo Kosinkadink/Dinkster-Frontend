@@ -1,20 +1,332 @@
-import { canonicalTypeIdOf } from '@dinkster/core'
-import { sceneEndId, type Scene } from '@dinkster/canvas'
+import {
+  admittedInputType,
+  boundaryItems,
+  canonicalTypeIdOf,
+  cardinalityOf,
+  defaultValuesOf,
+  elaborateInterface,
+  initialDynamicStateOf,
+  typesCompatible,
+  type CommandInvocation,
+  type DynamicPortState,
+  type ElaboratedInput,
+  type ElaboratedOutput,
+  type GraphDef,
+  type Json,
+  type NodeSchema,
+  type TypeExpr,
+} from '@dinkster/core'
+import { sceneEndId, type Scene, type SceneLink, type SceneLinkEnd } from '@dinkster/canvas'
+
+function replacementBoundaryWires(links: readonly SceneLink[], selection: ReadonlySet<string>): readonly SceneLink[] {
+  const incoming = new Map<string, SceneLink[]>()
+  const outgoing = new Map<string, SceneLink[]>()
+  for (const wire of links) {
+    for (const [end, map] of [
+      [wire.to, incoming],
+      [wire.from, outgoing],
+    ] as const) {
+      if (end.kind !== 'reroute') continue
+      const adjacent = map.get(end.reroute) ?? []
+      adjacent.push(wire)
+      map.set(end.reroute, adjacent)
+    }
+  }
+  const outside = (end: SceneLinkEnd, direction: 'from' | 'to', visited = new Set<string>()): boolean => {
+    if (end.kind !== 'reroute') return !selection.has(sceneEndId(end))
+    if (visited.has(end.reroute)) return true
+    const adjacent = (direction === 'from' ? incoming : outgoing).get(end.reroute)
+    if (adjacent === undefined) return true
+    const next = new Set([...visited, end.reroute])
+    return adjacent.some((wire) => outside(wire[direction], direction, next))
+  }
+  return links.filter((wire) => {
+    const fromSelected = selection.has(sceneEndId(wire.from))
+    const toSelected = selection.has(sceneEndId(wire.to))
+    return fromSelected !== toSelected && (toSelected ? outside(wire.from, 'from') : outside(wire.to, 'to'))
+  })
+}
 
 /** Only wires crossing the selection constrain its replacement, not its internal work. */
-export function replacementSearchRequirements(scene: Pick<Scene, 'links'>, selection: ReadonlySet<string>): {
+export function replacementSearchRequirements(
+  scene: Pick<Scene, 'links'>,
+  selection: ReadonlySet<string>,
+): {
   readonly initialInputTypes: readonly string[]
   readonly initialOutputTypes: readonly string[]
 } {
   const inputs = new Set<string>()
   const outputs = new Set<string>()
-  for (const link of scene.links) {
-    const fromSelected = selection.has(sceneEndId(link.from))
+  for (const link of replacementBoundaryWires(scene.links, selection)) {
     const toSelected = selection.has(sceneEndId(link.to))
-    if (fromSelected === toSelected) continue
     const type = toSelected ? link.fromType : link.toType
     const id = type === undefined ? undefined : canonicalTypeIdOf(type)
     if (id !== undefined) (toSelected ? inputs : outputs).add(id)
   }
   return { initialInputTypes: [...inputs], initialOutputTypes: [...outputs] }
+}
+
+export interface ReplacementSlotMapping {
+  readonly direction: 'input' | 'output'
+  readonly node: string
+  readonly port: string
+  readonly target: string
+  readonly wires: readonly SceneLink[]
+}
+
+/** Match the fresh node's real pins, keeping an old output's entire fan-out together. */
+export function replacementSlotMappings(
+  scene: Pick<Scene, 'nodes' | 'links'>,
+  selection: ReadonlySet<string>,
+  schema: NodeSchema,
+): {
+  readonly mappings: readonly ReplacementSlotMapping[]
+  readonly losses: readonly SceneLink[]
+  readonly dynamic: Readonly<Record<string, DynamicPortState>>
+} {
+  const values = defaultValuesOf(schema) as Record<string, Json>
+  const dynamic = { ...initialDynamicStateOf(schema) }
+  const mappings: ReplacementSlotMapping[] = []
+  const losses: SceneLink[] = []
+  const connectedInputs = new Set<string>()
+  const connectedOutputs = new Set<string>()
+  const wires = replacementBoundaryWires(scene.links, selection)
+  const feeds = (wire: SceneLink, type: TypeExpr, visited = new Set<string>()): boolean => {
+    const end = wire.to
+    if (end.kind === 'reroute') {
+      if (visited.has(end.reroute)) return false
+      const next = new Set([...visited, end.reroute])
+      const downstream = scene.links.filter((candidate) => candidate.from.kind === 'reroute' && candidate.from.reroute === end.reroute)
+      if (downstream.length > 0) return downstream.every((candidate) => feeds(candidate, type, next))
+    }
+    if (selection.has(sceneEndId(end))) return true
+    const consumer =
+      end.kind === 'port'
+        ? scene.nodes
+            .find((node) => node.id === end.node)
+            ?.elaborated?.items.find((item): item is ElaboratedInput => item.kind === 'input' && item.address.port === end.port)
+        : undefined
+    const remoteType = wire.toType ?? wire.fromType ?? { kind: 'wildcard' as const }
+    return typesCompatible(type, admittedInputType(remoteType, consumer?.spec.acceptsList === true, cardinalityOf(type)))
+  }
+  for (const direction of ['input', 'output'] as const) {
+    const groups = new Map<string, { node: string; port: string; name: string; order: number; wires: SceneLink[] }>()
+    for (const wire of wires) {
+      const toSelected = selection.has(sceneEndId(wire.to))
+      if (toSelected !== (direction === 'input')) continue
+      const end = direction === 'input' ? wire.to : wire.from
+      if (end.kind !== 'port' && end.kind !== 'widgetTap') continue
+      const port = end.kind === 'port' ? end.port : end.input
+      const nodeIndex = scene.nodes.findIndex((node) => node.id === end.node)
+      const items = scene.nodes[nodeIndex]?.elaborated?.items ?? []
+      const itemIndex = items.findIndex(
+        (item) =>
+          (item.kind === direction || (end.kind === 'widgetTap' && item.kind === 'input')) &&
+          (item.kind === 'input' || item.kind === 'output') &&
+          item.address.port === port,
+      )
+      const item = items[itemIndex]
+      const name = item?.kind === 'input' || item?.kind === 'output' ? (item.spec.displayName ?? item.spec.id) : port
+      const key = JSON.stringify([end.kind, end.node, port])
+      let group = groups.get(key)
+      if (group === undefined) {
+        group = { node: end.node, port, name, order: nodeIndex, wires: [] }
+        groups.set(key, group)
+      }
+      group.wires.push(wire)
+    }
+    const ordered = [...groups.values()].sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order
+      const items = scene.nodes[a.order]?.elaborated?.items ?? []
+      const index = (port: string) =>
+        items.findIndex((item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port)
+      return index(a.port) - index(b.port)
+    })
+    for (let attempt = 0; attempt <= ordered.length; attempt++) {
+      const fresh = elaborateInterface(
+        schema,
+        { values, dynamic },
+        {
+          isInputConnected: (port) => connectedInputs.has(port),
+          isOutputConnected: (port) => connectedOutputs.has(port),
+        },
+      )
+      const targets = fresh.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
+        ? []
+        : fresh.items.filter(
+            (item): item is ElaboratedInput | ElaboratedOutput =>
+              item.kind === direction &&
+              item.origin.kind !== 'selector' &&
+              (item.kind !== 'input' || (item.spec.hidden !== true && item.spec.socketless !== true)) &&
+              (item.kind !== 'output' || item.wireable !== false),
+          )
+      const candidates = ordered.map((group) =>
+        targets
+          .map((target, index) => ({ target, index }))
+          .filter(({ target }) =>
+            group.wires.every((wire) => {
+              const remoteType = (direction === 'input' ? wire.fromType : (wire.toType ?? wire.fromType)) ?? { kind: 'wildcard' as const }
+              return target.kind === 'input'
+                ? typesCompatible(
+                    remoteType,
+                    admittedInputType(target.spec.type, target.spec.acceptsList === true, cardinalityOf(remoteType)),
+                  )
+                : feeds(wire, target.spec.type)
+            }),
+          )
+          .sort(
+            (a, b) =>
+              Number((b.target.spec.displayName ?? b.target.spec.id) === group.name) -
+              Number((a.target.spec.displayName ?? a.target.spec.id) === group.name),
+          )
+          .map(({ index }) => index),
+      )
+      const owners = new Map<number, number>()
+      // Prefer free pins before moving an earlier match. An augmenting path
+      // avoids losing a wire just because a broad pin was claimed first.
+      const assign = (source: number, visited: Set<number>): boolean => {
+        for (const target of candidates[source]!) {
+          if (!visited.has(target) && !owners.has(target)) {
+            owners.set(target, source)
+            return true
+          }
+        }
+        for (const target of candidates[source]!) {
+          if (visited.has(target)) continue
+          visited.add(target)
+          const owner = owners.get(target)!
+          if (assign(owner, visited)) {
+            owners.set(target, source)
+            return true
+          }
+        }
+        return false
+      }
+      for (const [source, group] of ordered.entries()) {
+        const named = candidates[source]!.find(
+          (index) => !owners.has(index) && (targets[index]!.spec.displayName ?? targets[index]!.spec.id) === group.name,
+        )
+        if (named !== undefined) owners.set(named, source)
+      }
+      for (let source = 0; source < ordered.length; source++) {
+        if (![...owners.values()].includes(source)) assign(source, new Set())
+      }
+      const assigned = new Map([...owners].map(([target, source]) => [source, target]))
+      let grew = false
+      for (const targetIndex of assigned.values()) {
+        const connected = direction === 'input' ? connectedInputs : connectedOutputs
+        const port = targets[targetIndex]!.address.port
+        if (!connected.has(port)) grew = true
+        connected.add(port)
+        for (const frame of targets[targetIndex]!.materialize ?? []) {
+          const state = dynamic[frame.construct] ?? {}
+          const members = [...new Set([...(state.members ?? []), ...frame.members])]
+          if (members.length !== (state.members?.length ?? 0)) grew = true
+          dynamic[frame.construct] = { ...state, members, seq: Math.max(state.seq ?? 0, frame.seq ?? 0) }
+        }
+      }
+      if (assigned.size < ordered.length && grew && attempt < ordered.length) continue
+      for (const [source, group] of ordered.entries()) {
+        const targetIndex = assigned.get(source)
+        if (targetIndex === undefined) losses.push(...group.wires)
+        else {
+          const target = targets[targetIndex]!
+          mappings.push({ direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires })
+        }
+      }
+      break
+    }
+  }
+  return { mappings, losses, dynamic }
+}
+
+/** Rewire before deleting the old nodes so deletion only removes unmapped and internal wires. */
+export function replacementSelectionInvocation(
+  graph: GraphDef,
+  selection: ReadonlySet<string>,
+  schema: NodeSchema,
+  nodeId: string,
+  position: { readonly x: number; readonly y: number },
+  plan: ReturnType<typeof replacementSlotMappings>,
+): CommandInvocation {
+  const graphId = graph.id
+  const invocations: CommandInvocation[] = [
+    {
+      command: 'node.add',
+      params: {
+        graphId,
+        type: schema.type,
+        position,
+        values: defaultValuesOf(schema) as Record<string, Json>,
+        dynamic: plan.dynamic as unknown as Json,
+      },
+    },
+  ]
+  const rebound = new Set<string>()
+  for (const mapping of plan.mappings) {
+    const endpoint = { node: nodeId, port: mapping.target }
+    const direct = mapping.wires.filter((wire) => wire.netId === undefined && wire.boundary !== true && graph.links[wire.id] !== undefined)
+    if (mapping.direction === 'input') {
+      for (const wire of direct) invocations.push({ command: 'link.rewire', params: { graphId, linkId: wire.id, to: endpoint } })
+    } else if (direct.length > 0)
+      invocations.push({
+        command: 'link.rewireSource',
+        params: {
+          graphId,
+          linkIds: direct.map((wire) => wire.id),
+          from: endpoint,
+        },
+      })
+    for (const netId of new Set(mapping.wires.flatMap((wire) => (wire.netId === undefined ? [] : [wire.netId])))) {
+      invocations.push(
+        mapping.direction === 'input'
+          ? { command: 'net.connectInput', params: { graphId, netId, to: endpoint } }
+          : { command: 'net.setSource', params: { graphId, netId, source: endpoint } },
+      )
+    }
+    if (mapping.direction === 'input') {
+      for (const item of boundaryItems(graph.boundary, 'inputs')) {
+        const binding = [item.binds, ...(item.alsoBinds ?? [])].find(
+          (binding) => binding.kind === 'port' && binding.node === mapping.node && binding.port === mapping.port,
+        )
+        if (binding?.kind !== 'port') continue
+        invocations.push({
+          command: 'boundary.addBinding',
+          params: {
+            graphId,
+            itemId: item.id,
+            ...endpoint,
+            ...(binding.viaReroute === undefined ? {} : { viaReroute: binding.viaReroute }),
+          },
+        })
+      }
+    }
+    for (const wire of mapping.wires.filter((wire) => mapping.direction === 'output' && wire.boundary === true)) {
+      const boundary = wire.to
+      if (boundary.kind !== 'boundary') continue
+      const key = JSON.stringify([boundary.side, boundary.item, mapping.target])
+      if (rebound.has(key)) continue
+      rebound.add(key)
+      invocations.push({ command: 'boundary.setBinding', params: { graphId, side: 'outputs', itemId: boundary.item, ...endpoint } })
+    }
+  }
+  // Promote surviving fan-out bindings explicitly. Node deletion otherwise
+  // removes the entire boundary item when its primary belongs to the selection.
+  for (const item of boundaryItems(graph.boundary, 'inputs')) {
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.kind !== 'port' || !selection.has(binding.node)) continue
+      invocations.push({
+        command: 'boundary.unbind',
+        params: {
+          graphId,
+          side: 'inputs',
+          itemId: item.id,
+          node: binding.node,
+          port: binding.port,
+        },
+      })
+    }
+  }
+  invocations.push({ command: 'node.remove', params: { graphId, nodeIds: [...selection] } })
+  return { command: 'batch', params: { invocations } as unknown as Json }
 }

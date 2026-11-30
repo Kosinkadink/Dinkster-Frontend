@@ -1,0 +1,295 @@
+import { describe, expect, it } from 'vitest'
+import {
+  coreCommandRegistry,
+  DocumentStore,
+  loadDocument,
+  type BodyRow,
+  type InputSpec,
+  type NodeSchema,
+  type WorkflowDocument,
+} from '@dinkster/core'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from '../src/replacement-selection.js'
+
+const input = (id: string, name: string): InputSpec => ({ kind: 'input', id, type: { kind: 'concrete', name }, optional: false })
+const output = (id: string, name: string): BodyRow => ({ kind: 'output', id, type: { kind: 'concrete', name } })
+const schema = (type: string, body: readonly BodyRow[]): NodeSchema => ({
+  type,
+  displayName: type,
+  category: 'Test',
+  source: 'v3',
+  isOutputNode: false,
+  body,
+})
+const link = (id: string, from: string, fromPort: string, to: string, toPort: string) => ({
+  id,
+  from: { node: from, port: fromPort },
+  to: { node: to, port: toPort },
+})
+function fixture(
+  schemas: readonly NodeSchema[],
+  nodes: Record<string, string>,
+  links: readonly { readonly id: string; readonly from: unknown; readonly to: unknown }[],
+  extra: Record<string, unknown> = {},
+) {
+  const loaded = loadDocument({
+    format: 'dinkster-workflow',
+    formatVersion: 1,
+    lineage: 'replace-test',
+    root: 'g0',
+    graphs: {
+      g0: {
+        id: 'g0',
+        name: 'Replace',
+        nextOrdinal: 100,
+        nets: {},
+        reroutes: {},
+        nodes: Object.fromEntries(Object.entries(nodes).map(([id, type]) => [id, { id, type, values: { saved: id } }])),
+        links: Object.fromEntries(links.map((wire) => [wire.id, wire])),
+        ...extra,
+      },
+    },
+    view: { graphs: { g0: { nodes: { old: { position: { x: 80, y: 130 } } } } } },
+  })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const byType = new Map(schemas.map((item) => [item.type, item]))
+  const scene = (document: WorkflowDocument) =>
+    buildScene({
+      document,
+      graphId: 'g0',
+      resolve: (type) => byType.get(type),
+      tokens: defaultTokens,
+      measure: (text) => text.length * 6,
+      widgetMeasure: () => undefined,
+    })
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const replace = (selected: readonly string[], target: NodeSchema) => {
+    const selection = new Set(selected)
+    const plan = replacementSlotMappings(scene(store.doc), selection, target)
+    const outcome = store.dispatch(replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan))
+    expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
+    return plan
+  }
+  const undo = () => {
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.g0!.nodes).toEqual(document.graphs.g0!.nodes)
+    expect(store.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+    expect(store.doc.graphs.g0!.nets).toEqual(document.graphs.g0!.nets)
+    expect(store.doc.graphs.g0!.boundary).toEqual(document.graphs.g0!.boundary)
+    expect(store.doc.graphs.g0!.reroutes).toEqual(document.graphs.g0!.reroutes)
+    expect(store.doc.view.graphs).toEqual(document.view.graphs)
+    expect(store.undo()).toBe(false)
+  }
+  return { store, replace, undo, document, scene }
+}
+
+describe('replace a node or selection', () => {
+  it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {
+    const source = schema('source', [output('out', 'IMAGE')])
+    const sink = schema('sink', [input('in', 'IMAGE')])
+    const old = schema('old', [input('detail', 'IMAGE'), input('image', 'IMAGE'), output('result', 'IMAGE'), output('other', 'IMAGE')])
+    const target = schema('target', [
+      { ...input('detail', 'IMAGE'), socketless: true },
+      input('image', 'IMAGE'),
+      input('fallback', 'IMAGE'),
+      output('result', 'IMAGE'),
+    ])
+    const test = fixture(
+      [source, sink, old, target],
+      { sourceImage: 'source', sourceDetail: 'source', old: 'old', sinkOne: 'sink', sinkTwo: 'sink', sinkLost: 'sink' },
+      [
+        link('detail', 'sourceDetail', 'out', 'old', 'detail'),
+        link('image', 'sourceImage', 'out', 'old', 'image'),
+        link('one', 'old', 'result', 'sinkOne', 'in'),
+        link('two', 'old', 'result', 'sinkTwo', 'in'),
+        link('lost', 'old', 'other', 'sinkLost', 'in'),
+      ],
+    )
+    const plan = test.replace(['old'], target)
+    const graph = test.store.doc.graphs.g0!
+    expect(graph.links.detail!.to).toEqual({ node: 'n100', port: 'fallback' })
+    expect(graph.links.image!.to).toEqual({ node: 'n100', port: 'image' })
+    expect(graph.links.one!.from).toEqual({ node: 'n100', port: 'result' })
+    expect(graph.links.two!.from).toEqual({ node: 'n100', port: 'result' })
+    expect(graph.links.lost).toBeUndefined()
+    expect(plan.losses.map((wire) => wire.id)).toEqual(['lost'])
+    expect(graph.nodes.old).toBeUndefined()
+    expect(graph.nodes.n100!.type).toBe('target')
+    test.undo()
+  })
+
+  it('moves a broad-pin match to keep a later narrow wire instead of needlessly losing it', () => {
+    const source = schema('source', [output('image', 'IMAGE'), output('mask', 'MASK')])
+    const old = schema('old', [input('picture', 'IMAGE'), input('matte', 'MASK')])
+    const target = schema('target', [
+      { kind: 'input', id: 'any', type: { kind: 'wildcard' }, optional: false },
+      input('onlyImage', 'IMAGE'),
+    ])
+    const test = fixture([source, old, target], { source: 'source', old: 'old' }, [
+      link('image', 'source', 'image', 'old', 'picture'),
+      link('mask', 'source', 'mask', 'old', 'matte'),
+    ])
+    expect(test.replace(['old'], target).losses).toEqual([])
+    expect(test.store.doc.graphs.g0!.links.image!.to).toEqual({ node: 'n100', port: 'onlyImage' })
+    expect(test.store.doc.graphs.g0!.links.mask!.to).toEqual({ node: 'n100', port: 'any' })
+    test.undo()
+  })
+
+  it.each([false, true])(
+    'replaces a selection using only boundary wires and restores its values and internal wires, rerouted=%s',
+    (rerouted) => {
+      const source = schema('source', [output('image', 'IMAGE'), output('mask', 'MASK')])
+      const first = schema('first', [input('image', 'IMAGE'), output('latent', 'LATENT')])
+      const second = schema('second', [input('latent', 'LATENT'), input('mask', 'MASK'), output('text', 'STRING')])
+      const sink = schema('sink', [input('text', 'STRING')])
+      const target = schema('target', [input('image', 'IMAGE'), input('mask', 'MASK'), output('text', 'STRING')])
+      const test = fixture(
+        [source, first, second, sink, target],
+        { source: 'source', old: 'first', second: 'second', sink: 'sink' },
+        [
+          link('image', 'source', 'image', 'old', 'image'),
+          link('mask', 'source', 'mask', 'second', 'mask'),
+          ...(rerouted
+            ? [
+                { id: 'internal', from: { node: 'old', port: 'latent' }, to: { reroute: 'r1' } },
+                { id: 'internalTail', from: { reroute: 'r1' }, to: { node: 'second', port: 'latent' } },
+              ]
+            : [link('internal', 'old', 'latent', 'second', 'latent')]),
+          link('text', 'second', 'text', 'sink', 'text'),
+        ],
+        rerouted ? { reroutes: { r1: { id: 'r1' } } } : {},
+      )
+      expect(replacementSearchRequirements(test.scene(test.document), new Set(['old', 'second']))).toEqual({
+        initialInputTypes: ['IMAGE', 'MASK'],
+        initialOutputTypes: ['STRING'],
+      })
+      expect(test.replace(['old', 'second'], target).losses).toEqual([])
+      const graph = test.store.doc.graphs.g0!
+      expect(Object.keys(graph.nodes).sort()).toEqual(['n100', 'sink', 'source'])
+      expect(Object.values(graph.links)).toEqual([
+        link('image', 'source', 'image', 'n100', 'image'),
+        link('mask', 'source', 'mask', 'n100', 'mask'),
+        link('text', 'n100', 'text', 'sink', 'text'),
+      ])
+      test.undo()
+      expect(test.store.redo()).toBe(true)
+      expect(test.store.doc.graphs.g0!.nodes.n100!.type).toBe('target')
+    },
+  )
+
+  it('replaces an unwired node in place and restores its saved values with one undo', () => {
+    const old = schema('old', [input('image', 'IMAGE')])
+    const target = schema('target', [output('text', 'STRING')])
+    const test = fixture([old, target], { old: 'old' }, [])
+    expect(test.replace(['old'], target).losses).toEqual([])
+    expect(Object.keys(test.store.doc.graphs.g0!.nodes)).toEqual(['n100'])
+    expect(test.store.doc.view.graphs.g0!.nodes.n100!.position).toEqual({ x: 80, y: 130 })
+    test.undo()
+  })
+
+  it('grows separate dynamic member inputs instead of losing compatible incoming wires', () => {
+    const source = schema('source', [output('out', 'IMAGE')])
+    const old = schema('old', [input('first', 'IMAGE'), input('second', 'IMAGE'), input('third', 'IMAGE')])
+    const target = schema('target', [
+      {
+        kind: 'group',
+        id: 'images',
+        value: input('image', 'IMAGE'),
+        keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+        grows: 'link',
+        minMembers: 0,
+      },
+    ])
+    const test = fixture([source, old, target], { a: 'source', b: 'source', c: 'source', old: 'old' }, [
+      link('first', 'a', 'out', 'old', 'first'),
+      link('second', 'b', 'out', 'old', 'second'),
+      link('third', 'c', 'out', 'old', 'third'),
+    ])
+    expect(test.replace(['old'], target).losses).toEqual([])
+    expect(Object.values(test.store.doc.graphs.g0!.links).map((wire) => wire.to)).toEqual([
+      { node: 'n100', port: 'images.image0' },
+      { node: 'n100', port: 'images.image1' },
+      { node: 'n100', port: 'images.image2' },
+    ])
+    expect(test.store.doc.graphs.g0!.nodes.n100!.dynamic!.images!.members).toEqual(['image0', 'image1', 'image2'])
+    test.undo()
+  })
+
+  it('keeps named nets, reroute legs and subgraph boundary bindings without treating their scene ids as document links', () => {
+    const source = schema('source', [output('image', 'IMAGE')])
+    const sink = schema('sink', [input('image', 'IMAGE')])
+    const old = schema('old', [input('net', 'IMAGE'), input('image', 'IMAGE'), input('routed', 'IMAGE'), output('image', 'IMAGE')])
+    const target = schema('target', [input('net', 'IMAGE'), input('image', 'IMAGE'), input('routed', 'IMAGE'), output('image', 'IMAGE')])
+    const test = fixture(
+      [source, sink, old, target],
+      { source: 'source', old: 'old', netSink: 'sink', rerouteSink: 'sink' },
+      [
+        { id: 'outLeg', from: { node: 'old', port: 'image' }, to: { reroute: 'r1' } },
+        { id: 'tail', from: { reroute: 'r1' }, to: { node: 'rerouteSink', port: 'image' } },
+        { id: 'inLeg', from: { reroute: 'r2' }, to: { node: 'old', port: 'routed' } },
+      ],
+      {
+        reroutes: { r1: { id: 'r1' }, r2: { id: 'r2' } },
+        nets: {
+          incomingNet: {
+            id: 'incomingNet',
+            name: 'Incoming',
+            source: { node: 'source', port: 'image' },
+            sinks: [{ node: 'old', port: 'net' }],
+          },
+          outgoingNet: {
+            id: 'outgoingNet',
+            name: 'Outgoing',
+            source: { node: 'old', port: 'image' },
+            sinks: [{ node: 'netSink', port: 'image' }],
+          },
+        },
+        boundary: {
+          body: [
+            { kind: 'input', id: 'exposedInput', binds: { kind: 'port', node: 'old', port: 'image' } },
+            { kind: 'input', id: 'routedInput', binds: { kind: 'port', node: 'old', port: 'routed', viaReroute: 'r2' } },
+            { kind: 'output', id: 'exposedOutput', binds: { kind: 'port', node: 'old', port: 'image' } },
+          ],
+        },
+      },
+    )
+    expect(test.replace(['old'], target).losses).toEqual([])
+    const graph = test.store.doc.graphs.g0!
+    expect(graph.nets.incomingNet!.sinks).toEqual([{ node: 'n100', port: 'net' }])
+    expect(graph.nets.outgoingNet!.source).toEqual({ node: 'n100', port: 'image' })
+    expect(graph.nets.outgoingNet!.sinks).toEqual([{ node: 'netSink', port: 'image' }])
+    expect(graph.links.outLeg!.from).toEqual({ node: 'n100', port: 'image' })
+    expect(graph.links.outLeg!.to).toEqual({ reroute: 'r1' })
+    expect(graph.links.tail).toEqual(test.document.graphs.g0!.links.tail)
+    expect(graph.links.inLeg!.to).toEqual({ node: 'n100', port: 'routed' })
+    expect(graph.boundary!.body).toEqual([
+      { kind: 'input', id: 'exposedInput', binds: { kind: 'port', node: 'n100', port: 'image' } },
+      { kind: 'input', id: 'routedInput', binds: { kind: 'port', node: 'n100', port: 'routed', viaReroute: 'r2' } },
+      { kind: 'output', id: 'exposedOutput', binds: { kind: 'port', node: 'n100', port: 'image' } },
+    ])
+    test.undo()
+  })
+
+  it.each([false, true])('keeps a list output feeding a list-accepting input, rerouted=%s', (rerouted) => {
+    const old = schema('old', [{ kind: 'output', id: 'images', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } }])
+    const target = schema('target', old.body)
+    const sink = schema('sink', [{ ...input('images', 'IMAGE'), acceptsList: true }])
+    const test = fixture(
+      [old, target, sink],
+      { old: 'old', sink: 'sink' },
+      rerouted
+        ? [
+            { id: 'head', from: { node: 'old', port: 'images' }, to: { reroute: 'r1' } },
+            { id: 'tail', from: { reroute: 'r1' }, to: { node: 'sink', port: 'images' } },
+          ]
+        : [link('head', 'old', 'images', 'sink', 'images')],
+      rerouted ? { reroutes: { r1: { id: 'r1' } } } : {},
+    )
+    expect(test.replace(['old'], target).losses).toEqual([])
+    expect(test.store.doc.graphs.g0!.links.head!.from).toEqual({ node: 'n100', port: 'images' })
+    if (rerouted) expect(test.store.doc.graphs.g0!.links.tail).toEqual(test.document.graphs.g0!.links.tail)
+    else expect(test.store.doc.graphs.g0!.links.head!.to).toEqual({ node: 'sink', port: 'images' })
+    test.undo()
+  })
+})
