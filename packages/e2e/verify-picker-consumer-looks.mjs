@@ -335,7 +335,23 @@ try {
         await page.mouse.wheel(0, 8000);
         await expect
           .poll(() => editor.getByTestId("collection-entry").count())
-          .toBeGreaterThan(60);
+          .toBe(mounts.length > 1 ? 84 : 75);
+        const lastEntry = editor.getByTestId("collection-entry").last();
+        await lastEntry.scrollIntoViewIfNeeded();
+        await expect(lastEntry).toBeInViewport();
+        await expect
+          .poll(() =>
+            lastEntry
+              .locator("img.collection-thumb")
+              .evaluateAll(
+                (images) =>
+                  images.length === 1 &&
+                  images[0].complete &&
+                  images[0].naturalWidth === 320 &&
+                  images[0].naturalHeight === 180,
+              ),
+          )
+          .toBe(true);
         await capture(page, `picker-scrolled-${suffix}`);
         await editor
           .getByRole("radiogroup", { name: "File view", exact: true })
