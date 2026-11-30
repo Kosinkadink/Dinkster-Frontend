@@ -74,7 +74,7 @@ export function createWslJob(bridge: Pick<DinksterDesktopBridge, 'prepareWsl' | 
     }, 750)
     onCleanup(() => { stale = true; clearTimeout(timer) })
   })
-  return { job, busy, changing, failedRead, start, cancel, retry: () => setFailedRead(false) }
+  return { job, busy, changing, failedRead, unresolvedStart, start, cancel, retry: () => setFailedRead(false) }
 }
 
 export function WslJobProgress(props: { readonly control: ReturnType<typeof createWslJob> }) {
@@ -102,8 +102,8 @@ export function WslJobProgress(props: { readonly control: ReturnType<typeof crea
       <ProductProgress label={label()} value={job()!.progress.total && job()!.progress.total! > 0
         ? Math.min(1, Math.max(0, job()!.progress.completed / job()!.progress.total!)) : undefined} />
       <Show when={bytes()}>{(value) => <span class="dinkster-description">{value()}</span>}</Show>
-      <div class="dinkster-actions"><ProductButton disabled={props.control.changing() || job()?.state === 'cancelling'}
-        onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div>
+      <Show when={!props.control.changing() && job()?.state !== 'cancelling'}><div class="dinkster-actions"><ProductButton
+        onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div></Show>
     </Show>
   </div></Show>
 }
@@ -112,17 +112,13 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const message = useAppMessage()
   const [notification, setNotification] = createSignal<{ message: string }>()
   const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
-  const [startErrorDismissed, setStartErrorDismissed] = createSignal(false)
-  createEffect(() => { if (!control.failedRead()) setStartErrorDismissed(false) })
   return <div class="dinkster-stack">
-    <Show when={!control.busy() || control.failedRead() && !control.job()}><ProductTextButton label={message('wsl.copyModels')} disabled={props.disabled || control.failedRead()}
+    <Show when={control.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
+    <Show when={!props.disabled && !control.busy()}><ProductTextButton label={message('wsl.copyModels')}
       onClick={() => { void control.start() }} /></Show>
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && control.job()}><ProductPanelMessage tone="error" message={message('wsl.copyProgressReadFailed')}
       action={<ProductTextButton label={message('common.tryAgain')} onClick={control.retry} />} /></Show>
-    <Show when={control.failedRead() && !control.job() && !startErrorDismissed()}>
-      <ProductErrorBanner onDismiss={() => setStartErrorDismissed(true)}>{message('wsl.copyReadFailed')}</ProductErrorBanner>
-    </Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }
