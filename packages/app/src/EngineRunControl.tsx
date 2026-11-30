@@ -16,6 +16,7 @@ export function EngineRunControl(props: {
   const [reasonOpen, setReasonOpen] = createSignal(false)
   const [restarting, setRestarting] = createSignal(false)
   const [logOpen, setLogOpen] = createSignal(false)
+  const sandboxDetail = () => props.status.reason?.detail?.trim().replace(/[.!?]+$/u, '')
   const reasonId = `engine-reason-${createUniqueId()}`
   let root!: HTMLDivElement
   let trigger: HTMLButtonElement | undefined
@@ -104,7 +105,14 @@ export function EngineRunControl(props: {
       </Switch>
       <Show when={reasonOpen()}>
         <section ref={reason} id={reasonId} class="engine-run-reason" role="dialog" aria-label={message('shell.engine.failed')}>
-          <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
+          <Show when={props.status.reason?.code === 'sandbox-unavailable'} fallback={
+            <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
+          }>
+            <strong>{sandboxDetail()
+              ? message('shell.engine.sandboxReason', { detail: sandboxDetail()! })
+              : message('shell.engine.sandboxUnavailable')}</strong>
+            <p class="dinkster-description">{message('shell.engine.sandboxFix')}</p>
+          </Show>
           <div class="engine-run-reason-actions">
             <ProductButton pending={restarting()} onClick={() => void restart()}>
               <ProductIcon icon={RotateCw} />{message('shell.engine.restart')}
