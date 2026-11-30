@@ -18,6 +18,7 @@ export function ModalSurface(props: {
   readonly onRequestClose: () => void
   readonly onBackdropPointerDown?: (event: PointerEvent) => void
   readonly onKeyDown?: JSX.EventHandler<HTMLDialogElement, KeyboardEvent>
+  readonly headerActions?: JSX.Element
   readonly children: JSX.Element
 }) {
   let dialogEl!: HTMLDialogElement
@@ -68,6 +69,7 @@ export function ModalSurface(props: {
     >
       <header class="dock-header">
         <span class="dock-title">{props.title}</span>
+        {props.headerActions}
         <button
           class="dock-close"
           data-testid="modal-close"

@@ -199,7 +199,7 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.addInitScript(() => {
       const names: string[] = []
       new MutationObserver(() => {
-        if (!document.querySelector('[data-testid="app-shell-editor"] [data-testid="learn-toggle"]')) return
+        if (!document.querySelector('[data-testid="app-shell-editor"] [data-testid="library-toggle"]')) return
         const name = document.querySelector('[data-testid="app-shell-editor"] .dinkster-project-name')?.textContent ?? ''
         if (names.at(-1) !== name) names.push(name)
         document.documentElement.dataset.editorProjectNames = JSON.stringify(names)
@@ -371,7 +371,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   } } }))
   await page.addInitScript(() => {
     const firstShell = new MutationObserver(() => {
-      if (!document.querySelector('[data-testid="learn-toggle"]')) return
+      if (!document.querySelector('[data-testid="library-toggle"]')) return
       document.documentElement.dataset.firstProjectName = document.querySelector('.dinkster-project-name')?.textContent ?? ''
       firstShell.disconnect()
     })
@@ -380,7 +380,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
 
   await page.goto('/?dinksterProject=default')
   await expect(page.locator('html')).toHaveAttribute('data-first-project-name', 'Bookshop diorama')
-  await expect(page.getByTestId('learn-toggle')).toBeVisible()
+  await expect(page.getByTestId('library-toggle')).toBeVisible()
   const connection = page.getByTestId('status-connection')
   await expect(connection).toHaveAttribute('data-state', 'no-engine')
   await expect(connection).toHaveAttribute('aria-label', 'Local: No engine is running')
@@ -399,7 +399,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(page.getByTestId('engine-run-control')).toContainText('Starting engine')
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
-  await expect(page.getByTestId('learn-toggle')).toBeVisible()
+  await expect(page.getByTestId('library-toggle')).toBeVisible()
   await expect(connection).toContainText('Dinkster is starting...')
   await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
 })

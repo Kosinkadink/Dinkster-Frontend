@@ -138,7 +138,6 @@ import {
   type MenuTarget,
   type ResolvedMenuGroup,
   type NodeSchema,
-  type PackBlueprintDescriptor,
   type CompanionSourceMap,
   type ResolvedGeometryItem,
   type ViewBookmark,
@@ -151,7 +150,7 @@ import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runClock } from './execution-activity.js'
-import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from './app-state.js'
+import { controllerAdvancementPlan, currentGraphId, diagnosticFocusPlan, EMPTY_CANVAS_SELECTION, pushGraph, restoreNavigation, toggledSelectionCollapsed, toggledSelectionMode, truncateGraphStack, viewInstancePath, BLUEPRINT_LABEL, LIBRARY_SCOPE, type AppState, type Backend, type CanvasBridge, type CanvasSelectionSnapshot, type Tab } from './app-state.js'
 import { LookupDemand, lookupAnswersOf, rowListLookupOf } from './lookup-demand.js'
 import { provideRowListLookups } from './editors/InRowListEditor.js'
 import type { RowLookups } from './WidgetEditorController.js'
@@ -170,7 +169,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
-import { BlueprintBodyCache, blueprintFailureDiagnostic, insertBlueprintIntoTab } from './blueprints.js'
+import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
 import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
@@ -425,7 +424,7 @@ export function armedPlacementGhost(
 }
 
 export function palettePickCommitsImmediately(type: string, placement: PaletteAnchor): boolean {
-  return type === '__dinkster.reroute' || placement.linkDrop !== undefined || placement.splice !== undefined
+  return type === '__dinkster.reroute' || placement.splice !== undefined
 }
 
 /**
@@ -2437,6 +2436,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // body fetch, so this loads only on insertion.
   const blueprintBodies = new BlueprintBodyCache()
 
+  // -- saved blueprints (library records labelled 'blueprint' in this project)
+  // Listed when the library backend or the saved set changes, so search
+  // reads them synchronously; bodies share the digest-keyed cache and give
+  // each entry its boundary-derived schema for port filters and previews.
+  const savedBlueprintsTick = useSignal(props.app.savedBlueprintsTick)
+  const [savedBlueprints, setSavedBlueprints] = createSolidSignal<readonly SavedBlueprint[]>([])
+  let savedBlueprintsGeneration = 0
+  createEffect(() => {
+    savedBlueprintsTick()
+    backendsTick()
+    const backend = props.app.libraryBackend()
+    const generation = ++savedBlueprintsGeneration
+    if (backend === undefined || backend.connection.status.get() !== 'connected') {
+      setSavedBlueprints([])
+      return
+    }
+    void listSavedBlueprints(backend.connection, blueprintBodies, LIBRARY_SCOPE, BLUEPRINT_LABEL, activeProjectId())
+      .then((list) => { if (generation === savedBlueprintsGeneration) setSavedBlueprints(list) })
+      .catch(() => { if (generation === savedBlueprintsGeneration) setSavedBlueprints([]) })
+  })
+
   // -- add-node palette -------------------------------------------------------
   // Opened by double-click on empty canvas, or by dropping a fresh noodle
   // there (linkDrop set: the corpus narrows to compatible entries and the
@@ -2470,12 +2490,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly backendId: string
     readonly frozenState: Tab['execution']
     readonly geometry: PlacementGeometry
+    readonly anchor: PaletteAnchor | undefined
+    readonly connectionOffset: { readonly x: number; readonly y: number } | undefined
     readonly schemaKey: string
     readonly graphRetired: () => boolean
     readonly unsubscribe: () => void
   }
   let armedPlacement: ArmedPlacement | undefined
-  let armPaletteEntry: (entry: PaletteEntry) => boolean = () => false
+  let armPaletteEntry: (entry: PaletteEntry, anchor?: PaletteAnchor) => boolean = () => false
   let commitArmedPlacement: (event: PointerEvent) => void = () => {}
   let openSplicePalette: (context: LinkDoubleClickContext) => void = () => {}
   /** Set in onMount; closing the palette clears its pending noodle ghost. */
@@ -2593,6 +2615,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })
         }
       }
+    }
+    for (const saved of savedBlueprints()) {
+      const body = saved.document
+      const schema = body !== undefined && reg ? documentResolver(body, reg.resolve)(`#${body.root}`) : undefined
+      entries.push({
+        type: `blueprint:saved/${saved.record.id}`,
+        name: saved.record.name,
+        category: 'This project',
+        kind: 'blueprint',
+        ...(schema !== undefined ? { schema } : {}),
+        blueprint: { recordId: saved.record.id, descriptor: { id: saved.record.id, name: saved.record.name, digest: saved.record.digest } },
+        fields: [
+          { text: saved.record.name, weight: 3 },
+          { text: 'saved blueprint', weight: 1 },
+        ],
+      })
     }
     if (tab !== undefined && tab.execution === undefined) {
       const installed = new Set(entries.map((entry) => entry.type))
@@ -3240,6 +3278,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
               disabled: tab.execution !== undefined || flattenRefusalOfSelection(tab) !== undefined,
+            }] : []),
+            // Saving reads the document only, so a frozen run view may save too.
+            ...(canFlattenSubgraph() ? [{
+              id: 'core.subgraph.saveBlueprint',
+              label: 'Save as blueprint',
+              icon: 'blueprint',
+              action: { kind: 'host' as const, action: 'saveBlueprint' },
+              disabled: props.app.backendForTab(tab).protocol !== 'dinkster',
             }] : []),
           ],
         }),
@@ -4236,6 +4282,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         void buttonPresses.press(buttonPlaceOf(m.tab, nodeId, button, true, label))
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },
+      saveBlueprint: (_params, m) => {
+        const nodeId = [...controller.getSelection()][0]
+        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, m.graphId, nodeId)
+      },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
       deleteSelection: () => deleteSelection(),
       queueSelection: (params) => {
@@ -4370,7 +4420,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     const insertBlueprint = async (
       tab: NonNullable<ReturnType<typeof activeTab>>,
-      bp: { readonly packId: string; readonly descriptor: PackBlueprintDescriptor },
+      bp: NonNullable<PaletteEntry['blueprint']>,
       p: { worldX: number; worldY: number; linkDrop?: LinkDropContext },
       graphId = currentGraphId(tab),
     ): Promise<void> => {
@@ -4389,7 +4439,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
       try {
         const outcome = await insertBlueprintIntoTab({
-          loadBody: () => blueprintBodies.load(backend.connection, bp.packId, bp.descriptor.id, bp.descriptor.digest),
+          loadBody: () => 'packId' in bp
+            ? blueprintBodies.load(backend.connection, bp.packId, bp.descriptor.id, bp.descriptor.digest)
+            : blueprintBodies.loadWith(bp.descriptor.digest, () => fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest)),
           graphId,
           position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
           tabStillOpen: () => props.app.tabs.get().includes(tab),
@@ -4414,7 +4466,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         // A live gesture that failed on payload is surfaced; stale-* refusals
         // (tab closed / navigated away during the fetch) stay silent.
-        const failure = blueprintFailureDiagnostic(outcome, bp.descriptor.name, bp.packId)
+        const failure = blueprintFailureDiagnostic(outcome, bp.descriptor.name, 'packId' in bp ? bp.packId : undefined)
         if (failure) props.app.reportProblems(tab.id, [failure])
       } finally {
         unsubscribe()
@@ -4527,11 +4579,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const type = entry.type
       setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 10))
       closePalette()
-      // Dropped noodles and link splices own an exact release point and must
-      // remain one immediate atomic insertion. Ordinary picks instead enter
-      // the same pointer-attached lifecycle as Search Dinkster.
+      // Splices keep their exact position on an existing link. Fresh wire
+      // drops share ordinary placement, retaining the connection until click.
       if (!palettePickCommitsImmediately(type, p)) {
-        armPaletteEntry(entry)
+        armPaletteEntry(entry, p)
         return
       }
       void commitPaletteEntry(entry, p, undefined,
@@ -4677,7 +4728,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       editField: (nodeId, row, missingAssetDigest) => {
         const tab = activeTab()
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
-        if (!tab || !node) return
+        if (!tab || !node || refuseFrozenEdit()) return
         const graphId = currentGraphId(tab)
         const store = tab.store
         void (async () => {
@@ -4686,10 +4737,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (node.layout.minimized === true) {
             await props.app.dispatchTo(tab, { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: false } })
           }
-          const folded = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.pins
-            .find((pin) => pin.portId === row && pin.collapsedSection !== undefined)?.collapsedSection
-          if (folded !== undefined) {
-            await props.app.dispatchTo(tab, { command: 'view.setSectionCollapsed', params: { graphId, nodeId, sectionId: folded, collapsed: false } })
+          const item = node.elaborated?.items.find((item) =>
+            (item.kind === 'input' && item.spec.id === row) || (item.kind === 'editor' && item.id === row))
+          const sections = item?.boxes ?? (item?.kind === 'input' && item.spec.section !== undefined ? [item.spec.section]
+            : item?.kind === 'editor' && item.section !== undefined ? [item.section] : [])
+          for (const sectionId of sections) {
+            if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
+            const closed = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.boxes
+              ?.some((box) => box.id === sectionId && box.closed)
+            if (closed) await props.app.dispatchTo(tab, { command: 'view.setSectionCollapsed', params: { graphId, nodeId, sectionId, collapsed: false } })
           }
           queueMicrotask(() => {
             if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
@@ -4698,10 +4754,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               candidate.kind === 'widget' && (candidate.valueKey === row || candidate.inputId === row))
             if (!shown || field?.kind !== 'widget') return
             controller.setSelection([nodeId])
-            openWidgetEditor({
-              kind: 'widget', node: shown, row: field, x: shown.x + field.inset, y: shown.y + field.y,
-              width: shown.layout.width - field.inset * 2, height: field.height, localX: 0, localY: 0,
-            }, missingAssetDigest)
+            const inNode = IN_NODE_EDITORS[field.viewId] !== undefined
+            // An Edit field action reveals its editor; it never toggles the value or closes an open editor.
+            if (field.viewId !== 'core.toggle' && !(inNode && field.unfolded)) {
+              openWidgetEditor({
+                kind: 'widget', node: shown, row: field, x: shown.x + field.inset, y: shown.y + field.y,
+                width: shown.layout.width - field.inset * 2, height: field.height, localX: 0, localY: 0,
+              }, missingAssetDigest)
+            }
+            if (inNode || field.viewId === 'core.toggle') focusEditorRow({ nodeId, valueKey: field.valueKey })
           })
         })()
       },
@@ -5066,6 +5127,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (focusRequest?.focusRow !== undefined) {
             focusEditorRow({ nodeId: node.id, valueKey: focusRequest.focusRow }, { markOnly: true })
           }
+          const field = focusRequest?.openField
+          if (field !== undefined && hostFocused()) {
+            const snapshot = tab.store.doc
+            queueMicrotask(() => {
+              if (canvasEl.isConnected && activeTab() === tab && tab.store.doc === snapshot && currentGraphId(tab) === graphId &&
+                  props.app.diagnosticFocus.get() === undefined) problemBoxHost?.editField(node.id, field)
+            })
+          }
           const input = focusRequest?.openAssetInput
           const row = input === undefined ? undefined : node.layout.rows.find((candidate) =>
             candidate.kind === 'widget' && candidate.valueKey === input)
@@ -5094,7 +5163,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // Show on canvas opens the node's box with the picked problem's
           // line highlighted, once this rebuild has projected its problems.
           const picked = focusRequest?.diagnostic
-          if (picked !== undefined && input === undefined) {
+          if (picked !== undefined && input === undefined && field === undefined) {
             queueMicrotask(() => {
               if (activeTab() !== tab || currentGraphId(tab) !== graphId) return
               openProblemBox(node.id, (line) => line.problem?.diagnostic === picked ||
@@ -5829,7 +5898,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const value =
         hit.row.derivedValue !== undefined
           ? hit.row.derivedValue
-          : stored !== undefined ? stored : hit.row.automatic?.value ?? effectiveWidgetDefault(spec)
+          : stored !== undefined ? stored : hit.row.automatic?.value
+            ?? (hit.row.optional === true && spec.default === undefined && (hit.row.viewId === 'core.number' || hit.row.viewId === 'core.slider')
+              ? undefined : effectiveWidgetDefault(spec))
       const reg = registry()
       const resolve = reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined
       const schema = resolve(hit.node.node.type)
@@ -6280,6 +6351,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     window.addEventListener('pointermove', rememberWindowPointer, { capture: true, passive: true })
     window.addEventListener('pointerdown', rememberWindowPointer, { capture: true, passive: true })
 
+    const showArmedPlacement = (placement: ArmedPlacement, pointer: { x: number; y: number }): void => {
+      const ghost = armedPlacementGhost(placement.displayName, pointer, placement.geometry)
+      controller.setPlacementGhost(ghost)
+      if (placement.anchor?.linkDrop && placement.connectionOffset) {
+        controller.setPaletteGhost(linkDropPaletteGhost(placement.anchor.linkDrop,
+          ghost.x + placement.connectionOffset.x, ghost.y + placement.connectionOffset.y))
+      }
+      canvasEl.dataset.placementGhost = 'visible'
+      props.app.placementStatus.set(undefined)
+    }
+
     // pointerWorld is declared with the presence egress block above (the
     // controller's selection callback and these handlers share it).
     const rememberPointer = (e: PointerEvent): void => {
@@ -6290,15 +6372,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         pointerWorld = renderer.toWorld(e.clientX - rect.left, e.clientY - rect.top)
       }
       if (armedPlacement && pointerWorld) {
-        controller.setPlacementGhost(armedPlacementGhost(armedPlacement.displayName, pointerWorld, armedPlacement.geometry))
-        canvasEl.dataset.placementGhost = 'visible'
-        props.app.placementStatus.set(undefined)
+        showArmedPlacement(armedPlacement, pointerWorld)
       }
       publishPresence()
     }
     const forgetPointer = (): void => {
       pointerWorld = undefined
       controller.setPlacementGhost(undefined)
+      if (armedPlacement) controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       if (armedPlacement) props.app.placementStatus.set(armedPlacementStatus(armedPlacement.displayName))
       publishPresence()
@@ -6308,6 +6389,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       armedPlacement = undefined
       pointerWorld = undefined
       controller.setPlacementGhost(undefined)
+      controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       props.app.placementStatus.set(undefined)
       publishPresence()
@@ -6337,7 +6419,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         entry.kind === placement.entry.kind &&
         entrySchemaKey(entry) === placement.schemaKey)
     }
-    armPaletteEntry = (entry): boolean => {
+    armPaletteEntry = (entry, anchor): boolean => {
       const tab = activeTab()
       if (!tab || frozen() || entry.install !== undefined || entry.type === '__dinkster.reroute') {
         clearArmedPlacement()
@@ -6346,6 +6428,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       armedPlacement?.unsubscribe()
       armedPlacement = undefined
       controller.setPlacementGhost(undefined)
+      controller.setPaletteGhost(undefined)
       delete canvasEl.dataset.placementGhost
       props.app.placementStatus.set(undefined)
       const graphId = currentGraphId(tab)
@@ -6353,6 +6436,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const unsubscribe = tab.store.document.subscribe((document) => {
         if (document.graphs[graphId] === undefined) setGraphRetired(true)
       })
+      const geometry = placementGeometryForEntry(entry)
+      const drop = anchor?.linkDrop
+      const target = drop && entry.schema && autoConnectTarget(entry.schema, drop.anchorType, drop.seeking)
+      const pin = target && entry.schema && palettePreviewLayout(entry.schema, defaultTokens, measure, widgetMeasure)
+        .layout.pins.find((pin) => pin.direction === drop!.seeking && pin.portId === target.port)
       armedPlacement = {
         entry,
         displayName: entry.name,
@@ -6360,7 +6448,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId,
         backendId: props.app.backendForTab(tab).id,
         frozenState: tab.execution,
-        geometry: placementGeometryForEntry(entry),
+        geometry,
+        anchor,
+        connectionOffset: drop ? { x: drop.seeking === 'in' ? 0 : geometry.width, y: pin ? pin.y : geometry.headerHeight } : undefined,
         schemaKey: entrySchemaKey(entry),
         graphRetired,
         unsubscribe,
@@ -6371,9 +6461,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (pointerWorld === undefined)
         pointerWorld = seededPointerWorld(lastClientPointer, canvasEl.getBoundingClientRect(), (x, y) => renderer.toWorld(x, y))
       if (pointerWorld) {
-        controller.setPlacementGhost(armedPlacementGhost(entry.name, pointerWorld, armedPlacement.geometry))
-        canvasEl.dataset.placementGhost = 'visible'
-        props.app.placementStatus.set(undefined)
+        showArmedPlacement(armedPlacement, pointerWorld)
       } else props.app.placementStatus.set(armedPlacementStatus(entry.name))
       return true
     }
@@ -7179,11 +7267,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
+        ...placement.anchor,
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
         worldX: topLeft.x,
         worldY: topLeft.y,
-      }, { tab: placement.tab, graphId: placement.graphId })
+      }, { tab: placement.tab, graphId: placement.graphId },
+      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined)
     }
     canvasEl.addEventListener('pointerdown', commitArmedPlacement, true)
 
