@@ -7,6 +7,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import {
   ProductButton,
+  ProductFieldError,
   ProductIcon,
   ProductIconButton,
   ProductTextButton,
@@ -65,9 +66,7 @@ export function ProductRecoveryNotice(props: {
     <Show when={props.action}>{(action) =>
       <ProductButton pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
     }</Show>
-    <Show when={props.error}>{(error) => <p class="dinkster-field-error" role="alert">
-      <ProductIcon icon={CircleAlert} />{error()}
-    </p>}</Show>
+    <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
   </div>
 }
 

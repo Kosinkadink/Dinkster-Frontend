@@ -4,6 +4,7 @@ import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize } from '@dinkster/core'
 import {
   ProductButton,
+  ProductFieldError,
   ProductIcon,
   ProductIconButton,
   ProductTextButton,
@@ -212,9 +213,9 @@ export function ProductFolderDialog(props: {
           </div>
           <Show when={error()}>
             {(detail) => (
-              <p class="dinkster-field-error" role="alert">
+              <ProductFieldError>
                 {detail()}
-              </p>
+              </ProductFieldError>
             )}
           </Show>
           <div
