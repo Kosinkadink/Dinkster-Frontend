@@ -330,6 +330,12 @@
   "modelDownloads.downloadOne": "Download 1 model",
   "modelDownloads.download": "Download {count} models",
   "modelDownloads.run": "Run",
+  "secretWidget.unnamedMissing": "No secret is chosen.",
+  "secretWidget.set": "Set",
+  "secretWidget.notSet": "Not set",
+  "secretWidget.required": "Secret \"{name}\" is not set.",
+  "problems.action.setSecret": "Set secret",
+  "problems.action.replaceSecret": "Replace secret",
   "saveTargetWidget.title": "Save destination",
   "saveTargetWidget.default": "Default output",
   "saveTargetWidget.mount": "Writable mount",
@@ -2351,5 +2357,7 @@
   "shell.opening.unavailable": "This installation has no editor this Dinkster can open. Update it to open its projects.",
   "canvas.record.wholeRecord": "Whole record",
   "canvas.record.noFields": "No fields",
-  "canvas.record.fieldOf": "Field of {record}"
+  "canvas.record.fieldOf": "Field of {record}",
+  "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
+  "canvas.editRefused": "Cannot make that change: it is not supported here."
 }
