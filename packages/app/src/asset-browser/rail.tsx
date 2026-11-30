@@ -74,9 +74,16 @@ function AssetFacts(props: {
   readonly additionalFacts?: NonNullable<CollectionEntry['details']> | undefined
 }): JSX.Element {
   const message = useAppMessage()
+  const mountedFile = () => props.item.source.id.startsWith('mount:') && !props.item.kind?.startsWith('model/')
   return (
     <>
       <dl>
+        <Show when={!mountedFile()} fallback={<>
+          <dt>{message('assets.fact.fileType')}</dt><dd>{message('assets.fileType', {
+            format: props.item.name.includes('.') ? props.item.name.split('.').at(-1)!.toUpperCase() : '',
+            kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
+          })}</dd>
+        </>}>
         <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
@@ -84,6 +91,7 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
         <dt>{message('assets.fact.virtualPath')}</dt><dd>{props.item.virtualPath ?? ''}</dd>
+        </Show>
         <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd class="asset-digest"><DigestValue digest={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { render } from 'solid-js/web'
 import { createSignal as solidSignal } from 'solid-js'
-import { asPromptId, type Signal } from '@dinkster/core'
+import { asPromptId, setLocale, type Signal } from '@dinkster/core'
 import type { ConnectionStatus, MemoryStatus, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppState } from '../src/app-state.js'
@@ -13,6 +13,7 @@ let app: AppState
 let dispose: (() => void) | undefined
 
 afterEach(() => {
+  setLocale('en')
   dispose?.(); app.dispose(); vi.restoreAllMocks(); document.body.replaceChildren(); localStorage.clear()
 })
 
@@ -78,6 +79,25 @@ it('counts only the focused workflow and opens its explanatory panels without to
   status.set('disconnected')
   app.backendsTick.update((value) => value + 1)
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  setLocale('zh-CN')
+  for (const [state, words] of [
+    ['connecting', '\u6b63\u5728\u8fde\u63a5'],
+    ['reconnecting', '\u6b63\u5728\u91cd\u65b0\u8fde\u63a5'],
+    ['disconnected', '\u5df2\u65ad\u5f00\u8fde\u63a5'],
+    ['connected', '\u5df2\u8fde\u63a5'],
+  ] as const) {
+    status.set(state)
+    app.backendsTick.update((value) => value + 1)
+    expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe(`\u672c\u5730: ${words}`)
+    if (state !== 'connected') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+  }
+  status.set('reconnecting')
+  app.backendsTick.update((value) => value + 1)
+  setLocale('fr-FR')
+  expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toBe('Local: reconnecting')
+  setLocale('en')
+  status.set('disconnected')
+  app.backendsTick.update((value) => value + 1)
   backend.schemaState.set({ status: 'loading' })
   for (const [state, words, dot] of [
     ['stopped', 'No engine is running', 'no-engine'],

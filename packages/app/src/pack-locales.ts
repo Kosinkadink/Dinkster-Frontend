@@ -20,6 +20,7 @@ export interface PackLocaleNode {
   readonly inputs?: Readonly<Record<string, PackLocalePort>>
   readonly outputs?: Readonly<Record<string, PackLocalePort>>
   readonly combos?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  readonly messages?: Readonly<Record<string, string>>
 }
 
 export interface PackLocaleCatalog {
@@ -89,12 +90,18 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
 
   const nodes = decodeTable(root['nodes'], 'catalog.nodes', (value, where): PackLocaleNode => {
     const node = asRecord(value, where)
-    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos'], where)
+    rejectUnknownFields(node, ['displayName', 'description', 'inputs', 'outputs', 'combos', 'messages'], where)
     if (Object.keys(node).length === 0) throw new Error(`${where} must be non-empty`)
     const displayName = optionalText(node['displayName'], `${where}.displayName`)
     const description = optionalText(node['description'], `${where}.description`)
     const inputs = decodeTable(node['inputs'], `${where}.inputs`, decodePort)
     const outputs = decodeTable(node['outputs'], `${where}.outputs`, decodePort)
+    const messages = node['messages'] === undefined ? undefined : Object.fromEntries(
+      Object.entries(asRecord(node['messages'], `${where}.messages`)).map(([source, translation]) => {
+        text(source, `${where}.messages key`)
+        return [source, text(translation, `${where}.messages.${source}`)]
+      }),
+    )
     const combos = decodeTable(node['combos'], `${where}.combos`, (value, comboWhere) => {
       const options = asRecord(value, comboWhere)
       if (Object.keys(options).length === 0) throw new Error(`${comboWhere} must be non-empty`)
@@ -109,6 +116,7 @@ export function decodePackLocaleCatalog(value: unknown): PackLocaleCatalog {
       ...(inputs !== undefined ? { inputs } : {}),
       ...(outputs !== undefined ? { outputs } : {}),
       ...(combos !== undefined ? { combos } : {}),
+      ...(messages !== undefined ? { messages } : {}),
     }
   })
 
@@ -223,6 +231,10 @@ const translateSchema = (
   catalogs: readonly PackLocaleCatalog[],
 ): NodeSchema => {
   const nodeFor = (catalog: PackLocaleCatalog) => catalog.nodes?.[schema.type]
+  const messageFor = (source: string): string => first(catalogs, (catalog) => {
+    const messages = nodeFor(catalog)?.messages
+    return messages !== undefined && Object.hasOwn(messages, source) ? messages[source] : undefined
+  }) ?? source
   const portFor = (direction: 'inputs' | 'outputs', id: string): PackLocalePort | undefined => {
     const displayName = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.displayName)
     const doc = first(catalogs, (catalog) => nodeFor(catalog)?.[direction]?.[id]?.doc)
@@ -289,6 +301,11 @@ const translateSchema = (
     displayName: first(catalogs, (catalog) => nodeFor(catalog)?.displayName) ?? schema.displayName,
     ...(description !== undefined ? { description } : {}),
     body: translatedRows(schema.body),
+    ...(schema.validate === undefined ? {} : { validate: schema.validate.map((rule) => ({
+      ...rule,
+      message: messageFor(rule.message),
+      ...(rule.fixLabel === undefined ? {} : { fixLabel: messageFor(rule.fixLabel) }),
+    })) }),
     ...(searchTerms.length > 0 ? { searchTerms } : {}),
   }
 }

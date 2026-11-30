@@ -47,12 +47,14 @@ import {
   deriveMirrorEstimates,
   documentPrimitiveResolver,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
   parseOccurrenceKey,
   primitiveOf,
+  supportsFormulaMirror,
   supportsOutputRepresentation,
   withPrimitiveValue,
   effectiveWidgetDefault,
@@ -1110,6 +1112,22 @@ export function deriveSceneOverlays(args: {
       // Reserve one result row while typing, including when its value is unknown.
       // Runtime and locally computed results use the same ordinary text surface.
       outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      continue
+    }
+    if (schema !== undefined && supportsFormulaMirror(schema)) {
+      const nodeInterface = n.elaborated ?? (args.def === undefined ? undefined : elaborateInterface(
+        schema, n.node, buildGraphConnectivity(args.def)(asNodeId(n.id)), { promoteGhosts: false, nodeId: asNodeId(n.id) },
+      ))
+      const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
+        .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const lines = outputs.flatMap((output) => {
+        const recorded = currentProducerValue(n.id, output.address.port)
+        const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
+        if (value === undefined) return []
+        const text = companionText(value)
+        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+      })
+      if (lines.length > 0 || !args.frozen && nodeMirrorsOn(n.id)) outputTexts[n.id] = { text: lines.join('\n') }
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
