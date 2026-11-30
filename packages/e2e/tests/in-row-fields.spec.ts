@@ -170,6 +170,11 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
 
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    app.flushPersistTabs(true)
+  })
   await openMixed(page)
   for (const key of ['steps', 'prefix', 'sampler']) {
     const point = await rowPoint(page, 'n1', key)
