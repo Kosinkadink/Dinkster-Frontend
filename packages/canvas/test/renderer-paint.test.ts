@@ -475,6 +475,77 @@ it('keeps a dropped wire complete through pending placement and every arrival fr
   }
 })
 
+it('replaces an inserted-on wire with two complete wires in every arrival frame', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    for (const reduced of [false, true]) {
+      const { ctx, calls } = recordingCtx()
+      const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+      try {
+        const full = fixtureScene('clean')
+        const wire = full.links[0]!
+        const source = { ...full, nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2') }
+        const pass: NodeSchema = { ...synthetic.get('SinkLatent')!, type: 'Pass', body: [
+          { kind: 'input', id: 'in', type: typed('LATENT'), optional: false },
+          { kind: 'output', id: 'out', type: typed('LATENT') },
+        ] }
+        const arriving = buildScene({
+          document: {
+            format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('insert'), root: asGraphDefId('g0'),
+            graphs: { g0: { id: asGraphDefId('g0'), name: 'g', nodes: {
+              inserted: { id: asNodeId('inserted'), type: pass.type, values: {} },
+            }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+            view: { graphs: { g0: { nodes: { inserted: { position: { x: 220, y: 370 } } } } } },
+          }, graphId: 'g0', resolve: () => pass, tokens: defaultTokens, measure, widgetMeasure,
+        }).nodes[0]!
+        const input = arriving.layout.pins.find((pin) => pin.direction === 'in')!
+        const output = arriving.layout.pins.find((pin) => pin.direction === 'out')!
+        const inserted = { ...source, nodes: [...source.nodes, arriving], links: [
+          { ...wire, id: 'first', to: { kind: 'port' as const, node: arriving.id, port: 'in' }, x2: arriving.x, y2: arriving.y + input.y },
+          { ...wire, id: 'second', from: { kind: 'port' as const, node: arriving.id, port: 'out' }, x1: arriving.x + arriving.layout.width, y1: arriving.y + output.y },
+        ] }
+        const endpoints = () => {
+          calls.length = 0
+          renderer.renderNow()
+          return calls.flatMap((call, index) => {
+            if (call.method !== 'bezierCurveTo') return []
+            const start = calls.slice(0, index).reverse().find((item) => item.method === 'moveTo')!
+            return [{ from: start.args.map(Number), to: call.args.slice(4).map(Number) }]
+          })
+        }
+        const complete = (links: typeof inserted.links) => expect(endpoints()).toEqual(links.map((link) => ({
+          from: [link.x1, link.y1], to: [link.x2, link.y2],
+        })))
+        renderer.setReducedMotion(reduced)
+        renderer.setScene(source)
+        renderer.setPlacementWire(arriving.id, { linkId: wire.id })
+        complete(source.links)
+        now += 240
+        renderer.setScene({ ...source }, true)
+        complete(source.links)
+        // Refusal leaves exactly the original wire, including its endpoints.
+        renderer.setPlacementWire(arriving.id, undefined)
+        complete(source.links)
+        renderer.setPlacementWire(arriving.id, { linkId: wire.id })
+        renderer.setScene(inserted, true)
+        const placed = now
+        for (const elapsed of [0, 16, 40, 80, 100, 140, 200, 300]) {
+          now = placed + elapsed
+          complete(inserted.links)
+          const presentation = renderer.nodePresentationForPaint(arriving.id)
+          expect(presentation.scale).toBe(1)
+          if (reduced) expect(presentation.opacity).toBe(1)
+          else if (elapsed === 40) {
+            expect(presentation.opacity).toBeGreaterThan(0)
+            expect(presentation.opacity).toBeLessThan(1)
+          }
+        }
+      } finally { renderer.dispose() }
+    }
+  } finally { clock.mockRestore() }
+})
+
 it('places new nodes and draws attached wires from output to input, but never animates graph loads', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
