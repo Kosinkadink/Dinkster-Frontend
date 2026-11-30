@@ -68,7 +68,7 @@ import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import type { SetupStatus } from './SetupForm.js'
 import { useSignal } from './solid-adapter.js'
 import { comboFromEvent, isNativeTextScopeTarget, shortcutSuppressed, type CommandRegistry, type KeybindingRegistry } from './settings.js'
-import { SettingsDialog } from './SettingsDialog.js'
+import { SettingsDialog, type SettingsViewState } from './SettingsDialog.js'
 import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
 import { AssetConsentDialog } from './AssetConsentDialog.js'
 import { AssetsBody } from './AssetsBody.js'
@@ -1911,7 +1911,12 @@ export function App(props: {
   })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
-  const SettingsContent = () => <SettingsDialog
+  let settingsView: SettingsViewState | undefined
+  const SettingsContent = (props: { modal?: boolean }) => <SettingsDialog
+    autofocusSearch={props.modal}
+    onClose={() => { if (props.modal) app.modalPanel.set('') }}
+    initialView={settingsView}
+    onViewChange={(view) => { settingsView = view }}
     settings={app.settings}
     commands={app.commands}
     keybindings={app.keybindings}
@@ -2034,12 +2039,12 @@ export function App(props: {
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       icon: SlidersHorizontal,
-      component: SettingsContent,
+      component: () => <SettingsContent />,
     }),
     registerBuiltinPanel({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
       placement: 'modal', allowedPlacements: ['modal'], order: 19,
-      component: SettingsContent,
+      component: () => <SettingsContent modal />,
     }),
     registerBuiltinPanel({
       id: 'projects', get title() { return message('shell.panel.projects.title') },
