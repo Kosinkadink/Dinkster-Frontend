@@ -554,8 +554,6 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   await settle()
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
-  expect(dialog().textContent).toContain('Remove https://models.example')
-  ;[...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Remove')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')

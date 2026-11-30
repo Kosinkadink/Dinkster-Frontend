@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import {
-  createPageLoad, ProductButton, ProductConfirmation, ProductDialog, ProductDisclosure, ProductErrorBanner,
+  createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
   ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextButton, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
@@ -156,7 +156,6 @@ function InternetAddresses(props: {
   const [changing, setChanging] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
-  const [removing, setRemoving] = createSignal<string>()
   let addressInput!: HTMLInputElement
   const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
   const read = async () => {
@@ -182,7 +181,6 @@ function InternetAddresses(props: {
         throw failure
       }
       if (method === 'POST') setAddress('')
-      setRemoving(undefined)
       props.onSaved()
     } catch (failure) {
       setError(failureMessage(failure))
@@ -194,15 +192,12 @@ function InternetAddresses(props: {
 
   return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} pending={changing()} onDismiss={props.onDismiss}>
     <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
-    <Show when={!removing()} fallback={<ProductConfirmation consequence={message('installations.sandbox.removeConsequence', { address: removing()! })}
-      actionLabel={message('installations.sandbox.remove')} intent="remove" pending={changing()}
-      onCancel={() => setRemoving(undefined)} onConfirm={() => { void change('DELETE', removing()!) }} />}>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.sandbox.addressLoading')}>
       {(rows) => <ProductList label={message('installations.sandbox.internet')}>
         <For each={rows}>{(row) => <ProductListRow title={row.address}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
           action={<ProductTextButton intent="remove" label={message('installations.sandbox.remove')} disabled={changing() || page.pending() || Boolean(page.error())}
-            onClick={() => setRemoving(row.address)} />} />}</For>
+            onClick={() => { void change('DELETE', row.address) }} />} />}</For>
       </ProductList>}
     </ProductPageLoad>
     <form class="dinkster-stack" onSubmit={(event) => {
@@ -217,6 +212,5 @@ function InternetAddresses(props: {
       <div class="dinkster-actions"><ProductButton type="submit"
         disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton></div>
     </form>
-    </Show>
   </ProductDialog>
 }

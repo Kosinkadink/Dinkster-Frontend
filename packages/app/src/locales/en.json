@@ -2440,7 +2440,6 @@
   "installations.sandbox.asked": "Asked by the pack",
   "installations.sandbox.added": "Added by you",
   "installations.sandbox.remove": "Remove",
-  "installations.sandbox.removeConsequence": "Remove {address} from this pack's allowed internet addresses? The change applies when the engine restarts.",
   "installations.sandbox.newAddress": "Allow another HTTPS address",
   "installations.sandbox.allow": "Allow",
   "projects.status.local": "Local",

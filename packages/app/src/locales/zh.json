@@ -2436,7 +2436,6 @@
   "installations.sandbox.asked": "扩展包请求",
   "installations.sandbox.added": "由你添加",
   "installations.sandbox.remove": "移除",
-  "installations.sandbox.removeConsequence": "从此扩展包允许的网络地址中移除 {address}？更改将在引擎重启后生效。",
   "installations.sandbox.newAddress": "允许另一个 HTTPS 地址",
   "installations.sandbox.allow": "允许",
   "projects.status.local": "本地",
