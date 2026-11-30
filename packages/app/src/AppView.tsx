@@ -2585,23 +2585,24 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               item: { id: freshLayoutId('group'), kind: 'group', title: message('appView.content.defaultGroup'), children: [] },
             })}
           ><Icon icon={FolderPlus} /> {message('appView.content.group')}</ProductButton>
-          <ProductButton size="compact"
-            type="button"
-            data-testid="app-layout-add-queue"
-            disabled={queueTargetOptions().length === 0}
-            onClick={() => {
-              const target = queueTargetOptions()[0]
-              if (target === undefined) return
-              dispatchLayout('app.layout.add', {
-                item: {
-                  id: freshLayoutId('queue'),
-                  kind: 'queue',
-                  label: message('appView.queue.defaultLabel'),
-                  targets: [{ graphId: target.graphId, nodeId: target.nodeId }],
-                },
-              })
-            }}
-          ><Icon icon={Play} /> {message('appView.content.queue')}</ProductButton>
+          <Show when={queueTargetOptions().length > 0}>
+            <ProductButton size="compact"
+              type="button"
+              data-testid="app-layout-add-queue"
+              onClick={() => {
+                const target = queueTargetOptions()[0]
+                if (target === undefined) return
+                dispatchLayout('app.layout.add', {
+                  item: {
+                    id: freshLayoutId('queue'),
+                    kind: 'queue',
+                    label: message('appView.queue.defaultLabel'),
+                    targets: [{ graphId: target.graphId, nodeId: target.nodeId }],
+                  },
+                })
+              }}
+            ><Icon icon={Play} /> {message('appView.content.queue')}</ProductButton>
+          </Show>
         </div>
       </Show>
       <Show
