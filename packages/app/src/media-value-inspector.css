@@ -1,4 +1,4 @@
-.media-value-inspector {
+.dinkster-disclosure[data-surface='media-inspection'] {
   min-width: 0;
   margin-bottom: var(--dinkster-space-8);
   padding: var(--dinkster-space-8);
@@ -8,16 +8,20 @@
   overflow-wrap: anywhere;
 }
 
-.media-value-inspector summary {
+.dinkster-disclosure[data-surface='media-inspection'] summary {
   cursor: pointer;
   color: var(--dinkster-text-primary);
 }
 
-.media-value-inspector[open] summary {
+.dinkster-disclosure[data-surface='media-inspection'][open] summary {
   margin-bottom: var(--dinkster-space-12);
 }
 
-.media-value-inspector p {
+.dinkster-disclosure[data-surface='media-inspection'] > .dinkster-stack {
+  margin-top: 0;
+}
+
+.dinkster-disclosure[data-surface='media-inspection'] p {
   color: var(--dinkster-text-secondary);
 }
 
