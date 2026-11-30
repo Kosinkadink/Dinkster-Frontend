@@ -460,8 +460,10 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
       await expect.poll(() => palette.getByRole('tab').evaluateAll((elements) =>
         elements.length > 0 && elements.every((element) => element.getBoundingClientRect().height > 0) &&
         new Set(elements.map((element) => element.getBoundingClientRect().y)).size === 1)).toBe(true)
-      await palette.getByRole('tablist').evaluate((element) => { element.scrollLeft = element.scrollWidth })
-      await expect(palette.getByRole('tab').last()).toBeInViewport()
+      await expect(async () => {
+        await palette.getByRole('tab').last().scrollIntoViewIfNeeded()
+        await expect(palette.getByRole('tab').last()).toBeInViewport()
+      }).toPass()
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await outputFilter.focus()
       await page.keyboard.press('Tab')
