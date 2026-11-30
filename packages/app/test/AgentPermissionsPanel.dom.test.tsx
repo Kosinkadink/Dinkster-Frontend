@@ -35,6 +35,44 @@ afterEach(() => {
 })
 
 describe('AgentPermissionsPanel', () => {
+  it('ignores clipboard completion and failure after its principal or token changes', async () => {
+    const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
+    const { root, connection, unmount } = mount(async () => [self])
+    const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
+    try {
+      await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+      for (const replacePrincipal of [false, true]) {
+        for (const failCopy of [false, true]) {
+          button('Create delegation').click()
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeDefined())
+          await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+          let resolve!: () => void
+          let reject!: (error: Error) => void
+          vi.spyOn(navigator.clipboard, 'writeText').mockImplementationOnce(() => new Promise<void>((done, fail) => { resolve = done; reject = fail }))
+          button('Copy delegation token').click()
+          if (replacePrincipal) {
+            connection.principalGeneration.set(connection.principalGeneration.get() + 1)
+            await vi.waitFor(() => expect(button('Create delegation')).toBeDefined())
+          }
+          const replacement = replacePrincipal ? 'test-delegation' : `replacement-${failCopy}`
+          connection.mintDelegation.mockResolvedValueOnce({ token: replacement, id: 'next', expiresAt: 456 })
+          button('Create delegation').click()
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeDefined())
+          if (failCopy) reject(new Error('clipboard failed'))
+          else resolve()
+          await flush()
+          expect(button('Copy delegation token')).toBeDefined()
+          expect(root.textContent).not.toContain('Clipboard unavailable.')
+          const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce()
+          button('Copy delegation token').click()
+          expect(write).toHaveBeenLastCalledWith(replacement)
+          await vi.waitFor(() => expect(button('Copy delegation token')).toBeUndefined())
+          vi.restoreAllMocks()
+        }
+      }
+    } finally { unmount() }
+  })
+
   it('waits for delegations before the first answer and retains drafts through failed rereads without publishing an old principal', async () => {
     let answer!: (value: readonly Delegation[]) => void
     let fail!: (error: Error) => void

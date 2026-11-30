@@ -181,7 +181,15 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
             <p>{message('agentPermissions.lifetime')}</p>
             <Show when={token()}>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>
-              <button type="button" onClick={() => void navigator.clipboard.writeText(token()).then(() => setToken('')).catch(() => setNotice(message('agentPermissions.clipboardUnavailable')))}>{message('agentPermissions.copy')}</button>
+              <button type="button" onClick={() => {
+                const current = generation
+                const copied = token()
+                void navigator.clipboard.writeText(copied).then(() => {
+                  if (current === generation && copied === token()) setToken('')
+                }).catch(() => {
+                  if (current === generation && copied === token()) setNotice(message('agentPermissions.clipboardUnavailable'))
+                })
+              }}>{message('agentPermissions.copy')}</button>
             </Show>
             <For each={delegations()}>{(delegation) => (
               <div class="agent-permissions-identity" data-testid="delegation">
