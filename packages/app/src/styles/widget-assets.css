@@ -374,12 +374,13 @@
 .asset-chip-remove:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 .asset-selection-actions {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--dinkster-space-8);
 }
-.asset-selection-actions > .asset-file-location { display: flex; min-width: 0; flex-wrap: wrap; gap: var(--dinkster-space-8); padding: 0; }
+.asset-selection-actions > .asset-file-location { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; gap: var(--dinkster-space-8); padding: 0; }
 .asset-selection-actions > [data-testid='asset-selection-remove'] { margin-left: auto; }
 .asset-unresolved-import { display: grid; flex: none; gap: var(--dinkster-space-12); border-color: var(--dinkster-warning-border); }
 .asset-unresolved-import > p { margin: 0; color: var(--dinkster-text-secondary); }
