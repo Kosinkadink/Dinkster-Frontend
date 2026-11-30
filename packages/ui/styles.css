@@ -207,7 +207,10 @@
 .dinkster-fact dd { margin: 0; overflow-wrap: anywhere; }
 .dinkster-code { margin: 0; min-width: 0; padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); font: inherit; font-family: var(--dinkster-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .dinkster-code code { font: inherit; }
-.dinkster-disclosure > summary { color: var(--dinkster-text-secondary); cursor: pointer; }
+.dinkster-disclosure > summary { display: flex; align-items: center; gap: var(--dinkster-space-8); list-style: none; color: var(--dinkster-text-secondary); cursor: pointer; }
+.dinkster-disclosure > summary::-webkit-details-marker { display: none; }
+.dinkster-disclosure > summary > .dinkster-icon { display: block; flex: none; }
+.dinkster-disclosure[open] > summary > .dinkster-icon { transform: rotate(90deg); }
 .dinkster-disclosure > .dinkster-stack { margin-top: var(--dinkster-space-16); }
 .dinkster-panel[data-fill='quiet'] { display: grid; gap: var(--dinkster-space-12); min-width: 0; padding: var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact { grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: var(--dinkster-space-12); }
@@ -912,7 +915,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-16); min-height: var(--dinkster-menu-row-height); }
 .dinkster-visually-hidden { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
 .dinkster-topbar-inner, .dinkster-shell-body { display: contents; }
-.dinkster-brand > .dinkster-wordmark, .dinkster-disclosure > summary > .dinkster-icon { display: none; }
+.dinkster-brand > .dinkster-wordmark { display: none; }
 .dinkster-avatar[data-picture='true']::before { display: none; }
 .dinkster-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 [data-density='site'] .dinkster-shell { display: block; }
