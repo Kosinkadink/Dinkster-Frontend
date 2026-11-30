@@ -1127,7 +1127,7 @@ button.dinkster-row-main { cursor: pointer; }
     .dinkster-project-fact { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto; gap: var(--dinkster-space-4) var(--dinkster-space-12); padding-block: var(--dinkster-space-8); }
     .dinkster-project-fact dt { grid-column: 1; grid-row: 1; }
     .dinkster-project-fact dd { display: contents; }
-    .dinkster-project-fact dd > :not(.dinkster-project-fact-value) { grid-column: 2; grid-row: 1; justify-self: end; }
+    .dinkster-project-fact dd:not(.dinkster-project-fact-note) > :not(.dinkster-project-fact-value) { grid-column: 2; grid-row: 1; justify-self: end; }
     .dinkster-project-fact dd.dinkster-project-fact-note[data-align='value'] { grid-column: 1 / -1; }
     .dinkster-project-fact-value { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .dinkster-project-fact-value > .dinkster-page-load-answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
