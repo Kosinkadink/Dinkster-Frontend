@@ -6,6 +6,7 @@ import { ProductField, ProductSection, ProductSelect } from '../src/index.js'
 
 const scenes = [
   { value: 'found', label: 'Sub-folders found' },
+  { value: 'many', label: '17 sub-folders' },
   { value: 'assigned', label: 'Kind assigned' },
   { value: 'child', label: 'Sub-folder cannot be read' },
   { value: 'unavailable', label: 'Discovery unavailable' },
@@ -65,15 +66,16 @@ function StorageExample(props: { readonly scene: string }) {
           ? { status: 'unavailable', reason: 'permission-denied' }
           : { status: 'available', entries: [
             { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
-            { name: 'portraits', kinds: [], state: 'available' },
-            { name: 'style-experiments', kinds: [], state: 'available' },
+            ...(props.scene === 'many'
+              ? ['SEEDVR2', 'depthanything', 'moge', 'sam2', 'sams', 'tts', 'onnx', 'portraits', 'style-experiments', 'audio', 'backgrounds', 'depth', 'faces', 'masks', 'motion', 'poses', 'video'].map((name) => ({ name, kinds: [], state: 'available' }))
+              : [{ name: 'portraits', kinds: [], state: 'available' }, { name: 'style-experiments', kinds: [], state: 'available' }]),
             ...(props.scene === 'child' ? [{ name: 'denied', kinds: [], state: 'unavailable' }] : []),
           ] },
       })
       throw new Error(`Unexpected Storage gallery request: ${path}`)
     },
   })
-  return <StorageFolders connection={connection} backendUrl="" focus={{ modelLocationId: 'models' }} onOpenAssets={() => {}} />
+  return <StorageFolders connection={connection} backendUrl="" focus={{ modelLocationId: 'models' }} onOpenAssets={() => {}} onOpenModels={() => {}} />
 }
 
 export function StorageGallery() {

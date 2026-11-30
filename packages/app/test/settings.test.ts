@@ -1,6 +1,6 @@
 /** Registry behavior is tested without Solid or a browser storage implementation. */
 import { describe, expect, it } from 'vitest'
-import { captureKeydown, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
+import { captureKeydown, CommandRegistry, isNativeTextScopeTarget, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, shortcutSuppressed } from '../src/settings.js'
 
 function storage(seed?: string): Storage {
   const data = new Map<string, string>(seed ? [[SETTINGS_STORAGE_KEY, seed]] : [])
@@ -148,6 +148,74 @@ describe('settings registry', () => {
 
 describe('keybindings', () => {
   const event = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, ...over }) as KeyboardEvent
+  it('keeps independently customized or cleared legacy shortcuts when commands merge', () => {
+    for (const [command, alternate, primary, secondary] of [
+      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
+      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
+    ] as const) {
+      for (const [overrides, expected] of [
+        [{ [alternate]: 'alt+x' }, [primary, 'alt+x']],
+        [{ [command]: 'alt+p' }, [secondary, 'alt+p']],
+        [{ [command]: null, [alternate]: 'alt+x' }, ['alt+x']],
+        [{ [command]: 'alt+p', [alternate]: null }, ['alt+p']],
+        [{ [command]: null, [alternate]: null }, []],
+      ] as const) {
+        const store = storage()
+        const settings = new SettingsRegistry(store)
+        const keys = new KeybindingRegistry(settings)
+        keys.register({ command, combo: primary, additionalCombos: [secondary] })
+        settings.set('keybindings.overrides', JSON.stringify(overrides))
+        expect(keys.combos(command)).toEqual(expected)
+        if (expected.some((combo) => combo === 'alt+x')) expect(keys.match(event('x', { altKey: true }))).toBe(command)
+        keys.set(command, ['alt+q'])
+        const restored = new KeybindingRegistry(new SettingsRegistry(store))
+        restored.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(restored.combos(command)).toEqual(['alt+q'])
+        restored.set(command, null)
+        const cleared = new KeybindingRegistry(new SettingsRegistry(store))
+        cleared.register({ command, combo: primary, additionalCombos: [secondary] })
+        expect(cleared.combos(command)).toEqual([])
+        cleared.reset(command)
+        expect(cleared.combos(command)).toEqual([primary, secondary])
+      }
+    }
+  })
+  it('dispatches each binding and preserves the other binding across edits, removal and reload', () => {
+    const store = storage()
+    const keys = new KeybindingRegistry(new SettingsRegistry(store))
+    keys.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBe('delete')
+    keys.set('delete', ['Delete', 'Alt+Backspace'])
+    expect(keys.match(event('Delete'))).toBe('delete')
+    expect(keys.match(event('Backspace'))).toBeUndefined()
+    expect(keys.match(event('Backspace', { altKey: true }))).toBe('delete')
+    keys.set('delete', ['Alt+Backspace'])
+    const restored = new KeybindingRegistry(new SettingsRegistry(store))
+    restored.register({ command: 'delete', combo: 'Delete', additionalCombos: ['Backspace'] })
+    expect(restored.combos('delete')).toEqual(['alt+backspace'])
+    expect(restored.match(event('Delete'))).toBeUndefined()
+    expect(restored.match(event('Backspace', { altKey: true }))).toBe('delete')
+    restored.register({ command: 'other', combo: 'Alt+Backspace' })
+    expect(restored.conflicts().get('alt+backspace')).toEqual(['delete', 'other'])
+    restored.reset('delete')
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace'])
+    expect(restored.conflicts().size).toBe(0)
+    restored.set('delete', ['Alt+X', 'Backspace', 'Delete', 'Alt+Y', 'Alt+X'])
+    expect(restored.combos('delete')).toEqual(['delete', 'backspace', 'alt+x', 'alt+y'])
+    restored.set('previously-unbound', ['Ctrl+K', 'Alt+K'])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBe('previously-unbound')
+    expect(restored.match(event('k', { altKey: true }))).toBe('previously-unbound')
+    restored.set('previously-unbound', [])
+    expect(restored.match(event('k', { ctrlKey: true }))).toBeUndefined()
+    const commands = new CommandRegistry()
+    const unregister = commands.register({ id: 'action', label: 'Action', run: () => {} })
+    const active = new KeybindingRegistry(new SettingsRegistry(storage()), commands)
+    active.set('action', ['Alt+J'])
+    expect(active.match(event('j', { altKey: true }))).toBe('action')
+    unregister()
+    expect(active.match(event('j', { altKey: true }))).toBeUndefined()
+  })
   it('reloads remote overrides from the settings envelope', () => {
     const store = storage()
     const settings = new SettingsRegistry(store)

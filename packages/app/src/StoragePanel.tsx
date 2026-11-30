@@ -93,6 +93,7 @@ export function StorageFolders(props: {
   const [replacement, setReplacement] = createSignal('')
   const [notification, setNotification] = createSignal<{ readonly message: string }>()
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
+  const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
   const childObservations = new Map<string, ModelLocationChildren>()
   let generation = 0
   let read = 0
@@ -138,6 +139,7 @@ export function StorageFolders(props: {
     setOperatorNotice(false)
     setNotification(undefined)
     setOpenedModels([])
+    setOpenedOtherChildren([])
     childObservations.clear()
     setBusy(false)
     setRestartPending(false)
@@ -451,6 +453,7 @@ export function StorageFolders(props: {
     const disclosure = createMemo(() => modelCount(modelMounts()) !== 0 || (!location.kind &&
       (!children() || childrenError() || children()?.children.status === 'unavailable' || otherChildren().length > 0))
       ? { get expanded() { return opened() }, onToggle: setOpened } : {})
+    const showModels = () => <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
     return <Show when={leaving()?.model === true && leaving()?.id === location.id} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id }}
       title={<strong>{location.id}</strong>}
       description={<span class="storage-folder-description"><FolderPath value={location.path} />
@@ -485,24 +488,30 @@ export function StorageFolders(props: {
           </Show>
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
-              <p class="dinkster-metadata">{message('storagePanel.otherChildren')}</p>
-              <For each={otherChildren().map((entry) => entry.name)}>{(name) => {
-                const entry = () => otherChildren().find((row) => row.name === name)!
-                return <div class="storage-child-row" data-model-child={name}>
-                  <span class="dinkster-mono">{name}</span>
-                  <Show when={entry().state === 'available'} fallback={<span class="dinkster-metadata">{message('storagePanel.childUnavailable')}</span>}>
-                    <Show when={assigned(name)} fallback={<ProductMenu label={message('storagePanel.setKind')}
-                      items={(children()?.knownKinds ?? []).filter((kind) => kind !== 'model/upscale').map((kind) => ({ label: kindLabel(kind), disabled: busy() || models()?.changesAllowed !== true || children()?.revision !== models()?.revision, onSelect: () => assign(name, kind) }))} />}>
-                      {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductTextButton label={message('storagePanel.notThisKind')}
-                        disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)} /></span>}
-                    </Show>
-                  </Show>
-                </div>
-              }}</For>
+              <ProductList label={message('storagePanel.otherChildren')} variant="plain">
+                <ProductListRow title={message('storagePanel.otherChildren')} trailing={otherChildren().length}
+                  expanded={openedOtherChildren().includes(observationKey)}
+                  onToggle={(expanded) => setOpenedOtherChildren((keys) => expanded ? [...keys, observationKey] : keys.filter((key) => key !== observationKey))}>
+                  <For each={otherChildren().map((entry) => entry.name)}>{(name) => {
+                    const entry = () => otherChildren().find((row) => row.name === name)!
+                    return <div class="storage-child-row" data-model-child={name}>
+                      <span class="dinkster-mono">{name}</span>
+                      <Show when={entry().state === 'available'} fallback={<span class="dinkster-metadata">{message('storagePanel.childUnavailable')}</span>}>
+                        <Show when={assigned(name)} fallback={<ProductMenu label={message('storagePanel.setKind')}
+                          items={(children()?.knownKinds ?? []).filter((kind) => kind !== 'model/upscale').map((kind) => ({ label: kindLabel(kind), disabled: busy() || models()?.changesAllowed !== true || children()?.revision !== models()?.revision, onSelect: () => assign(name, kind) }))} />}>
+                          {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductTextButton label={message('storagePanel.notThisKind')}
+                            disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)} /></span>}
+                        </Show>
+                      </Show>
+                    </div>
+                  }}</For>
+                  {showModels()}
+                </ProductListRow>
+              </ProductList>
             </section>
           </Show>
         </Show>
-        <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
+        <Show when={otherChildren().length === 0 || childrenError() || location.readError !== undefined}>{showModels()}</Show>
     </ProductListRow>}>
       <li class="dinkster-row" data-model-location={location.id}>{removalQuestion(location.id, true)}</li>
     </Show>
