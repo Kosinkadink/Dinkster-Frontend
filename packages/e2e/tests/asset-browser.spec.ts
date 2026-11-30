@@ -682,6 +682,7 @@ test('details expose digest and metadata remains opt-in', async ({ page }) => {
   expect(metadataRequests).toHaveLength(1)
   await rail.locator('.asset-digest code').hover()
   await expect(page.getByTestId('app-tooltip')).toHaveText(MODEL_DIGEST)
+  expect(await page.getByRole('tooltip').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
 })

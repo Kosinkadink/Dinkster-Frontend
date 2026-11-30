@@ -2818,6 +2818,7 @@ button.dinkster-row-main { cursor: pointer; }
   line-height: 1.4;
   pointer-events: none;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .app-tooltip[data-tooltip-overflow='true'],
 .app-tooltip-measure { visibility: hidden; }
