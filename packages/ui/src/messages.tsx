@@ -259,6 +259,7 @@ export interface ProductConfirmationProps {
   children?: JSX.Element
   error?: string | undefined
   pending?: boolean
+  pendingMessage?: string
   disabled?: boolean
   onConfirm: () => void
   onCancel: () => void
@@ -268,7 +269,7 @@ function ConfirmationBody(props: ProductConfirmationProps) {
   const strings = useProductStrings()
   let cancel!: HTMLButtonElement
   onMount(() => queueMicrotask(() => {
-    if (props.intent === 'remove' && !props.pending && cancel.isConnected) cancel.focus({ preventScroll: true })
+    if (props.intent === 'remove' && !props.pending && cancel?.isConnected) cancel.focus({ preventScroll: true })
   }))
   return (
     <>
@@ -285,6 +286,7 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       {props.children}
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
       <div class="dinkster-confirmation-actions">
+        <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
         </ProductButton>
@@ -297,6 +299,9 @@ function ConfirmationBody(props: ProductConfirmationProps) {
         >
           {props.actionLabel}
         </ProductButton>
+        </>}>
+          <span class="dinkster-description" role="status">{props.pendingMessage}</span>
+        </Show>
       </div>
     </>
   )
