@@ -77,7 +77,7 @@ export function CanvasViewControls(props: {
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
   const lensNamed = () => props.activeLens.id !== 'standard'
   return (
-    <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
+    <div class="canvas-view-controls">
       <div class="canvas-view-control">
         <ProductButton variant="ghost"
           ref={viewTrigger}

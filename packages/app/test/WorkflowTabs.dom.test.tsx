@@ -208,8 +208,8 @@ describe('workflow tabs', () => {
     expect(triggers[2]?.getAttribute('aria-label')).toBe('Three, shared')
     expect(triggers.every((trigger) => trigger.getAttribute('aria-controls') === 'workflow-editor-panel')).toBe(true)
     expect(view.root.querySelector('.tab.active .tab-dirty')).not.toBeNull()
-    expect(view.root.querySelector('.tab.frozen')).not.toBeNull()
-    expect(view.root.querySelector('.tab.shared')).not.toBeNull()
+    expect(view.root.querySelector('.tab[data-frozen="true"]')).not.toBeNull()
+    expect(view.root.querySelector('.tab[data-shared="true"]')).not.toBeNull()
 
     triggers[0]!.focus()
     ;(tablist as HTMLElement).scrollLeft = 23

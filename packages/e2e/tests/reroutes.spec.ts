@@ -411,7 +411,7 @@ test('frozen tabs reject reroute insertion like every other command', async ({ p
   await expect(row).toBeVisible({ timeout: 10_000 })
   await expect(row.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   await row.locator('.execution-open').click()
-  await expect(page.getByTestId('tab-bar').locator('.tab.frozen.active')).toHaveCount(1)
+  await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
   await identityViewport(page)
 
   await page.mouse.dblclick(...xy(await linkMidpoint(page, 'l2')))

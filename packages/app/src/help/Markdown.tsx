@@ -46,7 +46,7 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
       </Switch>
     }}</Match>
     <Match when={props.value.kind === 'paragraph' ? props.value : undefined}>{(value) => <p><Inlines values={value().children} assets={props.assets} /></p>}</Match>
-    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <pre><code class={value().language ? `language-${value().language}` : undefined}>{value().text}</code></pre>}</Match>
+    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <pre><code data-language={value().language || undefined}>{value().text}</code></pre>}</Match>
     <Match when={props.value.kind === 'quote' ? props.value : undefined}>{(value) => <blockquote><Blocks values={value().children} assets={props.assets} /></blockquote>}</Match>
     <Match when={props.value.kind === 'list' ? props.value : undefined}>{(value) => (
       <Switch>

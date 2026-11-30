@@ -73,6 +73,24 @@ export async function checkDesignSystem(args = []) {
       resolve(repository, 'packages/site/src'),
     )
 
+  let appProgram
+  function appSource(path) {
+    if (!appProgram) {
+      const directory = resolve(repository, 'packages/app')
+      const config = ts.readConfigFile(
+        resolve(directory, 'tsconfig.json'),
+        ts.sys.readFile,
+      )
+      const parsed = ts.parseJsonConfigFileContent(
+        config.config,
+        ts.sys,
+        directory,
+      )
+      appProgram = ts.createProgram(parsed.fileNames, parsed.options)
+      appProgram.getTypeChecker()
+    }
+    return appProgram.getSourceFile(path)
+  }
   const problems = []
   const report = (path, line, message) =>
     problems.push(`${relative(repository, path)}:${line}: ${message}`)
@@ -231,7 +249,7 @@ export async function checkDesignSystem(args = []) {
       }
       return
     }
-    if (shortcutsOnly && !/\.[cm]?[jt]sx?$/u.test(path)) return
+    if (shortcutsOnly && !/\.[cm]?[jt]sx?$|\.html$/u.test(path)) return
     if (path.endsWith('.css')) {
       if (path !== stylesheet)
         report(path, 1, 'Styles belong in packages/ui/styles.css')
@@ -239,23 +257,33 @@ export async function checkDesignSystem(args = []) {
       return
     }
     if (path.endsWith('.html')) {
-      if (/<style\b|\bstyle\s*=/iu.test(text))
+      if (!shortcutsOnly && /<style\b|\bstyle\s*=/iu.test(text))
         report(path, 1, 'Inline styles are outside the shared stylesheet')
       for (const match of text.matchAll(/\bclass\s*=\s*["']([^"']*)["']/gu))
         checkClasses(match[1], path, 1)
-      if (/<(?:button|input|textarea|select|dialog)\b/iu.test(text))
+      if (
+        !shortcutsOnly &&
+        /<(?:button|input|textarea|select|dialog)\b/iu.test(text)
+      )
         report(path, 1, 'Raw control; use a shared Product component')
       return
     }
-    const source = ts.createSourceFile(
-      path,
-      text,
-      ts.ScriptTarget.Latest,
-      true,
-      path.endsWith('.tsx') || path.endsWith('.jsx')
-        ? ts.ScriptKind.TSX
-        : ts.ScriptKind.TS,
-    )
+    const app =
+      shortcutsOnly &&
+      ts
+        .normalizePath(relative(repository, path))
+        .startsWith('packages/app/src/')
+    const source =
+      (app && appSource(path)) ||
+      ts.createSourceFile(
+        path,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        path.endsWith('.tsx') || path.endsWith('.jsx')
+          ? ts.ScriptKind.TSX
+          : ts.ScriptKind.TS,
+      )
     const line = (node) =>
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
     const shortcutSource = resolve(repository, 'packages/ui/src/shortcut.tsx')
@@ -380,7 +408,254 @@ export async function checkDesignSystem(args = []) {
       ts.forEachChild(node, visitShortcut)
     }
     visitShortcut(source)
-    if (shortcutsOnly) return
+    if (shortcutsOnly) {
+      if (app) checkAppClasses()
+      return
+    }
+    function checkAppClasses() {
+      const checker = appProgram.getTypeChecker()
+      const forwarded = '\0'
+      const componentParameter = (declaration) => {
+        if (
+          !ts.isParameter(declaration) ||
+          declaration.parent.parameters?.[0] !== declaration
+        )
+          return false
+        const owner = declaration.parent
+        const name =
+          owner.name ??
+          (ts.isVariableDeclaration(owner.parent)
+            ? owner.parent.name
+            : undefined)
+        return name && ts.isIdentifier(name) && /^[A-Z]/u.test(name.text)
+      }
+      const componentProps = (node) => {
+        if (!ts.isIdentifier(node)) return false
+        const declarations =
+          checker.getSymbolAtLocation(node)?.declarations ?? []
+        return declarations.some((declaration) => {
+          if (componentParameter(declaration)) return true
+          if (
+            !ts.isBindingElement(declaration) ||
+            !ts.isArrayBindingPattern(declaration.parent)
+          )
+            return false
+          const binding = declaration.parent.parent
+          const call = ts.isVariableDeclaration(binding) && binding.initializer
+          if (!call || !ts.isCallExpression(call) || !call.arguments[0])
+            return false
+          const imported = checker.getSymbolAtLocation(call.expression)
+            ?.declarations?.[0]
+          if (
+            !imported ||
+            !ts.isImportSpecifier(imported) ||
+            (imported.propertyName ?? imported.name).text !== 'splitProps'
+          )
+            return false
+          const module = imported.parent.parent.parent.moduleSpecifier
+          if (!ts.isStringLiteralLike(module) || module.text !== 'solid-js')
+            return false
+          return checker
+            .getSymbolAtLocation(call.arguments[0])
+            ?.declarations?.some(componentParameter)
+        })
+      }
+      const combine = (left, right) =>
+        left && right && left.flatMap((a) => right.map((b) => a + b))
+      const values = (node) => {
+        if (ts.isStringLiteralLike(node)) return [node.text]
+        if (ts.isJsxExpression(node))
+          return node.expression ? values(node.expression) : ['']
+        if (
+          ts.isParenthesizedExpression(node) ||
+          ts.isAsExpression(node) ||
+          ts.isNonNullExpression(node)
+        )
+          return values(node.expression)
+        if (ts.isConditionalExpression(node)) {
+          const yes = values(node.whenTrue),
+            no = values(node.whenFalse)
+          return yes && no && [...yes, ...no]
+        }
+        if (ts.isBinaryExpression(node)) {
+          if (node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+            return combine(values(node.left), values(node.right))
+          if (
+            node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+          ) {
+            const right = values(node.right)
+            return right && ['', ...right]
+          }
+          if (
+            [
+              ts.SyntaxKind.QuestionQuestionToken,
+              ts.SyntaxKind.BarBarToken,
+            ].includes(node.operatorToken.kind)
+          ) {
+            const left = values(node.left),
+              right = values(node.right)
+            return left && right && [...left, ...right]
+          }
+        }
+        if (ts.isTemplateExpression(node)) {
+          let result = [node.head.text]
+          for (const span of node.templateSpans)
+            result = combine(combine(result, values(span.expression)), [
+              span.literal.text,
+            ])
+          return result
+        }
+        if (
+          (ts.isPropertyAccessExpression(node) ||
+            ts.isElementAccessExpression(node)) &&
+          memberName(node) === 'class' &&
+          componentProps(node.expression)
+        )
+          return [forwarded]
+        const type = checker.getTypeAtLocation(node)
+        const result = []
+        for (const variant of type.isUnion() ? type.types : [type]) {
+          if (variant.flags & ts.TypeFlags.StringLiteral)
+            result.push(variant.value)
+          else if (
+            variant.flags &
+            (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Never)
+          )
+            result.push('')
+          else if (
+            variant.flags & ts.TypeFlags.BooleanLiteral &&
+            variant.intrinsicName === 'false'
+          )
+            result.push('')
+          else return undefined
+        }
+        return result
+      }
+      const check = (node) => {
+        const choices = values(node)
+        if (!choices)
+          report(
+            path,
+            line(node),
+            'Class names must resolve to shared stylesheet classes or a component class prop',
+          )
+        else
+          for (const value of new Set(choices))
+            for (const name of value.split(/\s+/u).filter(Boolean))
+              if (name !== forwarded) checkClasses(name, path, line(node))
+      }
+      const visit = (node) => {
+        if (ts.isJsxSpreadAttribute(node)) {
+          const type = checker.getTypeAtLocation(node.expression)
+          if (
+            !componentProps(node.expression) &&
+            (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+              checker.getIndexInfoOfType(type, ts.IndexKind.String) ||
+              ['class', 'className', 'classList'].some((name) =>
+                checker.getPropertyOfType(type, name),
+              ))
+          )
+            report(
+              path,
+              line(node),
+              'Pass class names explicitly instead of spreading class attributes',
+            )
+        }
+        if (ts.isJsxAttribute(node)) {
+          if (['class', 'className'].includes(node.name.text)) {
+            if (node.initializer) check(node.initializer)
+            else
+              report(path, line(node), 'Class names require an explicit value')
+          }
+          if (node.name.text === 'classList') {
+            const object =
+              node.initializer &&
+              ts.isJsxExpression(node.initializer) &&
+              node.initializer.expression
+            if (!object || !ts.isObjectLiteralExpression(object))
+              report(
+                path,
+                line(node),
+                'classList must declare its shared class keys explicitly',
+              )
+            else
+              for (const property of object.properties) {
+                if (
+                  !ts.isPropertyAssignment(property) &&
+                  !ts.isShorthandPropertyAssignment(property)
+                )
+                  report(
+                    path,
+                    line(property),
+                    'classList must declare its shared class keys explicitly',
+                  )
+                else if (ts.isComputedPropertyName(property.name))
+                  check(property.name.expression)
+                else checkClasses(property.name.text, path, line(property))
+              }
+          }
+        }
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+        ) {
+          if (
+            memberName(node.left) === 'className' ||
+            (memberName(node.left) === 'value' &&
+              memberName(node.left.expression) === 'classList')
+          )
+            if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+              check(node.right)
+            else
+              report(
+                path,
+                line(node),
+                'Assign complete shared class names instead of appending to class strings',
+              )
+        }
+        if (ts.isCallExpression(node)) {
+          const method = memberName(node.expression)
+          const [first, second] = node.arguments
+          if (
+            method === 'setAttribute' &&
+            first &&
+            ts.isStringLiteralLike(first) &&
+            first.text === 'class' &&
+            second
+          )
+            check(second)
+          if (
+            node.expression.expression &&
+            memberName(node.expression.expression) === 'classList'
+          ) {
+            if (['add', 'remove'].includes(method))
+              node.arguments.forEach(check)
+            else if (['toggle', 'contains', 'replace'].includes(method)) {
+              if (first) check(first)
+              if (method === 'replace' && second) check(second)
+            } else
+              report(path, line(node), 'Use explicit shared classList names')
+          }
+        }
+        if (memberName(node) === 'classList') {
+          const access = node.parent
+          const operation = access.parent
+          if (
+            !(
+              (ts.isCallExpression(operation) &&
+                operation.expression === access) ||
+              (memberName(access) === 'value' &&
+                ts.isBinaryExpression(operation) &&
+                operation.left === access)
+            )
+          )
+            report(path, line(node), 'Use explicit shared classList names')
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
     const classExpression = (node) => {
       if (ts.isStringLiteralLike(node))
         checkClasses(node.text, path, line(node))
@@ -545,7 +820,7 @@ export async function checkDesignSystem(args = []) {
   function checkClasses(value, path, line) {
     const declared = ts
       .normalizePath(relative(repository, path))
-      .startsWith('packages/app/src/')
+      .startsWith('packages/app/')
       ? appClasses
       : classes
     for (const name of value.split(/\s+/u).filter(Boolean))
@@ -558,6 +833,8 @@ export async function checkDesignSystem(args = []) {
   if (!args.length)
     for (const name of ['app', 'canvas', 'client', 'core', 'widgets'])
       await visitDirectory(resolve(repository, `packages/${name}/src`), true)
+  if (!args.length)
+    await checkFile(resolve(repository, 'packages/app/index.html'), true)
   if (problems.length) throw new Error(problems.join('\n'))
 }
 

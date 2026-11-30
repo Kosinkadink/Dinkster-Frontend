@@ -3125,7 +3125,6 @@ export function App(props: {
     return (
       <section
         class="editor-group"
-        classList={{ focused: paneFocused() }}
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? 'true' : 'false'}

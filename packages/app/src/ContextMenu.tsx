@@ -415,7 +415,6 @@ export function ContextMenu(props: {
                           active: index === indices()[depth],
                           checked: entry.item.checked === true,
                           disabled: entry.item.disabled === true,
-                          'has-submenu': entry.item.children !== undefined,
                         }}
                         data-testid="context-menu-item"
                         data-item-id={entry.item.id}
