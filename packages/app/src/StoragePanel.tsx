@@ -400,7 +400,7 @@ export function StorageFolders(props: {
     const assign = (name: string, kind: string) => {
       const state = models()
       if (busy() || !state?.changesAllowed || children()?.revision !== state.revision || name === '.' || name === '..' || /[/\\]/.test(name)) return
-      let id = `${location.id}-${name.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+      let id = `${location.id}-${name.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`
       const base = id
       for (let suffix = 2; state.settings.locations.some((row) => row.id === id); suffix++) id = `${base}-${suffix}`
       void perform(() => props.connection.updateModelSettings({ ...state.settings, locations: [...state.settings.locations,
