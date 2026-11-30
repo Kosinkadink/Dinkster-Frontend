@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
@@ -282,7 +282,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const storedPrefix = 'Stored: '
     const incomingValue = t.companion?.value ?? value
     const readout = (value: Json): readonly string[] =>
-      row.spec.widgetType === 'FLOAT' || row.spec.widgetType === 'INT'
+      isNumberWidget(row.spec)
         ? [formatReadOnlyWidgetValue(value, row.spec)]
         : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
     const incomingReadout = absence === undefined

@@ -2,7 +2,7 @@
 import { formatNumber } from '../i18n/index.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
-import type { WidgetSpec } from './model.js'
+import { isNumberWidget, type WidgetSpec } from './model.js'
 
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER)
@@ -322,7 +322,7 @@ export function randomNumericValue(
 /** Read-only numeric rows do not inherit an editor's step precision. */
 export function formatReadOnlyWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
   return specialValueLabel(value, spec)
-    ?? (typeof value === 'number' && (spec.widgetType === 'FLOAT' || spec.widgetType === 'INT')
+    ?? (typeof value === 'number' && isNumberWidget(spec)
       ? formatReadOnlyValue(value) : formatWidgetValue(value, spec))
 }
 

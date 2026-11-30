@@ -42,6 +42,7 @@ import {
   uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
+  isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
   type ExposedPreview,
@@ -1823,7 +1824,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
       return value === undefined ? message('appView.value.unset')
-        : spec?.widgetType === 'FLOAT' || spec?.widgetType === 'INT'
+        : spec !== undefined && isNumberWidget(spec)
           ? formatReadOnlyWidgetValue(value, spec) : formatReadOnlyValue(value)
     }
     const accessibleLabelId = `app-view-control-${createUniqueId()}`
