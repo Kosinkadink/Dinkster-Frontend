@@ -119,6 +119,7 @@ export function CollectionPanel(props: {
   readonly searchPriority?: 'toolbar' | 'primary'
   readonly searchLabel?: string
   readonly searchPlaceholder?: string
+  readonly countLabel?: (count: number, total: number) => string
   readonly errorMessage?: string
   readonly renderState?: (state: CollectionPanelState) => JSX.Element
   readonly entryFallback?: (entry: CollectionEntry) => JSX.Element
@@ -967,7 +968,8 @@ export function CollectionPanel(props: {
       <div class="collection-footer" data-count={showCount() ? '' : undefined}>
         <Show when={showCount()}>
           <span class="collection-total" data-testid="collection-total">
-            {message('collection.result.total', { count: items().filter((entry) => entry.folder === undefined).length, total: total()! })}
+            {props.countLabel?.(items().filter((entry) => entry.folder === undefined).length, total()!)
+              ?? message('collection.result.total', { count: items().filter((entry) => entry.folder === undefined).length, total: total()! })}
           </span>
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>

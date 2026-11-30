@@ -233,6 +233,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(60))
+      expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('Showing 60 of 61 files')
       const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
       expect(first.searchParams.getAll('mount')).toEqual(['input', 'output'])
       expect(first.searchParams.get('sort')).toBe('newest')
@@ -243,6 +244,7 @@ describe('Assets dock body', () => {
       viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
       await vi.waitFor(() => expect(root.textContent).toContain('last.bin'))
       expect(root.querySelectorAll('[data-entry]')).toHaveLength(61)
+      expect(root.querySelector('.collection-footer')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input (2)')
       expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output (61)')

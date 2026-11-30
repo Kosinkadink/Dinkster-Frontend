@@ -696,6 +696,7 @@
   "assets.depth.this": "This folder",
   "assets.depth.subfolders": "With subfolders",
   "assets.path.parents": "Parent folders",
+  "assets.result.total": "Showing {count} of {total} files",
   "assets.search.subfolders": "Search with subfolders",
   "assets.search.allMounts": "Search all mounts",
   "assets.selection.dimensions": "{width} x {height}",

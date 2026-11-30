@@ -191,6 +191,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         }}
         refreshTick={refreshTick} modeKey={VIEW_PREFERENCE_KEY} searchPriority="primary"
         searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
+        countLabel={(count, total) => message('assets.result.total', { count, total })}
         errorMessage={message('panel.assetsLoadFailed')}
         toolbarActions={() => <ProductSelect testId="asset-sort-select" ariaLabel={message('assets.order.label')} selectedId={sort()}
           options={(['newest', 'name', 'path'] as const).map((value) => ({ id: value, label: message(`assets.order.${value}`), value }))}

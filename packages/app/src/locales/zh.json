@@ -711,6 +711,7 @@
   "assets.depth.this": "此文件夹",
   "assets.depth.subfolders": "包含子文件夹",
   "assets.path.parents": "父文件夹",
+  "assets.result.total": "显示 {count}/{total} 个文件",
   "assets.search.subfolders": "搜索子文件夹",
   "assets.search.allMounts": "搜索所有挂载",
   "assets.selection.picture": "图片",
