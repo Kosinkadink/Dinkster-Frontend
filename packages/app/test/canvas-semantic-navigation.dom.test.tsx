@@ -77,7 +77,7 @@ describe('buildCanvasSemanticItems', () => {
       'Node: Sink, 1 input, 0 outputs, in Image pipeline, muted, error 2',
       'Button: Minimize Sink',
       'Input: Image of Sink, image, optional, error, 1 connection',
-      'Row: strength of Sink, 0.50',
+      'Row: strength of Sink, 0.5',
       'Row: caption of Sink, two lines',
       'Row: note of Sink, empty',
       'Link: Source.Image to Sink.Image, image',

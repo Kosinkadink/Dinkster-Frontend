@@ -63,6 +63,7 @@ const BACKEND_SERIAL_SPECS = [
   'collab-noodle-presence.spec.ts',
   'dynamic-combo-native-live.spec.ts',
   'string-split-output-lifecycle.spec.ts',
+  'text-preview-live.spec.ts',
   'curve-editor.spec.ts',
   'trellis2-official-workflow-live.spec.ts',
   'audio-recording-live.spec.ts',
@@ -84,7 +85,7 @@ const BACKEND_SERIAL_SPECS = [
   'local-assets-live.spec.ts',
 ]
 
-const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts']
+const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']
 
 export default defineConfig({
   testDir: './tests',
