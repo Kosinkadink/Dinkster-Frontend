@@ -26,12 +26,13 @@ catalogTest('an unset optional number stays empty until zero is entered and sent
   await field.fill('0')
   await field.press('Enter')
   await expect(field).toHaveCount(0)
-  const result = await page.evaluate(() => {
+  const inputs = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    return app.compileTab(app.activeTab()!, { kind: 'partial', targets: [{ node: 'n1', instancePath: [] }] })
+    const result = app.compileTab(app.activeTab()!)
+    if (!result?.ok) throw new Error('optional number compile failed')
+    return result.artifact.prompt.n1!.inputs
   })
-  expect(result.ok).toBe(true)
-  if (result.ok) expect(result.artifact.prompt.n1!.inputs).toEqual({ minimum: 0 })
+  expect(inputs).toEqual({ minimum: 0 })
   await page.mouse.click(point.x, point.y)
   await expect(field).toHaveValue('0')
   await field.press('ArrowDown')
