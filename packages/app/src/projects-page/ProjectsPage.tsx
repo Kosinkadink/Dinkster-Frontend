@@ -27,7 +27,6 @@ import {
   ProductButton,
   ProductConfirmationDialog,
   ProductDialog,
-  ProductEmptyState,
   ProductErrorBanner,
   ProductField,
   ProductIcon,

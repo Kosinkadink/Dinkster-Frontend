@@ -5,7 +5,7 @@ import {
   ProductDialog,
   ProductField,
   ProductSelect,
-  ProductEmptyState,
+  ProductDialogEmptyState,
   ProductErrorBanner,
   ProductToast,
   ProductList,
@@ -573,7 +573,7 @@ function RestoreSoftware(props: {
             <Show
               when={value().alternatives.length}
               fallback={
-                <ProductEmptyState message="No compatible software alternatives are available. Nothing can be applied." />
+                <ProductDialogEmptyState message="No compatible software alternatives are available. Nothing can be applied." />
               }
             >
               <ProductField label="Software alternative">
