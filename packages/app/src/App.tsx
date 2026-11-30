@@ -28,7 +28,7 @@ import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductImageUnavailable } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -41,7 +41,7 @@ import { executionActivity } from './execution-activity.js'
 import { CollectionPanel } from './CollectionPanel.js'
 import { MediaDiagnostics, MediaValueInspector } from './MediaValueInspector.js'
 import { mediaMetadataOf } from './media-metadata.js'
-import { executionProblemDiagnostics, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
+import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
 import { Icon } from './Icon.js'
 import { LibraryPanel } from './LibraryPanel.js'
 import { LibraryModels } from './LibraryModels.js'
@@ -1409,11 +1409,11 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={disconnected() || error()} fallback={props.children}>
+    return <Show when={!disconnected() && !error()} fallback={
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
-    </Show>
+    }>{props.children}</Show>
   }
   const [libraryModelsFocus, setLibraryModelsFocus] = createSolidSignal<{ readonly backend: Backend; readonly modelLocationId: string }>()
   createEffect(() => {
@@ -1897,12 +1897,15 @@ export function App(props: {
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
+    const tab = activeTab()
+    const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
-    if (list.length === 0 && missingPackCount === 0) return undefined
-    const severity = list.some((d) => d.severity === 'error')
+    if (lines.length === 0 && missingPackCount === 0) return undefined
+    const severity = lines.some((line) => line.kind === 'error')
       ? 'error'
       : 'warning'
-    const count = list.length + missingPackCount
+    const count = lines.length + missingPackCount
     return {
       count,
       severity,
@@ -2298,11 +2301,13 @@ export function App(props: {
   const panelIsDetached = (id: string): boolean => detachedPanelIds().has(id)
   // DockLayout membership is the durable zone authority. PanelRegistry's
   // live placement only suppresses floating or windowed members.
-  const zoneOpen = (zone: DockZoneId): boolean => {
+  const requestedZoneOpen = (zone: DockZoneId): boolean => {
     dockLayoutState()
     panelsTick()
     return app.dock.effective().zones[zone].open
   }
+  const zoneOpen = (zone: DockZoneId): boolean => requestedZoneOpen(zone) &&
+    (zone === 'bottom' || sidePanelSizes()[zone] > 0)
   const zoneView = (zone: DockZoneId) => {
     dockLayoutState()
     panelsTick()
@@ -2349,6 +2354,61 @@ export function App(props: {
   let bodyElement!: HTMLDivElement
   const [sideSpace, setSideSpace] = createSolidSignal<{ single: number; both: number }>()
   const [bottomSpace, setBottomSpace] = createSolidSignal(REGION_SIZE_BOUNDS.bottom.fallback)
+  const [preferredSide, setPreferredSide] = createSolidSignal<'left' | 'right'>('right')
+  const sideRequests = createMemo(() => {
+    const left = requestedZoneOpen('left') && leftPanels().length > 0
+    const right = requestedZoneOpen('right')
+    return { left, right }
+  })
+  createEffect((previous: { left: boolean; right: boolean } | undefined) => {
+    const requested = sideRequests()
+    if (requested.left && !previous?.left) setPreferredSide('left')
+    else if (requested.right && !previous?.right) setPreferredSide('right')
+    return requested
+  })
+  const initialSideSizes = { left: 0, right: 0, requestedLeft: false, requestedRight: false,
+    dock: 0, rail: 0, space: sideSpace(), preferred: preferredSide() }
+  const sidePanelSizes = createMemo((previous: typeof initialSideSizes) => {
+    const requested = sideRequests()
+    const space = sideSpace()
+    const first = preferredSide()
+    const input = { requestedLeft: requested.left, requestedRight: requested.right, dock: dockWidth(), rail: railWidth(), space, preferred: first }
+    const sizes = { left: requested.left ? input.dock : 0, right: requested.right ? input.rail : 0 }
+    if (space === undefined) return { ...input, ...sizes }
+    if (requested.left && requested.right) {
+      const other = first === 'left' ? 'right' : 'left'
+      if (space.both < REGION_SIZE_BOUNDS.left.min + REGION_SIZE_BOUNDS.right.min) {
+        sizes[other] = 0
+        sizes[first] = Math.min(sizes[first], Math.max(REGION_SIZE_BOUNDS[first].min, space.single))
+      } else {
+        // Opening preserves the new panel first; rendered constraints never overwrite preferences.
+        sizes[first] = Math.min(sizes[first], space.both - REGION_SIZE_BOUNDS[other].min)
+        sizes[other] = Math.min(sizes[other], space.both - sizes[first])
+        if (previous.requestedLeft && previous.requestedRight && previous.preferred === first &&
+          previous.space?.both === space.both && previous.space.single === space.single) {
+          // A size edit moves only its own edge, even when its neighbour was narrowed on opening.
+          if (input.dock !== previous.dock && input.rail === previous.rail) {
+            sizes.right = previous.right
+            sizes.left = Math.min(input.dock, space.both - sizes.right)
+          } else if (input.rail !== previous.rail && input.dock === previous.dock) {
+            sizes.left = previous.left
+            sizes.right = Math.min(input.rail, space.both - sizes.left)
+          } else if (input.dock === previous.dock && input.rail === previous.rail) {
+            sizes.left = previous.left
+            sizes.right = previous.right
+          }
+        }
+      }
+    } else {
+      if (requested.left) sizes.left = Math.min(sizes.left, Math.max(REGION_SIZE_BOUNDS.left.min, space.single))
+      if (requested.right) sizes.right = Math.min(sizes.right, Math.max(REGION_SIZE_BOUNDS.right.min, space.single))
+    }
+    return { ...input, ...sizes }
+  }, initialSideSizes)
+  const setRegionOpen = (zone: DockZoneId, open: boolean): void => {
+    if (open && zone !== 'bottom') setPreferredSide(zone)
+    app.dock.setOpen(zone, open)
+  }
   onMount(() => {
     if (managedContext().kind === 'panel') return
     const sidebar = bodyElement.querySelector<HTMLElement>(':scope > .left-sidebar')!
@@ -2376,27 +2436,15 @@ export function App(props: {
   const maximumRegionSize = (region: ShellRegion): number => {
     if (region === 'bottom') return bottomSpace()
     const space = sideSpace()
-    const opposite = region === 'left' ? railWidth() : dockWidth()
+    const opposite = region === 'left' ? renderedRailWidth() : renderedDockWidth()
     const oppositeOpen = region === 'left' ? railOpen() : leftOpen()
     return Math.max(REGION_SIZE_BOUNDS[region].min, space === undefined
       ? bodyElement?.clientWidth ?? REGION_SIZE_BOUNDS[region].fallback
       : oppositeOpen ? space.both - opposite : space.single)
   }
-  const renderedDockWidth = () => Math.min(dockWidth(), maximumRegionSize('left'))
-  const renderedRailWidth = () => Math.min(railWidth(), maximumRegionSize('right'))
+  const renderedDockWidth = () => sidePanelSizes().left
+  const renderedRailWidth = () => sidePanelSizes().right
   const renderedBottomHeight = () => Math.min(bottomHeight(), maximumRegionSize('bottom'))
-  let previousRailOpen = railOpen()
-  createEffect(() => {
-    const right = railOpen()
-    const left = leftOpen()
-    const space = sideSpace()?.both
-    const openedRail = right && !previousRailOpen
-    previousRailOpen = right
-    if (space !== undefined && left && right && dockWidth() + railWidth() > space) {
-      // Preserve a newly opened region; shrinking the window closes the rail.
-      app.dock.setOpen(openedRail ? 'left' : 'right', false)
-    }
-  })
   const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
   let panelDragWidth = 0
   let panelDragPointerId: number | undefined
@@ -2695,6 +2743,7 @@ export function App(props: {
     const zone = regionOf(id)
     if (zone === undefined) return
     const open = !(zoneOpen(zone) && zoneHasActive(zone, id))
+    if (open && zone !== 'bottom') setPreferredSide(zone)
     setPanelOpen(app.panels, app.dock, id, zone, open)
   }
   const sidebarPressed = (id: string): boolean => {
@@ -2702,7 +2751,7 @@ export function App(props: {
     return zone !== undefined && zoneOpen(zone) && zoneHasActive(zone, id)
   }
   const toggleLeftRegion = (): void => {
-    if (leftPanels().length > 0) app.dock.setOpen('left', !leftOpen())
+    if (leftPanels().length > 0) setRegionOpen('left', !leftOpen())
   }
   const toggleBottomRegion = (): void => {
     if (bottomZonePanels().length > 0) app.dock.setOpen('bottom', !bottomOpen())
@@ -2712,7 +2761,7 @@ export function App(props: {
     ...(narrow ? [
       { label: message('shell.layout.leftPanel'), checked: leftOpen(), disabled: leftPanels().length === 0, onSelect: toggleLeftRegion },
       { label: message('shell.layout.bottomPanel'), checked: bottomOpen(), disabled: bottomZonePanels().length === 0, onSelect: toggleBottomRegion },
-      { label: message('shell.layout.rightPanel'), checked: railOpen(), attention: railAttention(), onSelect: () => app.dock.setOpen('right', !railOpen()) },
+      { label: message('shell.layout.rightPanel'), checked: railOpen(), attention: railAttention(), onSelect: () => setRegionOpen('right', !railOpen()) },
     ] : []),
     { label: message('shell.layout.leftBar'), checked: activityBarVisible(), onSelect: () => app.shell.activityBarVisible.update((visible) => !visible) },
     { label: message('shell.layout.statusBar'), checked: statusBarVisible(), onSelect: () => app.shell.statusBarVisible.update((visible) => !visible) },
@@ -3430,7 +3479,7 @@ export function App(props: {
               data-testid="rail-toggle"
               data-tooltip-label={message('shell.toggle.rightRail')}
               aria-pressed={railOpen()}
-              onClick={() => app.dock.setOpen('right', !railOpen())}
+              onClick={() => setRegionOpen('right', !railOpen())}
             />
           </Show>
         </>}

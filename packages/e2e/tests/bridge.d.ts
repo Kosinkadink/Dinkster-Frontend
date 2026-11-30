@@ -44,6 +44,9 @@ interface DinksterBridgeSceneNode {
       construct?: string
       label?: string
       frames?: ReadonlyArray<{ construct: string; members: readonly string[] }>
+      crossInset?: number
+      remove?: { construct: string; member: string; disabledReason?: string }
+      reorder?: { construct: string; member: string; gripX: number }
     }>
     pins: ReadonlyArray<{
       portId: string
@@ -345,6 +348,7 @@ interface DinksterTestBridge {
     activeTab(): DinksterBridgeTab | undefined
     createWorkflow(): DinksterBridgeTab
     renameTab(id: string, title: string): void
+    executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
     executionsForTab(tab: DinksterBridgeTab): readonly import('@dinkster/client').ExecutionState[]
     createRegion(tab: DinksterBridgeTab, graphId: string, position: { x: number; y: number }, kind: 'map' | 'fold' | 'while'):
       Promise<{ ok: boolean; diagnostics: readonly unknown[] }>
@@ -493,10 +497,15 @@ interface DinksterTestBridge {
         connection: Pick<import('@dinkster/client').DinksterConnection,
           'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
           status: { get(): string }
+          accountStatus(): Promise<unknown>
           ingest(event: Readonly<Record<string, unknown>> & { type: string }): void
           onLiveTerminal(listener: (execution: DinksterBridgeExecutionRef) => void): () => void
         }
         schemaState: { get(): { status: string } }
+        keptRegistry: {
+          get(): import('@dinkster/client').SchemaRegistry | undefined
+          set(registry: import('@dinkster/client').SchemaRegistry | undefined): void
+        }
         registry: { get(): {
           schemas: Map<string, unknown>
           diagnostics: readonly { code: string; data?: Readonly<Record<string, unknown>> }[]
@@ -506,7 +515,7 @@ interface DinksterTestBridge {
           schemas: ReadonlyMap<string, import('@dinkster/core').NodeSchema>
           diagnostics: readonly import('@dinkster/core').Diagnostic[]
           resolve: import('@dinkster/core').SchemaResolver
-        }): void }
+        } | undefined): void }
         comfyTranslations: {
           get(): readonly import('@dinkster/core').ComfyTranslation[]
           set(records: readonly import('@dinkster/core').ComfyTranslation[]): void

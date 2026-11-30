@@ -547,6 +547,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   let recover = false
   await page.route('**/offline-visual/api/**', async (route) => {
     if (!recover) return route.fulfill({ status: 503, body: 'Metadata fixture unavailable' })
+    if (new URL(route.request().url()).pathname.endsWith('/api/library')) return route.fulfill({ json: { records: [] } })
     await emptyVisualBackend(route)
   })
   await boot(page)
