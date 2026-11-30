@@ -146,6 +146,13 @@ describe('deriveMirrorEstimates', () => {
 
     expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
     expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('None or 3')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('not None')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if True else clamp(a, 0, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1**5000')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('not values')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('values[False]')).toEqual({ outputs: { FLOAT: -7, INT: -7, BOOL: true } })
+    expect(preview('values[True]')).toBeUndefined()
     expect(preview('a + b')).toBeUndefined()
     expect(preview('sum(values)')).toBeUndefined()
     expect(preview('a', 9007199254740992)).toBeUndefined()

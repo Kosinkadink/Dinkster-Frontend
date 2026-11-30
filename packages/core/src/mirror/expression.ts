@@ -111,14 +111,15 @@ export function validateExpressionText(
 // ---------------------------------------------------------------------------
 // Scalar discipline
 
-type EvalValue = ExpressionScalar | readonly ExpressionScalar[]
+type EvalValue = ExpressionScalar | readonly (ExpressionScalar | undefined)[] | null
 
 export function bitLength(value: bigint): number {
   const magnitude = value < 0n ? -value : value
   return magnitude === 0n ? 0 : magnitude.toString(2).length
 }
 
-function requireScalar(value: EvalValue | null): ExpressionScalar {
+function requireScalar(value: EvalValue | undefined): ExpressionScalar {
+  if (value === undefined) throw new ExpressionInputUnknown('value')
   if (typeof value === 'bigint') {
     if (bitLength(value) > MAX_INTEGER_BITS) {
       fail(`integer magnitude exceeds the limit of ${MAX_INTEGER_BITS} bits`)
@@ -290,15 +291,15 @@ function pyModulo(left: ExpressionScalar, right: ExpressionScalar): ExpressionSc
   return requireScalar(floatMod(toFloat(left), toFloat(right)))
 }
 
-function pyPow(base: ExpressionScalar, exponent: ExpressionScalar): ExpressionScalar {
+function pyPow(base: ExpressionScalar, exponent: ExpressionScalar, maximumExponent = MAX_EXPONENT): ExpressionScalar {
   const magnitude =
     typeof exponent === 'bigint'
       ? exponent < 0n
         ? -exponent
         : exponent
       : Math.abs(toFloat(exponent))
-  if (typeof magnitude === 'bigint' ? magnitude > BigInt(MAX_EXPONENT) : magnitude > MAX_EXPONENT) {
-    fail(`exponent ${exponent} exceeds the limit of ${MAX_EXPONENT}`)
+  if (typeof magnitude === 'bigint' ? magnitude > BigInt(maximumExponent) : magnitude > maximumExponent) {
+    fail(`exponent ${exponent} exceeds the limit of ${maximumExponent}`)
   }
   if (
     typeof base === 'bigint' &&
@@ -468,7 +469,7 @@ export function roundIntToDigits(value: bigint, ndigits: bigint): bigint {
 
 function unwrapVariadic(args: readonly EvalValue[]): readonly EvalValue[] {
   if (args.length === 1 && Array.isArray(args[0])) {
-    return args[0] as readonly ExpressionScalar[]
+    return args[0].map((item) => requireScalar(item))
   }
   return args
 }
@@ -783,7 +784,7 @@ class Parser {
   private position = 0
   nodeCount = 1 // the ast.Expression wrapper
 
-  constructor(private readonly tokens: readonly Token[], private readonly grammarVersion = EXPRESSION_GRAMMAR_VERSION) {}
+  constructor(private readonly tokens: readonly Token[]) {}
 
   private peek(): Token {
     return this.tokens[this.position]!
@@ -945,9 +946,6 @@ class Parser {
         this.expectOp(')')
         // Call replaces the Name+Load already counted for the callee.
         this.nodeCount += 1
-        if (this.grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && !MATH_EXPRESSION_FUNCTIONS.has(node.id)) {
-          fail(`unknown expression function '${node.id}'`)
-        }
         node = { t: 'call', func: node.id, args }
         continue
       }
@@ -1009,12 +1007,12 @@ export function countExpressionNodes(expression: string): number {
   return parser.nodeCount
 }
 
-function parse(expression: string, grammarVersion = EXPRESSION_GRAMMAR_VERSION): AstNode {
+function parse(expression: string): AstNode {
   if (expression.trim() === '') fail('expression cannot be empty')
   if (expression.length > MAX_EXPRESSION_LENGTH) {
     fail(`expression exceeds ${MAX_EXPRESSION_LENGTH} characters`)
   }
-  const parser = new Parser(tokenize(expression), grammarVersion)
+  const parser = new Parser(tokenize(expression))
   const node = parser.parseExpression()
   if (parser.nodeCount > MAX_EXPRESSION_NODES) {
     fail(`expression exceeds ${MAX_EXPRESSION_NODES} syntax nodes`)
@@ -1044,7 +1042,7 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
   const evaluate = (item: AstNode): EvalValue => evaluateNode(item, names, grammarVersion)
   switch (node.t) {
     case 'const':
-      return requireScalar(node.v)
+      return grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.v === null ? null : requireScalar(node.v)
     case 'name': {
       const value = names.get(node.id)
       if (value === undefined && names.has(node.id)) throw new ExpressionInputUnknown(node.id)
@@ -1052,14 +1050,22 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       return value
     }
     case 'bin':
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === '**') {
+        const base = requireScalar(evaluate(node.left))
+        const exponent = requireScalar(evaluate(node.right))
+        // simpleeval bounds the operator's base and exponent separately from pow().
+        if (compareScalars(pyAbs(base), 4000000n) > 0) fail('power base exceeds the limit of 4000000')
+        return pyPow(base, exponent, 4000000)
+      }
       return BINARY_OPERATIONS[node.op](
         requireScalar(evaluate(node.left)),
         requireScalar(evaluate(node.right)),
       )
     case 'unary': {
-      // The backend requires a scalar operand for every unary operator,
-      // including `not`; sequence truthiness is only allowed in BoolOp/IfExp.
-      const value = requireScalar(evaluate(node.operand))
+      const operand = evaluate(node.operand)
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.op === 'not') return !truthy(operand)
+      // Grammar v1 requires a numeric operand even for `not`.
+      const value = requireScalar(operand)
       if (node.op === 'not') return !truthy(value)
       if (node.op === 'invert') return ~strictInt(value, 'bitwise inversion requires an integer operand')
       if (node.op === 'uadd') return typeof value === 'boolean' ? toBigInt(value) : value
@@ -1086,6 +1092,9 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     case 'ifexp':
       return evaluate(truthy(evaluate(node.test)) ? node.body : node.orelse)
     case 'call': {
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && !MATH_EXPRESSION_FUNCTIONS.has(node.func)) {
+        fail(`unknown expression function '${node.func}'`)
+      }
       // Own-property lookup only: inherited Object.prototype members such as
       // 'constructor' or 'toString' are not expression functions.
       const spec = Object.hasOwn(FUNCTIONS, node.func) ? FUNCTIONS[node.func] : undefined
@@ -1102,14 +1111,16 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
     }
     case 'sub': {
       const container = evaluate(node.value)
-      const index = evaluate(node.index)
+      const rawIndex = evaluate(node.index)
+      const index = grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && typeof rawIndex === 'boolean'
+        ? toBigInt(rawIndex) : rawIndex
       if (!Array.isArray(container) || typeof index !== 'bigint') {
         fail('subscripts require a sequence and an integer index')
       }
       const length = BigInt(container.length)
       const resolved = index < 0n ? index + length : index
       if (resolved < 0n || resolved >= length) fail('sequence index out of range')
-      return container[Number(resolved)] as ExpressionScalar
+      return requireScalar(container[Number(resolved)])
     }
   }
 }
@@ -1149,7 +1160,7 @@ function evaluateExpressionUnguarded(
   values: ReadonlyMap<string, ExpressionValue | undefined>,
   grammarVersion: number,
 ): ExpressionResult {
-  const parsed = parse(expression, grammarVersion)
+  const parsed = parse(expression)
   for (const name of values.keys()) {
     if (name.length !== 1 || !LOWERCASE.includes(name)) {
       fail(`expression input name must be one lowercase letter, got '${name}'`)
@@ -1174,8 +1185,7 @@ function evaluateExpressionUnguarded(
 
   if (vectorLengths.size === 0) {
     const context = new Map<string, EvalValue | undefined>(values)
-    context.set('values', [...values.values()].some((value) => value === undefined)
-      ? undefined : [...values.values()] as readonly ExpressionScalar[])
+    context.set('values', [...values.values()] as readonly (ExpressionScalar | undefined)[])
     const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context, grammarVersion))
     return { kind: 'scalar', float, int, boolean }
   }
@@ -1186,19 +1196,18 @@ function evaluateExpressionUnguarded(
   const booleans: boolean[] = []
   for (let index = 0; index < length!; index += 1) {
     const context = new Map<string, EvalValue | undefined>()
-    const elementValues: ExpressionScalar[] = []
-    let complete = true
+    const elementValues: (ExpressionScalar | undefined)[] = []
     for (const [name, value] of values) {
       if (value === undefined) {
         context.set(name, undefined)
-        complete = false
+        elementValues.push(undefined)
         continue
       }
       const element = Array.isArray(value) ? (value[index] as ExpressionScalar) : (value as ExpressionScalar)
       context.set(name, element)
       elementValues.push(element)
     }
-    context.set('values', complete ? elementValues : undefined)
+    context.set('values', elementValues)
     const { float, int, boolean } = scalarOutputs(evaluateNode(parsed, context, grammarVersion))
     floats.push(float)
     ints.push(int)
