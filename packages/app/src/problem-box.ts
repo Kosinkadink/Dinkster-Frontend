@@ -106,14 +106,19 @@ export function problemBoxLines(
     problem.row === undefined ? -1 : order.get(problem.row) ?? rows.length
   const strength = (problem: NodeProblemLine): number => problem.kind === 'error' ? 0 : 1
   return problems
-    .map((problem, index) => ({ problem, index }))
+    .map((problem, index) => {
+      const rejected = problem.diagnostic.runtime?.hints?.find((hint) => hint.code === 'secret-rejected'
+        && rows.some((row) => row.key === hint.inputId && row.secret === true))
+      return { problem: rejected?.inputId === undefined ? problem : { ...problem, row: rejected.inputId }, index, rejected }
+    })
     .sort((a, b) => rank(a.problem) - rank(b.problem) || strength(a.problem) - strength(b.problem) || a.index - b.index)
-    .map(({ problem }) => {
+    .map(({ problem, rejected }) => {
       const row = problem.row === undefined ? undefined : rows.find((candidate) => candidate.key === problem.row)
       const diagnostic = problem.diagnostic
       const nodeMessage = diagnostic.data?.['nodeMessage']
       const actions: ProblemBoxAction[] = diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
+        : rejected !== undefined ? ['replace-secret']
         : diagnostic.code === 'asset.availability.missing' && typeof diagnostic.data?.['input'] === 'string'
         ? [...(typeof diagnostic.data['kind'] === 'string' && diagnostic.data['kind'].startsWith('model/') ? ['review-model' as const] : []), 'locate-asset']
         : diagnostic.code.startsWith('model.availability.') && typeof diagnostic.data?.['input'] === 'string'

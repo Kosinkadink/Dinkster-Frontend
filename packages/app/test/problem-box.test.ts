@@ -45,6 +45,13 @@ describe('problemBoxLines', () => {
     expect(secret).toMatchObject({ row: 'credential', actions: ['replace-secret', 'show-log', 'dismiss-run'] })
     expect(ordinary?.actions).toEqual(['show-log', 'dismiss-run'])
     expect(unknown?.actions).toEqual(['show-log', 'dismiss-run'])
+    const panel = problemBoxLines(['credential', 'width', 'missing'].map((inputId) => ({
+      kind: 'error', diagnostic: failure(inputId),
+    })), rows, (row) => row)
+    expect(panel.find((entry) => entry.actions.includes('replace-secret'))).toMatchObject({
+      row: 'credential', rowName: 'Service', actions: ['replace-secret'],
+    })
+    expect(panel.filter((entry) => entry.actions.includes('replace-secret'))).toHaveLength(1)
   })
 
   it('names a solver row once while retaining its identity and field action', () => {
