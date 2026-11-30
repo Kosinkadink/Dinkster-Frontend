@@ -178,7 +178,7 @@ export function ProductSelect(
       return
     }
     if (event.key === 'Home' || event.key === 'End') {
-      if (local.editable && !open()) return
+      if (local.editable && (!open() || active() < 0)) return
       event.preventDefault()
       const last = [...local.options]
         .reverse()
