@@ -470,8 +470,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   await settle()
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
-  expect(toggle().getAttribute('aria-checked')).toBe('false')
-  expect(toggle().disabled).toBe(true)
+  expect(toggle()).toBeNull()
   expect(document.body.textContent).toContain('Off: packs run with your own access')
   expect(document.querySelector('details')?.textContent).toContain('bubblewrap is missing')
   available = true
@@ -484,12 +483,14 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('The engine did not answer.')
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
+  available = false
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
+  expect(toggle().disabled).toBe(false)
   toggle().click()
   await settle()
-  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  expect(toggle()).toBeNull()
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')

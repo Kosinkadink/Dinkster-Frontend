@@ -98,9 +98,11 @@ export function InstallationSandbox(props: {
         <ProductPageLoad page={readiness} read={readReadiness} loadingLabel={message('installations.sandbox.loading')}>
           {(status) => <div class="dinkster-stack">
             <div class="dinkster-actions">
-              <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
-                disabled={changing() || readiness.pending() || Boolean(readiness.error()) || !status.available && !status.sandboxPacks}
-                onChange={(next) => { void change(next) }} />
+              <Show when={status.available || status.sandboxPacks}>
+                <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
+                  disabled={changing() || readiness.pending() || Boolean(readiness.error())}
+                  onChange={(next) => { void change(next) }} />
+              </Show>
               <span>{message('installations.sandbox.switch')}</span>
             </div>
             <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
