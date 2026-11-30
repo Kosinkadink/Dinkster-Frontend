@@ -50,6 +50,7 @@ interface DinksterBridgeSceneNode {
     }>
     pins: ReadonlyArray<{
       portId: string
+      label?: string
       direction: 'in' | 'out'
       y: number
       warn?: true

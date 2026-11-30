@@ -131,6 +131,72 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('previews current Math Expression outputs only from the inputs the expression needs', () => {
+    const schema: NodeSchema = {
+      ...mathSchema({ ...EXPRESSION_MIRROR, grammarVersion: 2 }),
+      body: [
+        ...mathSchema().body.slice(0, 2),
+        output('FLOAT', 'FLOAT'), output('INT', 'INT'), output('BOOL', 'BOOLEAN'),
+      ],
+    }
+    const preview = (expression: string, a = -7) => deriveMirrorEstimates(graph({
+      id: 'g0',
+      nodes: { math: node('math', schema.type, { expression, 'values.a': a }, ['a', 'b']) },
+    }), () => schema).get('math')
+
+    expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
+    expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('sum(1e16, 1, -1e16)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('sum(1e16, 3, -1e16)')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('sum(1e16, -1e16, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('int()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('float()')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('round(2.5, None)')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('int("12")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
+    expect(preview('int("1" + "2")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
+    expect(preview('int("3" * 2)')).toEqual({ outputs: { FLOAT: 33, INT: 33, BOOL: true } })
+    expect(preview('int(2 * "3")')).toEqual({ outputs: { FLOAT: 33, INT: 33, BOOL: true } })
+    expect(preview('float("1" + ".25")')).toEqual({ outputs: { FLOAT: 1.25, INT: 1, BOOL: true } })
+    expect(preview('1 if "3" * -2 == "" else 0')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if "3" * False == "" else 0')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('float("\u0661\u0662")')).toBeUndefined()
+    expect(preview('int("3" * 5000)')).toBeUndefined()
+    expect(preview('int("3" * 2.0)')).toEqual({ outputs: {}, error: 'String repetition requires an integer count' })
+    expect(preview('int("12"[-1])')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('int(min("31"))')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('int(max("3", "12"))')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('int("ff", 16)')).toEqual({ outputs: { FLOAT: 255, INT: 255, BOOL: true } })
+    expect(preview('int("101", 2)')).toEqual({ outputs: { FLOAT: 5, INT: 5, BOOL: true } })
+    expect(preview('int("-0x_10", 0)')).toEqual({ outputs: { FLOAT: -16, INT: -16, BOOL: true } })
+    expect(preview('int("0b1", 16)')).toEqual({ outputs: { FLOAT: 177, INT: 177, BOOL: true } })
+    expect(preview('int("010", 0)')).toEqual({ outputs: {}, error: 'Cannot convert string to int' })
+    expect(preview('1 if "x" == "x" else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if "x" == 1 else 2')).toEqual({ outputs: { FLOAT: 2, INT: 2, BOOL: true } })
+    expect(preview('1 if "ab" < "ac" <= "ad" else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if None != 0 else 2')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview("float(' -3.5e1 ')")).toEqual({ outputs: { FLOAT: -35, INT: -35, BOOL: true } })
+    expect(preview('float("3.5")')).toEqual({ outputs: { FLOAT: 3.5, INT: 3, BOOL: true } })
+    expect(preview('int("-1_234")')).toEqual({ outputs: { FLOAT: -1234, INT: -1234, BOOL: true } })
+    expect(preview('int("3.5")')).toEqual({ outputs: {}, error: 'Cannot convert string to int' })
+    expect(preview('float("0x10")')).toEqual({ outputs: {}, error: 'Cannot convert string to float' })
+    expect(preview('int("\\x31")')).toBeUndefined()
+    expect(preview('None or 3')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
+    expect(preview('not None')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1 if True else clamp(a, 0, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('1**5000')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
+    expect(preview('not values')).toEqual({ outputs: { FLOAT: 0, INT: 0, BOOL: false } })
+    expect(preview('values[False]')).toEqual({ outputs: { FLOAT: -7, INT: -7, BOOL: true } })
+    expect(preview('values[True]')).toBeUndefined()
+    expect(preview('a + b')).toBeUndefined()
+    expect(preview('sum(values)')).toBeUndefined()
+    expect(preview('a', 9007199254740992)).toBeUndefined()
+    expect(preview('min(a)')).toEqual({ outputs: {}, error: 'Invalid expression: function min requires a sequence or multiple arguments' })
+    expect(preview('a +')).toEqual({ outputs: {}, error: 'ends too early' })
+    expect(preview('a + )')).toEqual({ outputs: {}, error: 'cannot read ")" here' })
+    expect(preview('1 else 2')).toEqual({ outputs: {}, error: 'cannot read "else" here' })
+    expect(preview('clamp(a, 0, 1)')).toEqual({ outputs: {}, error: "Unknown function 'clamp'" })
+  })
+
   it('computes all three scalar outputs from primitive literals', () => {
     const def = graph({
       id: 'g0',

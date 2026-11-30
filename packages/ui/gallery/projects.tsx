@@ -660,6 +660,7 @@ export function ProjectsGallery() {
               label: 'Size',
               value: project().size,
               detail: project().outputCount,
+              note: "Includes this project's files. Shared models and installed software are not included.",
             },
           ],
         ]}

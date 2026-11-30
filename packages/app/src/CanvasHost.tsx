@@ -1782,6 +1782,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
 
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
+  const [widgetDraft, setWidgetDraft] = createSolidSignal<{ readonly editor: WidgetEditorState; readonly value: Json }>()
   const [secretEditor, setSecretEditor] = createSolidSignal<{
     readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string; readonly canManageDeployment: boolean
     readonly names: readonly string[]; readonly chooseName: (name: string) => Promise<void>
@@ -5498,6 +5499,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
       nodeProblems = projectedProblems.nodes
 
+      let previewDef = occurrenceValuesDef(tab.store.doc.graphs[gid], scene)
+      const draft = widgetDraft()
+      const draftNodes = new Set<string>()
+      if (draft !== undefined && draft.editor.tab.id === tab.id && draft.editor.graphId === gid &&
+        draft.editor.target.kind === 'input' && previewDef !== undefined && !frozen) {
+        const target = draft.editor.target
+        const node = previewDef.nodes[target.nodeId]
+        if (node !== undefined) {
+          draftNodes.add(target.nodeId)
+          previewDef = { ...previewDef, nodes: { ...previewDef.nodes,
+            [target.nodeId]: { ...node, values: { ...node.values, [target.valueKey]: draft.value } },
+          } }
+        }
+      }
       const model = deriveSceneOverlays({
         scene,
         exec,
@@ -5505,7 +5520,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         doc: tab.store.doc,
         // Inside an entered subgraph node a field fed by a primitive shows
         // the value that node's occurrence gives the primitive.
-        def: occurrenceValuesDef(tab.store.doc.graphs[gid], scene),
+        def: previewDef,
+        draftNodes,
         instancePath: viewInstancePath(tab),
         frozen,
         exactProducer,
@@ -5533,6 +5549,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         values,
       })
 
+      nodeProblems = model.nodeProblems
       renderer.setNodeStates(model.states)
       setRunLogsByNode(model.runLogsByNode)
       setRunErrorsByNode(model.runErrorsByNode)
@@ -5790,6 +5807,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       dismissedErrorNodes() // dismissing a node's error badge removes it now
       dismissedLogTabs()
       settingsTick() // overlay-affecting settings (execution.mirrorPreviews)
+      widgetDraft()
       const tab = activeTab()
       untrack(() => refreshSceneOverlays(tab))
     })
@@ -8075,7 +8093,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
               <Show when={compare()?.owner} keyed>
-                {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0} />}
+                {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
+                  measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>
@@ -8669,6 +8688,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ed={ed}
             boundary={canvasEl.parentElement!}
             viewport={editorViewport}
+            previewValue={(value) => setWidgetDraft((current) => value === undefined
+              ? current?.editor === ed ? undefined : current
+              : { editor: ed, value })}
             bindClickAway={(handler) => { editorClickAway = handler }}
             {...(editsRowsInPlace() ? {
               moveRow: (from: { readonly nodeId: string; readonly valueKey: string }, direction: 1 | -1) => moveEditorRow(from, direction),
