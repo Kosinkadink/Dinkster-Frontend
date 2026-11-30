@@ -1,6 +1,6 @@
-import { createEffect, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { LockKeyhole } from 'lucide-solid'
-import { PageLoadError, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -13,8 +13,9 @@ import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
+import { useSignal } from './solid-adapter.js'
 
-type SettingsConnection = Pick<DinksterConnection, 'fetchRuntimeSettings' | 'updateRuntimeSetting' | 'clearRuntimeSetting'>
+type SettingsConnection = Pick<DinksterConnection, 'fetchRuntimeSettings' | 'updateRuntimeSetting' | 'clearRuntimeSetting'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -74,6 +75,7 @@ function EngineSettingRows(props: {
     setValue(() => next)
     let saved = false
     writes = writes.then(async () => {
+      if (!live) return
       try {
         stored = clear
           ? await props.connection.clearRuntimeSetting(props.category, field)
@@ -183,6 +185,8 @@ function CategoryEditor(props: {
   const [error, setError] = createSignal('')
   const [rejected, setRejected] = createSignal<{ readonly offendingFlag: string; readonly owner: string }>()
   const [saving, setSaving] = createSignal(false)
+  let live = true
+  onCleanup(() => { live = false })
   const reset = (): void => {
     setDraft(props.section.value)
     setLoggingRows(Object.entries(asRecord(asRecord(props.section.value)['overrides'])).map(([name, level]) => ({ id: ++loggingRowId, name, level: String(level) })))
@@ -202,16 +206,19 @@ function CategoryEditor(props: {
     props.onSaveStart()
     setSaving(true)
     try {
-      props.onSaved(await props.connection.updateRuntimeSetting(props.category, submittedValue()))
+      const saved = await props.connection.updateRuntimeSetting(props.category, submittedValue())
+      if (!live) return
+      props.onSaved(saved)
       setError('')
       setRejected(undefined)
     } catch (cause) {
+      if (!live) return
       setError(failureMessage(cause, message('request.settingsSaveFailed')))
       setRejected(cause instanceof RuntimeSettingsError && cause.offendingFlag !== undefined && cause.owner !== undefined
         ? { offendingFlag: cause.offendingFlag, owner: cause.owner }
         : undefined)
     } finally {
-      setSaving(false)
+      if (live) setSaving(false)
     }
   }
   const logging = () => asRecord(draft())
@@ -337,30 +344,40 @@ function CategoryEditor(props: {
 }
 
 export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void }) {
+  const principal = createMemo(() => {
+    const signal = props.connection.principalGeneration
+    return signal ? useSignal(signal) : () => 0
+  })
+  const owner = createMemo(() => ({ connection: props.connection, generation: principal()() }))
+  return <Show when={owner()} keyed>{(current) => <RuntimeSettingsOwner {...props} connection={current.connection} />}</Show>
+}
+
+function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const [loading, setLoading] = createSignal(false)
-  const [error, setError] = createSignal<PageLoadError>()
+  const page = createPageLoad<{ settings: RuntimeSettings; request: number }>()
+  const loading = page.pending
   const [data, setData] = createSignal<RuntimeSettings>()
   let requestSequence = 0
+  onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): void => {
     requestSequence += 1
-    setLoading(false)
-    setError(undefined)
   }
-  const load = async (): Promise<void> => {
+  const read = async () => {
     const request = ++requestSequence
-    setLoading(true)
-    setError(undefined)
     try {
-      const result = await props.connection.fetchRuntimeSettings()
-      if (request === requestSequence) setData(result)
+      return { settings: await props.connection.fetchRuntimeSettings(), request }
     } catch (cause) {
-      if (request === requestSequence) setError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
-    } finally {
-      if (request === requestSequence) setLoading(false)
+      const current = data()
+      if (request !== requestSequence && current) return { settings: current, request: requestSequence }
+      throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
     }
   }
+  const load = () => page.load(read)
+  createEffect(() => {
+    const answer = page.value()
+    if (answer?.request === requestSequence) setData(answer.settings)
+  })
   const toggle = (): void => {
     const next = !open()
     setOpen(next)
@@ -402,15 +419,12 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
       <Show when={props.alwaysOpen !== true}><ProductButton size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
+        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
         <div class="runtime-settings-body">
           <div class="runtime-settings-toolbar">
             <div><Show when={props.alwaysOpen === true}><h3>{message('runtimeSettings.panel.title')}</h3></Show><p>{message('runtimeSettings.panel.description')}</p></div>
             <ProductButton size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
           </div>
-          <Show when={loading() && data() === undefined}><ProductNotice tone="status">{message('runtimeSettings.status.loading')}</ProductNotice></Show>
-          <Show when={loading() && data() !== undefined}><ProductNotice tone="status">{message('runtimeSettings.status.refreshingVisible')}</ProductNotice></Show>
-          <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
           <Show when={data()}>{(settings) => (
             <>
             <For each={categories()}>{(category) => {
@@ -439,12 +453,11 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
             }}</For></>
           )}</Show>
         </div>
+        </ProductPageLoad>
       </Show>
     </section>}>
       <section class="dinkster-stack" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <Show when={loading()}><p class="dinkster-settings-note" role="status">{message('runtimeSettings.status.loading')}</p></Show>
-        <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
+        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
@@ -455,6 +468,7 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
             </ProductSettingsSection>
           </Show>}</For>
         </Show>
+        </ProductPageLoad>
       </section>
     </Show>
   )

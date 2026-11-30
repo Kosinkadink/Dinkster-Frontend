@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RuntimeSettingsError, type RuntimeSettingSection, type RuntimeSettings } from '@dinkster/client'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import { createSignal, registerCatalog, setLocale } from '@dinkster/core'
 import { RuntimeSettingsPanel } from '../src/RuntimeSettingsPanel.js'
 
 const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {}): RuntimeSettingSection => ({
@@ -31,6 +31,49 @@ afterEach(() => {
 })
 
 describe('RuntimeSettingsPanel', () => {
+
+  it('waits for the deciding answer, retries failures, retains drafts on failed refresh and rejects old principal reads', async () => {
+    const initial: RuntimeSettings = { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: section({ maxRunningJobs: 3 }) } }
+    let resolve!: (value: RuntimeSettings) => void
+    let reject!: (cause: unknown) => void
+    const connection = {
+      principalGeneration: createSignal(0),
+      fetchRuntimeSettings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
+      updateRuntimeSetting: vi.fn(), clearRuntimeSetting: vi.fn(),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen />, root)
+    expect(root.querySelector('[role="status"]')).toBeNull()
+    expect(root.querySelector('.runtime-settings-toolbar')).toBeNull()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.textContent).toContain('Could not load settings')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    resolve(initial)
+    await flush()
+    const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
+    input.value = '7'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    root.querySelector<HTMLButtonElement>('[aria-label="Refresh backend runtime settings"]')!.click()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(input)
+    expect(input.value).toBe('7')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    const oldResolve = resolve
+    connection.principalGeneration.set(1)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    reject(new RuntimeSettingsError(403, undefined))
+    await flush()
+    oldResolve(initial)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    expect(root.textContent).toContain('You do not have access')
+    expect(root.textContent).not.toContain('Try again')
+    unmount()
+  })
 
   it('resets only the changed engine row to its reported default and restores refused resets', async () => {
     const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
