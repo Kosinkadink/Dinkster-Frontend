@@ -19,7 +19,8 @@ import { type GroupSpec, type InputSpec, type NodeSchema, type OutputSpec, type 
 import { solveGraphTypes, type SolveOptions } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
-import { solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
+import { projectedParentTypes, solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
+import { documentResolver } from '../src/compile/compile.js'
 import { registerCatalog } from '../src/i18n/index.js'
 import english from '../../app/src/locales/en.json'
 
@@ -244,6 +245,29 @@ describe('declared list counts', () => {
   }
   const resolveCounts: SchemaResolver = (type) => localSchemas[type]
 
+  it('keeps count file dependencies independent of query order through a cycle', () => {
+    const asset = { digest: `blake3:${'c'.repeat(64)}`, name: 'cycle.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+    const frames: NodeSchema = schemaOf('Frames', [input('file', concrete('ASSET')),
+      { ...output('out', strings), listCount: { formula: 'frames(file)' } }])
+    const graph = defOf({ nodes: { join: { type: 'Join' }, copy: { type: 'Preserve' }, file: { type: 'Frames' } }, links: {
+      back: { from: ['copy', 'out'], to: ['join', 'parts.part0'] },
+      forward: { from: ['join', 'out'], to: ['copy', 'in'] },
+      file: { from: ['file', 'out'], to: ['join', 'parts.part1'] },
+    } })
+    const selected: GraphDef = { ...graph, nodes: { ...graph.nodes,
+      file: { ...graph.nodes.file!, values: { file: asset } },
+      join: { ...graph.nodes.join!, dynamic: { parts: { members: ['part0', 'part1'] } } },
+    } }
+    for (const first of ['join', 'copy']) {
+      const solved = solveGraphTypes(selected, type => type === 'Frames' ? frames : resolveCounts(type))
+      expect(solved.listCountFilesOf(n(first), 'output', 'out')).toEqual([asset.digest])
+      for (const node of ['join', 'copy']) {
+        expect(solved.listCountFactOf(n(node), 'output', 'out')).toBeUndefined()
+        expect(solved.listCountFilesOf(n(node), 'output', 'out')).toEqual([asset.digest])
+      }
+    }
+  })
+
   it('keeps runtime-only count inputs unknown through an availability fallback, but preserves stored and intrinsic zero', () => {
     const decoded = parseDinksterSchema('Count', { body: [
       { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true },
@@ -344,6 +368,13 @@ describe('declared list counts', () => {
     const pending = solveOccurrenceTypes(document, resolver, 'g0', [], {})!
     expect(pending.listCountFilesOf(n('a'), 'output', 'out')).toEqual([asset.digest])
     expect(pending.listCountFilesOf(n('b'), 'output', 'out')).toEqual([other.digest])
+    const resolveDocument = documentResolver(document, resolver)
+    const projected = projectedParentTypes(document, resolveDocument, undefined, rootValues, [])
+    const displayed = solveGraphTypes(rootValues, resolveDocument, {
+      projectedInputs: projected.constraints, ...projected,
+    })
+    expect(displayed.listCountFilesOf(n('a'), 'output', 'out')).toEqual([asset.digest])
+    expect(displayed.listCountFilesOf(n('b'), 'output', 'out')).toEqual([other.digest])
     const conflict = solveGraphTypes(selected, resolver, {
       fileFacts: () => ({ frames: 7 }), outputListCountEstimateOf: () => ({ kind: 'estimate', count: 5, sources: ['last-run'] }),
     })

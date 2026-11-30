@@ -1289,23 +1289,32 @@ export function solveGraphTypes(
     projectedCounts.set(key, arrivals)
   }
   const reading = new Set<string>()
+  let cycleVersion = 0
   const countOf = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
     const key = JSON.stringify([node, side, port])
-    if (reading.has(key)) return undefined
+    if (reading.has(key)) {
+      cycleVersion += 1
+      return undefined
+    }
     const parentFiles = activeCountFiles
+    let fact = counts.get(key)
     if (!counts.has(key)) {
       reading.add(key)
       activeCountFiles = new Set()
       countFiles.set(key, activeCountFiles)
+      const started = cycleVersion
       try {
-        counts.set(key, readCount(node, side, port))
+        fact = readCount(node, side, port)
+        // A back edge can hide files found later by an ancestor. Revisit
+        // that traversal instead of caching its incomplete dependencies.
+        if (started === cycleVersion) counts.set(key, fact)
       } finally {
         activeCountFiles = parentFiles
         reading.delete(key)
       }
     }
     for (const digest of countFiles.get(key) ?? []) parentFiles?.add(digest)
-    return counts.get(key)
+    return fact
   }
   const readCount = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
     const data = def.nodes[node]

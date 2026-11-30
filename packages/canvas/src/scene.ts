@@ -1065,7 +1065,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   // visible pin receives the solver's display type. Keeping this substitution
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
-  const { constraints: parentConstraints, types: parentInputTypes, outputListCountOf, outputListCountEstimateOf } =
+  const { constraints: parentConstraints, types: parentInputTypes, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf } =
     projectedParentTypes(input.document, input.resolve, effective, effectiveGraph, sourcePath, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
@@ -1077,6 +1077,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
     ...(outputListCountOf === undefined ? {} : { outputListCountOf }),
     ...(outputListCountEstimateOf === undefined ? {} : { outputListCountEstimateOf }),
+    ...(outputListCountFilesOf === undefined ? {} : { outputListCountFilesOf }),
   })
   // Definition-owned identities (the shown body graph's own links and net
   // sinks) keep their ordinary scene ids so every selection/gesture seam

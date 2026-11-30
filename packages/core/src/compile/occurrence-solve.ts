@@ -122,6 +122,11 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     const fact = outputListCountFactOf(graph, path, node, port)
     return fact?.kind === 'estimate' ? fact : undefined
   }
+  const outputListCountFilesOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountFilesOf']> => (node, port) => {
+    const files = new Set<string>()
+    outputListCountFactOf(graph, path, node, port, files)
+    return [...files]
+  }
   const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
     const key = JSON.stringify([sourceGraphId, instancePath])
     const cached = cache.get(key)
@@ -180,18 +185,14 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       projectedInputs: constraintsOf(effective, solveGraph),
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
-      outputListCountFilesOf: (node, port) => {
-        const files = new Set<string>()
-        outputListCountFactOf(solveGraph, instancePath, node, port, files)
-        return [...files]
-      },
+      outputListCountFilesOf: outputListCountFilesOf(solveGraph, instancePath),
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = { graph: solveGraph, result, variableSources }
     cache.set(key, solved)
     return solved
   }
-  return { constraintsOf, outputListCountOf, outputListCountEstimateOf, types, solve: solveProjectionGraph }
+  return { constraintsOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, types, solve: solveProjectionGraph }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
@@ -203,6 +204,7 @@ export function projectedParentTypes(document: WorkflowDocument, resolve: Schema
     ...(instancePath === undefined ? {} : {
       outputListCountOf: solver.outputListCountOf(graph, instancePath),
       outputListCountEstimateOf: solver.outputListCountEstimateOf(graph, instancePath),
+      outputListCountFilesOf: solver.outputListCountFilesOf(graph, instancePath),
     }),
   }
 }
