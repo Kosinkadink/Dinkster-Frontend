@@ -18,6 +18,7 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
+import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
@@ -352,6 +353,10 @@ export function SettingsDialog(props: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
+  readonly machines?: {
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+    readonly onTrusted: (machine: string) => void
+  } | undefined
 }) {
   const message = useAppMessage()
   let root!: HTMLDivElement
@@ -366,11 +371,12 @@ export function SettingsDialog(props: {
   const shortcutGroups = createMemo(() => settingsCommandGroups(shortcutCommands()))
   const layoutIds = new Set(['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height', 'shell.dock.layout', 'editor.splitLayout'])
   const groupLabel = (id: string) => id === 'automaticFixes' ? message('settingsDialog.category.automaticFixes') : message(`settingsPage.group.${id}`)
-  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'experimental', 'advanced']
+  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'machines', 'experimental', 'advanced']
     .filter((id) => {
       if (id === 'general') return true
       if (id === 'engine') return (props.backends?.length ?? 0) > 0
       if (id === 'storage') return props.storageConnection !== undefined
+      if (id === 'machines') return props.machines !== undefined
       if (id === 'shortcuts') return shortcutCommands().length > 0
       if (id === 'packs' && props.packSettings !== undefined) return true
       return definitions().some((definition) => location(definition).group === id)
@@ -404,6 +410,7 @@ export function SettingsDialog(props: {
   })
   createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
+  const [focusMachine, setFocusMachine] = createSignal<string>()
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly index: number; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
@@ -424,9 +431,10 @@ export function SettingsDialog(props: {
     if (!request) return
     setQuery('')
     setCapture(undefined)
-    const definition = definitions().find((entry) => entry.id === request.id)
+    const definition = request.category === 'machines' ? undefined : definitions().find((entry) => entry.id === request.id)
     setGroup(definition ? location(definition).group : request.category === 'keybindings' ? 'shortcuts' : request.category.startsWith('backend:') ? 'engine' : request.category.startsWith('pack:') ? 'packs' : request.category)
-    focus(request.id)
+    if (request.category === 'machines') setFocusMachine(request.id)
+    else focus(request.id)
     queueMicrotask(() => {
       if (props.request !== request) return
       props.onRequestConsumed?.()
@@ -590,6 +598,9 @@ export function SettingsDialog(props: {
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
         <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
+        <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
+          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
+          onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>

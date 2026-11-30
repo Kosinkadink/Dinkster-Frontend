@@ -31,6 +31,7 @@ export interface InstallationFrontend {
 export interface ProjectInstallation {
   readonly root: string
   readonly engine: string
+  readonly name?: string
 }
 
 /** The always-on process's status fields the shell reads. */

@@ -233,7 +233,7 @@ describe('logical model CollectionPanel adapter', () => {
     render(() => <LogicalModelVariantFacts
       detail={{ modelName: 'RAW Model', aliases: ['RAW alias'], variant: detailVariant }}
     />, root)
-    const details = root.querySelector<HTMLDetailsElement>('[data-testid="logical-model-variant-details"]')!
+    const details = root.querySelector<HTMLDetailsElement>('[data-testid="logical-model-variant-details"] details')!
     details.querySelector('summary')!.click()
 
     setLocale('de-DE')

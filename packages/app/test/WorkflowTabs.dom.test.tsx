@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { registerCatalog, setLocale } from '@dinkster/core'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkflowTabs, type TabRunState } from '../src/WorkflowTabs.js'
 
 interface TestTab {
@@ -17,10 +17,18 @@ const tabs: readonly TestTab[] = [
   { id: 'three', title: 'Three' },
 ]
 
+beforeEach(() => {
+  // Immediate-dismiss checks exercise the reduced-motion path.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+  }))
+})
+
 afterEach(() => {
   setLocale('en')
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const registerGermanCatalog = (): void => registerCatalog('de-DE', {
