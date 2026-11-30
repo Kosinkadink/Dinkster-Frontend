@@ -2546,7 +2546,6 @@
   "projects.status.local": "Local",
   "projects.status.count": "{count, plural, one {# project} other {# projects}}",
   "projects.unavailable.search": "Search is not available on this page yet.",
-  "projects.unavailable.settings": "Settings are not available on this page yet.",
   "projects.menu.label": "Project actions",
   "projects.menu.rename": "Rename",
   "projects.menu.delete": "Delete",

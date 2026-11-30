@@ -52,7 +52,7 @@ import {
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '@dinkster/ui'
-import { useAppMessage } from '../locale.js'
+import { bindLocale, useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
@@ -71,7 +71,11 @@ import { InstallationsView } from './InstallationsPage.js'
 import { failureMessage } from '../request-failure.js'
 import { templateCollectionSource, type TemplateCollectionRef } from '../collections.js'
 import { RemoteTemplateCatalog } from '../template-catalog.js'
-import { SettingsRegistry } from '../settings.js'
+import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../settings.js'
+import { registerAppSettings } from '../app-settings.js'
+import { bindTheme } from '../theme.js'
+import { ModalSurface } from '../ModalSurface.js'
+import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -291,6 +295,25 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const connection = processConnection()
   const source = processSource(connection)
   const account = createAccountSession(() => connection, '')
+  const settings = new SettingsRegistry()
+  registerAppSettings(settings)
+  const commands = new CommandRegistry()
+  const keybindings = new KeybindingRegistry(settings)
+  const [settingsOpen, setSettingsOpen] = createSignal(false)
+  const [settingsRequest, setSettingsRequest] = createSignal<{ readonly category: string; readonly id: string }>()
+  let settingsView: SettingsViewState | undefined
+  const openSettings = (request?: { readonly category: string; readonly id: string }): void => {
+    settings.refreshFromStorage(null)
+    setSettingsRequest(request)
+    setSettingsOpen(true)
+  }
+  const closeSettings = (): void => {
+    setSettingsOpen(false)
+    // The retained editor and boot preferences share this window's storage.
+    window.dispatchEvent(new StorageEvent('storage', { key: SETTINGS_STORAGE_KEY }))
+  }
+  commands.register({ id: 'settings.open', get label() { return message('command.settings.open') }, run: () => openSettings() })
+  keybindings.register({ command: 'settings.open', combo: 'Ctrl+,', allowInInput: true })
   const [place, setPlace] = createSignal<Place>('projects')
   const installationRoot = () => {
     const view = props.shell.view()
@@ -302,6 +325,18 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const [count, setCount] = createSignal<number>()
   const [setupStatus, setSetupStatus] = createSignal<SetupStatus>()
   const [engine, setEngine] = createSignal<{ state?: EngineState; open?: PageInstallation; notSetUp: boolean }>({ notSetUp: false })
+  const [settingsPacks, setSettingsPacks] = createSignal<readonly { readonly id: string; readonly displayName: string }[]>([])
+  createEffect(() => {
+    setSettingsPacks([])
+    if (!settingsOpen() || engine().state !== 'ready') return
+    let current = true
+    onCleanup(() => { current = false })
+    void connection.fetchSchemas().then((registry) => {
+      if (current) setSettingsPacks([...(registry.packs ?? [])]
+        .filter(([, pack]) => pack.settings === true)
+        .map(([id, pack]) => ({ id, displayName: pack.displayName })))
+    }).catch(() => undefined)
+  })
   const openingLine = () => {
     const opening = props.shell.opening()
     return opening?.failed === undefined ? opening?.line : undefined
@@ -322,9 +357,25 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   onMount(() => {
     const detach = attachDomTooltips(frame, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
+    const disposeTheme = bindTheme(settings)
+    const disposeLocale = bindLocale(settings, document.documentElement, navigator.language)
+    const receiveStorage = (event: StorageEvent) => settings.refreshFromStorage(event.key)
+    const shortcut = (event: KeyboardEvent): void => {
+      if (props.shell.view().kind !== 'projects' || event.defaultPrevented || settingsOpen()) return
+      if (keybindings.match(event) === 'settings.open') {
+        event.preventDefault()
+        openSettings()
+      }
+    }
+    window.addEventListener('storage', receiveStorage)
+    window.addEventListener('keydown', shortcut)
     onCleanup(() => {
       detach()
       unsubscribe()
+      disposeTheme()
+      disposeLocale()
+      window.removeEventListener('storage', receiveStorage)
+      window.removeEventListener('keydown', shortcut)
     })
   })
   const logo = () => (
@@ -361,8 +412,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           hidden={false}
           logo={logoInLeftBar() ? logo : undefined}
           account={<AccountControl session={account} rail />}
-          onSettings={() => {}}
-          settingsUnavailable={message('projects.unavailable.settings')}
+          onSettings={() => openSettings()}
         >
           <For each={PLACES}>
             {([id, icon]) => (
@@ -407,6 +457,18 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </Show>
         </div>
       </footer>
+      <Show when={settingsOpen()}>
+        <ModalSurface title={message('shell.panel.settings.title')} modalId="settings" onRequestClose={closeSettings}>
+          <SettingsDialog autofocusSearch onClose={closeSettings}
+            settings={settings} commands={commands} keybindings={keybindings}
+            initialView={settingsView} onViewChange={(view) => { settingsView = view }}
+            request={settingsRequest()} onRequestConsumed={() => setSettingsRequest(undefined)}
+            storageConnection={engine().state === 'ready' ? connection : undefined}
+            backends={engine().state === 'ready' ? [{ protocol: 'dinkster', label: engine().open?.name ?? message('projects.status.local'), connection }] : []}
+            packSettings={engine().state === 'ready' && settingsPacks().length > 0 ? { client: connection, packs: settingsPacks } : undefined}
+          />
+        </ModalSurface>
+      </Show>
       <Show when={tooltip()}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
     </div>
   )

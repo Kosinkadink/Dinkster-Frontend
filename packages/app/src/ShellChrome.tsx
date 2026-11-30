@@ -108,8 +108,6 @@ export function IconBar(props: {
   readonly children: JSX.Element
   readonly account: JSX.Element
   readonly onSettings: () => void
-  /** Why Settings cannot open here; draws it unavailable with this as its tooltip. */
-  readonly settingsUnavailable?: string | undefined
 }) {
   const message = useAppMessage()
   return (
@@ -123,9 +121,8 @@ export function IconBar(props: {
         icon={Settings}
         label={message('shell.panel.settings.title')}
         accessibleName={message('shell.panel.settings.title')}
-        tooltip={props.settingsUnavailable ?? message('shell.panel.settings.title')}
-        tooltipShortcut={props.settingsUnavailable === undefined ? 'Ctrl+,' : undefined}
-        unavailable={props.settingsUnavailable !== undefined}
+        tooltip={message('shell.panel.settings.title')}
+        tooltipShortcut="Ctrl+,"
         pressed={undefined}
         testId="settings-button"
         class="sidebar-settings-button"

@@ -2542,7 +2542,6 @@
   "projects.status.local": "本地",
   "projects.status.count": "{count} 个项目",
   "projects.unavailable.search": "此页面暂不支持搜索。",
-  "projects.unavailable.settings": "此页面暂不支持设置。",
   "projects.menu.label": "项目操作",
   "projects.menu.rename": "重命名",
   "projects.menu.delete": "删除",
