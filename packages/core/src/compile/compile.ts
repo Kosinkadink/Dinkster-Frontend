@@ -132,7 +132,7 @@ import type {
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
-import { solveOccurrenceTypes } from './occurrence-solve.js'
+import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
 // ---------------------------------------------------------------------------
@@ -1949,15 +1949,10 @@ function compileImpl(
     return listTypeId(assetTypeId(element ?? dstTypeId))
   }
 
-  const solvedTypeCache = new Map<string, ReturnType<typeof solveGraphTypes>>()
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
-    const key = JSON.stringify([graphId, instancePath])
-    let solved = solvedTypeCache.get(key)
-    if (!solved) {
-      solved = solveOccurrenceTypes(doc, resolve, graphId, instancePath)
-      if (solved) solvedTypeCache.set(key, solved)
-    }
-    return solved
+    typeSolver ??= occurrenceTypeSolver(doc, resolve)
+    return typeSolver.solve(graphId, instancePath)?.result
   }
   /**
    * The type a primitive typed by a type variable holds: the one the fields

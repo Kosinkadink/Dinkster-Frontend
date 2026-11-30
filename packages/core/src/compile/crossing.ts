@@ -18,6 +18,7 @@ export function projectEditableOptions(
   resolveNode: (node: NodeData) => NodeSchema | undefined,
 ): ReadonlyMap<NodeId, Readonly<Record<string, DynamicPortState>>> {
   const projected = new Map<NodeId, Readonly<Record<string, DynamicPortState>>>()
+  if (!Object.values(instanceDynamic ?? {}).some((state) => state.options !== undefined)) return projected
   const claimed = new Map<NodeId, Set<string>>()
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>

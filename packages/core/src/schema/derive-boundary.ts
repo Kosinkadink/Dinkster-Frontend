@@ -41,7 +41,7 @@ import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
 import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
-import { canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
 import { solveGraphTypes } from './solve.js'
 import type {
   BodyRow,
@@ -751,7 +751,8 @@ export function deriveBoundarySchema(
       active = { bindings, choices: elaborated?.choices ?? {} }
       slotTypeBindings.set(node, active)
     }
-    if (route === undefined || route.hops.length === 0) return active.bindings
+    if (route === undefined || route.hops.length === 0 || schema === undefined ||
+        !allRowsOf(schema.body).some((row) => row.kind === 'typeChoice' && row.typeVariable !== undefined)) return active.bindings
     const choices = Object.fromEntries(route.hops.flatMap((hop) => {
       if (hop.kind === 'slotVariant') return [[hop.constructPath, hop.key]]
       if (hop.kind === 'slot') {
@@ -763,7 +764,7 @@ export function deriveBoundarySchema(
       const option = selected !== undefined && hop.options.includes(selected) ? selected : hop.options[0]
       return option === undefined ? [] : [[hop.constructPath, option]]
     }))
-    if (Object.keys(choices).length === 0) return active.bindings
+    if (Object.entries(choices).every(([path, selected]) => active.choices[path] === selected)) return active.bindings
     const bindings = new Map<string, TypeExpr>()
     const hypothetical = schema === undefined ? undefined : elaborateInterface(schema, {
       ...node,
