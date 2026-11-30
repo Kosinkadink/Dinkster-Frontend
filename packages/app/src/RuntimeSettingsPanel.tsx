@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { LockKeyhole } from 'lucide-solid'
-import { createPageLoad, ProductPageLoad, ProductIcon, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductPageLoad, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -357,7 +357,7 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
 function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const page = createPageLoad<{ settings: RuntimeSettings; request: number }>()
+  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>()
   const loading = page.pending
   const [data, setData] = createSignal<RuntimeSettings>()
   let requestSequence = 0
@@ -378,13 +378,13 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     } catch (cause) {
       const current = data()
       if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
-      throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
+      return { failure: pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
     }
   }
   const load = () => page.load(read)
   createEffect(() => {
     const answer = page.value()
-    if (answer?.request === requestSequence && activeSaves === 0) setData(answer.settings)
+    if (answer?.request === requestSequence && activeSaves === 0 && answer.settings) setData(answer.settings)
   })
   const toggle = (): void => {
     const next = !open()
@@ -428,11 +428,13 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       <Show when={props.alwaysOpen !== true}><ProductButton size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
         <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
+        <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
         <div class="runtime-settings-body">
-          <div class="runtime-settings-toolbar">
+          <Show when={data()}><div class="runtime-settings-toolbar">
             <div><Show when={props.alwaysOpen === true}><h3>{message('runtimeSettings.panel.title')}</h3></Show><p>{message('runtimeSettings.panel.description')}</p></div>
             <ProductButton size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
-          </div>
+          </div></Show>
           <Show when={data()}>{(settings) => (
             <>
             <For each={categories()}>{(category) => {
@@ -466,6 +468,8 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     </section>}>
       <section class="dinkster-stack" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
         <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
+        <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+          action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={loading()} onClick={() => void load()} /> : undefined} />}</Show>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>

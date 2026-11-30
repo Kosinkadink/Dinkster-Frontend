@@ -50,6 +50,8 @@ describe('RuntimeSettingsPanel', () => {
     await flush()
     expect(root.textContent).toContain('Could not load settings')
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    expect(root.textContent).toContain('Could not load settings')
+    expect(root.querySelector('[role="status"]')).toBeNull()
     resolve(initial)
     await flush()
     const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!

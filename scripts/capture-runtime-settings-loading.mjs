@@ -76,8 +76,16 @@ try {
     }
     if (state === 'failure') {
       failed = false
+      await page.getByTestId('agent-permissions').evaluate((node) => { window.agentBeforeRetry = node })
       await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+      if (delay) {
+        await expect(panel.getByRole('alert')).toContainText('Could not load settings')
+        await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled()
+        await expect(page.getByText('Loading runtime settings...', { exact: true })).toHaveCount(0)
+        await page.screenshot({ path: `${out}/${state}-retrying.png` })
+      }
       await expect(panel.getByRole('spinbutton', { name: 'Maximum running jobs' })).toHaveValue('3')
+      expect(await page.getByTestId('agent-permissions').evaluate((node) => node === window.agentBeforeRetry)).toBe(true)
       await panel.evaluate(async (node) => { await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished)) })
       await page.screenshot({ path: `${out}/${state}-retry.png` })
     }
