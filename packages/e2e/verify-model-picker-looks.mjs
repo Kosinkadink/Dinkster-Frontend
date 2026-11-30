@@ -87,6 +87,28 @@ try {
     await page.route("**/api/assets/catalog*", (route) =>
       route.fulfill({ json: { assets: [] } }),
     );
+    await page.route("**/api/models/settings*", (route) => {
+      const locations = mounts.map(({ id }) => ({
+        id,
+        path: `/${id}`,
+        mounts: [id],
+        enabled: true,
+        active: true,
+        mode: "read",
+        visibility: "default-on",
+      }));
+      return route.fulfill({
+        json: {
+          settings: { version: 1, downloadLocation: null, locations },
+          locations,
+          revision: "one",
+          project: "default",
+          changesAllowed: true,
+          restartRequired: false,
+          pendingRemovals: [],
+        },
+      });
+    });
     await page.route("**/api/mounts**", (route) => {
       const url = new URL(route.request().url());
       result.requests.push({
@@ -96,7 +118,7 @@ try {
       const match = url.pathname.match(
         /^\/api\/mounts\/(left|right)\/entries$/,
       );
-      if (match && refuseEntries)
+      if (match && (refuseEntries === true || refuseEntries === match[1]))
         return route.fulfill({
           status: 503,
           json: { error: "Model folder unavailable" },
@@ -229,7 +251,7 @@ try {
       await page.mouse.click(x, y);
       const editor = page.getByTestId("asset-editor");
       if (errorsOnly) {
-        const error = editor.getByTestId("asset-error");
+        const error = editor.getByRole("alert");
         await expect(error).toBeVisible();
         await expect(error).toHaveAttribute("role", "alert");
         await expect(editor).not.toContainText("No models yet");
@@ -261,7 +283,7 @@ try {
         continue;
       }
       const folder = editor.getByTestId("asset-model-folder");
-      const search = editor.getByRole("searchbox", {
+      const search = editor.getByRole("combobox", {
         name: "Search models",
         exact: true,
       });
@@ -290,9 +312,7 @@ try {
       await capture("model-alias-search");
       await search.fill("no-such-model");
       await expect(editor.getByRole("status")).toBeVisible();
-      await expect(editor.getByRole("status")).toHaveText(
-        "No matching models Try another search.",
-      );
+      await expect(editor.getByRole("status")).toHaveText("No matching models");
       await expect(
         editor.locator(".dinkster-models button[aria-pressed]"),
       ).toHaveCount(0);
@@ -308,6 +328,12 @@ try {
         editor.getByTestId("logical-model-variant-details"),
       ).toContainText(right.virtualPath);
       await capture("model-right-selected");
+      const details = editor.getByTestId("logical-model-variant-details");
+      await expect(details.locator("details")).not.toHaveAttribute("open");
+      await details.locator("summary").click();
+      await expect(details.locator("details")).toHaveAttribute("open");
+      await capture("model-details-open");
+      await details.locator("summary").click();
       await folder.click();
       await page.locator('[data-option-id="mount:left"]').click();
       await expect(
@@ -320,6 +346,34 @@ try {
         graphs,
       );
       await capture("model-left-staged-right");
+      await folder.click();
+      await page.locator('[data-option-id=""]').click();
+      refuseEntries = true;
+      await editor.getByTestId("logical-model-refresh").click();
+      await expect(editor.getByRole("alert")).toHaveText(
+        "Could not load models Try again",
+      );
+      await expect(editor).not.toContainText("No models yet");
+      await capture("model-all-failed");
+      refuseEntries = "left";
+      await editor
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      await expect(editor.getByRole("alert")).toHaveText(
+        "Could not load models from left Try again",
+      );
+      await expect(
+        editor.locator(".dinkster-models button[aria-pressed]"),
+      ).toHaveCount(1);
+      await capture("model-partial-failed");
+      refuseEntries = false;
+      await editor
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      await expect(editor.getByRole("alert")).toHaveCount(0);
+      await search.fill("shared");
+      await search.focus();
+      await capture("model-search-refresh");
       await editor.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(editor).toBeHidden();
       assert.deepEqual(
@@ -328,6 +382,64 @@ try {
         ),
         graphs,
       );
+      await page.getByTestId("library-toggle").click();
+      const library = page.getByTestId("library-overlay");
+      const sources = library.getByTestId("library-source-select");
+      if (await sources.isVisible()) {
+        await sources.click();
+        await page.locator('[data-option-id="models"]').click();
+      } else {
+        await library
+          .locator(".library-source-segmented label")
+          .filter({ hasText: /^Models$/ })
+          .click();
+      }
+      const list = library.locator(".library-models");
+      const librarySearch = list.getByRole("combobox", {
+        name: "Search models",
+        exact: true,
+      });
+      await expect(
+        list.locator(".dinkster-models button[aria-expanded]"),
+      ).toHaveCount(1);
+      await librarySearch.fill("shared");
+      await capture("library-search-refresh");
+      await librarySearch.fill("no-such-model");
+      await expect(list.getByRole("status")).toHaveText("No matching models");
+      await capture("library-no-match");
+      await librarySearch.fill("");
+      await list.locator(".dinkster-models button[aria-expanded]").click();
+      await expect(
+        list.locator(".dinkster-models .dinkster-row-main[aria-expanded]"),
+      ).toHaveCount(3);
+      await capture("library-details-closed");
+      await list
+        .locator(".dinkster-models .dinkster-row-main[aria-expanded]")
+        .nth(1)
+        .click();
+      await capture("library-details-open");
+      refuseEntries = true;
+      await list.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(list.getByRole("alert")).toHaveText(
+        "Could not load models Try again",
+      );
+      await capture("library-all-failed");
+      refuseEntries = "left";
+      await list
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      await expect(list.getByRole("alert")).toHaveText(
+        "Could not load models from left Try again",
+      );
+      await expect(
+        list.locator(".dinkster-models .dinkster-row-main"),
+      ).toHaveCount(1);
+      await capture("library-partial-failed");
+      refuseEntries = false;
+      await list
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      await expect(list.getByRole("alert")).toHaveCount(0);
     } catch (error) {
       await capture("model-failure").catch(() => {});
       throw error;
