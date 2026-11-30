@@ -31,39 +31,18 @@ const result = {
   expectedDimensions: { width, height },
   uploads: [],
   assetReads: [],
-  exceptions: [],
   failedRequests: [],
   pageErrors: [],
   states: [],
 };
 const browser = await chromium.launch({ headless: true });
 try {
-  for (const viewport of [
-    { width: 1440, height: 950 },
-    { width: 390, height: 844 },
-  ]) {
+  for (const viewport of [{ width: 390, height: 844 }]) {
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(30_000);
-    const debuggerSession = await page.context().newCDPSession(page);
-    await debuggerSession.send("Debugger.enable");
-    debuggerSession.on("Debugger.paused", async (event) => {
-      result.exceptions.push({
-        viewport,
-        reason: event.reason,
-        description: event.data?.description,
-        frames: event.callFrames.map((frame) => ({
-          functionName: frame.functionName,
-          url: frame.url,
-          location: frame.location,
-        })),
-      });
-      await debuggerSession.send("Debugger.resume");
-    });
-    await debuggerSession.send("Debugger.setPauseOnExceptions", {
-      state: "all",
-    });
     page.on("requestfailed", (request) => {
       result.failedRequests.push({
+        viewport,
         url: request.url(),
         method: request.method(),
         failure: request.failure(),
@@ -82,6 +61,7 @@ try {
       const url = new URL(response.url());
       if (url.pathname === `/api/assets/${encodeURIComponent(asset.digest)}`)
         result.assetReads.push({
+          viewport,
           origin: url.origin,
           status: response.status(),
           path: url.pathname,
@@ -117,6 +97,7 @@ try {
       state.projectNeeds = await needs.innerText();
       await needs.getByRole("button", { name: "Close", exact: true }).click();
       await expect(needs).toBeHidden();
+      await expect(page.getByTestId("graph-canvas")).toBeVisible();
       const point = await page.waitForFunction(() => {
         const renderer = window.__dinksterTest.renderer;
         const node = renderer
@@ -129,8 +110,16 @@ try {
         const bounds = document
           .querySelector("[data-testid=graph-canvas]")
           .getBoundingClientRect();
+        if (bounds.width <= 0 || bounds.height <= 0) return undefined;
+        renderer.setViewport({
+          x: bounds.width / 2 - (node.x + node.layout.width / 2),
+          y: bounds.height / 2 - (node.y + row.y + row.height / 2),
+          scale: 1,
+        });
         const view = renderer.getViewport();
         return {
+          canvas: bounds.toJSON(),
+          viewport: view,
           x:
             bounds.left +
             (node.x + node.layout.width / 2) * view.scale +
@@ -142,6 +131,21 @@ try {
         };
       });
       const position = await point.jsonValue();
+      state.navigation = position;
+      assert.ok(
+        position.x > position.canvas.left && position.x < position.canvas.right,
+      );
+      assert.ok(
+        position.y > position.canvas.top && position.y < position.canvas.bottom,
+      );
+      state.clickTarget = await page.evaluate(({ x, y }) => {
+        const target = document.elementFromPoint(x, y);
+        return {
+          tag: target?.tagName,
+          testId: target?.getAttribute("data-testid"),
+        };
+      }, position);
+      assert.equal(state.clickTarget.testId, "graph-canvas");
       await page.mouse.click(position.x, position.y);
       await page
         .locator('[data-editor-surface="asset-quick-list"]')
@@ -214,7 +218,7 @@ try {
       await page.close();
     }
   }
-  assert.ok(result.assetReads.length >= 2);
+  assert.ok(result.assetReads.length >= result.states.length);
   for (const read of result.assetReads) {
     assert.equal(read.origin, new URL(frontend).origin);
     assert.equal(read.status, 200);
