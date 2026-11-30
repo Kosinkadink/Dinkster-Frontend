@@ -1351,7 +1351,8 @@ Desktop's authorized native copy is uncapped. Only a missing native path or an
 explicit unsupported-file/backend refusal permits byte fallback, which is
 checked against the cap before sending. A size refusal names the file's size,
 the kind's cap and the operator setting. `DinksterConnection`
-passes the browser File directly to `fetch` as the request body, without base64
+passes the browser File directly to the browser transport as the request body,
+using XMLHttpRequest for upload progress or fetch otherwise, without base64
 conversion or a JavaScript byte copy; the browser owns request streaming. The
 frontend does not add a resumable or chunk protocol. Legacy source-filename
 `list<ASSET>` inputs upload sequentially and preserve selection order and
