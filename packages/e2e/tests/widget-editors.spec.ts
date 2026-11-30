@@ -421,6 +421,64 @@ catalogTest('a secret refused on a machine the person may not trust shows the re
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-no-action.png'), animations: 'disabled' })
 })
 
+catalogTest('a machine signed in to the person\'s account stops being trusted only after a confirmed press', async ({ page }, testInfo) => {
+  const machines = [
+    { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
+    { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
+    { name: 'TravelLaptop', status: 'disconnected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+  ]
+  const stopWrites: unknown[] = []
+  await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } })))
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'machine-stop-trust-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  await page.route('/api/machines/*/stop-trust', (route) => {
+    expect(route.request().method()).toBe('POST')
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/TravelLaptop/stop-trust')
+    stopWrites.push(route.request().postDataJSON())
+    if (stopWrites.length === 1) return route.fulfill({ status: 503, json: { error: 'Cannot reach your account. Try again' } })
+    Object.assign(machines[2]!, { trusted: false, trustSource: null, canStopTrust: false })
+    return route.fulfill({ json: machines[2] })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('settings-button').click()
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Machines', exact: true }).click()
+  const settings = page.getByTestId('machine-trust-settings')
+  const laptop = settings.locator('[data-machine="TravelLaptop"]')
+  const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
+  const confirmation = laptop.locator('.dinkster-confirmation')
+  await expect(laptop).toContainText('Trusted: signed in to your account')
+  await expect(settings.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(1)
+  await expect(settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-list.png'), animations: 'disabled' })
+
+  await stopButton.click()
+  await expect(confirmation.getByRole('heading', { name: 'Stop trusting TravelLaptop?', exact: true })).toBeVisible()
+  await expect(confirmation).toContainText('TravelLaptop is signed out of your account and cannot use your secrets until it signs in again.')
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-confirmation.png'), animations: 'disabled' })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await expect(stopButton).toBeVisible()
+  expect(stopWrites).toEqual([])
+
+  await stopButton.click()
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toContainText('Cannot reach your account. Try again')
+  await expect(laptop).toContainText('Trusted: signed in to your account')
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-unreachable.png'), animations: 'disabled' })
+
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await expect(laptop).toContainText('Not trusted')
+  await expect(laptop.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(0)
+  expect(stopWrites).toEqual([{ machineId: 'machine-laptop-41c9' }, { machineId: 'machine-laptop-41c9' }])
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-stopped.png'), animations: 'disabled' })
+})
+
 catalogTest('optional numeric bounds preserve zero, clear independently and show only genuine defaults', async ({ page }, testInfo) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'optional-number', schemaWire: 2 },

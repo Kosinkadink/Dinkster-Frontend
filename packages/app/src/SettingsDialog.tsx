@@ -269,7 +269,7 @@ export function SettingsDialog(props: {
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
   readonly machines?: {
-    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust'>
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
     readonly onTrusted: (machine: string) => void
   } | undefined
 }) {

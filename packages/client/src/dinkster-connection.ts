@@ -2479,6 +2479,24 @@ export class DinksterConnection {
     return machine
   }
 
+  /**
+   * Stop trusting a machine signed in to this person's own account: the engine
+   * revokes that machine's sign-in at the account service. Answers the
+   * machine as it is afterwards; 409 when the machine changed or is no longer
+   * signed in to the account.
+   */
+  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
+    return machine
+  }
+
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
   invalidateExtensionSnapshotPair(): void {
     // A fetch issued under the previous server lifetime may still resolve.
@@ -4583,24 +4601,6 @@ export class DinksterConnection {
   async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountRequestGeneration
     return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
-  }
-
-  /**
-   * Stop trusting a machine signed in to this person's own account: the engine
-   * revokes that machine's sign-in at the account service. Answers the
-   * machine as it is afterwards; 409 when the machine changed or is no longer
-   * signed in to the account.
-   */
-  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ machineId }),
-    })
-    if (!res.ok) throw await requestFailure(res, 'error')
-    const machine = decodeMachine(await res.json())
-    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
-    return machine
   }
 
   /**
