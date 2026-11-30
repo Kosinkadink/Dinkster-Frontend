@@ -2597,7 +2597,7 @@
   "setup.libraryHeldAction": "Stop it, then check again.",
   "setup.start": "Set up",
   "setup.cancel": "Cancel",
-  "setup.retry": "Try again",
+  "setup.retry": "Check again",
   "setup.state.running": "Setting up Dinkster",
   "setup.state.cancelling": "Cancelling and cleaning up",
   "setup.state.cancelled": "Setup cancelled",

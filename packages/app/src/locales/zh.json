@@ -2591,7 +2591,7 @@
   "setup.libraryHeldAction": "请先停止它，然后重新检查。",
   "setup.start": "设置",
   "setup.cancel": "取消",
-  "setup.retry": "重试",
+  "setup.retry": "重新检查",
   "setup.state.running": "正在设置 Dinkster",
   "setup.state.cancelling": "正在取消并清理",
   "setup.state.cancelled": "设置已取消",

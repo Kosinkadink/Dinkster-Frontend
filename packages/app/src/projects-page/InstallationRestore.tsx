@@ -241,7 +241,7 @@ export function InstallationRestore(props: {
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductTextButton label={message('setup.retry')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
+        ? <ProductTextButton label={message('common.tryAgain')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
     <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
       <ProductButton disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>

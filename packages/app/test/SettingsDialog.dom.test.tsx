@@ -418,7 +418,7 @@ describe('SettingsDialog search', () => {
     limited.click()
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Operator permission denied'))
     expect(limited.getAttribute('aria-checked')).toBe('true')
-    expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Unknown')
+    expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('Not known')
     const input = root.querySelector<HTMLInputElement>('#library-storage-limit')!
     input.value = '4097 B'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
