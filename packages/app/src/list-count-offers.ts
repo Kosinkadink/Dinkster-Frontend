@@ -128,5 +128,6 @@ export function answerListCountValueEdits(
   if (answers.length === 0) return invocation
   const params = invocation.params as Record<string, Json> | undefined
   const invocations = invocation.command === 'batch' && Array.isArray(params?.invocations) ? params.invocations : [invocation]
-  return { command: 'batch', params: { invocations: [...invocations, ...answers] } as unknown as Json }
+  // Answers refer to the displayed occurrences, which later edits may remove.
+  return { command: 'batch', params: { invocations: [...answers, ...invocations] } as unknown as Json }
 }

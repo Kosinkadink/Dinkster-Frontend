@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, boundaryOf, coreCommandRegistry,
+  asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asPromptId, boundaryOf, compile, coreCommandRegistry,
   createLocalSession, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, semanticHashOf,
   type NodeSchema, type OccurrenceSolveOptions, type WorkflowDocument,
 } from '@dinkster/core'
@@ -93,6 +93,30 @@ it('uses or answers estimates independently per occurrence, survives reload and 
       expect(session.undo()).toBe(true)
       expect(read(session.doc, 85)).toHaveLength(1)
     }
+    if (!nested) {
+      const controlled: NodeSchema = { ...unpack, isOutputNode: true, body: unpack.body.map(row =>
+        row.kind === 'input' && row.id === 'count' && row.widget
+          ? { ...row, widget: { ...row.widget, controller: 'after_generate' } } : row) }
+      const app = createWorkflowApp([controlled, source])
+      try {
+        await app.openDocument({ ...document, graphs: { body: { ...body, nodes: { ...body.nodes,
+          unpack: { ...body.nodes.unpack, controllers: { count: 'increment' } },
+        } } } }, 'Automatic count advancement')
+        const tab = app.activeTab()!
+        vi.spyOn(app.backendForTab(tab).fileFacts, 'read').mockReturnValue({ frames: 85 })
+        const result = compile({ document: tab.store.doc, revision: 0, resolve: type => type === unpack.type ? controlled : schemas(type),
+          scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'count-controller' })
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+        const ref = { connection: asConnectionId('local'), prompt: asPromptId('count-controller') }
+        app.registerRun(tab, ref, result.artifact, 1)
+        app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+        await expect.poll(() => tab.store.doc.graphs.body!.nodes.unpack!.values.count).toBe(4)
+        const reloaded = loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).document!
+        expect(listCountOffers(reloaded, documentResolver(reloaded, schemas), 'body', [], {
+          fileFacts: () => ({ frames: 85 }),
+        })).toHaveLength(1)
+      } finally { app.dispose() }
+    }
     for (const policy of ['ask', 'apply']) {
       const app = createWorkflowApp([unpack, source])
       try {
@@ -139,6 +163,15 @@ it('uses or answers estimates independently per occurrence, survives reload and 
         expect(read(tab.store.doc)).toEqual([])
         if (policy === 'apply') expect(tab.store.doc.graphs.body!.nodes.source!.values['steps']).toBe(10)
         if (nested) expect(read(tab.store.doc, ['right'])).toHaveLength(1)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(initial)
+        expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [
+          { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
+            graphId: 'body', nodeId: 'unpack', inputId: 'count', value: 2, ...(nested ? { instancePath: path } : {}),
+          } },
+          { command: 'node.remove', params: { graphId: nested ? 'root' : 'body', nodeIds: [nested ? 'left' : 'unpack'] } },
+        ] } })).ok).toBe(true)
+        expect(tab.store.doc.graphs[nested ? 'root' : 'body']!.nodes[nested ? 'left' : 'unpack']).toBeUndefined()
         expect(tab.store.undo()).toBe(true)
         expect(tab.store.doc).toEqual(initial)
       } finally { app.dispose() }

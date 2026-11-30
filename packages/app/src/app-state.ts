@@ -7093,9 +7093,9 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics), origin: 'edit' | 'automatic' = 'edit'): CommandOutcome | Promise<CommandOutcome> {
     if (tab.execution && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
-    const outcome = tab.store.dispatch(this.withListCountAnswers(tab, invocation))
+    const outcome = tab.store.dispatch(origin === 'edit' ? this.withListCountAnswers(tab, invocation) : invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome
   }
@@ -10311,7 +10311,7 @@ export class AppState {
     if (!tab) return
     if (this.backendForTab(tab) !== plan.backend || this.registryForTab(tab) !== plan.registry) return
     const invocation = comboRefreshAdvancement(tab.store.doc, plan, options, plan.registry.resolve, random)
-    if (invocation) return this.dispatchTo(tab, invocation)
+    if (invocation) return this.dispatchTo(tab, invocation, undefined, 'automatic')
   }
 
   /**
@@ -10535,7 +10535,7 @@ export class AppState {
       return state.mode === step.mode && Object.is(state.current, step.current)
     })
     const invocation = advancementInvocation(applicable)
-    if (invocation) this.dispatchTo(tab, invocation)
+    if (invocation) this.dispatchTo(tab, invocation, undefined, 'automatic')
   }
 
   private queueRefusalDiagnostics(tab: Tab, diagnostics: readonly Diagnostic[]): readonly Diagnostic[] {
