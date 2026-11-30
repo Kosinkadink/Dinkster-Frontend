@@ -2665,11 +2665,15 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label { position: relative; }
 .dinkster-setting-row[data-modified='true'] .dinkster-setting-copy > label::before { position: absolute; top: calc((var(--dinkster-type-body-line) - 6px) / 2); left: calc(-1 * var(--dinkster-space-12)); width: 6px; height: 6px; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-accent-foreground); content: ''; }
 .dinkster-setting-control { display: flex; align-items: center; justify-content: end; gap: var(--dinkster-space-12); min-width: 0; max-width: 320px; }
+/* Reserve the localized Reset label without exposing an action until the value changes. */
+.dinkster-setting-control > [data-setting-reset] { display: inline-grid; flex: none; align-items: center; }
+.dinkster-setting-control > [data-setting-reset]::before { grid-area: 1 / 1; visibility: hidden; white-space: nowrap; content: attr(data-label); }
+.dinkster-setting-control > [data-setting-reset] > .dinkster-text-button { grid-area: 1 / 1; }
 .dinkster-setting-control > :is(.dinkster-input, .dinkster-select, .dinkster-stack) { width: 160px; }
 .dinkster-settings :is(.dinkster-input, .dinkster-button) { min-height: var(--dinkster-control-compact-height); padding-block: var(--dinkster-space-4); }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; max-width: none; justify-content: start; }
-.dinkster-setting-row[data-full-width='true'][data-modified='true'] .dinkster-setting-control > .dinkster-text-button:first-child { position: absolute; top: var(--dinkster-space-8); right: 0; }
-.dinkster-setting-row[data-full-width='true'][data-modified='true']:has(.dinkster-input) .dinkster-setting-control > .dinkster-text-button:first-child { min-height: var(--dinkster-input-primary-height); }
+.dinkster-setting-row[data-full-width='true'] [data-setting-reset] { position: absolute; top: var(--dinkster-space-8); right: 0; }
+.dinkster-setting-row[data-full-width='true']:has(.dinkster-input) [data-setting-reset] { min-height: var(--dinkster-input-primary-height); }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control > .dinkster-input { flex-basis: 100%; width: 100%; }
 .dinkster-setting-control > .dinkster-stack > .dinkster-input { width: 100%; }
 .dinkster-setting-row[data-full-width='true'] .dinkster-setting-control > .dinkster-stack { width: 100%; }
@@ -2708,7 +2712,7 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-setting-row { gap: var(--dinkster-space-8); }
   .dinkster-setting-copy { max-width: 100%; }
   .dinkster-setting-control { flex-wrap: wrap; width: 160px; max-width: 100%; }
-  .dinkster-setting-control > .dinkster-text-button { order: 1; margin-left: auto; }
+  .dinkster-setting-control > :is(.dinkster-text-button, [data-setting-reset]) { order: 1; margin-left: auto; }
   .dinkster-setting-row:has(.dinkster-switch) > .dinkster-setting-control { width: auto; }
   .dinkster-setting-row[data-full-width='true'] > .dinkster-setting-control { width: 100%; }
 }
@@ -2739,6 +2743,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-settings-section .dinkster-fact { align-items: first baseline; }
 .dinkster-setting-row:has(.dinkster-select, .dinkster-input, .product-number, .dinkster-switch) { align-items: start; }
 .dinkster-setting-row:has(.dinkster-select, .dinkster-input, .product-number, .dinkster-switch) .dinkster-setting-copy > label { display: flex; align-items: center; min-height: var(--dinkster-input-primary-height); }
+.dinkster-setting-row:has(.dinkster-switch) .dinkster-setting-copy > label { box-sizing: border-box; align-items: start; padding-block: calc((var(--dinkster-input-primary-height) - var(--dinkster-type-body-line)) / 2); }
 .dinkster-setting-row:has(.dinkster-select, .dinkster-input, .product-number, .dinkster-switch) .dinkster-setting-control { min-height: var(--dinkster-input-primary-height); }
 .dinkster-setting-row[data-modified='true']:has(.dinkster-select, .dinkster-input, .product-number, .dinkster-switch) .dinkster-setting-copy > label::before { top: calc((var(--dinkster-input-primary-height) - 6px) / 2); }
 .dinkster-settings-section .dinkster-switch { vertical-align: middle; }
