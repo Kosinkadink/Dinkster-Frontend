@@ -576,7 +576,7 @@ export function ProductSearch(props: {
               current() === undefined ? undefined : optionId(current()!)
             }
             autocomplete="off"
-            spellcheck={false}
+            spellcheck={true}
             placeholder={props.placeholder}
             value={props.query}
             onInput={(event) => props.onQuery(event.currentTarget.value)}
