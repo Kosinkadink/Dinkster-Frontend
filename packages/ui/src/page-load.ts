@@ -21,7 +21,7 @@ export function createPageLoad<T>() {
     cancel()
   })
 
-  const load = async (read: () => Promise<T>): Promise<void> => {
+  const load = async (read: () => Promise<T>, options: { retainValue?: boolean } = {}): Promise<void> => {
     const current = ++generation
     cancel()
     let revealTimer: ReturnType<typeof setTimeout> | undefined
@@ -38,6 +38,7 @@ export function createPageLoad<T>() {
       finishWait()
     }
     batch(() => {
+      if (options.retainValue === false) setResult(undefined)
       setPending(true)
       setError(undefined)
     })
