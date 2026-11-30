@@ -544,6 +544,22 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   expect(widths()[0]).toBeCloseTo(8192 / 16128 * 100)
   expect(widths()[2]).toBeCloseTo(3072 / 16128 * 100)
 
+  for (const index of [0, 1, 2, 7]) {
+    const size = mounts[index]!.folderSize!
+    if (size.status !== 'available') throw new Error('Missing fixture size')
+    mounts[index] = { ...mounts[index]!, folderSize: { ...size, hardlinks: { shared: 1024 } } }
+  }
+  changed()
+  await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '2 KB', '768 B']))
+  expect(total()).toBe('13.8 KB')
+  expect(widths()[2]).toBeCloseTo(2048 / 15104 * 100)
+  for (const index of [0, 1, 2, 7]) {
+    const size = mounts[index]!.folderSize!
+    if (size.status !== 'available') throw new Error('Missing fixture size')
+    const { hardlinks: _, ...unshared } = size
+    mounts[index] = { ...mounts[index]!, folderSize: unshared }
+  }
+
   mounts[1] = { ...mounts[1]!, folderSize: { status: 'unavailable' } }
   changed()
   await vi.waitFor(() => expect(values()).toEqual(['8 KB', '4 KB', '2 models', '768 B']))
