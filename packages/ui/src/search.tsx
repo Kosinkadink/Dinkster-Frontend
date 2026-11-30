@@ -42,6 +42,8 @@ export interface ProductSearchRow {
   /** Where the thing lives, at the right. */
   readonly detail?: string
   readonly detailIcon?: LucideIcon
+  /** Quiet result status before its location, such as wires a replacement loses. */
+  readonly status?: string
   /** Keys shown as chips at the right, such as a command's shortcut. */
   readonly keys?: readonly string[]
   /** An editor for a result that can be changed without leaving the search. */
@@ -425,6 +427,9 @@ export function ProductSearch(props: {
           </Show>
         </span>
         <div class="dinkster-search-row-end">
+          <Show when={row.status}>
+            {(status) => <span class="dinkster-search-row-status">{status()}</span>}
+          </Show>
           <Show when={row.detail}>
             {(detail) => (
               <span class="dinkster-search-row-detail">
@@ -719,6 +724,11 @@ export function ProductSearchNodePreview(props: {
   place?: string
   /** Quiet marks after the place, such as "Not installed" or "Deprecated". */
   flags?: readonly string[]
+  losses?: {
+    readonly label: string
+    readonly wires: readonly string[]
+    readonly moreLabel: (count: number) => string
+  }
 }) {
   return (
     <div class="dinkster-search-node">
@@ -726,6 +736,17 @@ export function ProductSearchNodePreview(props: {
         <div class="dinkster-search-node-drawing">{props.drawing}</div>
       </Show>
       <h2 class="dinkster-search-node-title">{props.title}</h2>
+      <Show when={props.losses !== undefined && props.losses.wires.length > 0 ? props.losses : undefined}>
+        {(losses) => <div class="dinkster-search-node-losses">
+          <p>{losses().label}</p>
+          <For each={losses().wires.length > 4 ? losses().wires.slice(0, 3) : losses().wires}>
+            {(wire) => <p>{wire}</p>}
+          </For>
+          <Show when={losses().wires.length > 4}>
+            <p>{losses().moreLabel(losses().wires.length - 3)}</p>
+          </Show>
+        </div>}
+      </Show>
       <Show when={props.description}>
         {(description) => <p class="dinkster-search-node-description">{description()}</p>}
       </Show>

@@ -1,5 +1,25 @@
 import { expect, test } from '@playwright/test'
 
+test('replacement search names lost wires and shortens long loss lists', async ({ page }) => {
+  await page.goto('/#node-search')
+  const search = page.getByTestId('node-search-replace')
+  await expect(search.getByRole('option').first()).toHaveText('Blend Masked Imagesdev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveCount(0)
+  const input = search.getByRole('combobox')
+  await input.focus()
+  await input.press('ArrowDown')
+  await expect(search.getByRole('option', { selected: true })).toHaveText('Mask Imageloses 1 wiredev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveText('Losesdetail from Load Detail')
+  for (const name of ['Remove Takes image', 'Remove Takes mask', 'Remove Gives image']) {
+    await search.getByRole('button', { name, exact: true }).click()
+  }
+  await input.fill('Image File')
+  await expect(search.getByRole('option')).toHaveText('Image Fileloses 5 wiresdev / image')
+  await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
+    'Loses', 'image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'and 2 more',
+  ])
+})
+
 test('catalog recovery replaces empty-search announcements until nodes return', async ({ page }) => {
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-disabled')

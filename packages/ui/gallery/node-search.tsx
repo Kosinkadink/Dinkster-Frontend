@@ -3,7 +3,7 @@ import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
 import { autoConnectTarget, cardinalityOf, schemaMatchesPortFilters, typeExprFromTypeId, type NodeSchema, type WidgetRegistry } from '@dinkster/core'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { BlueprintIcon, ProductButton, ProductIcon, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup } from '../src/index.js'
+import { BlueprintIcon, ProductButton, ProductIcon, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, ProductToast, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup, type ProductToastNotification } from '../src/index.js'
 import { NodeDrawing, node } from './search.js'
 
 type Kind = 'node' | 'blueprint' | 'utility'
@@ -185,11 +185,80 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   )
 }
 
+function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
+  const candidates = [
+    { schema: node('Blend Masked Images', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes two pictures through a mask.'), losses: [] },
+    { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), losses: ['detail from Load Detail'] },
+    { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), losses: ['detail from Load Detail', 'mask from Load Image'] },
+    { schema: node('Image File', [['image', 'asset<IMAGE>']], [['image', 'asset<IMAGE>']], 'Passes an image file without decoding it.'), losses: ['image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'image to Save Image', 'image to Preview Image'] },
+  ]
+  const [query, setQuery] = createSignal('')
+  const [requirements, setRequirements] = createSignal([
+    { direction: 'takes' as const, type: 'IMAGE' },
+    { direction: 'takes' as const, type: 'MASK' },
+    { direction: 'gives' as const, type: 'IMAGE' },
+  ])
+  const [current, setCurrent] = createSignal<string>()
+  const [open, setOpen] = createSignal(true)
+  const [chosen, setChosen] = createSignal('Original selection is unchanged')
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  const found = () => candidates.filter((item) =>
+    item.schema.displayName.toLowerCase().includes(query().toLowerCase()) && schemaMatchesPortFilters(item.schema, {
+      inputs: requirements().filter((item) => item.direction === 'takes').map((item) => item.type),
+      outputs: requirements().filter((item) => item.direction === 'gives').map((item) => item.type),
+    }),
+  )
+  const selected = () => found().find((item) => item.schema.type === current()) ?? found()[0]
+  const reopen = () => { setOpen(true); setNotification(undefined); setChosen('Original selection is unchanged') }
+  const choose = (key: string) => {
+    const item = found().find((candidate) => candidate.schema.type === key)
+    if (item === undefined) return
+    setChosen(`Replaced with ${item.schema.displayName}`)
+    setOpen(false)
+    setNotification(item.losses.length === 0 ? undefined : {
+      message: `${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'} removed`,
+      action: { label: 'Undo', onSelect: () => { setChosen('Original selection restored'); setNotification(undefined) } },
+    })
+  }
+  return <div class="dinkster-node-search-example" data-testid="node-search-replace-example">
+    <Show when={open()} fallback={<ProductButton onClick={reopen}>Replace selection</ProductButton>}>
+      <ProductSearch testId="node-search-replace" label="Search replacement nodes" placeholder="Search nodes"
+        query={query()} onQuery={setQuery}
+        chips={requirements().map((item) => {
+          const label = productSearchTypeName(item.type.toLowerCase())
+          const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
+          return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), removeLabel: `Remove ${name}`,
+            onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
+        })}
+        groups={[{ key: 'replacements', label: 'Nodes', rows: found().map((item) => ({
+          key: item.schema.type, title: item.schema.displayName, icon: PanelTop, detail: 'dev / image',
+          ...(item.losses.length === 0 ? {} : { status: `loses ${item.losses.length} ${item.losses.length === 1 ? 'wire' : 'wires'}` }),
+        })) }]}
+        {...(selected() === undefined ? {} : { current: selected()!.schema.type })}
+        onCurrent={setCurrent} onActivate={choose} onClose={() => setOpen(false)}
+        empty={{ title: 'No matches', detail: 'Try another name or type.' }}
+        hints={[{ keys: ['Up', 'Down'], label: 'move' }, { keys: ['Enter'], label: 'replace' }, { keys: ['Esc'], label: 'close' }]}
+        preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
+          title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
+          losses={{ label: 'Loses', wires: item().losses, moreLabel: (count) => `and ${count} more` }}
+          drawing={<NodeDrawing schema={item().schema} registry={props.registry} />} />}</Show>}
+        previewPlace="beside" />
+    </Show>
+    <p class="dinkster-metadata" data-testid="node-search-replace-chosen">{chosen()}</p>
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
+  </div>
+}
+
 export function NodeSearchGallery() {
   const registry = createWidgetRegistry()
   const [chosenLabel, setChosenLabel] = createSignal('Nothing chosen yet')
   registerCoreWidgets(widgetRegistrationDoors(registry))
-  return <><For each={[
+  return <>
+    <ProductSection title="Replace a selection">
+      <p class="dinkster-description">Takes and Gives start with the boundary wires. Keeping every wire comes first; a lossy choice replaces immediately and offers Undo.</p>
+      <ReplacementSearchExample registry={registry} />
+    </ProductSection>
+    <For each={[
     { title: 'After typing', text: 'The shared search surface with the node drawn beside the list. Packs are named in the preview, not on every row.', id: 'node-search-typed', query: 'image' },
     { title: 'From a dropped wire', text: 'Only installed entries that can take the wire are offered. The row names the input; Enter places and connects.', id: 'node-search-wire', wire: true },
     { title: 'From a dropped list wire', text: 'A list wire finds list inputs and inputs that take either one value or a whole list. A scalar-only input is not offered.', id: 'node-search-list-wire', wire: true, list: true },
