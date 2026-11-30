@@ -8,7 +8,7 @@ const artifacts = process.env.DINKSTER_ASSETS_ARTIFACTS
 const remaining = process.env.DINKSTER_ASSETS_REMAINING
 const errorsOnly = remaining === 'errors'
 const designOnly = remaining === 'design'
-const scopeOnly = remaining === 'scope'
+const scopeOnly = remaining === 'scope' || remaining === 'scope-recovery'
 const unconfiguredProject = process.env.DINKSTER_ASSETS_UNCONFIGURED_PROJECT
 assert.ok(origin && artifacts)
 assert.ok(unconfiguredProject)
@@ -61,21 +61,26 @@ try {
     )
     const shallow = await (await fetch(shallowUrl)).json()
     assert.ok(shallow.entries.length > 0 && shallow.entries.length < 60)
+    const shallowRows = shallow.entries.length + (shallow.folders?.length ?? 0)
     const refuse = (route) => route.fulfill({ status: 503, body: '{}' })
-    await capture(page, 'recursive-before-refusal')
-    await page.route(/\/api\/mounts\/renders\/entries\?/, refuse)
-    await panel.getByText('This folder', { exact: true }).click()
-    await expect(panel.locator('[data-collection-state="error"]')).toBeVisible()
-    await expect(panel.getByTestId('asset-scope')).toHaveText(
-      'renders, this folder only',
-    )
-    await expect(panel.getByTestId('collection-entry')).toHaveCount(0)
-    await capture(page, 'depth-refusal')
-    await page.unrouteAll({ behavior: 'wait' })
-    await panel.getByTestId('collection-retry').click()
-    await expect(panel.getByTestId('collection-entry')).toHaveCount(
-      shallow.entries.length,
-    )
+    if (remaining === 'scope') {
+      await capture(page, 'recursive-before-refusal')
+      await page.route(/\/api\/mounts\/renders\/entries\?/, refuse)
+      await panel.getByText('This folder', { exact: true }).click()
+      await expect(
+        panel.locator('[data-collection-state="error"]'),
+      ).toBeVisible()
+      await expect(panel.getByTestId('asset-scope')).toHaveText(
+        'renders, this folder only',
+      )
+      await expect(panel.getByTestId('collection-entry')).toHaveCount(0)
+      await capture(page, 'depth-refusal')
+      await page.unrouteAll({ behavior: 'wait' })
+      await panel.getByTestId('collection-retry').click()
+    } else {
+      await panel.getByText('This folder', { exact: true }).click()
+    }
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(shallowRows)
     await capture(page, 'shallow-recovered')
     await page.route(/\/api\/mounts\/renders\/entries\?/, refuse)
     await panel.getByTestId('asset-sort-select').click()
@@ -85,10 +90,8 @@ try {
     await capture(page, 'order-refusal')
     await page.unrouteAll({ behavior: 'wait' })
     await panel.getByTestId('collection-retry').click()
-    await expect(panel.getByTestId('collection-entry')).toHaveCount(
-      shallow.entries.length,
-    )
-    result.shallowRows = shallow.entries.length
+    await expect(panel.getByTestId('collection-entry')).toHaveCount(shallowRows)
+    result.shallowRows = shallowRows
     await page.close()
   }
   if (designOnly) {
