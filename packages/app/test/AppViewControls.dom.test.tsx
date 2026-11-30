@@ -81,7 +81,7 @@ it('shows each product value once and keeps canvas-only values out of read-only 
           expect(checkbox.getAttribute('aria-checked')).toBe('true')
         } else {
           const value = specs[id]!.default
-          expect(readonly.textContent).toContain(Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : JSON.stringify(value))
+          expect(readonly.textContent).toContain(Array.isArray(value) ? value.join('\n') : typeof value === 'string' ? value : JSON.stringify(value))
         }
       }
     }

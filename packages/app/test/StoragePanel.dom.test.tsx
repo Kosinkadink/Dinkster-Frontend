@@ -33,6 +33,9 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     const request = new URL(url)
     if (request.pathname === '/api/mounts') return json({ mounts: [], mountChangesAllowed: true, restartRequired: mountRequired })
     if (request.pathname === '/api/mounts/locations') return json({ mounts: [] })
+    if (request.pathname === '/api/models/locations/empty/children') return json({
+      location: 'empty', revision: 'saved', knownKinds: [], children: { status: 'available', entries: [] },
+    })
     if (request.pathname === '/memory/status') return queueUnavailable ? json({}, 503) : json({
       devices: {}, queue: { queued, running, maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null,
     })
@@ -104,7 +107,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   await vi.waitFor(() => expect(notice()).toBeNull())
   const row = root.querySelector('[data-model-location="empty"]')!
   expect(row.textContent).toContain('0 models')
-  expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull()
+  row.querySelector<HTMLButtonElement>('.dinkster-row-main[aria-expanded="false"]')!.click()
+  await vi.waitFor(() => expect(row.querySelector('.dinkster-row-main[aria-expanded]')).toBeNull())
   expect(row.textContent).not.toContain('Show these models')
   expect(row.textContent).not.toContain('No model kinds reported yet.')
   mountRequired = true; operator = false
@@ -112,6 +116,85 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   status.set('connected')
   await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
   expect(notice()).toBeNull()
+})
+
+it('assigns an observed child inside its parent and refuses stale undo without losing another folder', async () => {
+  const parent = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
+  const other = { ...parent, id: 'models-backup', path: '/models-backup' }
+  let state: ModelSettingsState = {
+    settings: { version: 1, locations: [parent, other], downloadLocation: null },
+    locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: row.id === 'models' ? ['models-portraits'] : [] })),
+    revision: 'before', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+  }
+  let unavailable = false
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  const connection = new DinksterConnection({ id: asConnectionId('storage-discovery'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
+        { id: 'models-portraits', path: '/models/portraits', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
+        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7 })),
+      ], mountChangesAllowed: true })
+      if (path === '/api/models/settings' && init?.method === 'PUT') {
+        const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
+        if (body.revision !== state.revision) return json({ error: 'Model folders changed' }, 409)
+        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: true, mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-portraits'] : [] })) }
+        return json(state)
+      }
+      if (path === '/api/models/settings') return json(state)
+      if (path === '/api/models/locations/models/children') return json({ location: 'models', revision: state.revision,
+        knownKinds: ['model/lora', 'model/vae'], children: unavailable ? { status: 'unavailable', reason: 'permission-denied' } : { status: 'truncated', entries: [
+          { name: 'clip', kinds: ['model/text-encoder'], state: 'available' },
+          { name: 'portraits', kinds: [], state: 'available' },
+          { name: 'style-experiments', kinds: [], state: 'available' },
+          { name: 'outside', kinds: [], state: 'symlink' },
+          { name: 'denied', kinds: [], state: 'unavailable' },
+        ] } })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ modelLocationId: 'models' }} />, root))
+  await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
+  expect(root.textContent).not.toContain('This list is incomplete.')
+  expect(root.textContent).not.toContain('outside')
+  expect(root.querySelector('[data-model-child="denied"]')?.textContent).toContain('Could not read')
+  expect(root.querySelector('[data-model-child="clip"]')).toBeNull()
+  const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label)!
+  const parentRow = () => root.querySelector('[data-model-location="models"]')!
+  const childNames = () => [...parentRow().querySelectorAll('[data-model-child]')].map((row) => row.getAttribute('data-model-child'))
+  const before = childNames()
+  expect(parentRow().textContent).toContain('7 models')
+  root.querySelector<HTMLButtonElement>('[data-model-child="portraits"] button')!.click()
+  button('LoRAs').click()
+  await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
+  expect(state.settings.locations[2]).toEqual({ id: 'models-portraits', path: '/models/portraits', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Not this kind'))
+  expect(root.querySelector('[data-model-location="models-portraits"]')).toBeNull()
+  expect(parentRow().querySelector('[data-model-location="models-backup"]')).toBeNull()
+  expect(childNames()).toEqual(before)
+  expect(parentRow().textContent).toContain('7 models')
+  expect(root.querySelector('.dinkster-toast-message')).toBeNull()
+  state = { ...state, revision: 'concurrent', settings: { ...state.settings, readFoldersWhileRunning: true } }
+  button('Not this kind').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Model folders changed elsewhere. Try again.'))
+  expect(root.querySelector('.dinkster-confirmation')).toBeNull()
+  expect(state.settings.locations).toHaveLength(3)
+  button('Not this kind').click()
+  await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
+  expect(state.settings.readFoldersWhileRunning).toBe(true)
+  await vi.waitFor(() => expect(root.querySelector('[data-model-child="portraits"]')?.textContent).toContain('Set kind'))
+  expect(childNames()).toEqual(before)
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  expect(root.querySelector('.dinkster-toast-message')).toBeNull()
+  unavailable = true
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="true"]')!.click()
+  parentRow().querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
+  expect(parentRow().textContent).toContain('7 models')
+  expect(parentRow().textContent).not.toContain('This folder cannot be reached')
+  expect(root.querySelector('[data-model-child="portraits"]')).toBeNull()
+  button('Try again').click()
+  await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
 it('loads the current account folders when account discovery supersedes the startup read', async () => {
@@ -171,6 +254,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location, studio, portraits], downloadLocation: null }, locations: [
       { ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'],
         ...(mounts.some((row) => row.id.startsWith('models-') && row.state === 'failed') ? { readError: 'model root unavailable' } : {}) },
@@ -189,8 +273,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
-  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached.')
-  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[role="note"]')]
+  expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
+  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
@@ -198,10 +282,10 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studioWarnings = warnings('[data-model-location="studio"]')
   expect(studioWarnings).toHaveLength(2)
   expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
-  expect(studioWarnings[0]!.textContent).toBe('Dinkster is not allowed to read these folders.loras, vaeTry again')
+  expect(studioWarnings[0]!.textContent).toContain('Dinkster is not allowed to read these folders.')
   expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
-  expect(studioWarnings[1]!.textContent).toBe('This folder cannot be reached.clipTry again')
+  expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached')
   registerCatalog('zh', chinese)
   setLocale('zh')
   try {
@@ -213,8 +297,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
         ? '\u8fd9\u4e0d\u662f\u6587\u4ef6\u5939\u3002'
         : '\u8fd9\u4e9b\u4e0d\u662f\u6587\u4ef6\u5939\u3002')
       expect(folderFailureMessage('offline', undefined, count)).toBe(count === 1
-        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939\u3002'
-        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002')
+        ? '\u65e0\u6cd5\u8bbf\u95ee\u6b64\u6587\u4ef6\u5939'
+        : '\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u4e9b\u6587\u4ef6\u5939')
     }
   } finally {
     setLocale('en')
@@ -232,12 +316,13 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
   retry(root.querySelector('[data-mount-id="archive"]')!)
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(0))
+  expect(root.textContent).not.toContain('Folder settings saved.')
   expect(root.querySelector('[data-mount-id="archive"]')).not.toBeNull()
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
-  expect(root.textContent).toContain('This folder cannot be reached.')
+  expect(root.textContent).toContain('This folder cannot be reached')
   retry(root.querySelector('[data-model-location="models"]')!)
   await vi.waitFor(() => expect(warnings('[data-model-location="models"]')).toHaveLength(0))
-  root.querySelector<HTMLButtonElement>('[data-model-location="models"] [aria-expanded="false"]')!.click()
+  expect(root.querySelector('[data-model-location="models"] [aria-expanded="true"]')).not.toBeNull()
   expect(root.querySelector('[data-model-location="models"]')?.textContent).not.toContain('No model kinds reported yet.')
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae'])
   expect(warnings('[data-model-location="studio"]')).toHaveLength(2)
@@ -283,7 +368,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   if (download) toggle.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached.'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
   expect(folder.value).toBe('/archive/models')
   expect(usedBy.textContent).toContain('Opt in - projects must enable')
   expect(toggle.getAttribute('aria-checked')).toBe(String(download))
@@ -322,7 +407,7 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   expect(saving.getAttribute('aria-checked')).toBe('true')
   if (!writable) saving.click()
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached.'))
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('This folder cannot be reached'))
   expect(folder.value).toBe('/archive/plates')
   expect(name.value).toBe('footage')
   expect(saving.getAttribute('aria-checked')).toBe(String(writable))
@@ -345,6 +430,7 @@ it('shows live file and byte reading progress for mounts and grouped model folde
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: mounts.map((mount) => ({ ...mount, path: `/${mount.id}` })) }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
     fetchModelSettings: async () => ({ settings: { version: 1, locations: [location], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: ['models-lora', 'models-vae'] }], changesAllowed: true }),
     onMountsChanged: (listener: () => void) => { changed = listener; return () => {} },
@@ -434,6 +520,7 @@ it('groups model grants under one folder and switches project membership without
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => settings,
     fetchMountLocations: async () => ({ mounts: all }),
+    fetchModelLocationChildren: async () => ({ children: { status: 'unavailable' } }),
     fetchModelSettings: async () => models,
     onMountsChanged: () => () => {},
     updateProjectFolders: async (ids: readonly string[], output: string) => {
