@@ -1,8 +1,8 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { AccountStatus, DinksterConnection } from '@dinkster/client'
-import { ProductAccountMenu, ProductButton, ProductDialog, ProductNotice, ProductPanel, ProductSignInControl, ProductTextButton } from '@dinkster/ui'
+import { CircleAlert } from 'lucide-solid'
+import { ProductAccountMenu, ProductButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
 
 type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'>
 
@@ -21,7 +21,7 @@ export interface AccountSession {
   /** The "Sign in" dialog of a machine sign-in this window started. */
   readonly machineSignIn: Accessor<MachineSignInState | undefined>
   /** The code the browser page may ask for, read only after the person asks for it. */
-  readonly signInCode: Accessor<{ readonly code?: string; readonly error?: string } | undefined>
+  readonly signInCode: Accessor<{ readonly code?: string; readonly failed?: true } | undefined>
   signIn(): void
   cancelSignIn(): void
   signOut(): void
@@ -33,7 +33,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
   const [status, setStatus] = createSignal<AccountStatus>()
   const [authorizationUrl, setAuthorizationUrl] = createSignal<string>()
   const [dialogOpen, setDialogOpen] = createSignal(false)
-  const [signInCode, setSignInCode] = createSignal<{ readonly code?: string; readonly error?: string }>()
+  const [signInCode, setSignInCode] = createSignal<{ readonly code?: string; readonly failed?: true }>()
   let generation = 0
   let refreshing: object | undefined
   let changing = false
@@ -151,10 +151,11 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     },
     requestSignInCode() {
       const selected = connection()
+      setSignInCode(undefined)
       selected.accountSignInCode().then((code) => {
         if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ code })
-      }, (error: unknown) => {
-        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ error: failureMessage(error) })
+      }, () => {
+        if (connection() === selected && machineSignIn() === 'waiting') setSignInCode({ failed: true })
       })
     },
   }
@@ -180,6 +181,9 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
             <Show when={props.session.signInCode()?.code} fallback={<>
               <p class="machine-sign-in-text">{message('shell.account.finishInBrowser')}</p>
               <span><ProductTextButton label={message('shell.account.pageAsksForCode')} onClick={() => props.session.requestSignInCode()} /></span>
+              <Show when={props.session.signInCode()?.failed}>
+                <p class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{message('shell.account.codeFailed')}</p>
+              </Show>
             </>}>{(code) => <>
               <p class="machine-sign-in-text">{message('shell.account.typeCode')}</p>
               <span class="machine-sign-in-code">
@@ -188,7 +192,6 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
               </span>
             </>}</Show>
           </ProductPanel>
-          <Show when={props.session.signInCode()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
           <ProductPanel fill="quiet"><p class="machine-sign-in-text" data-quiet>{message('shell.account.trustsComputer', { name: props.session.status()?.machineSignIn?.computerName ?? '' })}</p></ProductPanel>
         </Show>
         <footer class="dinkster-dialog-actions">

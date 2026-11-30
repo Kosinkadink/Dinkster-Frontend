@@ -1994,6 +1994,7 @@
   "shell.account.signInTitle": "登录",
   "shell.account.finishInBrowser": "请在浏览器中打开的 Dinkster 页面上完成登录。",
   "shell.account.pageAsksForCode": "页面要求输入代码",
+  "shell.account.codeFailed": "无法获取代码。",
   "shell.account.typeCode": "请在浏览器中打开的 Dinkster 页面上输入此代码。",
   "shell.account.copyCode": "复制",
   "shell.account.trustsComputer": "登录后，此计算机 {name} 将被信任使用你账户中的密钥。",

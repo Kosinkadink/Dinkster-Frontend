@@ -303,8 +303,13 @@ nativeTest('a machine sign-in shows its code only on request and ends when the d
     signIn = { state: 'pending', machineSignIn: true, computerName: 'studio-pc' }
     return route.fulfill({ status: 202, json: { ...signedOut, signIn, authorizationUrl: 'http://127.0.0.1:43123/start' } })
   })
-  await page.route('/api/account/sign-in/code', (route) => {
+  let releaseCode!: () => void
+  const codeReleased = new Promise<void>((resolve) => { releaseCode = resolve })
+  await page.route('/api/account/sign-in/code', async (route) => {
     calls.push('CODE')
+    if (calls.filter((call) => call === 'CODE').length === 1)
+      return route.fulfill({ status: 503, json: { error: 'Identity service answered 502' } })
+    await codeReleased
     return route.fulfill({ json: { code: 'KQ7M-2XPD' } })
   })
   await page.goto('/')
@@ -326,11 +331,22 @@ nativeTest('a machine sign-in shows its code only on request and ends when the d
   expect(opened).toEqual(['http://127.0.0.1:43123/start'])
   await page.screenshot({ path: testInfo.outputPath('machine-sign-in-waiting.png'), animations: 'disabled' })
 
-  await dialog.getByRole('button', { name: 'The page asks for a code', exact: true }).click()
+  const askForCode = dialog.getByRole('button', { name: 'The page asks for a code', exact: true })
+  const codeFailure = dialog.locator('.dinkster-panel').first().locator('.dinkster-field-error')
+  await askForCode.click()
+  await expect(codeFailure).toHaveText('Could not get the code.')
+  await expect(codeFailure.locator('svg')).toHaveCount(1)
+  await expect(dialog).not.toContainText('Identity service')
+  await expect(dialog.locator('.dinkster-panel')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-code-failed.png'), animations: 'disabled' })
+  await askForCode.click()
+  await expect(codeFailure).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE'])
+  releaseCode()
   await expect(dialog.locator('output')).toHaveText('KQ7M-2XPD')
   await expect(dialog).toContainText('Type this code on the Dinkster page that opened in your browser.')
-  await expect(dialog.getByRole('button', { name: 'The page asks for a code', exact: true })).toHaveCount(0)
-  expect(calls).toEqual(['POST', 'CODE'])
+  await expect(askForCode).toHaveCount(0)
+  expect(calls).toEqual(['POST', 'CODE', 'CODE'])
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('unchanged')
   await page.screenshot({ path: testInfo.outputPath('machine-sign-in-code.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
@@ -340,11 +356,11 @@ nativeTest('a machine sign-in shows its code only on request and ends when the d
 
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'DELETE'])
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE', 'DELETE'])
   await start()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'DELETE', 'POST', 'DELETE'])
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE', 'DELETE', 'POST', 'DELETE'])
 
   for (const [error, text, picture] of [
     ['account-sign-in-expired', 'Sign-in was not finished in time.', 'machine-sign-in-expired.png'],

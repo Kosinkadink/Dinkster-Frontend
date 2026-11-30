@@ -1994,6 +1994,7 @@
   "shell.account.signInTitle": "Sign in",
   "shell.account.finishInBrowser": "Finish signing in on the Dinkster page that opened in your browser.",
   "shell.account.pageAsksForCode": "The page asks for a code",
+  "shell.account.codeFailed": "Could not get the code.",
   "shell.account.typeCode": "Type this code on the Dinkster page that opened in your browser.",
   "shell.account.copyCode": "Copy",
   "shell.account.trustsComputer": "Signing in trusts this computer, {name}, with the secrets in your account.",

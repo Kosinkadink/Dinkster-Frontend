@@ -170,6 +170,35 @@ describe('account control', () => {
     view.dispose()
   })
 
+  it('says only that the code could not be got, under the action that tries again', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut, 'http://engine.test', true)
+    let answer!: (code: string) => void
+    view.connection.accountSignInCode
+      .mockRejectedValueOnce(Object.assign(new Error('upstream 502 from identity'), { status: 502 }))
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { answer = resolve }))
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    const dialog = () => document.querySelector<HTMLElement>('[data-testid="machine-sign-in"]')!
+    const action = () => [...dialog().querySelectorAll('button')].find((entry) => entry.textContent === 'The page asks for a code')
+    const failure = () => dialog().querySelector('.dinkster-field-error')
+    action()!.click()
+    await settle()
+    expect(failure()!.textContent).toBe('Could not get the code.')
+    expect(failure()!.closest('.dinkster-panel')).toBe(action()!.closest('.dinkster-panel'))
+    expect(dialog().textContent).not.toContain('502')
+    action()!.click()
+    await settle()
+    expect(failure()).toBeNull()
+    answer('KQ7M-2XPD')
+    await settle()
+    expect(dialog().querySelector('output')!.textContent).toBe('KQ7M-2XPD')
+    expect(view.connection.accountSignInCode).toHaveBeenCalledTimes(2)
+    view.dispose()
+  })
+
   for (const close of ['Cancel', 'Close'] as const) {
     it(`ends a machine sign-in when the dialog is closed with ${close}`, async () => {
       vi.useFakeTimers()
