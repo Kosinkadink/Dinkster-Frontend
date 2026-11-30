@@ -28,7 +28,7 @@ export function ProductMiddleText(props: { readonly text: string }) {
     let live = true
     const observer = new ResizeObserver(measure)
     observer.observe(element)
-    void document.fonts.ready.then(() => { if (live) measure() })
+    void document.fonts?.ready.then(() => { if (live) measure() })
     onCleanup(() => { live = false; observer.disconnect() })
   })
   return <span ref={element} class="dinkster-middle-text" data-full-text={props.text} data-tooltip-label={visible() === props.text ? undefined : props.text}>
