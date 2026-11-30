@@ -1,10 +1,11 @@
 import { boundaryItems, type GraphDef, type WorkflowDocument } from '../format/document.js'
-import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, type LinkId, type NodeId } from '../ids.js'
+import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, type LinkId, type NodeId } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, rerouteInputTargets, traceEndpointAll, type RerouteTrace } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
-import { cardinalityOf, type TypeExpr } from '../schema/model.js'
+import { cardinalityOf, inputsOf, type TypeExpr } from '../schema/model.js'
+import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import { combineListCountFacts, solveGraphTypes, type ListCountFact, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -212,4 +213,43 @@ export function projectedParentTypes(document: WorkflowDocument, resolve: Schema
 /** Solve one occurrence without sharing its incoming constraints with sibling instances. */
 export function solveOccurrenceTypes(document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly NodeId[], options: OccurrenceSolveOptions = {}): SolveResult | undefined {
   return occurrenceTypeSolver(document, resolve, options).solve(graphId, instancePath)?.result
+}
+
+/** Compile-time count decisions, separate from the workflow's stored counts. */
+export type ListCountChoices = Readonly<Record<string, Readonly<Record<string, number>>>>
+
+/** A lower estimate removes active outputs; a higher or unknown estimate cannot add them. */
+export function estimatedListCountValues(
+  document: WorkflowDocument, resolve: SchemaResolver, graphId: string, instancePath: readonly NodeId[],
+  options: OccurrenceSolveOptions = {}, recorded?: ListCountChoices,
+): ReadonlyMap<string, Readonly<Record<string, number>>> {
+  const result = new Map<string, Readonly<Record<string, number>>>()
+  const graph = document.graphs[graphId]
+  if (graph === undefined) return result
+  const view = occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
+  let solved: SolveResult | undefined
+  for (const node of Object.values(graph.nodes)) {
+    const schema = resolve(node.type)
+    if (schema === undefined) continue
+    const fields = inputsOf(schema).filter(field => field.listCountOf !== undefined)
+    if (fields.length === 0) continue
+    const saved = document.occurrenceListCounts?.[occurrenceKey({ instancePath, node: node.id })]
+    const values = saved?.graphId === graphId ? { ...(view.values.get(node.id) ?? node.values), ...saved.counts }
+      : view.values.get(node.id) ?? node.values
+    const replay = recorded?.[occurrenceKey({ instancePath, node: node.id })]
+    const counts: Record<string, number> = {}
+    for (const field of fields) {
+      const stored = values[field.id] ?? (field.widget && effectiveWidgetDefault(field.widget))
+      let count = replay?.[field.id]
+      if (recorded === undefined) {
+        solved ??= solveOccurrenceTypes(document, resolve, graphId, instancePath, options)
+        const fact = solved?.listCountFactOf(node.id, 'input', field.listCountOf!)
+        count = fact?.kind === 'estimate' ? fact.count : undefined
+      }
+      if (typeof stored === 'number' && Number.isSafeInteger(stored) && stored >= 0 &&
+          count !== undefined && Number.isSafeInteger(count) && count >= 0 && count < stored) counts[field.id] = count
+    }
+    if (Object.keys(counts).length > 0) result.set(node.id, counts)
+  }
+  return result
 }

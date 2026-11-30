@@ -12,6 +12,7 @@ import type { Json, WorkflowDocument } from '../format/document.js'
 import type { ConnectionId, GraphDefId, NodeId, Occurrence, PortRef } from '../ids.js'
 import type { WidgetSpec } from '../schema/model.js'
 import type { DinksterGraphWire } from './dinkster-graph.js'
+import type { ListCountChoices } from './occurrence-solve.js'
 
 /**
  * Execution scope: which output nodes were requested. 'full' = all output
@@ -130,6 +131,8 @@ export interface CompileArtifact {
   readonly provenance: Provenance
   /** Selector/random choices resolved during compile. */
   readonly choices?: readonly SelectorChoice[]
+  /** Lower count estimates used without changing the saved workflow. */
+  readonly listCountChoices?: ListCountChoices
   /**
    * Automatic values copied into another node at compile time. The engine
    * works the field's own node out again at queue time, so after the run each
@@ -193,6 +196,7 @@ export interface WorkspaceCompileArtifact {
   readonly partialTargets?: readonly string[]
   readonly provenance: WorkspaceProvenance
   readonly choices?: readonly SelectorChoice[]
+  readonly listCountChoices?: ListCountChoices
   readonly automaticTaps?: readonly AutomaticTap[]
   readonly diagnostics: readonly Diagnostic[]
 }
@@ -226,6 +230,7 @@ export function projectWorkspaceCompileArtifact(artifact: CompileArtifact): Work
     ...(artifact.dinksterTargets === undefined ? {} : { dinksterTargets: artifact.dinksterTargets }),
     ...(artifact.partialTargets === undefined ? {} : { partialTargets: artifact.partialTargets }),
     provenance,
+    ...(artifact.listCountChoices === undefined ? {} : { listCountChoices: artifact.listCountChoices }),
     ...(artifact.choices === undefined ? {} : {
       choices: artifact.choices.map((choice) => ({
         graph: choice.graph,

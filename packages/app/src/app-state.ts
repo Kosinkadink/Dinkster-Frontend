@@ -298,6 +298,7 @@ import {
   persistedCompileProof,
   removeExecutionResult,
   saveExecutionResult,
+  validListCountChoices,
   type ExecutionResultBackendIdentity,
   type PersistedExecutionResult,
 } from './execution-result-persistence.js'
@@ -475,7 +476,8 @@ const decodeWorkspaceRegistration = (
     !Array.isArray(rawArtifact['diagnostics'])) return undefined
   const scope = decodeWorkspaceScope(rawArtifact['scope'])
   const choices = decodeWorkspaceChoices(rawArtifact['choices'])
-  if (scope === undefined || choices === undefined || validateDocumentShape(rawArtifact['snapshot']).length > 0) return undefined
+  if (scope === undefined || choices === undefined || !validListCountChoices(rawArtifact['listCountChoices']) ||
+      validateDocumentShape(rawArtifact['snapshot']).length > 0) return undefined
   const snapshot = rawArtifact['snapshot'] as WorkflowDocument
   if (rawArtifact['semanticHash'] !== semanticHashOf(snapshot, isVirtualType)) return undefined
   const artifact = projectWorkspaceCompileArtifact(rawArtifact as unknown as CompileArtifact)
@@ -9418,6 +9420,7 @@ export class AppState {
       scope: result.proof.scope,
       connection: backend.id,
       schemaHash: registry.hash,
+      listCountChoices: result.proof.listCountChoices ?? {},
       candidateOverride: ({ graph, selector, candidates }) => {
         const choice = choices.get(JSON.stringify([graph, selector]))
         return choice !== undefined && candidates.includes(choice) ? choice : undefined
@@ -9757,7 +9760,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const registry = backend.registry.get()
     if (!registry) return undefined
-    return {
+    const input: CompileInput = {
       document: tab.store.doc,
       revision: tab.store.revision,
       resolve: this.resolverWithVirtualNodes(registry.resolve),
@@ -9771,6 +9774,18 @@ export class AppState {
       // answer its row shows; a frozen view of a run calls no lookups.
       ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read } : {}),
     }
+    if (tab.execution !== undefined) return { ...input,
+      listCountChoices: this.executionForTab(tab)?.artifact?.listCountChoices ?? {} }
+    const execution = this.executionForTab(tab)
+    const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
+    if (!hasListCounts) return input
+    // Verify the producer recipe without last-run estimates; asking the comparison
+    // cache here would recursively compile this same tab.
+    const comparison = compile({ ...input, pickCandidate: () => 0 })
+    const counts = lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution)
+    return counts === undefined ? input : { ...input,
+      listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }
   }
 
   /** Compile against the tab's TARGET backend: its registry, its identity. */
@@ -9818,7 +9833,7 @@ export class AppState {
    */
   private comparisonCompiles = new WeakMap<
     Tab,
-    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; result: CompileResult }
+    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; facts: number; execution: ExecutionState | undefined; result: CompileResult }
   >()
 
   readonly comparisonCompilesChanged = createSignal(0)
@@ -9827,6 +9842,8 @@ export class AppState {
     readonly connection: ConnectionId
     readonly registry: SchemaRegistry
     readonly extensions: number
+    readonly facts: number
+    readonly execution: ExecutionState | undefined
     frame?: number | undefined
     timer?: ReturnType<typeof setTimeout> | undefined
   }>()
@@ -9836,6 +9853,8 @@ export class AppState {
     readonly registry: SchemaRegistry
     readonly connection: ConnectionId
     readonly extensions: number
+    readonly facts: number
+    readonly execution: ExecutionState | undefined
     readonly diagnostics: readonly Diagnostic[]
   }>()
 
@@ -9845,9 +9864,12 @@ export class AppState {
     if (!registry || this.disposed) return undefined
     const connection = this.backendForTab(tab).id
     const extensions = this.extensionRevision.get()
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const document = tab.store.doc
     const cached = this.availabilityPreviews.get(tab)
     if (cached && cached.registry === registry && cached.connection === connection && cached.extensions === extensions &&
+        cached.facts === facts && cached.execution === execution &&
         (sameExecutionDocument(cached.document, document) || workflowNodeTitlesOnlyChanged(cached.document, document))) {
       if (cached.document !== document) this.availabilityPreviews.set(tab, { ...cached, document })
       return cached.diagnostics
@@ -9856,7 +9878,7 @@ export class AppState {
     if (result === undefined) return undefined
     const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
       diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable')
-    this.availabilityPreviews.set(tab, { document, registry, connection, extensions, diagnostics })
+    this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }
 
@@ -9866,15 +9888,17 @@ export class AppState {
     if (!registry || this.disposed) return undefined
     const extensions = this.extensionRevision.get()
     const connection = this.backendForTab(tab).id
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const cached = this.comparisonCompiles.get(tab)
     if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
-      cached.registry === registry && cached.extensions === extensions) return cached.result
+      cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
     const pending = this.pendingComparisonCompiles.get(tab)
     if (pending && sameExecutionDocument(pending.document, tab.store.doc) && pending.connection === connection &&
-      pending.registry === registry && pending.extensions === extensions) return undefined
+      pending.registry === registry && pending.extensions === extensions && pending.facts === facts && pending.execution === execution) return undefined
     if (pending?.frame !== undefined) cancelAnimationFrame(pending.frame)
     if (pending?.timer !== undefined) clearTimeout(pending.timer)
-    const request: NonNullable<typeof pending> = { document: tab.store.doc, connection, registry, extensions }
+    const request: NonNullable<typeof pending> = { document: tab.store.doc, connection, registry, extensions, facts, execution }
     this.pendingComparisonCompiles.set(tab, request)
     request.frame = requestAnimationFrame(() => {
       request.frame = undefined
@@ -9897,8 +9921,10 @@ export class AppState {
     const extensions = this.extensionRevision.get()
     const cached = this.comparisonCompiles.get(tab)
     const connection = this.backendForTab(tab).id
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     if (cached && cached.store === tab.store && cached.revision === tab.store.revision &&
-      cached.connection === connection && cached.registry === registry && cached.extensions === extensions) {
+      cached.connection === connection && cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) {
       return cached.result
     }
     const result = this.compileTab(tab)
@@ -9910,6 +9936,8 @@ export class AppState {
         connection,
         registry,
         extensions,
+        facts,
+        execution,
         result,
       })
     }
@@ -9926,6 +9954,8 @@ export class AppState {
       connection: ConnectionId
       graphFeatures: string
       resolve: CompileInput['resolve']
+      facts: number
+      execution: ExecutionState | undefined
       closure?: ScopeClosure
     }
   >()
@@ -9934,12 +9964,15 @@ export class AppState {
     const input = this.compileInputForTab(tab, { kind: 'full' })
     if (!input) return undefined
     const graphFeatures = JSON.stringify(input.graphFeatures ?? [])
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const cached = this.scopeClosures.get(tab)
     if (cached &&
       sameExecutionDocument(cached.document, input.document) &&
       cached.schemaHash === input.schemaHash &&
       cached.connection === input.connection &&
       cached.graphFeatures === graphFeatures &&
+      cached.facts === facts && cached.execution === execution &&
       cached.resolve === input.resolve) {
       return cached.closure && cached.revision !== tab.store.revision
         ? { ...cached.closure, revision: tab.store.revision } : cached.closure
@@ -9958,6 +9991,8 @@ export class AppState {
       connection: input.connection,
       graphFeatures,
       resolve: input.resolve,
+      facts,
+      execution,
       ...(closure ? { closure } : {}),
     })
     return closure
@@ -9969,6 +10004,8 @@ export class AppState {
     readonly registry: SchemaRegistry | undefined
     readonly extensions: number
     readonly locale: string
+    readonly facts: number
+    readonly execution: ExecutionState | undefined
     readonly selections: Map<string, { result?: SelectionExecutionScopes | undefined }>
   }>()
   private readonly pendingSelectionScopes = new Map<
@@ -9984,13 +10021,16 @@ export class AppState {
     const registry = this.registryForTab(tab)
     const extensions = this.extensionRevision.get()
     const locale = activeLocale.get().tag
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const selection = JSON.stringify([...nodeIds].sort())
     let cached = this.selectionScopePreviews.get(tab)
     // Node positions and styling cannot change an execution closure. Keep the
     // answer across view-only commands, but never across semantic changes.
     const sameDocument = cached !== undefined && sameExecutionDocument(cached.document, document)
-    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions || cached.locale !== locale) {
-      cached = { document, registry, extensions, locale, selections: new Map() }
+    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions || cached.locale !== locale ||
+        cached.facts !== facts || cached.execution !== execution) {
+      cached = { document, registry, extensions, locale, facts, execution, selections: new Map() }
       this.selectionScopePreviews.set(tab, cached)
     }
     const previous = cached.selections.get(selection)
@@ -10426,6 +10466,7 @@ export class AppState {
         scope: registration.scope,
         connection,
         schemaHash: registry.hash,
+        listCountChoices: registration.artifact.listCountChoices ?? {},
         candidateOverride: ({ graph, selector, candidates }) => {
           const selected = choices.get(JSON.stringify([graph, selector]))
           return selected !== undefined && candidates.includes(selected) ? selected : undefined
@@ -10822,6 +10863,7 @@ export class AppState {
     const choices = new Map(registration.choices.map((choice) => [JSON.stringify([choice.graph, choice.selector]), choice.candidate]))
     const compiled = compile({ document: registration.snapshot, revision: registration.revision,
       resolve: this.resolverWithVirtualNodes(registry.resolve), scope: registration.scope, connection: backend.id, schemaHash: registry.hash,
+      listCountChoices: registration.artifact.listCountChoices ?? {},
       candidateOverride: ({ graph, selector, candidates }) => {
         const selected = choices.get(JSON.stringify([graph, selector]))
         return selected !== undefined && candidates.includes(selected) ? selected : undefined

@@ -5340,6 +5340,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           fieldStatus,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
             countEstimates[occurrenceKey({ instancePath, node })]?.[port] }),
           graphId,

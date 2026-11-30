@@ -132,7 +132,7 @@ import type {
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
-import { solveOccurrenceTypes } from './occurrence-solve.js'
+import { estimatedListCountValues, solveOccurrenceTypes, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
 // ---------------------------------------------------------------------------
@@ -317,6 +317,9 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly listCountEstimateOf?: OccurrenceListCountEstimate
+  /** Replay the original count decisions without reading today's held facts. */
+  readonly listCountChoices?: ListCountChoices
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -691,10 +694,25 @@ function compileImpl(
     occCtxByPath.set(pathKey(path), ctx)
     return ctx
   }
+  const countValuesCache = new Map<string, ReadonlyMap<string, Readonly<Record<string, number>>>>()
+  const countValuesFor = (defId: string, path: readonly NodeId[]) => {
+    const key = topologyKey(path, defId)
+    let values = countValuesCache.get(key)
+    if (values === undefined) {
+      values = estimatedListCountValues(doc, resolve, defId, path, {
+        ...(options?.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+        ...(options?.listCountEstimateOf === undefined ? {} : { estimateOf: options.listCountEstimateOf }),
+      }, options?.listCountChoices)
+      countValuesCache.set(key, values)
+    }
+    return values
+  }
   const valuesAt = (ctx: OccCtx, node: NodeData): Readonly<Record<string, Json>> | undefined => {
-    const values = ctx.values.get(node.id)
+    let values = ctx.values.get(node.id)
     const stored = doc.occurrenceListCounts?.[occurrenceKey({ instancePath: ctx.path, node: node.id })]
-    return stored?.graphId === ctx.defId ? { ...(values ?? node.values), ...stored.counts } : values
+    if (stored?.graphId === ctx.defId) values = { ...(values ?? node.values), ...stored.counts }
+    const counts = countValuesFor(ctx.defId, ctx.path).get(node.id)
+    return counts === undefined ? values : { ...(values ?? node.values), ...counts }
   }
   const projectedLegSuppressions = new Set(
     Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) =>
@@ -1958,7 +1976,8 @@ function compileImpl(
         // Elaboration already used the concrete occurrence's saved count;
         // an older promoted field must not send a different count to execution.
         const stored = doc.occurrenceListCounts?.[occurrenceKey(fn.occ)]
-        const count = stored?.graphId === fn.graphId ? stored.counts[valueKeyOf(input)] : undefined
+        const count = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)?.[valueKeyOf(input)] ??
+          (stored?.graphId === fn.graphId ? stored.counts[valueKeyOf(input)] : undefined)
         const lowered = lowerWidgetLiteral(fn, input, count ?? v, nodeDiags)
         if (lowered !== undefined) fn.inputs[inputId] = lowered
       }
@@ -3186,6 +3205,10 @@ function compileImpl(
   }
 
   const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
+  const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
+    const counts = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)
+    return counts === undefined ? [] : [[occurrenceKey(fn.occ), counts]]
+  }))
   const provenance: Provenance = deepFreeze({
     toSource,
     fromSource,
@@ -3214,6 +3237,7 @@ function compileImpl(
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
+    ...(Object.keys(listCountChoices).length > 0 ? { listCountChoices: deepFreeze(structuredClone(listCountChoices)) } : {}),
     ...(() => {
       const taps = automaticTaps.filter((tap) => included.has(tap.receiverRuntimeId))
       return taps.length > 0 ? { automaticTaps: deepFreeze(structuredClone(taps)) } : {}

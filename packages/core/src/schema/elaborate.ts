@@ -745,6 +745,8 @@ export interface ElaborateOptions {
    * rates and durations stay decimals, including integral rates and durations.
    */
   readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  /** Occurrence-local lower estimates used by count formulas, not the stored count widget. */
+  readonly listCountValues?: Readonly<Record<string, number>>
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -1122,6 +1124,8 @@ function elaboratePass(
   /** The value a formula reads for one flattened id, and whether a wire feeds it. */
   const valueFor = (path: string, kind: FormulaNameKind, fallback: unknown): FormulaValue | Unknown => {
     if (chosen.has(path)) return chosen.get(path)!
+    const count = options.listCountValues?.[path]
+    if (count !== undefined) return formulaValueOf(count, kind)
     if (kind === 'choice') {
       const key = unsettledKey(path)
       if (key !== undefined) return key

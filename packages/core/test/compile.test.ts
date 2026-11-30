@@ -1273,6 +1273,44 @@ describe('small flow nodes', () => {
       .toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
   })
 
+  it('shrinks estimated Unpack outputs without editing stored counts and replays the submitted decision', () => {
+    const parsed = resolve('dinkster.utilities.unpack')!
+    const unpack = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
+      ? { ...row, listCountOf: 'list' } : row) }
+    const source = parseDinksterSchema('Estimated images', { body: [
+      { kind: 'output', id: 'images', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } } },
+    ] } as never).schema!
+    const document = dynDoc({
+      nodes: { source: { type: source.type }, unpack: { type: 'dinkster.utilities.unpack', values: { count: 3 } },
+        first: { type: 'dinkster.utilities.has_value' }, sink: { type: 'dinkster.utilities.has_value' } },
+      links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.0'], ['first', 'value']],
+        [['unpack', 'items.2'], ['sink', 'value']]],
+    })
+    const before = JSON.stringify(document)
+    const input = { ...compileInput(document), resolve: (type: string) => type === source.type ? source : type === unpack.type ? unpack : resolve(type),
+      graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] }
+    for (const count of [1, 0, 3, 5, undefined]) {
+      const result = compile({ ...input, listCountEstimateOf: () => count === undefined ? undefined
+        : { kind: 'estimate', count, sources: ['last-run'] } })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const shrunk = count !== undefined && count < 3
+      const sink = result.artifact.dinksterGraph?.nodes.sink
+      expect(sink).toMatchObject({ inputs: { value: shrunk ? { $absent: expect.anything() }
+        : { $link: { node: 'unpack', output: 'items.2' } } } })
+      if (count !== 0) expect(result.artifact.dinksterGraph?.nodes.unpack).toMatchObject({
+        inputs: { count: shrunk ? count : 3 }, outputMembers: { items: shrunk ? ['0'] : ['0', '1', '2'] },
+      })
+      const replay = compile({ ...input, document: result.artifact.snapshot,
+        listCountChoices: result.artifact.listCountChoices ?? {},
+        listCountEstimateOf: () => ({ kind: 'estimate', count: 2, sources: ['last-run'] }) })
+      expect(replay.ok).toBe(true)
+      if (replay.ok) expect(replay.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+      expect(result.artifact.snapshot).toEqual(document)
+    }
+    expect(JSON.stringify(document)).toBe(before)
+  })
+
   it.each([
     ['dinkster.utilities.or_else', 'values.1', { values: { members: ['1', '2'] } }],
     ['dinkster.utilities.has_value', 'value', {}],

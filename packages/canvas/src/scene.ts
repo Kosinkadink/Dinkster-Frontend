@@ -26,6 +26,7 @@ import {
   diagnosticBlocksExecution,
   documentNodeResolver,
   documentPrimitiveResolver,
+  estimatedListCountValues,
   primitiveOf,
   effectiveOccurrenceTopology,
   elabInputsOf,
@@ -638,6 +639,7 @@ export interface BuildSceneInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -859,7 +861,8 @@ export function buildScene(input: BuildSceneInput): Scene {
   ): ElaboratedInterface => {
     const problemRows = new Set(solverProblems)
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
-      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }) }
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(countValues.get(nodeId) === undefined ? {} : { listCountValues: countValues.get(nodeId)! }) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
     for (const item of elabInputsOf(elaborated)) {
@@ -901,7 +904,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   })
   const view = input.document.view.graphs[input.graphId]
   // Held providers can change their answers without changing layout generation or identity.
-  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined) positionedSceneCache.delete(def)
+  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined || input.listCountChoices !== undefined) positionedSceneCache.delete(def)
   const positioned = positionedSceneCache.get(def)
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
       positioned?.graph === def && graphMatchesSnapshot(positioned.graphSnapshot, def) &&
@@ -1149,6 +1152,11 @@ export function buildScene(input: BuildSceneInput): Scene {
 
   const nodes: SceneNode[] = []
   const byId = new Map<string, SceneNode>()
+  const countValues = sourcePath === undefined ? new Map<string, Readonly<Record<string, number>>>()
+    : estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
+    }, input.listCountChoices)
   // Declared field warnings also belong in Problems, where picking one
   // moves to its field. Several projected ports can share one selection.
   const fieldDiagnostics = new Map<string, Diagnostic>()
@@ -2138,7 +2146,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
-      input.fileFacts === undefined && input.listCountEstimateOf === undefined) {
+      input.fileFacts === undefined && input.listCountEstimateOf === undefined && input.listCountChoices === undefined) {
     positionedSceneCache.set(def, {
       graph: def,
       graphSnapshot: snapshotGraph(def),
