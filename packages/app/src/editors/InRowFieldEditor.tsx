@@ -32,7 +32,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const unfixed = automatic !== undefined && inRow.storedAtOpen === null
   // Typing and stepping start from the stored value, or from the value in use
   // while the field is automatic.
-  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial) as IntegerWidgetValue
+  const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
   // The field holds the full stored value, not the row's formatted text.
   const initialText = unfixed || ed.initial === undefined || ed.initial === null ? '' : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)

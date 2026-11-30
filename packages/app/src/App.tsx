@@ -16,7 +16,6 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
-import BookOpen from 'lucide-solid/icons/book-open'
 import ScrollText from 'lucide-solid/icons/scroll-text'
 import Server from 'lucide-solid/icons/server'
 import Users from 'lucide-solid/icons/users'
@@ -93,7 +92,6 @@ import {
 } from './desktop-bridge.js'
 import { coordinateBrowserWindows } from './browser-window-layout.js'
 import { ResourcesPanel } from './ResourcesPanel.js'
-import { LearnPanel } from './help/LearnPanel.js'
 import { NodeHelpPanel } from './help/NodeHelpPanel.js'
 import { useAppMessage } from './locale.js'
 import { shortcutKeys, UniversalSearch, UniversalSearchTrigger } from './UniversalSearch.js'
@@ -1911,13 +1909,6 @@ export function App(props: {
       label: message('shell.status.problems', { count, severity }),
     }
   }
-  const learnBackend = createMemo<Backend | undefined>(() => {
-    backendsTick()
-    const available = (backend: Backend): boolean =>
-      backendConnectionStatus(backend) === 'connected' && backend.guidesAvailable.get()
-    const active = activeBackend()
-    return available(active) ? active : backends().find(available)
-  })
   const registerBuiltinPanel = (descriptor: import('./panels.js').PanelDescriptor): (() => void) =>
     app.frontendDoors.panel(descriptor.id, descriptor)
   let settingsView: SettingsViewState | undefined
@@ -1947,19 +1938,6 @@ export function App(props: {
       get description() { return message('shell.panel.library.description') }, get ariaLabel() { return message('shell.panel.library.ariaLabel') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 10,
       toggleTestId: 'library-toggle', component: LibraryBody,
-    }),
-    registerBuiltinPanel({
-      id: 'learn', get title() { return message('learn.panel.title') }, icon: BookOpen,
-      get description() { return message('learn.panel.description') }, get ariaLabel() { return message('learn.panel.ariaLabel') },
-      placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 25,
-      toggleTestId: 'learn-toggle', component: () => {
-        return <LearnPanel
-          backend={learnBackend()}
-          locale={locale().tag}
-          templatesEnabled={learnBackend()?.templatesEnabled.get() === true}
-          onOpenTemplate={(pack, template, title, owner) => { void app.openTemplate(pack, template, title, owner) }}
-        />
-      },
     }),
     registerBuiltinPanel({
       id: 'assets', get title() { return message('shell.panel.assets.title') }, icon: Images,

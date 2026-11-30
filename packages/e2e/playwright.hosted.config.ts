@@ -72,7 +72,6 @@ const nativeFrontendPort = port(
   'DINKSTER_E2E_NATIVE_FRONTEND_PORT',
   frontendPort + 3,
 )
-const guidePort = port('DINKSTER_E2E_GUIDE_PORT', nativePort + 2)
 const peerPort =
   selectedProject === 'backend-serial'
     ? port('DINKSTER_E2E_SHARED_LIBRARY_PEER_PORT', nativePort + 4)
@@ -81,14 +80,12 @@ const ports = [
   frontendPort,
   nativePort,
   nativeFrontendPort,
-  guidePort,
   ...(peerPort === undefined ? [] : [peerPort]),
 ]
 if (new Set(ports).size !== ports.length)
   throw new Error('hosted E2E ports must differ')
 const nativeBackend = `http://127.0.0.1:${nativePort}`
 process.env['DINKSTER_NATIVE_BACKEND'] = nativeBackend
-process.env['DINKSTER_E2E_GUIDE_BACKEND'] = `http://127.0.0.1:${guidePort}`
 process.env['DINKSTER_E2E_NATIVE_FRONTEND'] =
   `http://127.0.0.1:${nativeFrontendPort}`
 if (peerPort !== undefined) {
@@ -149,27 +146,6 @@ export default defineConfig({
             timeout: 180_000,
           },
         ]),
-    {
-      command: [
-        JSON.stringify(generationPython),
-        '-m dinkster.serve',
-        '--host 127.0.0.1',
-        `--port ${guidePort}`,
-        '--no-default-packs',
-        `--pack ${JSON.stringify(resolve(frontendRoot, 'packages/e2e/fixtures/guide-pack/dinkster-pack.toml'))}`,
-        `--allow-origin http://127.0.0.1:${frontendPort}`,
-        `--allow-origin http://127.0.0.1:${nativeFrontendPort}`,
-        `--library-root ${JSON.stringify(resolve(frontendRoot, '.ci/guide-library'))}`,
-      ].join(' '),
-      cwd: dinksterRoot,
-      env: {
-        ...process.env, CUDA_VISIBLE_DEVICES: '',
-        PYTHONPATH: [resolve(frontendRoot, 'packages/e2e/fixtures/guide-pack'), process.env['PYTHONPATH']].filter(Boolean).join(':'),
-      },
-      url: `${process.env['DINKSTER_E2E_GUIDE_BACKEND']}/api/docs?kind=guide&limit=1`,
-      reuseExistingServer: false,
-      timeout: 180_000,
-    },
     {
       command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${frontendPort} --strictPort`,
       cwd: frontendRoot,

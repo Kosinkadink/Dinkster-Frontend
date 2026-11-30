@@ -113,12 +113,7 @@ async function openPalette(page: Page, edge = false): Promise<void> {
   const point = edge
     ? { x: box.x + Math.max(1, box.width - 12), y: box.y + Math.max(1, box.height - 12) }
     : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await canvas.dispatchEvent('dblclick', {
-    bubbles: true,
-    button: 0,
-    clientX: point.x,
-    clientY: point.y,
-  })
+  await page.mouse.dblclick(point.x, point.y)
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
@@ -478,6 +473,9 @@ test('a dropped wire keeps compatible results and atomic insertion while its chi
   await input.fill('Palette image consumer')
   await input.press('Enter')
   await expect(palette).toHaveCount(0)
+  expect(await nodes()).toEqual([sourceId])
+  await expect(canvas).toHaveAttribute('data-placement-ghost', 'visible')
+  await canvas.click({ position: { x: 600, y: 400 } })
   await expect.poll(nodes).toHaveLength(2)
   const added = (await nodes()).find((id) => id !== sourceId)!
   expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))).toEqual([
@@ -576,12 +574,15 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await expect(either).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteWrongListConsumer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE list', exact: true })).toHaveText('IMAGE list')
+  await expect(palette.getByRole('group', { name: 'Takes IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
   await expect(palette.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
   await capture(page, 'app-list-wire')
   await either.click()
   await expect(palette).toHaveCount(0)
   const graph = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
+  expect(Object.keys((await graph()).nodes)).toEqual([sourceId])
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-placement-ghost', 'visible')
+  await page.mouse.click(canvas.x + 600, canvas.y + 400)
   await expect.poll(async () => Object.keys((await graph()).nodes)).toHaveLength(2)
   const added = Object.keys((await graph()).nodes).find((id) => id !== sourceId)!
   expect(Object.values((await graph()).links)).toEqual([
