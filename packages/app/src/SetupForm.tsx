@@ -142,8 +142,9 @@ export function SetupForm(props: {
         vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
         system: message(`setup.graphics.system.${setup.plan()?.system}`),
       }
-      if (!description && card.vendor === 'intel' && card.reason === 'driver-too-old') {
-        return message('setup.graphics.driverRequirement', params)
+      if (card.vendor === 'intel' && card.reason === 'driver-too-old') {
+        if (!card.minimumDriver) return message(description ? 'setup.graphics.unused.driverRequirementUnknown' : 'setup.graphics.driverRequirementUnknown', params)
+        if (!description) return message('setup.graphics.driverRequirement', params)
       }
       const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason
       const suffix = !vendor && reason === 'no-published-build' ? '-unknown'
