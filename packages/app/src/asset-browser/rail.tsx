@@ -14,6 +14,7 @@ import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
 import { activeProjectId } from '../projects.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
@@ -134,7 +135,7 @@ function AssetEntrySelectionContent(props: {
             if (naturalWidth > 0 && naturalHeight > 0) setDimensions({ width: naturalWidth, height: naturalHeight })
           }} />}
       </Show>
-      <header class="asset-section-heading"><h3>{props.item.name}</h3></header>
+      <header class="asset-section-heading"><h3><FileName value={props.item.name} /></h3></header>
       <dl class="asset-selection-facts">
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
@@ -294,8 +295,8 @@ export function LogicalModelVariantFacts(props: {
   const message = useAppMessage()
   const variant = () => props.detail.variant
   return (
-    <details class="logical-model-variant-details" data-testid="logical-model-variant-details">
-      <summary aria-label={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>{message('assets.details.title')}</summary>
+    <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
+      <ProductDisclosure title={message('assets.details.title')} ariaLabel={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>
       <dl class="logical-model-variant-facts">
         <div><dt>{message('assets.logicalModel.model')}</dt><dd>{props.detail.modelName}</dd></div>
         <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
@@ -330,6 +331,7 @@ export function LogicalModelVariantFacts(props: {
           {message('assets.logicalModel.notOnDisk')}
         </ProductNotice>
       </Show>
-    </details>
+      </ProductDisclosure>
+    </div>
   )
 }

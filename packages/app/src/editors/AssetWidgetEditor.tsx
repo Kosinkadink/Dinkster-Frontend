@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
-import { ProductModelList, ProductPanelMessage, ProductTextButton, ProductTextInput, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
+import { ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
@@ -30,13 +30,14 @@ import type { AssetBrowserItem, AssetSourceAdapter } from '../asset-browser/type
 import { CollectionPanel, type CollectionPanelState } from '../CollectionPanel.js'
 import { Icon } from '../Icon.js'
 import { assetGuessCandidateToRef } from '../dialog-requests.js'
-import { SearchState } from '../SearchSurface.js'
+import { SearchInput, SearchState } from '../SearchSurface.js'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import { AssetSelectionEditor } from './AssetSelectionEditor.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { activeProjectId } from '../projects.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { AssetFileLocation } from '../AssetFileLocation.js'
+import { FileName } from '../FileName.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
@@ -104,9 +105,9 @@ export function unresolvedAssetBasename(requested: string): string {
 export { mediaAcceptsFile } from '../asset-browser/helpers.js'
 
 function assetPickerState(state: CollectionPanelState, vocabulary: AssetPickerVocabulary, noun: string) {
+  const message = useAppMessage()
   if (state.kind === 'loading') return <SearchState kind="loading" title={`Loading ${vocabulary.plural}`} detail={`Searching ${state.sourceLabel}.`} />
-  const plural = noun === 'audio' ? noun : `${noun}s`
-  return <ProductEmptyState title={state.query ? `No ${plural} match "${state.query}".` : `No ${plural} found.`} />
+  return <ProductEmptyState title={message(`assets.picker.${state.query ? 'noMatch' : 'empty'}.${noun}`)} />
 }
 
 export interface AssetFilePickerProps {
@@ -189,6 +190,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [logicalModelsError, setLogicalModelsError] = createSolidSignal<string | undefined>(undefined)
   const [logicalModelsLoading, setLogicalModelsLoading] = createSolidSignal(false)
   const [modelQuery, setModelQuery] = createSolidSignal('')
+  const modelResultsId = createUniqueId()
   const [modelFolder, setModelFolder] = createSolidSignal('')
   const [inspectedModel, setInspectedModel] = createSolidSignal<{ modelId: string; versionId: string }>()
   const unresolvedAsset = ed.spec?.selection !== true && typeof ed.initial === 'string' ? ed.initial : undefined
@@ -230,7 +232,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     : undefined
   const classifiedLatent = ed.spec?.widgetType === 'ASSET' && uploadKind === 'data/latent'
   const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
-  const assetUploadLimitLabel = policy.label === undefined ? undefined : `${policy.label} per file`
   const [nativeImport, setNativeImport] = createSolidSignal<boolean>()
   void nativeFileImportAvailable(uploadBackend.baseUrl).then((available) => {
     if (pickerContextCurrent()) setNativeImport(available)
@@ -246,6 +247,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [assetSelection, setAssetSelection] = createSolidSignal<readonly AssetRef[]>(
     isAssetRefArray(ed.initial) ? ed.initial : isAssetRef(ed.initial) ? [ed.initial] : [],
   )
+  const hasInitialValue = ed.initial !== null && ed.initial !== undefined &&
+    (!Array.isArray(ed.initial) || ed.initial.length > 0) && ed.initial !== ''
   const stageAssetSelection = async (
     change: (current: readonly AssetRef[]) => readonly AssetRef[],
     published: () => void = () => {},
@@ -363,19 +366,28 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     setLogicalModelsLoading(true)
     setLogicalModelsError(undefined)
     try {
-      const sourceErrors: string[] = []
+      const sourceErrors = new Set<AssetSourceAdapter>()
       const scoped = modelFolder() === '' ? sources : sources.filter((source) => source.id === modelFolder())
       const localAdapter = await localMountScanAdapter(scoped, kind, assetAccept(), {
         signal: abort.signal,
-        onSourceError: (message) => sourceErrors.push(message),
+        onSourceError: (_message, source) => sourceErrors.add(source),
       })
       const result = ingestLogicalModels([localAdapter])
       if (!live || load !== logicalModelLoad) return
       setLogicalModels(result.models)
-      const errors = [...sourceErrors, ...result.diagnostics.map((entry) => entry.message)]
-      if (errors.length > 0) setLogicalModelsError(errors.join('; '))
-    } catch (error) {
-      if (live && load === logicalModelLoad) setLogicalModelsError(failureMessage(error))
+      if (sourceErrors.size > 0 || result.diagnostics.length > 0) {
+        const folders = scoped.filter((source) => source.id.startsWith('mount:'))
+        const allFailed = sourceErrors.size === scoped.length ||
+          (folders.length > 0 && folders.every((source) => sourceErrors.has(source)) && result.models.length === 0)
+        setLogicalModelsError(allFailed || result.diagnostics.length > 0
+          ? message('panel.modelsLoadFailed')
+          : message('assets.models.partialFailure', { folders: scoped.filter((source) => sourceErrors.has(source)).map((source) => source.label).join(', ') }))
+      }
+    } catch {
+      if (live && load === logicalModelLoad) {
+        setLogicalModels([])
+        setLogicalModelsError(message('panel.modelsLoadFailed'))
+      }
     } finally {
       if (live && load === logicalModelLoad) setLogicalModelsLoading(false)
     }
@@ -684,10 +696,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     status={<div class="asset-import-line">
       <Show when={!usesLogicalModelSource()}>
         <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
-          label={assetUploading() ? 'Uploading...' : message('assets.quickList.add')}
+          label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
         {summary}
-        <Show when={nativeImport() === false && assetUploadLimitLabel}>{(label) => <span>{message('uploadDestination.limit', { limit: label() })}</span>}</Show>
+        <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
@@ -700,6 +712,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         uploadFiles(files)
       }} />
     <button type="button" onClick={abortAssetUploadAndClose}>Cancel</button>
+    <Show when={assetSelection().length > 0 || hasInitialValue}>
     <button type="button" class="primary" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
@@ -710,10 +723,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           : selection
         commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
       }}>
-      <Icon icon={Check} /> {assetMulti
+      <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
         : `Use ${assetVocabulary().singular}`}
     </button>
+    </Show>
   </ProductActionFooter>
   const destinationPicker = {
     get expanded() { return destinationOpen() },
@@ -802,11 +816,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               onCleanup(() => observer.disconnect())
             }}>
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
-              <Show when={usesLogicalModelSource()}>
-                <ProductButton data-testid="logical-model-refresh" disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }}>
-                  <Icon icon={RotateCw} /> Refresh
-                </ProductButton>
-              </Show>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
               <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
                 action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
@@ -821,9 +830,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 />
               </Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
-                <Show when={usesLogicalModelSource()}>
-                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
-                </Show>
                 <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
                   <Show when={logicalModelsLoading()}>
                     <SearchState kind="loading" title="Loading models" detail="Grouping variants from available sources." />
@@ -861,8 +867,13 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       ? <></> : assetPickerState(state, assetVocabulary(), assetPickerNoun(assetBrowseKind()))}
                     entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
                   />}>
-                    <ProductTextInput type="search" aria-label={message('assets.models.search')} placeholder={message('assets.models.search')} value={modelQuery()}
-                      onInput={(event) => setModelQuery(event.currentTarget.value)} />
+                    <div class="model-search-row">
+                      <SearchInput value={modelQuery()} placeholder={message('assets.models.search')} ariaLabel={message('assets.models.search')}
+                        controls={modelResultsId} describedBy="" busy={logicalModelsLoading()} variant="toolbar"
+                        onClear={() => setModelQuery('')} onInput={(event) => setModelQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+                      <ProductTextButton data-testid="logical-model-refresh" icon={RotateCw} label={message('assets.models.refresh')}
+                        disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }} />
+                    </div>
                     <ProductSelect testId="asset-model-folder" ariaLabel={message('assets.models.folder')} selectedId={modelFolder()}
                       options={[
                         { id: '', value: '', label: message('assets.models.allFolders') },
@@ -875,6 +886,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                         setInspectedModel(undefined)
                         void loadLogicalModels(assetSources() ?? [])
                       }} />
+                    <div id={modelResultsId}>
+                    <Show when={logicalModelsError()}>{(failure) => <ProductPanelMessage tone="error" message={failure()} action={
+                      <ProductTextButton label={message('common.tryAgain')} disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }} />
+                    } />}</Show>
                     <ProductModelList label={message('assets.models.title')} models={modelRows()} selected={selectedModelKeys()} inlineDetails={false}
                       onSelect={(modelId, versionId) => setInspectedModel({ modelId, versionId })}
                       onChoose={(id, versionId) => {
@@ -882,9 +897,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                         if (detail?.variant.localRef !== undefined) pickLogicalModelRef(detail.variant.localRef, detail)
                       }} />
                     <Show when={modelRows().length === 0 && !logicalModelsLoading() && !logicalModelsError() && !mountDiscoveryError()}>
-                      <SearchState kind="empty" title={modelQuery().trim() ? 'No matching models' : 'No models yet'}
-                        detail={modelQuery().trim() ? 'Try another search.' : 'No mounted models are available.'} />
+                      <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'assets.models.empty')} />
                     </Show>
+                    </div>
                   </Show>
                 </Show>
               </Show>
@@ -894,7 +909,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <div>
                   <h3>{assetMulti && assetSelection().length > 0
                     ? `${assetSelection().length} selected`
-                    : assetSelection()[0]?.name ?? 'Nothing selected'}</h3>
+                    : <Show when={assetSelection()[0]} fallback={message('assets.selection.empty.title')}>{(ref) => <FileName value={ref().name} />}</Show>}</h3>
                 </div>
                 <Show when={!assetMulti ? assetSelection()[0]?.size : undefined}>
                   {(size) => <span>{formatByteSize(size())}</span>}
@@ -954,7 +969,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   <For each={assetSelection()}>
                     {(ref, index) => (
                       <span class="asset-chip" data-testid="asset-chip">
-                        <span>{ref.name}</span>
+                        <FileName value={ref.name} />
                         <button
                           type="button"
                           class="asset-chip-remove"

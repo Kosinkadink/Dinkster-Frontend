@@ -2,7 +2,7 @@
 
 import { render } from 'solid-js/web'
 import { createSignal, onCleanup } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   asPromptId,
   coreMenuContributions,
@@ -28,11 +28,19 @@ import { canvasMenuContext, resolveNodeMenuGroups } from '../src/menu-target.js'
 import { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController } from '../src/tooltips.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
+beforeEach(() => {
+  // Immediate-dismiss checks exercise the reduced-motion path.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+  }))
+})
+
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
   setLocale('en')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -68,6 +76,48 @@ function menuFixture(saveDisabled = false) {
   ), root)
   return { root, save, keybindings, dispose }
 }
+
+it('dismisses menus immediately while retaining inert exit paint, and cancels that paint on reopen or reduced motion', async () => {
+  vi.useFakeTimers()
+  let reduced = false
+  const changes = new EventTarget()
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return reduced },
+    addEventListener: changes.addEventListener.bind(changes),
+    removeEventListener: changes.removeEventListener.bind(changes),
+  }))
+  const view = menuFixture()
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-testid="dinkster-menu-button"]')!
+    click(trigger)
+    await Promise.resolve()
+    const menu = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await Promise.resolve()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(menu.hasAttribute('inert')).toBe(true)
+    expect(menu.getAttribute('aria-hidden')).toBe('true')
+    expect(view.root.contains(menu)).toBe(true)
+    click(trigger)
+    await Promise.resolve()
+    vi.advanceTimersByTime(80)
+    const reopened = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    expect(reopened.hasAttribute('inert')).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+    click(trigger)
+    await Promise.resolve()
+    view.root.querySelector<HTMLElement>('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    reduced = true
+    changes.dispatchEvent(new Event('change'))
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
 
 function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard', label: 'Standard' }) {
   const root = document.createElement('div')
@@ -674,6 +724,36 @@ describe('cascading context menus', () => {
       .dispatchEvent(new MouseEvent('mouseenter'))
     expect(root.querySelector('[data-testid="context-submenu"]')).toBe(childPanel)
     dispose()
+  })
+
+  it('returns keyboard navigation to the parent while dismissed child paint is inert, and cancels removal on reopen', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const { root, onInvoke, dispose } = fixture()
+    try {
+      const cascade = root.querySelector<HTMLElement>('.context-menu-cascade')!
+      const key = (key: string) => cascade.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      key('ArrowRight')
+      await Promise.resolve()
+      const child = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      key('ArrowLeft')
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-0-0')
+      expect(child.hasAttribute('inert')).toBe(true)
+      expect(child.getAttribute('aria-hidden')).toBe('true')
+      key('ArrowRight')
+      vi.advanceTimersByTime(80)
+      const reopened = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      expect(reopened.hasAttribute('inert')).toBe(false)
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-1-0')
+      key('ArrowLeft')
+      key('ArrowDown')
+      key('Enter')
+      expect(onInvoke.mock.calls[0]![0]).toMatchObject({ id: 'test.root-sibling' })
+      vi.advanceTimersByTime(80)
+      expect(root.querySelector('[data-menu-depth="1"]')).toBeNull()
+    } finally {
+      dispose()
+    }
   })
 
   it('preserves an open panel node and scrollTop until its submenu path closes', async () => {

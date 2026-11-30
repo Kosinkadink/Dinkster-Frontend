@@ -310,12 +310,33 @@
   gap: 10px;
   width: min(var(--dinkster-canvas-attached-max-width), calc(100vw - 24px));
   padding: 10px 12px;
-  border: 1px solid var(--dinkster-danger-border);
+  border: 0;
   border-radius: 7px;
-  background: var(--dinkster-danger-background);
-  color: var(--dinkster-danger-foreground);
+  background: var(--dinkster-surface-quiet);
+  color: var(--dinkster-text-primary);
   box-shadow: var(--dinkster-elevation-high);
   pointer-events: auto;
+}
+
+.gesture-refusal-toast:not([data-frozen]) {
+  gap: var(--dinkster-space-8);
+  padding: var(--dinkster-space-12);
+  border-radius: var(--dinkster-radius-card);
+  font: var(--dinkster-type-body-size)/var(--dinkster-type-body-line) var(--dinkster-font-family);
+}
+.gesture-refusal-toast:not([data-frozen]) > span {
+  position: relative;
+  padding-inline-start: calc(var(--dinkster-space-16) + var(--dinkster-space-8));
+}
+.gesture-refusal-toast:not([data-frozen]) > span::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-16)) / 2);
+  width: var(--dinkster-space-16);
+  height: var(--dinkster-space-16);
+  background: var(--dinkster-warning-foreground);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4M12 17h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .gesture-refusal-toast[data-frozen] {
@@ -324,7 +345,7 @@
   width: max-content;
   max-width: calc(100vw - var(--dinkster-space-24));
   padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  border-color: var(--dinkster-border-subtle);
+  border: 1px solid var(--dinkster-border-subtle);
   background: var(--dinkster-surface-raised);
   color: var(--dinkster-text-primary);
   font: var(--dinkster-type-metadata-size)/var(--dinkster-type-metadata-line) var(--dinkster-font-family);
