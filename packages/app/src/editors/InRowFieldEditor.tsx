@@ -6,7 +6,7 @@ import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, Ca
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
-import { createTextCompletions } from './text-completions.js'
+import { createTextCompletions, type TextControl } from './text-completions.js'
 import type { RowRepresentation } from './RowFocusOverlay.js'
 import { useAppMessage } from '../locale.js'
 
@@ -42,7 +42,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(host.boundary)
   let live = true
-  let input: HTMLInputElement | undefined
+  let input: TextControl | undefined
   onCleanup(() => { live = false })
 
   // Text keeps today's suggestion list. It is part of the open field: while
@@ -205,7 +205,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // wait for the store, so the next row opens on the updated document.
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing) return
-    if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: HTMLInputElement })) return
+    if (completions?.open() === true && completions.completionKeyDown(event as KeyboardEvent & { currentTarget: TextControl })) return
     if (numeric && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Up and Down step what is typed, as the minus and plus do; Shift is ten steps.
       event.preventDefault()
@@ -235,12 +235,25 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
 
   // A number is selected. Text opened by a click has its cursor where it was
   // clicked; text opened by Tab is selected.
-  const placeCursor = (element: HTMLInputElement): void => {
+  const placeCursor = (element: TextControl): void => {
     element.focus()
     const at = inRow.caret === undefined ? null : document.caretPositionFromPoint?.(inRow.caret.x, inRow.caret.y)
     if (at !== null && at !== undefined && at.offsetNode === element) element.setSelectionRange(at.offset, at.offset)
     else if (inRow.caret !== undefined && !numeric) element.setSelectionRange(element.value.length, element.value.length)
     else element.select()
+  }
+
+  const bindControl = (element: TextControl): void => {
+    input = element
+    element.setAttribute('aria-description', spec.widgetType)
+    if (completions !== undefined) {
+      completions.anchor(element, () => element.closest<HTMLElement>('.dinkster-canvas-field-row'))
+      element.addEventListener('click', () => suggest(''))
+      element.addEventListener('keyup', (event) => {
+        if (completions.entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes((event as KeyboardEvent).key)) suggest('')
+      })
+    }
+    queueMicrotask(() => placeCursor(element))
   }
 
   const placement = createMemo(() => rowPlacement(
@@ -318,7 +331,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const blocked = props.commitError() ?? invalid()
     const line = problem() ?? automaticWarning()
     const keptNote = line === undefined ? note() : undefined
-    const result = blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
+    const lines = numeric ? 1 : draft().split(/\r\n|[\r\n]/u).length
+    const result = lines > 1 ? message('widgetSummary.lines', { count: lines })
+      : blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
     const representation = inRow.representation
     const noteLine = lookupNote()
     if (facts.length === 0 && line === undefined && keptNote === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
@@ -414,18 +429,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           suggest(value.at((input?.selectionStart ?? 0) - 1) ?? '')
         }}
         onKeyDown={onKeyDown}
-        inputRef={(element) => {
-          input = element
-          element.setAttribute('aria-description', spec.widgetType)
-          if (completions !== undefined) {
-            completions.anchor(element, () => element.closest<HTMLElement>('.dinkster-canvas-field-row'))
-            element.addEventListener('click', () => suggest(''))
-            element.addEventListener('keyup', (event) => {
-              if (completions.entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) suggest('')
-            })
-          }
-          queueMicrotask(() => placeCursor(element))
-        }}
+        {...(!numeric && /[\r\n]/u.test(initialText) ? { textareaRef: bindControl } : { inputRef: bindControl })}
         inputLabel={ed.label}
         {...(automatic !== undefined ? { placeholder: automaticText()! }
           : typeof spec.options['placeholder'] === 'string' ? { placeholder: spec.options['placeholder'] } : {})}

@@ -1,5 +1,5 @@
 import { splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel } from '@dinkster/ui'
+import { ProductActionLabel, useProductSpellcheck } from '@dinkster/ui'
 
 export type ProductButtonVariant = 'primary' | 'secondary' | 'accent' | 'danger' | 'ghost'
 export type ProductControlSize = 'control' | 'compact'
@@ -48,10 +48,11 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
   readonly invalid?: boolean
 }) {
   const [local, textarea] = splitProps(props, ['class', 'invalid'])
+  const spellcheck = useProductSpellcheck()
   return (
     <textarea
       {...textarea}
-      spellcheck={textarea.spellcheck ?? true}
+      spellcheck={spellcheck() && (textarea.spellcheck ?? true)}
       class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
       aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
     />

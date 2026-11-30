@@ -241,9 +241,8 @@ import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persis
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 import type { CanvasLens } from './data-lens.js'
-import { registerLocaleSetting } from './locale.js'
+import { registerAppSettings } from './app-settings.js'
 import { runClock } from './execution-activity.js'
-import { registerThemeSetting } from './theme.js'
 import { ModelDownloadsController, type ModelDownloadState, type ModelDownloadTask } from './model-downloads.js'
 import {
   assetGuessCandidateToRef,
@@ -278,7 +277,6 @@ import { resolveNodeOccurrence } from './problem-display.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
-import { registerAutomaticFixSettings } from './automatic-fixes.js'
 import { createActionHost, type ButtonPlace } from './button-presses.js'
 import { ProblemFixes, problemFixKey } from './problem-fixes.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
@@ -2690,7 +2688,7 @@ export class AppState {
   /** Shared registration points used by core UI and extension packs alike. */
   readonly settings = new SettingsRegistry(globalThis.localStorage, scopedStorageKey(SETTINGS_STORAGE_KEY))
   readonly commands = new CommandRegistry()
-  readonly keybindings = new KeybindingRegistry(this.settings)
+  readonly keybindings = new KeybindingRegistry(this.settings, this.commands)
   readonly hostUiContributions = new HostUiContributionRegistry()
   /**
    * The open modal panel id ('' = none). Session-only view state,
@@ -3418,122 +3416,7 @@ export class AppState {
     )
     ;(this.workspaceEvents as WorkspaceEventChannel & { unref?: () => void } | undefined)?.unref?.()
     this.workspaceEvents?.addEventListener('message', this.receiveWorkspaceEvent)
-    this.settings.register({ id: 'canvas.grid.visible', get name() { return t('settings.canvas.grid.visible') }, type: 'boolean', defaultValue: true })
-    this.settings.register({
-      id: 'canvas.detailMode',
-      get name() { return t('settings.canvas.detailMinPercent.name') },
-      get description() { return t('settings.canvas.detailMode.description') },
-      type: 'combo',
-      defaultValue: 'automatic',
-      get options() { return [
-        { value: 'automatic', label: t('settings.canvas.detailMode.automatic') },
-        { value: 'fixed', label: t('settings.canvas.detailMode.fixed') },
-      ] },
-    })
-    this.settings.register({
-      id: 'canvas.detailMinPercent',
-      get name() { return t('settings.canvas.detailMinPercent.fixedName') },
-      get description() { return t('settings.canvas.detailMinPercent.description') },
-      type: 'number',
-      defaultValue: defaultTokens.detailMinScale * 100,
-      min: 10,
-      max: 75,
-      step: 1,
-    })
-    registerLocaleSetting(this.settings)
-    registerThemeSetting(this.settings)
-    this.settings.register({
-      id: 'diagnostics.frameRate',
-      get name() { return t('settings.diagnostics.frameRate.name') },
-      get description() { return t('settings.diagnostics.frameRate.description') },
-      type: 'boolean',
-      defaultValue: false,
-    })
-    registerAutomaticFixSettings(this.settings)
-    this.settings.register({ id: 'canvas.bookmarkTransitions', get name() { return t('settings.canvas.bookmarkTransitions') }, type: 'boolean', defaultValue: true })
-    this.settings.register({
-      id: 'canvas.smoothWheelZoom',
-      get name() { return t('settings.canvas.smoothWheelZoom.name') },
-      get description() { return t('settings.canvas.smoothWheelZoom.description') },
-      type: 'boolean',
-      defaultValue: true,
-    })
-    this.settings.register({
-      id: 'canvas.scrollBehavior',
-      get name() { return t('settings.canvas.scrollBehavior.name') },
-      type: 'combo',
-      defaultValue: 'zoom',
-      get description() { return t('settings.canvas.scrollBehavior.description') },
-      get options() {
-        return [
-          { value: 'zoom', label: t('settings.canvas.scrollBehavior.option.zoom') },
-          { value: 'pan', label: t('settings.canvas.scrollBehavior.option.pan') },
-        ]
-      },
-    })
-    this.settings.register({ id: 'canvas.minimap.visible', get name() { return t('settings.canvas.minimap.visible') }, type: 'boolean', defaultValue: true })
-    this.settings.register({
-      id: 'canvas.minimap.size',
-      get name() { return t('settings.canvas.minimap.size') },
-      type: 'combo',
-      defaultValue: 'small',
-      get options() {
-        return [
-          { value: 'small', label: t('settings.canvas.minimap.size.small') },
-          { value: 'medium', label: t('settings.canvas.minimap.size.medium') },
-          { value: 'large', label: t('settings.canvas.minimap.size.large') },
-        ]
-      },
-    })
-    this.settings.register({ id: 'canvas.minimap.nodes', get name() { return t('settings.canvas.minimap.nodes') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.noodles', get name() { return t('settings.canvas.minimap.noodles') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.groups', get name() { return t('settings.canvas.minimap.groups') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.errors', get name() { return t('settings.canvas.minimap.errors') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'canvas.minimap.bookmarks', get name() { return t('settings.canvas.minimap.bookmarks') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'features.namedNets.enabled', get name() { return t('settings.features.namedNets') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'features.seedController.enabled', get name() { return t('settings.features.seedController') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'features.appView.enabled', get name() { return t('settings.features.appView') }, type: 'boolean', defaultValue: false })
-    this.settings.register({ id: 'features.board.enabled', get name() { return t('settings.features.board') }, type: 'boolean', defaultValue: true })
-    this.settings.register({ id: 'tooltips.delayMs', get name() { return t('settings.tooltips.delayMs') }, type: 'number', defaultValue: 500, min: 0, max: 5000, step: 50 })
-    this.settings.register({
-      id: 'execution.previews',
-      get name() { return t('settings.execution.previews.name') },
-      type: 'combo',
-      // Off by default: previews cost compute/VRAM on every sampling step,
-      // so they are opt-in globally (workflow/node overrides still apply).
-      defaultValue: 'off',
-      get description() { return t('settings.execution.previews.description') },
-      get options() {
-        return [
-          { value: 'off', label: t('settings.execution.previews.option.off') },
-          { value: 'cheap', label: t('settings.execution.previews.option.cheap') },
-          { value: 'quality', label: t('settings.execution.previews.option.quality') },
-          { value: 'auto', label: t('settings.execution.previews.option.auto') },
-        ]
-      },
-    })
-    this.settings.register({
-      id: 'execution.mirrorPreviews',
-      get name() { return t('settings.execution.mirrorPreviews.name') },
-      type: 'boolean',
-      defaultValue: true,
-      get description() { return t('settings.execution.mirrorPreviews.description') },
-    })
-    this.settings.register({
-      id: 'execution.previewAnimation',
-      get name() { return t('settings.execution.previewAnimation.name') },
-      type: 'combo',
-      defaultValue: 'ring',
-      get description() { return t('settings.execution.previewAnimation.description') },
-      get options() {
-        return [
-          { value: 'ring', label: t('settings.execution.previewAnimation.option.ring') },
-          { value: 'encoded', label: t('settings.execution.previewAnimation.option.encoded') },
-        ]
-      },
-    })
-    // After the core settings above, so `shell.layout.*` registers last and
-    // the settings dialog keeps opening on the canvas category.
+    registerAppSettings(this.settings)
     this.shell = new ShellLayout(this.settings)
     this.dock = new DockLayout(this.settings, () =>
       this.panels.all().map(({ id, placement, allowedPlacements, order }) =>
@@ -3556,9 +3439,9 @@ export class AppState {
       if (id !== '' && this.panels.placementOf(id) !== 'modal') this.modalPanel.set('')
     })
     const activeTabNow = () => this.activeTab()
-    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean) => {
+    const register = (id: string, labelKey: string, combo: string, run: () => void, enabled?: () => boolean, additionalCombos?: readonly string[]) => {
       this.frontendDoors.command(id, { get label() { return t(labelKey) }, run, ...(enabled ? { enabled } : {}) })
-      this.keybindings.register({ command: id, combo })
+      this.keybindings.register({ command: id, combo, ...(additionalCombos ? { additionalCombos } : {}) })
     }
     register('workflow.queue', 'command.workflow.queue', 'Ctrl+Enter', () => { const tab = activeTabNow(); if (tab) void this.queue(tab) })
     this.frontendDoors.command('workflow.cancel', {
@@ -3603,14 +3486,12 @@ export class AppState {
       },
     })
     register('edit.selectAll', 'command.edit.selectAll', 'Ctrl+A', () => this.canvasBridge.get()?.selectAll(), () => this.canvasBridge.get() !== undefined)
-    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
-    register('edit.deleteBackspace', 'command.edit.deleteBackspace', 'Backspace', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined)
+    register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined, ['Backspace'])
     register('edit.undo', 'command.edit.undo', 'Ctrl+Z', () => {
       const tab = activeTabNow()
       if (tab?.store.undo()) reconcileGraphNavigation(tab)
     }, () => activeTabNow()?.store.canUndo === true)
-    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
-    register('edit.redoLegacy', 'command.edit.redoLegacy', 'Ctrl+Y', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true)
+    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true, ['Ctrl+Y'])
     register('node.bypass', 'command.node.bypass', 'Ctrl+B', () => this.canvasBridge.get()?.setSelectedMode('bypassed'), () => this.canvasBridge.get() !== undefined)
     register('node.mute', 'command.node.mute', 'Ctrl+M', () => this.canvasBridge.get()?.setSelectedMode('muted'), () => this.canvasBridge.get() !== undefined)
     register('node.minimize', 'command.node.minimize', 'Alt+C', () => this.canvasBridge.get()?.toggleSelectedCollapsed(), () => this.canvasBridge.get() !== undefined)

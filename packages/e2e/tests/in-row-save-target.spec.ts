@@ -19,7 +19,7 @@ type Mounts = (route: Route) => Promise<void> | void
  * with the name ComfyUI as their default. A Source node can wire a target
  * into the Save image node.
  */
-async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean } = {}): Promise<void> {
+async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean; suffix?: string | null } = {}): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 2, epoch: 1, dinkster: { version: 'save-target-fixture', schemaWire: 2 }, nodes: {},
   } }))
@@ -27,11 +27,11 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async (wired) => {
+  await page.evaluate(async ({ wired, suffix }) => {
     const target = (optional: boolean) => ({
       kind: 'input', id: 'target', type: { kind: 'concrete', name: 'dinkster.save_target' }, optional,
       ...(optional ? {} : { tooltip: 'Where the saved images are written.' }),
-      widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, default: { prefix: 'ComfyUI' } },
+      widget: { widgetType: 'SAVE_TARGET', options: suffix === null ? {} : { suffix }, default: { prefix: 'ComfyUI' } },
     })
     const image = { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }
     window.__dinksterTest!.app.registerSchemas([
@@ -53,7 +53,7 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
       } } } },
     } as never, 'Save targets')
     window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
-  }, options.wired === true)
+  }, { wired: options.wired === true, suffix: options.suffix === undefined ? '.png' : options.suffix })
 }
 
 async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
@@ -95,6 +95,82 @@ async function pickMount(page: Page, id: string): Promise<void> {
   await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
 }
 
+test('mounted Save Name help uses complete sentences with and without a declared ending in each language', async ({ page }) => {
+  for (const suffix of [null, '', '   ', '.png']) {
+    await openTargets(page, undefined, { suffix })
+    for (const locale of ['en', 'zh']) {
+      await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+      const expected = locale === 'en'
+        ? `A number and ${suffix === '.png' ? '.png' : 'the file type'} are added to the name. Use / for a sub-folder.`
+        : suffix === '.png'
+          ? '\u540d\u79f0\u540e\u4f1a\u81ea\u52a8\u6dfb\u52a0\u7f16\u53f7\u548c .png\u3002\u4f7f\u7528 / \u521b\u5efa\u5b50\u6587\u4ef6\u5939\u3002'
+          : '\u540d\u79f0\u540e\u4f1a\u81ea\u52a8\u6dfb\u52a0\u7f16\u53f7\u548c\u6587\u4ef6\u7c7b\u578b\u3002\u4f7f\u7528 / \u521b\u5efa\u5b50\u6587\u4ef6\u5939\u3002'
+      const point = await rowPoint(page, 'save', 'target')
+      await page.mouse.click(point.x, point.y)
+      const name = box(page).locator('.dinkster-canvas-target-name')
+      await expect(name).toHaveAttribute('data-tooltip-label', `Where the saved images are written.\n\n${expected}`)
+      await name.hover()
+      await expect(page.getByRole('tooltip')).toContainText(expected)
+      expect(await page.getByRole('tooltip').innerText()).not.toMatch(/ and \.(?:\s|$)|and\s*$/)
+      await page.mouse.click(point.x, point.y)
+      await expect(box(page)).toHaveCount(0)
+      await page.mouse.move(point.x, point.y)
+      await expect(page.getByRole('tooltip')).toContainText(expected)
+      expect(await page.getByRole('tooltip').innerText()).not.toMatch(/ and \.(?:\s|$)|and\s*$/)
+      await page.mouse.move(900, 700)
+    }
+  }
+})
+
+test('a closed mapped destination hover reads the full open-row destination before unchanged Name help in both languages', async ({ page }, testInfo) => {
+  await openTargets(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.registerSchemas([{
+      type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'destination', optional: true, type: { kind: 'concrete', name: 'MOUNT' }, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { kind: 'input', id: 'filename', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: {}, default: 'pictures/portraits/final-session' } },
+        { kind: 'editor', id: 'save', widget: { widgetType: 'SAVE_TARGET', options: { suffix: '.png' }, writes: { mount: 'destination', name: 'filename' } } },
+      ],
+    }] as never)
+    const doc = app.activeTab()!.store.doc
+    await app.openDocument({ ...doc, lineage: 'mapped-destination-hover', graphs: { g0: {
+      ...doc.graphs.g0, nodes: { save: { id: 'save', type: 'MappedSave', values: {} } },
+    } } } as never, 'Save destination')
+    window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
+  })
+  for (const locale of ['en', 'zh']) {
+    await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+    for (const picked of [null, 'archive']) {
+      await page.evaluate((value) => {
+        const app = window.__dinksterTest!.app
+        app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'destination', value } })
+      }, picked)
+      const point = await rowPoint(page, 'save', 'save')
+      await page.mouse.click(point.x, point.y)
+      const name = box(page).locator('.dinkster-canvas-target-name')
+      await expect(box(page).locator('.dinkster-canvas-target-choice')).toHaveAttribute('data-state', 'ready')
+      const help = await name.getAttribute('data-tooltip-label') ?? await name.getAttribute('title')
+      expect(help).toBeTruthy()
+      await expect(box(page).locator('input')).toHaveValue('pictures/portraits/final-session')
+      await page.mouse.click(point.x, point.y)
+      await expect(box(page)).toHaveCount(0)
+      await page.mouse.move(900, 700)
+      await page.mouse.move(point.x, point.y)
+      const tooltip = page.getByRole('tooltip')
+      await expect(tooltip).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath(`destination-${locale}-${picked ?? 'default'}.png`) })
+      await expect.soft(tooltip.locator('.app-tooltip-line')).toHaveText([
+        `${picked ?? 'output'}/pictures/portraits/final-session`,
+        ...help!.split('\n\n'),
+      ])
+      await page.mouse.move(900, 700)
+    }
+  }
+})
+
 test('an unfolded Save target draft stays in its document when an equal target opens in another tab', async ({ page }) => {
   await openTargets(page)
   await page.evaluate(async () => {
@@ -131,7 +207,7 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
   for (const [how, leave, expected] of leaves) {
     await openRow(page)
     await expect(prefix(page)).toBeFocused()
-    await expect(box(page).locator('.dinkster-canvas-target-name')).toHaveAttribute('title', 'Where the saved images are written.\n\nSubfolders and filename stem only. The writer adds numbering and .png.')
+    await expect(box(page).locator('.dinkster-canvas-target-name')).toHaveAttribute('data-tooltip-label', 'Where the saved images are written.\n\nA number and .png are added to the name. Use / for a sub-folder.')
     await pickMount(page, 'archive')
     await prefix(page).fill(expected.prefix)
     if (how === 'Enter') await page.screenshot({ path: testInfo.outputPath('changed.png') })
@@ -230,7 +306,7 @@ test('a name that cannot be used is not stored and the earlier target stays', as
     await openRow(page)
     await prefix(page).fill(bad)
     await expect(prefix(page), bad).toHaveAttribute('aria-invalid', 'true')
-    await expect(box(page), bad).toContainText('Enter a relative prefix with no empty, dot or parent segments and no backslashes.')
+    await expect(box(page), bad).toContainText('Use / between folders. A name cannot contain a backslash, ".." or an empty folder name.')
     await page.keyboard.press('Enter')
     await expect(prefix(page), bad).toHaveValue(bad)
     expect(await target(page), bad).toEqual({ mount: 'output', prefix: 'renders/portrait' })

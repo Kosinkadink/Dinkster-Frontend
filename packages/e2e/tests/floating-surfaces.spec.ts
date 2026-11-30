@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestInfo } from '@playwright/test'
 import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseOption } from '../choices.js'
 
 const proofDir = process.env['DINKSTER_FLOATING_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -165,13 +166,13 @@ test('menus and selects share contained semantic chrome, and a choice row list s
     const settings = page.getByRole('region', { name: 'Settings', exact: true })
     await settings.getByRole('link', { name: 'Packs', exact: true }).click()
     const select = settings.getByRole('combobox', { name: 'Floating surface choice', exact: true })
-    await select.focus()
-    await select.selectOption('14')
-    await expect(select).toHaveValue('14')
+    const optionLabel = 'Option 14 with a deliberately long label that must remain inside its floating surface'
+    await chooseOption(select, optionLabel)
+    await expect(select).toHaveText(optionLabel)
     expect(await page.evaluate(() => window.__dinksterTest!.app.settings.get('proof.floating-surface'))).toBe('14')
     await expectContained(page, select, false)
     await expect(select).toBeFocused()
-    await capture(page, testInfo, `${viewport.name}-native-select`)
+    await capture(page, testInfo, `${viewport.name}-settings-select`)
     await expect(settings).toBeVisible()
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
     await page.getByRole('tab', { name: /^Floating surfaces/ }).click()

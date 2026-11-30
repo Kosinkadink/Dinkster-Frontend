@@ -97,6 +97,30 @@ afterEach(() => {
 })
 
 describe('SettingsDialog search', () => {
+  it('omits unavailable pages and leaves a page when its engine disappears', async () => {
+    const settings = isolatedSettings()
+    settings.register({ id: 'dinkster.theme', name: 'Theme', type: 'boolean', defaultValue: false })
+    const connection = new DinksterConnection({ id: asConnectionId('settings-engine'), baseUrl: '', clientId: 'settings-test' })
+    const [running, setRunning] = createSignal(false)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
+      keybindings={new KeybindingRegistry(settings)}
+      storageConnection={running() ? connection : undefined} />, root)
+    expect(root.querySelector('a[href="#storage"]')).toBeNull()
+    expect(root.querySelector('a[href="#engine"]')).toBeNull()
+    setRunning(true)
+    await Promise.resolve()
+    root.querySelector<HTMLAnchorElement>('a[href="#storage"]')!.click()
+    expect(root.querySelector('a[href="#storage"]')?.getAttribute('aria-current')).toBe('page')
+    setRunning(false)
+    await Promise.resolve()
+    expect(root.querySelector('a[href="#storage"]')).toBeNull()
+    expect(root.querySelector('a[href="#general"]')?.getAttribute('aria-current')).toBe('page')
+    expect(root.querySelector('[data-setting-id="dinkster.theme"]')).not.toBeNull()
+    unmount()
+  })
+
   it('persists personal fix choices independently and keeps the existing upgrade preference', async () => {
     const data = new Map([[SETTINGS_STORAGE_KEY, JSON.stringify({ v: 1, values: { 'execution.reviewUpgrades': true } })]])
     const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value) } }

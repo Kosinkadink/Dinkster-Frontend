@@ -40,5 +40,5 @@ export function FolderPath(props: { readonly value: string }) {
     onCleanup(() => observer.disconnect())
   })
   createEffect(() => { props.value; queueMicrotask(measure) })
-  return <code ref={path} class="storage-folder-path" title={props.value} dir="ltr">{visible()}</code>
+  return <code ref={path} class="storage-folder-path" data-tooltip-label={props.value} data-tooltip-visible-label dir="ltr">{visible()}</code>
 }

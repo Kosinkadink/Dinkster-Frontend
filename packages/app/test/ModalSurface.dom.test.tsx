@@ -268,6 +268,10 @@ describe('ModalSurface', () => {
     })
     dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }))
     expect(mounted.close).not.toHaveBeenCalled()
+    const menuAction = document.createElement('button')
+    dialog.append(menuAction)
+    menuAction.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20 }))
+    expect(mounted.close).not.toHaveBeenCalled()
     const backdrop = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
     expect(dialog.dispatchEvent(backdrop)).toBe(false)
     expect(backdrop.defaultPrevented).toBe(true)
@@ -483,7 +487,7 @@ describe('ASSET widget modal integration', () => {
         if (scenario === 'live') {
           await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n1!.values.asset).toEqual(ref))
         } else {
-          expect(root.querySelector('.asset-error')?.textContent)
+          expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
             .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(tab.store.doc).toEqual(before)
         }
@@ -984,7 +988,7 @@ describe('ASSET widget modal integration', () => {
     const incompatible = new File([new Uint8Array([1, 2, 3])], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [incompatible] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadLatentAsset).not.toHaveBeenCalled()
     expect(dispatchEditTo).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
@@ -1150,14 +1154,14 @@ describe('ASSET widget modal integration', () => {
     const image = new File(['image'], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [image] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
     const oversized = new File(['video'], 'too-large.webm', { type: 'video/webm' })
     Object.defineProperty(oversized, 'size', { configurable: true, value: 1024 * 1024 * 1024 + 1 })
     Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('File exceeds the 1 GB upload limit'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('File exceeds the 1 GB upload limit'))
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
     const file = new File(['webm bytes'], 'large.webm', { type: 'video/webm' })

@@ -1,7 +1,7 @@
 /* -- multi-backend chrome ------------------------------------------------ */
 
 .tab-target {
-  font-size: 12px;
+  font-size: var(--dinkster-type-canvas-size);
   margin-right: 8px;
 }
 

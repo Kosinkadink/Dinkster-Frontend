@@ -13,6 +13,7 @@ import {
 import { Dynamic, Portal } from 'solid-js/web'
 import { ArrowDown, ArrowUp, ChevronDown, Dice5, Lock, Minus, Plus } from 'lucide-solid'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
+import { ProductTextArea } from './controls.js'
 
 /** A box in screen pixels. */
 export interface CanvasBox {
@@ -453,6 +454,8 @@ export function CanvasRowField(
     onInput: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
     inputRef?: (element: HTMLInputElement) => void
+    /** Use a one-row textarea to retain and navigate stored line breaks. */
+    textareaRef?: (element: HTMLTextAreaElement) => void
     inputLabel: string
     placeholder?: string
     /** A number gets the minus and plus steppers. */
@@ -465,6 +468,33 @@ export function CanvasRowField(
 ) {
   let fill: HTMLDivElement | undefined
   const flat = () => props.look === 'flat-title'
+  const control = untrack(() => props.textareaRef === undefined ? (
+    <input
+      ref={props.inputRef}
+      class="dinkster-canvas-field-input"
+      type="text"
+      value={props.value}
+      aria-label={props.inputLabel}
+      placeholder={props.placeholder}
+      autocomplete="off"
+      spellcheck={false}
+      onInput={(event) => props.onInput(event.currentTarget.value)}
+      onKeyDown={(event) => props.onKeyDown?.(event)}
+    />
+  ) : (
+    <ProductTextArea
+      ref={(element) => props.textareaRef?.(element)}
+      density="canvas"
+      rows={1}
+      wrap="off"
+      value={props.value}
+      aria-label={props.inputLabel}
+      placeholder={props.placeholder}
+      spellcheck={false}
+      onInput={(event) => props.onInput(event.currentTarget.value)}
+      onKeyDown={(event) => props.onKeyDown?.(event)}
+    />
+  ))
   // In the flat-title look the open field is its row's field grown by one
   // pixel on every side, so the fill spans the row's field inside that.
   createEffect(() => {
@@ -530,18 +560,7 @@ export function CanvasRowField(
       <Show when={props.mark}>
         <span class="dinkster-canvas-field-mark">{props.mark}</span>
       </Show>
-      <input
-        ref={props.inputRef}
-        class="dinkster-canvas-field-input"
-        type="text"
-        value={props.value}
-        aria-label={props.inputLabel}
-        placeholder={props.placeholder}
-        autocomplete="off"
-        spellcheck={false}
-        onInput={(event) => props.onInput(event.currentTarget.value)}
-        onKeyDown={(event) => props.onKeyDown?.(event)}
-      />
+      {control}
       <Show when={props.onStep}>
         {(step) => (
           <button

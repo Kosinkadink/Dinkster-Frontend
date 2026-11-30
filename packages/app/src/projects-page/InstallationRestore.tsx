@@ -98,7 +98,7 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     }
   })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(target: { readonly operation: 'restore' | 'remove'; readonly planId: string } | {
+  async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | {
     readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
   } | {
     readonly operation: 'move'; readonly root: string; readonly destination: string

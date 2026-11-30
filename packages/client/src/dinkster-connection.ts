@@ -4497,6 +4497,8 @@ export class DinksterConnection {
   private acceptAccountStatus(payload: unknown, generation: number): AccountStatus {
     if (generation !== this.accountRequestGeneration) throw new DOMException('Account request superseded', 'AbortError')
     const status = decodeAccountStatus(payload)
+    // The first status identifies the current account; it does not change it.
+    if (this.principalRevision === undefined) this.principalRevision = status.principalRevision
     if (status.principalRevision !== undefined && status.principalRevision !== this.principalRevision) {
       const reconnect = this.status.get() !== 'disconnected'
       this.principalRevision = status.principalRevision
