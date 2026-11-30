@@ -108,6 +108,9 @@ export function watchSharedClasses(
     'setAttributeNodeNS',
     'getAttributeNode',
     'getAttributeNodeNS',
+    'removeAttribute',
+    'removeAttributeNS',
+    'removeAttributeNode',
   ] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(
       Element.prototype,
@@ -146,6 +149,23 @@ export function watchSharedClasses(
     restore.push(() => {
       Object.defineProperty(prototype, method, descriptor)
     })
+  }
+  for (const method of ['write', 'writeln'] as const) {
+    if (typeof doc[method] !== 'function') continue
+    let prototype = Object.getPrototypeOf(doc)
+    while (!Object.hasOwn(prototype, method))
+      prototype = Object.getPrototypeOf(prototype)
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, method)!
+    Object.defineProperty(prototype, method, {
+      ...descriptor,
+      value: function (this: Document, ...args: string[]) {
+        observe(this)
+        const result = Reflect.apply(descriptor.value, this, args)
+        scan(this)
+        return result
+      },
+    })
+    restore.push(() => Object.defineProperty(prototype, method, descriptor))
   }
   const cloneNode = Node.prototype.cloneNode
   Node.prototype.cloneNode = function (deep?: boolean) {

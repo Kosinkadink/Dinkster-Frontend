@@ -29,11 +29,18 @@ it('rejects indirect undeclared classes even when detached and cleared before ch
   const fragmentChild = fragment.firstElementChild!
   Reflect.set(fragmentChild, 'className', 'verifier-fragment-undeclared')
   fragmentChild.removeAttribute('class')
+  doc.open()
+  doc.write(
+    '<template><div class="verifier-written-undeclared"></div></template>',
+  )
+  doc.close()
+  doc.querySelector('template')!.innerHTML = ''
   expect(classes.flush()).toEqual([
     'Class verifier-undeclared is not in the shared stylesheet',
     'Class verifier-reflect-undeclared is not in the shared stylesheet',
     'Class verifier-destructured-undeclared is not in the shared stylesheet',
     'Class verifier-template-undeclared is not in the shared stylesheet',
     'Class verifier-fragment-undeclared is not in the shared stylesheet',
+    'Class verifier-written-undeclared is not in the shared stylesheet',
   ])
 })
