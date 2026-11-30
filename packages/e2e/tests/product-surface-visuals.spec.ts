@@ -1370,6 +1370,7 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
   await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
   mode = 'settings-error'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -1389,7 +1390,7 @@ test('Templates page presents loading error retry and empty search states', asyn
     connection.ingest({ type: 'mounts_changed' })
   })
   await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
-  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toBeVisible()
+  await expect(gallery.getByText('No templates yet. Packs you add can bring their own.', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
   mode = 'empty'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()

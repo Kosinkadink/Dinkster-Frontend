@@ -1,10 +1,12 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountLocations, MountSettings } from '@dinkster/client'
-import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
+import { ProductCheckbox, ProductTextInput } from './ProductControls.js'
+import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import type { UploadDestinationChoice } from './upload-destination.js'
+import { pageLoadFailure } from './request-failure.js'
 
 export function UploadDestination(props: {
   readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchMountLocations' | 'onMountsChanged'>
@@ -17,18 +19,18 @@ export function UploadDestination(props: {
   const id = createUniqueId()
   const [settings, setSettings] = createSignal<MountSettings>()
   const [locations, setLocations] = createSignal<MountLocations>()
-  const [error, setError] = createSignal('')
+  const [error, setError] = createSignal<PageLoadError>()
   let generation = 0
   const load = async (): Promise<void> => {
     const request = ++generation
-    setError('')
+    setError(undefined)
     try {
       const [next, paths] = await Promise.all([props.connection.fetchMountSettings(), props.connection.fetchMountLocations()])
       if (request !== generation) return
       setSettings(next)
       setLocations(paths)
-    } catch {
-      if (request === generation) { setSettings(undefined); setLocations(undefined); setError(message('uploadDestination.unavailable')) }
+    } catch (cause) {
+      if (request === generation) setError(pageLoadFailure(cause, message('request.storageLoadFailed')))
     }
   }
   createEffect(() => {
@@ -68,6 +70,7 @@ export function UploadDestination(props: {
     <Show when={locations() && !props.value.mount && !selected()}><ProductNotice tone="warning">{message('uploadDestination.defaultUnavailable')}</ProductNotice></Show>
     <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('uploadDestination.restart')}</ProductNotice></Show>
     <Show when={unavailable()}><ProductNotice tone="error">{message('uploadDestination.missing', { mount: props.value.mount! })}</ProductNotice></Show>
-    <Show when={error()}><ProductNotice tone="warning">{error()} <ProductButton type="button" disabled={props.disabled} onClick={() => void load()}>{message('projectFolders.refresh')}</ProductButton></ProductNotice></Show>
+    <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
   </section>
 }

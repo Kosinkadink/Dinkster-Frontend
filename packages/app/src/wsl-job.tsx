@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show, untrack, type Signal } from 'solid-js'
-import { ProductButton, ProductErrorBanner, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterDesktopBridge, WslJob } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
@@ -112,15 +112,12 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const message = useAppMessage()
   const [notification, setNotification] = createSignal<{ message: string }>()
   const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
-  const [dismissed, setDismissed] = createSignal(false)
-  createEffect(() => { if (!control.failedRead()) setDismissed(false) })
   return <div class="dinkster-stack">
     <Show when={!control.busy() || control.failedRead() && !control.job()}><ProductTextButton label={message('wsl.copyModels')} disabled={props.disabled || control.failedRead()}
       onClick={() => { void control.start() }} /></Show>
     <WslJobProgress control={control} />
-    <Show when={control.failedRead() && !dismissed()}><ProductErrorBanner onDismiss={() => setDismissed(true)}>{message('wsl.copyReadFailed')}
-      <Show when={control.job()}><ProductTextButton label={message('setup.retry')} onClick={control.retry} /></Show>
-    </ProductErrorBanner></Show>
+    <Show when={control.failedRead()}><ProductPanelMessage tone="error" message={message('wsl.copyReadFailed')}
+      action={control.job() ? <ProductTextButton label={message('common.tryAgain')} onClick={control.retry} /> : undefined} /></Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

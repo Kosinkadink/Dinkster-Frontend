@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
 import { windowBarPlatform } from './ShellChrome.js'
@@ -29,7 +29,6 @@ export function SetupForm(props: {
   const [wslRoot, setWslRoot] = createSignal<string>()
   const [hostChanging, setHostChanging] = createSignal(false)
   const [hostError, setHostError] = createSignal(false)
-  const [hostErrorDismissed, setHostErrorDismissed] = createSignal(false)
   let windowsQuery: SetupQuery = {}
   let wslId: string | undefined
   let disposed = false
@@ -61,7 +60,6 @@ export function SetupForm(props: {
     setHost('wsl')
     void checkWsl()
   }
-  createEffect(() => { if (!hostError() && !preparation.failedRead()) setHostErrorDismissed(false) })
   const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
   const isWsl = () => host() === 'wsl' || wslSetupJob()
   const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)
@@ -220,12 +218,12 @@ export function SetupForm(props: {
               </Show>
             </Show>
             <WslJobProgress control={preparation} />
-            <Show when={!hostErrorDismissed() && (hostError() || preparation.failedRead())}><ProductErrorBanner onDismiss={() => setHostErrorDismissed(true)}>{message('wsl.readFailed')}
-              <ProductTextButton label={message('setup.retry')} disabled={hostChanging()} onClick={() => {
+            <Show when={hostError() || preparation.failedRead()}><ProductPanelMessage tone="error" message={message('wsl.readFailed')} action={
+              <ProductTextButton label={message('common.tryAgain')} disabled={hostChanging()} onClick={() => {
                 if (preparation.failedRead() && preparation.job()) preparation.retry()
                 else void checkWsl()
               }} />
-            </ProductErrorBanner></Show>
+            } /></Show>
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive">{(attributes) =>

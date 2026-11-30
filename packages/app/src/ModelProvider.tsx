@@ -1,8 +1,9 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { X } from 'lucide-solid'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-import { ProductButton, ProductField, ProductIconButton, ProductLink, ProductNotice, ProductTextInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductField, ProductIconButton, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'>
@@ -16,6 +17,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   const [token, setToken] = createSignal('')
   const [forgetting, setForgetting] = createSignal(false)
   const [error, setError] = createSignal(false)
+  const [loadError, setLoadError] = createSignal<PageLoadError>()
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let active: ModelProviderSignIn | undefined
@@ -39,6 +41,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
         active = undefined
         setFlow(undefined)
         setStatus(next)
+        setLoadError(undefined)
         props.onChanged?.()
       } catch {
         if (owner === generation && active === current) { stop(); setError(true) }
@@ -53,21 +56,29 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const owner = generation
     connection = next
     setStatus(undefined); setToken(''); setFlow(undefined); setBusy(true); setError(false); setFallback(false); setForgetting(false)
-    untrack(() => { void next.fetchModelProvider().then((value) => { if (owner === generation) setStatus(value) }).catch(() => { if (owner === generation) setError(true) }).finally(() => { if (owner === generation) setBusy(false) }) })
+    setLoadError(undefined)
+    untrack(() => { void next.fetchModelProvider().then((value) => { if (owner === generation) setStatus(value) }).catch((cause: unknown) => { if (owner === generation) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed'))) }).finally(() => { if (owner === generation) setBusy(false) }) })
     onCleanup(() => { generation++; stop(); setToken('') })
   })
-  const perform = async (action: () => Promise<ModelProviderStatus>) => {
+  const perform = async (action: () => Promise<ModelProviderStatus>, reading = false) => {
     if (busy() || active) return
     const owner = generation
     setBusy(true); setError(false)
+    if (reading) setLoadError(undefined)
     try {
       const value = await action()
       if (owner !== generation) return
+      setLoadError(undefined)
       setStatus(value); setForgetting(false); setFallback(false); props.onChanged?.()
-    } catch { if (owner === generation) setError(true) }
+    } catch (cause) {
+      if (owner === generation) {
+        if (reading) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
+        else setError(true)
+      }
+    }
     finally { if (owner === generation) setBusy(false) }
   }
-  const refresh = () => { void perform(() => connection.fetchModelProvider()) }
+  const refresh = () => { void perform(() => connection.fetchModelProvider(), true) }
   const signIn = async () => {
     if (busy() || active) return
     const owner = generation
@@ -102,6 +113,8 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   }
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
+    <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={refresh} /> : undefined} />}</Show>
     <Show when={error()}><ProductNotice tone="error">{message('modelProvider.error')} <ProductIconButton icon={X} label={message('modelProvider.dismiss')} onClick={() => setError(false)} /></ProductNotice></Show>
     <ProductNotice tone="info">{message('modelProvider.privacy')}</ProductNotice>
     <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
