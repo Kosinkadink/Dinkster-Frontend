@@ -4,6 +4,7 @@
  * what a formula may name in a scope, how a shared row is placed under an
  * option, and the checks a declaration passes when it loads.
  */
+import { decodeStep } from '../actions/steps.js'
 import { Formula, FormulaRefused, FormulaTable, type FormulaNameKind, type FormulaScalar, type FormulaScope, type FormulaTableValue } from '../mirror/formula.js'
 import {
   isFormulaSpec,
@@ -16,6 +17,7 @@ import {
   type NodeSchema,
   type OptionRow,
   type StateSpec,
+  type StepSpec,
   type TypeChoiceSpec,
   type TypeExpr,
   type UseSpec,
@@ -641,22 +643,33 @@ function refuseCountedReads(
   skip: ReadonlySet<string> = CHILD_FIELDS,
 ): void {
   if (names.counted.size === 0) return
-  const formula = (text: string): void => {
-    const scope: FormulaScope = { ...formulas, names: names.names, inputs: names.inputs, assets: names.assets }
+  const formula = (text: string, visible: ReadonlyMap<string, FormulaNameKind>): void => {
+    const scope: FormulaScope = { ...formulas, names: visible, inputs: names.inputs, assets: names.assets }
     for (const name of Formula.parse(text, scope).uses().names) {
       if (!names.counted.has(name)) continue
       const group = [...names.counted].sort((a, b) => a.length - b.length).find((item) => `${name}.`.startsWith(`${item}.`))
       throw new Error(`formula '${text}' reads '${name}': reading the size or the members of group '${group}', whose count is a formula, is not built yet`)
     }
   }
-  const walk = (item: unknown, top: boolean): void => {
+  const walk = (item: unknown, top: boolean, visible: ReadonlyMap<string, FormulaNameKind>, steps = false): void => {
     if (Array.isArray(item)) {
-      for (const entry of item) walk(entry, false)
+      const local = new Map(visible)
+      for (const entry of item) {
+        walk(entry, false, local)
+        if (!steps || typeof entry !== 'object' || entry === null || (entry.step !== 'ask' && entry.step !== 'pick')) continue
+        const step = decodeStep(entry as StepSpec)
+        const added = step.step === 'pick' ? [[step.name, 'choice'] as const]
+          : step.step === 'ask' ? step.rows.map((row) => [row.id, rowKind(row)] as const) : []
+        for (const [name, kind] of added) {
+          if (local.has(name)) throw new Error(`step ${step.step}: '${name}' is also the id of a field`)
+          local.set(name, kind)
+        }
+      }
       return
     }
     if (typeof item !== 'object' || item === null) return
     const fields = item as Record<string, unknown>
-    if (isFormulaSpec(item)) return formula(item.formula)
+    if (isFormulaSpec(item)) return formula(item.formula, visible)
     const called = typeof fields['lookup'] === 'string' ? fields['lookup'] : fields['step'] === 'call' ? fields['function'] : undefined
     if (called !== undefined && Array.isArray(fields['args'])) {
       for (const argument of fields['args']) {
@@ -667,12 +680,12 @@ function refuseCountedReads(
     }
     for (const [key, entry] of Object.entries(fields)) {
       if (top && skip.has(key)) continue
-      if (top && key === 'leader' && typeof entry === 'string') formula(entry)
-      else if (top && key === 'grows' && typeof entry === 'object' && entry !== null && 'count' in entry) formula(String(entry.count))
-      else walk(entry, false)
+      if (top && key === 'leader' && typeof entry === 'string') formula(entry, visible)
+      else if (top && key === 'grows' && typeof entry === 'object' && entry !== null && 'count' in entry) formula(String(entry.count), visible)
+      else walk(entry, false, visible, fields['kind'] === 'button' && key === 'steps')
     }
   }
-  walk(value, true)
+  walk(value, true, names.names)
 }
 
 /** `key()` would show a numbered member's hidden key, so its label may not use it. */

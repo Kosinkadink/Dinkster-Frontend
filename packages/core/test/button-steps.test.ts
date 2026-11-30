@@ -117,9 +117,12 @@ function later<T>(): { promise: Promise<T>; settle: (value: T) => void } {
 }
 
 describe('one press is one undo step, or nothing', () => {
-  it('keeps multiple-choice Ask answers as list locals for later steps', async () => {
+  it('keeps multiple-choice Ask answers as list locals for later steps with counted outputs', async () => {
     addSchema('test.ask-list', [
       { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 0 },
+      { kind: 'group', id: 'outputs', grows: { count: 'count' }, maxMembers: 8,
+        keys: { numbered: { prefix: '', start: 1, pad: 0 } },
+        value: { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } } },
       { kind: 'button', id: 'ask', label: 'Choose', steps: [
         { step: 'ask', title: 'Choose entries', rows: [{ id: 'choices', type: { kind: 'list', element: { kind: 'concrete', types: ['COMBO'] } }, default: ['alpha'], widget: { type: 'MULTI_COMBO', options: ['alpha', 'beta'] } }] },
         { step: 'set', field: 'count', value: { formula: 'len(choices)' } },
