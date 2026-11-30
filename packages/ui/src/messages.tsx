@@ -410,12 +410,13 @@ export function ProductDialog(props: {
           <h2 id={id} class="dinkster-heading">
             {props.title}
           </h2>
-          <ProductIconButton
-            icon={X}
-            label={strings.close}
-            disabled={props.pending === true}
-            onClick={() => dialog.close()}
-          />
+          <Show when={!props.pending}>
+            <ProductIconButton
+              icon={X}
+              label={strings.close}
+              onClick={() => dialog.close()}
+            />
+          </Show>
         </header>
         {props.children}
         <Show when={props.action}>{(action) => (
