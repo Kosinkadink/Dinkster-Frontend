@@ -261,7 +261,7 @@ export function VideoPreview(props: {
         <ProductSlider ariaLabel="Video position" min={0} max={total()} step={0.01}
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <div class="video-preview-buttons">
-          <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} title="Play preview from its playback time, not the indexed inspection frame" onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
+          <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} data-tooltip-label="Play preview from its playback time, not the indexed inspection frame" onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
           {/* Pending requests use aria-disabled to retain keyboard focus. */}
           <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
           <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
@@ -278,7 +278,7 @@ export function VideoPreview(props: {
           </Show>
           <Show when={fps() !== undefined}>
             {' | '}
-            <span title="Reported FPS; not used to convert time and frame index">{fps()!.toFixed(3)} fps</span>
+            <span data-tooltip-label="Reported FPS; not used to convert time and frame index">{fps()!.toFixed(3)} fps</span>
           </Show>
         </div>
         <Show when={inspection()?.canSelectFrame}><span class="video-preview-readout">Frame stepping starts at 0 after playback or time seek.</span></Show>

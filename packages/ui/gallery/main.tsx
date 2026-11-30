@@ -75,9 +75,11 @@ import {
   ProductNotice,
   ProductPanelMessage,
   ProductProgress,
+  ProductProjectFacts,
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPath,
   ProductPathInput,
   ProductRadio,
   ProductSection,
@@ -86,6 +88,7 @@ import {
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
+  ProductSwitch,
   ProductTable,
   ProductTextArea,
   ProductTextButton,
@@ -358,6 +361,49 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#setup-components'}>
+              <Section title="Independent facts blocks" components="ProductProjectFacts, ProductProgress">
+                <div class="dinkster-projects-viewport">
+                <ProductProjectFacts label="Installation facts" columns={[
+                  [
+                    { label: 'Folder', value: <ProductPath value="/home/alex/Dinkster/nightly" /> },
+                    { label: 'Engine host', value: 'WSL2 - private Linux disk' },
+                    { label: 'Build', value: 'CPU only' },
+                    { label: 'Models', value: 'On the Linux disk', noteAlign: 'value', note: <div class="dinkster-stack">
+                      <span>Copying models</span><ProductProgress label="Copying models" value={0.3} />
+                      <span>18 MB / 60 MB</span>
+                    </div> },
+                  ],
+                  [
+                    { label: 'Version', value: '1.0' },
+                    { label: 'Size', value: '3 MB', note: 'Installed software only. Models, outputs and workflows are not counted.' },
+                  ],
+                ]} />
+                </div>
+              </Section>
+              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
+                <ProductPanel fill="quiet">
+                  <ProductTable variant="quiet" label="Installed packs" columns={[
+                    { label: 'Pack', cell: (row: { name: string; graphics: string; count: string }) => row.name },
+                    { label: 'Graphics card', cell: (row) => row.graphics },
+                    { label: 'Internet', cell: (row) => <ProductTextButton label={row.count} onClick={() => complete('Addresses opened')} /> },
+                  ]} rows={[
+                    { name: 'requesting-pack', graphics: 'Uses it', count: '3 addresses' },
+                    { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
+                  ]} />
+                </ProductPanel>
+              </Section>
+              <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
+                <ProductList variant="plain" label="Allowed internet addresses">
+                  <ProductListRow title={<span class="dinkster-mono">https://models.example.com</span>} description="Asked by the pack"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                  <ProductListRow title={<span class="dinkster-mono">https://mirror.example.com</span>} description="Added by you"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                </ProductList>
+                <ProductField label="Allow another address">{(attributes) => <div class="dinkster-actions" data-layout="input">
+                  <ProductTextInput {...attributes} placeholder="https://" />
+                  <ProductButton onClick={() => complete('Address allowed')}>Allow</ProductButton>
+                </div>}</ProductField>
+              </Section>
               <Section title="Filled setup blocks" components="ProductPanel, ProductFacts, ProductDisclosure">
                 <ProductPanel fill="quiet">
                   <ProductFacts label="Installation location" items={[
@@ -386,6 +432,8 @@ function Gallery() {
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
                   <ProductField label="Folder" layout="responsive"
+                    description={<ProductTextButton label="Choose another folder" onClick={() => setFormFolder('input/chosen')} />}
+                    controls={<div class="dinkster-actions"><ProductSwitch label="Run from this folder" checked={formRemember()} onChange={setFormRemember} /><span>Run from this folder</span></div>}
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
                     {(attributes) => <ProductPathInput {...attributes} value={formFolder()}
@@ -395,6 +443,14 @@ function Gallery() {
                     {(attributes) => <ProductCheckbox {...attributes} label="Remember for this project" checked={formRemember()}
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
+                </ProductPanel>
+              </Section>
+              <Section title="Plain filled block" components="ProductPanel, ProductField, ProductPath">
+                <ProductPanel fill="quiet">
+                  <ProductField label="Engine host" layout="responsive">{() => <span>WSL2</span>}</ProductField>
+                  <ProductField label="Install to" layout="responsive" description="Models and packs stay on the Linux disk.">{(attributes) =>
+                    <div id={attributes.id}><ProductPath value="/home/alex/Dinkster/nightly" /></div>
+                  }</ProductField>
                 </ProductPanel>
               </Section>
               <Section title="Divided source rows" components="ProductField, ProductPathInput">
@@ -425,6 +481,9 @@ function Gallery() {
               <Section title="Standing notices" components="ProductNotice">
                 <ProductNotice>Choose a folder for the installation.</ProductNotice>
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
+                <ProductPanel fill="quiet">
+                  <ProductNotice tone="warning">Not available: bubblewrap is missing.</ProductNotice>
+                </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
                 <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>

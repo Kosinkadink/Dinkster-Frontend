@@ -585,8 +585,8 @@ export function CollectionPanel(props: {
       <For each={p.entry.details ?? []}>
         {(d) => (
           <>
-            <dt title={d.title}>{d.label}</dt>
-            <dd title={d.title}>{d.text}</dd>
+            <dt data-tooltip-label={d.title} data-tooltip-visible-label>{d.label}</dt>
+            <dd data-tooltip-label={d.title} data-tooltip-visible-label>{d.text}</dd>
           </>
         )}
       </For>

@@ -29,7 +29,9 @@ function installationFactsReply(input: unknown): Response | undefined {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? new Response(JSON.stringify(url.includes('/supervisor/folders/places')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => installationFactsReply(url) ?? (url.includes('/sandbox/readiness')
+    ? Response.json({ sandboxPacks: false, available: true, detail: '' })
+    : new Response(JSON.stringify(url.includes('/supervisor/folders/places')
     ? { places: [{ kind: 'home', name: 'Home', path: '/custom', freeBytes: null }] }
     : url.includes('/supervisor/folders?')
     ? { path: new URL(url, location.href).searchParams.get('path'), parent: '/custom', folders: [] }
@@ -39,7 +41,7 @@ beforeEach(() => {
       engineRelease: 'r1', baseId: 'b1', detectedCards: [], choices: [], gpus: [],
       downloadBytes: null, runtimeDownloadBytes: 0, freeBytes: 9000, refusal: null },
     activeJob: null,
-  }))))
+  })))))
 })
 afterEach(() => {
   document.body.replaceChildren()
@@ -210,7 +212,7 @@ it('opens only the selected installation folder when supported and keeps failure
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   action()!.click()
-  expect(action()!.disabled).toBe(true)
+  expect(action()).toBeUndefined()
   expect(opened).toEqual([stable.root])
   finish(Response.json({ error: 'folder-unavailable', message: 'File manager cannot open this folder' }, { status: 503 }))
   await settle()
@@ -420,6 +422,7 @@ it('selects installations independently of the running engine and opens setup in
   await settle()
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
   expect(document.querySelector('.dinkster-projects-detail')?.textContent).toContain('Set up Dinkster')
+  expect(document.querySelector('.dinkster-projects-list-header button')).toBeNull()
   const back = document.querySelector<HTMLButtonElement>('.dinkster-projects-back button')!
   expect(back.textContent).toBe('Installations')
   back.click()
@@ -466,63 +469,161 @@ it('offers setup only after a failed installations read recovers to a known empt
 
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
+  let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
+  let finishWrite: () => void = () => {}
+  let writes = 0
   vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const facts = installationFactsReply(input)
     if (facts) return facts
     const url = new URL(String(input), 'http://localhost')
     const root = url.searchParams.get('root')!
     if (init?.method === 'PUT') {
+      writes++
       const body = JSON.parse(String(init.body))
       saved.set(body.root, body.sandboxPacks)
+      await new Promise<void>((resolve) => { finishWrite = resolve })
       // The write happened even though its reply was lost.
       throw new Error('Reply lost')
     }
     return Response.json(url.pathname.endsWith('/readiness')
-      ? { sandboxPacks: saved.get(root), available, detail: 'bubblewrap is missing' }
+      ? { sandboxPacks: saved.get(root), available, detail }
       : { available: true, packs: [] })
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
   await settle()
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
-  expect(toggle().getAttribute('aria-checked')).toBe('false')
-  expect(toggle().disabled).toBe(true)
+  expect(toggle()).toBeNull()
   expect(document.body.textContent).toContain('Off: packs run with your own access')
-  expect(document.querySelector('details')?.textContent).toContain('bubblewrap is missing')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
+  expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
+  expect(document.querySelector('details')?.textContent).not.toContain('bubblewrap is missing')
+  expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
   expect(toggle().disabled).toBe(false)
-  toggle().click()
+  const enable = toggle()
+  enable.click()
+  enable.click()
+  expect(writes).toBe(1)
+  expect(toggle()).toBeNull()
+  expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
+  finishWrite()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('The engine did not answer.')
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
+  available = false
+  detail = 'bubblewrap is missing.'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
+  expect(toggle().disabled).toBe(false)
+  expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
+  expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
+  expect(document.querySelector('details')).toBeNull()
   toggle().click()
+  expect(toggle()).toBeNull()
+  finishWrite()
   await settle()
-  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  expect(toggle()).toBeNull()
+  expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
+  detail = ''
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
+  await settle()
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available.')
+  expect(document.querySelector('details')).toBeNull()
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   dispose()
 })
 
+it.each([
+  ['windows', 'windows-process-container', 'ok', true, true, true, 'limits'],
+  ['windows', 'windows-process-container', 'ok', false, false, true, 'wsl'],
+  ['windows', 'windows-process-container', 'ok', false, true, true, 'wsl'],
+  ['windows', 'windows-process-container', 'ok', false, false, false, 'unavailable'],
+  ['windows', 'windows-process-container', 'ok', true, false, true, 'generic'],
+  ['linux-wsl', 'bubblewrap', 'ok', false, true, true, 'generic'],
+  ['linux', 'bubblewrap', 'ok', true, true, true, 'generic'],
+  ['macos', 'seatbelt', 'ok', true, true, true, 'generic'],
+  ['unknown', 'unknown', 'failed', false, true, true, 'generic'],
+  ['windows', 'windows-process-container', 'failed', false, true, true, 'generic'],
+  ['windows', 'bubblewrap', 'ok', false, true, true, 'generic'],
+  [undefined, undefined, undefined, false, true, true, 'generic'],
+] as const)('uses selected-worker sandbox facts, not Desktop or diagnostic identity (%s/%s/%s/%s/%s/%s)', async (platform, mechanism, status, available, sandboxPacks, capable, expected) => {
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = 'win32'
+  document.body.append(toolbar)
+  let nativeStarts = 0
+  vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}),
+    ...(capable ? {
+      wslStatus: async () => ({ available: true, ready: false }),
+      prepareWsl: async () => { nativeStarts++ },
+      wslProjectRoot: async () => '/guest/project',
+      wslJob: async () => null,
+      cancelWslJob: async () => null,
+    } : {}),
+  })
+  const setupPlan = { id: 'default', root: '/install/default', channel: 'nightly', variant: 'windows-cpu',
+    buildLabel: 'CPU only', buildReason: '', engineRelease: 'r1', baseId: 'b1', detectedCards: [], choices: [], gpus: [],
+    downloadBytes: 0, runtimeDownloadBytes: 0, freeBytes: 9000, refusal: null }
+  vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+    expect(init?.method ?? 'GET').toBe('GET')
+    const url = new URL(String(input), location.href)
+    if (url.pathname === '/supervisor/setup') return Response.json({ plan: setupPlan, activeJob: null })
+    return installationFactsReply(input) ?? Response.json(url.pathname.endsWith('/readiness')
+      ? { sandboxPacks, available, detail: 'Windows sandbox is missing; Repair Windows.', platform, mechanism, status }
+      : { available: true, packs: [] })
+  }))
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  await settle()
+  expect(document.body.textContent?.includes('On Windows the sandbox limits files and internet.')).toBe(expected === 'limits')
+  expect(document.body.textContent?.includes('This Windows cannot sandbox packs. An installation in WSL2 can.')).toBe(expected === 'wsl' || expected === 'unavailable')
+  const action = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Set up in WSL2')
+  expect(Boolean(action)).toBe(expected === 'wsl')
+  if (expected === 'wsl' || expected === 'unavailable') {
+    expect(document.body.textContent).toContain('Off: packs run with your own access')
+    expect(document.body.textContent).not.toContain('Not available:')
+    expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(document.querySelector('details')).toBeNull()
+  }
+  if (action) {
+    action.click()
+    await settle()
+    expect(document.querySelector<HTMLInputElement>('[role="radiogroup"] input[value="wsl"]')?.checked).toBe(true)
+    expect(document.body.textContent).toContain("WSL2 is available. Dinkster's own private Linux environment there is not prepared yet.")
+    expect([...document.querySelectorAll('.setup-form button')].some((button) => button.textContent === 'Set up')).toBe(false)
+  }
+  expect(nativeStarts).toBe(0)
+  dispose()
+})
+
 it('shows pack requests and edits all internet addresses with provenance and field-specific refusals', async () => {
   let addresses = [{ address: 'https://models.example', source: 'pack' }, { address: 'https://mirror.example', source: 'user' }]
   let packRead: Promise<void> | undefined
+  let write: Promise<void> | undefined
+  let posts = 0
+  let addressUnavailable = false
   vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const facts = installationFactsReply(input)
     if (facts) return facts
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/readiness')) return Response.json({ sandboxPacks: true, available: true, detail: '' })
     if (url.pathname.endsWith('/internet')) {
+      if (!init?.method && addressUnavailable) return Response.json({}, { status: 503 })
       if (init?.method === 'POST') {
+        posts++
         const body = JSON.parse(String(init.body))
         if (body.address === 'bad') return Response.json({ error: 'invalid-request', message: 'Use an exact HTTPS origin' }, { status: 400 })
+        await write
         addresses = [...addresses, { address: body.address, source: 'user' }]
       } else if (init?.method === 'DELETE') {
         const body = JSON.parse(String(init.body))
@@ -564,12 +665,22 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   expect(input().getAttribute('aria-invalid')).toBe('true')
   expect(document.getElementById(input().getAttribute('aria-describedby')!)?.textContent).toContain('Use an exact HTTPS origin')
   enter('https://extra.example')
-  dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  let finishWrite!: () => void
+  write = new Promise<void>((resolve) => { finishWrite = resolve })
+  const form = dialog().querySelector('form')!
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(posts).toBe(2)
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow' || button.textContent === 'Remove')).toBe(false)
+  expect(dialog().textContent).toContain('https://extra.example')
+  expect(dialog().querySelector('input')).toBeNull()
+  dialog().dispatchEvent(new Event('cancel', { cancelable: true }))
+  expect(document.querySelector('dialog')).not.toBeNull()
+  finishWrite()
   await settle()
+  expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
-  expect(dialog().textContent).toContain('Remove https://models.example')
-  ;[...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Remove')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
@@ -591,6 +702,19 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   release()
   await settle()
   expect(document.activeElement).toBe(toggle)
+  addressUnavailable = true
+  ;[...document.querySelectorAll<HTMLButtonElement>('table button')].find((button) => button.textContent === '2 addresses')!.click()
+  await settle()
+  enter('https://unread.example')
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(false)
+  dialog().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(posts).toBe(2)
+  expect(input().value).toBe('https://unread.example')
+  addressUnavailable = false
+  ;[...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  await settle()
+  expect([...dialog().querySelectorAll('button')].some((button) => button.textContent === 'Allow')).toBe(true)
+  expect(input().value).toBe('https://unread.example')
   dispose()
 })
 
@@ -878,6 +1002,7 @@ it('keeps search absent on project pages and shows live opening status even with
     const facts = installationFactsReply(url)
     if (facts) return facts
     const path = new URL(url, 'http://localhost').pathname
+    if (path.endsWith('/sandbox/readiness')) return Response.json({ sandboxPacks: false, available: true, detail: '' })
     const body = path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/api/projects' ? { items: [], cursor: null }
@@ -951,6 +1076,61 @@ it('keeps outputs hidden for one project only, across page loads', async () => {
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
 const menuItem = (label: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === label) as HTMLElement | undefined
+
+it('offers the planned channel update beside its version and submits only that reviewed plan', async () => {
+  vi.useFakeTimers()
+  let release = 'installed-release'
+  let baseId = 'installed-base'
+  let unavailable = false
+  let changedOffer = false
+  let job: Record<string, unknown> | null = null
+  let posts = 0
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
+    if (url.pathname.endsWith('/facts')) return Response.json({ host: { kind: 'local' }, build: {
+      version: '0.0.19', variant: 'linux-cpu', label: 'CPU only', source: 'published', release, baseId,
+    } })
+    if (url.pathname.endsWith('/update')) {
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ planId: 'reviewed-update' })
+        posts++
+        job = { id: 'updating', root: stable.root, operation: 'update', state: 'running' }
+        return Response.json(job)
+      }
+      expect(url.searchParams.get('root')).toBe(stable.root)
+      return unavailable ? Response.json({ error: 'update-unavailable' }, { status: 503 })
+        : Response.json({ plan: { id: changedOffer ? 'different-update' : 'reviewed-update', version: changedOffer ? '0.0.20' : '0.0.19', engineRelease: 'channel-release', baseId: 'channel-base', refusal: null }, activeJob: null })
+    }
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  })
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeDefined()
+    expect(posts).toBe(0)
+    release = 'channel-release'
+    baseId = 'channel-base'
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    baseId = 'installed-base'
+    unavailable = true
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    unavailable = false
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    const update = button('Update to 0.0.19')!
+    changedOffer = true
+    update.click(); update.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toBe(1)
+    expect(button('Update to 0.0.19')).toBeUndefined()
+    expect(rows()[0]).toContain('Updating')
+  } finally { dispose() }
+})
 
 it('keeps the chosen installation, starting contents and one project identity across a lost creation response', async () => {
   vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
@@ -1513,6 +1693,10 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       posts++
       return reply
     }
+    if (String(input).includes('/installations/history?')) return Response.json({ current: 2, history: [
+      { id: 1, generation: 1, kind: 'activation', reason: 'update', timestamp: '2026-11-20T12:00:00Z', snapshot: { engine: { version: '0.1' } } },
+      { id: 2, generation: 2, kind: 'activation', reason: 'update', timestamp: '2026-11-21T12:00:00Z', snapshot: { engine: { version: '0.2' } } },
+    ] })
     if (init?.method === 'PUT') sandboxPacks = JSON.parse(String(init.body)).sandboxPacks
     return installationFactsReply(input) ?? Response.json({ sandboxPacks, available: true, detail: '' })
   })
@@ -1534,11 +1718,15 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     expect(button(label)).toBeUndefined()
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
     await settle()
-    button(label)!.click()
-    button(label)!.click()
+    expect(button('Restore')).toBeDefined()
+    const engineAction = button(label)!
+    engineAction.click()
+    engineAction.click()
     expect(posts).toBe(1)
-    expect(button('Stop')!.disabled).toBe(true)
-    expect(button('Restart engine')!.disabled).toBe(true)
+    expect(button('Stop')).toBeUndefined()
+    expect(button('Restart engine')).toBeUndefined()
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
+    expect(button('Restore')).toBeUndefined()
     engine = 'ready'
     finish(Response.json({ message: 'DISTINCTIVE_STOP_RAW_DETAIL' }, { status: 503 }))
     await settle()
@@ -1546,6 +1734,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     expect(document.body.textContent).not.toContain('DISTINCTIVE_STOP_RAW_DETAIL')
     expect(changes.at(-1)).toBe('ready')
     expect(button('Stop')!.disabled).toBe(false)
+    expect(button('Restore')).toBeDefined()
     const failures: RequestFailure[] = []
     subscribeRequestFailures((failure) => failures.push(failure), true)()
     expect(failures.some((failure) => failure.path === `/supervisor/engine/${operation}`
@@ -1648,7 +1837,7 @@ it.each(['completed', 'failed'] as const)('requires reviewed Restore consent and
     button('Cancel')!.click()
     await vi.waitFor(() => expect(document.activeElement).toBe(selections()[0]))
     expect(selections()[0]!.textContent).toContain('Cancelling restore')
-    expect(button('Cancel')!.disabled).toBe(true)
+    expect(button('Cancel')).toBeUndefined()
     expect(selections()[1]!.closest('[role="row"]')!.getAttribute('aria-selected')).toBe('true')
     // Activation can commit before either cancellation or a later cleanup failure.
     job = Object.assign({}, job, { state: terminal, error: terminal === 'failed' ? { code: 'cleanup-failed', message: 'Cleanup failed after activation.' } : null }); restored = true
@@ -1760,9 +1949,7 @@ it.each([
     expect(posts).toBe(0)
     selections()[1]!.click()
     await vi.advanceTimersByTimeAsync(0)
-    menu()
-    expect(item('Update').disabled).toBe(true)
-    item('Update').click()
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
     expect(reads).toBe(1)
     finishReview(Response.json({ plan: { id: `stable-${operation}`, root: stable.root }, activeJob: null }))
     await vi.advanceTimersByTimeAsync(0)
@@ -1773,7 +1960,7 @@ it.each([
     button('Cancel')!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(deletes).toBe(1)
-    expect(button('Cancel')!.disabled).toBe(true)
+    expect(button('Cancel')).toBeUndefined()
     selections()[0]!.click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('.projects-page-detail')?.textContent).not.toContain('2.4-refreshed')
@@ -2122,7 +2309,7 @@ it('uses browser folder choices as Move parents and exact development sources wi
     if (init?.method === 'POST') posts.push(url.pathname)
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [{ kind: 'home', name: 'Home', path: '/work', freeBytes: null }] })
     if (url.pathname.endsWith('/folders')) return Response.json({ path: url.searchParams.get('path') || '/work', parent: '/', folders: [] })
-    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   const menu = async (label: string) => {
@@ -2196,7 +2383,9 @@ it('reviews maintenance again after rejection but discovers a lost start without
   })
   const check = () => {
     if (!document.querySelector('[role="menu"]')) document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === 'Check')!.click()
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === 'Check')!
+    action.click()
+    return action
   }
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   try {
@@ -2207,10 +2396,11 @@ it('reviews maintenance again after rejection but discovers a lost start without
     expect(document.body.textContent).not.toContain('Review unavailable detail')
     check(); await vi.advanceTimersByTimeAsync(0)
     expect(document.body.textContent).not.toContain('Stale target detail')
-    check(); await vi.advanceTimersByTimeAsync(0)
+    const pendingCheck = check(); await vi.advanceTimersByTimeAsync(0)
     expect(approved).toEqual([{ planId: 'review-2' }, { planId: 'review-3' }])
     await vi.advanceTimersByTimeAsync(1500)
-    check(); await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
+    pendingCheck.click(); await vi.advanceTimersByTimeAsync(0)
     expect(posts).toBe(2)
     discoverable = true
     await vi.advanceTimersByTimeAsync(750)
