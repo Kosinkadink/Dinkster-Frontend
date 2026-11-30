@@ -14,7 +14,7 @@ const folder = (path: string): CollectionEntry => ({ id: `folder:${path}`, title
 const file = (id: string): CollectionEntry => ({ id, title: `${id}.png`, ref: { id } })
 
 const settle = async (): Promise<void> => {
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="collection-empty"]')?.textContent).not.toBe('Loading...'))
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-busy')).toBe('false'))
 }
 
 afterEach(() => {

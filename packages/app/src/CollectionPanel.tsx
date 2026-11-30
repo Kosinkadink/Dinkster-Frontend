@@ -23,9 +23,9 @@
  */
 
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
-import type { CollectionEntry, CollectionPageRequest, CollectionSource } from '@dinkster/core'
+import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -185,6 +185,7 @@ export function CollectionPanel(props: {
   const [disabledActions, setDisabledActions] = createSolidSignal<readonly string[]>([])
   const [loading, setLoading] = createSolidSignal(false)
   const [error, setError] = createSolidSignal<string | undefined>(undefined)
+  const pageLoad = createPageLoad<CollectionPage>()
   // Owner of the COMMITTED page (see onSourceAction). Invalidated the
   // moment a first-page refresh starts: the old items stay visible until
   // the replacement resolves, but page-scoped actions must not treat them
@@ -284,7 +285,7 @@ export function CollectionPanel(props: {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
     if (error() !== undefined) return { ...common, kind: 'error', message: error() }
-    if (loading()) return { ...common, kind: 'loading' }
+    if (loading()) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
     return { ...common, kind: 'empty' }
@@ -361,9 +362,11 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) }))
-      .then((page) => {
+    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })))
+      .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
+        if (pageLoad.error()) throw pageLoad.error()
+        const page = pageLoad.value()!
         loadedScope = scope
         // Preserve row focus across refreshed pages. If the row disappears,
         // use the roving stop; never steal focus from a nested control.
@@ -909,7 +912,7 @@ export function CollectionPanel(props: {
         </div>
       </Show>
 
-      <div class="collection-content">
+      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival="fade">
         <Show
           when={visibleItems().length > 0}
           fallback={

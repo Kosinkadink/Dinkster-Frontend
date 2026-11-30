@@ -36,6 +36,52 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 describe('Assets dock body', () => {
+  it('waits for discovery and files before replacing delayed loading, and retains files during refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    let discover!: () => void
+    const discovery = new Promise<void>((resolve) => { discover = resolve })
+    let release!: () => void
+    let files = new Promise<void>((resolve) => { release = resolve })
+    let refresh!: () => void
+    let name = 'first.txt'
+    const connection = stubConnection({
+      listMounts: async () => { await discovery; return [{ id: 'input', mode: 'read', state: 'ready' }] },
+      listMountEntries: async () => {
+        await files
+        return { entries: [{ virtualPath: `mounts/input/${name}`, name, digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] }
+      },
+      onEvent: (callback: (event: { kind: string }) => void) => { refresh = () => callback({ kind: 'completed' }); return () => undefined },
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.textContent).not.toContain('Loading assets')
+      expect(root.textContent).not.toContain('No assets yet')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.textContent).toContain('Loading assets')
+      discover()
+      await vi.advanceTimersByTimeAsync(50)
+      release()
+      await vi.advanceTimersByTimeAsync(249)
+      expect(root.textContent).toContain('Loading assets')
+      expect(root.querySelector('[data-testid="collection-entry"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.textContent).not.toContain('Loading assets')
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('first.txt')
+      files = new Promise<void>((resolve) => { release = resolve })
+      name = 'second.txt'
+      refresh()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('first.txt')
+      expect(root.textContent).not.toContain('Loading assets')
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('second.txt')
+    } finally { dispose() }
+  })
+
   it('opens the requested mount after discovery without overriding later source choices', async () => {
     let finish!: () => void
     const pending = new Promise<void>((resolve) => { finish = resolve })
@@ -137,7 +183,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     const click = (text: string) => [...root.querySelectorAll<HTMLElement>('button, label')].find((element) => element.textContent === text)!.click()
     try {
-      await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
+      await vi.waitFor(() => expect(root.textContent).toContain('No assets yet'))
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()
       click('This folder')
@@ -396,7 +442,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Files could not be loaded.'))
       expect(root.textContent).not.toContain('mount catalog offline')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
-      await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
+      await vi.waitFor(() => expect(root.querySelector('.asset-source-name')?.textContent).toBe('input'))
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
       expect(root.querySelector('.asset-source-name')?.textContent).toBe('input')
     } finally { dispose() }

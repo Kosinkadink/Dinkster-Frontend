@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { ProductErrorBanner, ProductIconButton, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductErrorBanner, ProductIconButton, ProductLoading, ProductNotice, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { Grid2X2, List } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
@@ -20,7 +20,7 @@ import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-br
 type AssetMessage = (key: string, params?: MessageParams) => string
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
-  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} />
+  if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
   if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
   if (state.kind === 'no-match') {
     const action = widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined
@@ -42,6 +42,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   const [sort, setSort] = createSignal<NonNullable<CollectionPageRequest['sort']>>('newest')
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
+  let finishDiscovery!: () => void
+  const firstDiscovery = new Promise<void>((resolve) => { finishDiscovery = resolve })
 
   createEffect(() => {
     retryTick()
@@ -73,6 +75,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         setDiscoveryError(failureMessage(reason, 'Files could not be loaded.'))
         setLoading(false)
         if (scanning) timer = setTimeout(() => { void discover() }, 1000)
+      } finally {
+        finishDiscovery()
       }
     }
     const unsubscribe = connection.onEvent((event) => {
@@ -98,7 +102,10 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
       const source = assetCollectionSource(adapter, { assetUrl: (digest) => connection.assetUrl(digest) })
       return {
         ...source,
-        page: async (request) => ({ ...await source.page(request), owner }),
+        page: async (request) => {
+          await firstDiscovery
+          return { ...await source.page(request), owner }
+        },
         label: adapter.id === 'all-mounts' ? message('assets.mounts.all') : adapter.label,
         filters: [],
       }
@@ -187,7 +194,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
             </div>
           </nav>
         </>}}
-        renderState={(state) => assetState(loading() ? { ...state, kind: 'loading' } : state, message, widenSearch(), widerLabel())} entryContent={(entry) => <AssetEntryContent entry={entry()} />}
+        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())} entryContent={(entry) => <AssetEntryContent entry={entry()} />}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
