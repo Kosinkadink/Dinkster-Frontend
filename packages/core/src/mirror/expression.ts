@@ -118,7 +118,7 @@ export function validateExpressionText(
 // ---------------------------------------------------------------------------
 // Scalar discipline
 
-type EvalValue = ExpressionScalar | readonly (ExpressionScalar | undefined)[] | null
+type EvalValue = ExpressionScalar | readonly (ExpressionScalar | undefined)[] | string | null
 
 export function bitLength(value: bigint): number {
   const magnitude = value < 0n ? -value : value
@@ -159,6 +159,7 @@ function toBigInt(value: bigint | boolean): bigint {
 
 function truthy(value: EvalValue): boolean {
   if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'string') return value.length > 0
   if (typeof value === 'bigint') return value !== 0n
   if (typeof value === 'number') return value !== 0
   return value === true
@@ -620,7 +621,7 @@ type UnaryKind = 'uadd' | 'usub' | 'not' | 'invert'
 type CompareKind = '==' | '!=' | '<' | '<=' | '>' | '>='
 
 type AstNode =
-  | { readonly t: 'const'; readonly v: ExpressionScalar | null }
+  | { readonly t: 'const'; readonly v: ExpressionScalar | string | null }
   | { readonly t: 'name'; readonly id: string }
   | { readonly t: 'bin'; readonly op: BinOpKind; readonly left: AstNode; readonly right: AstNode }
   | { readonly t: 'unary'; readonly op: UnaryKind; readonly operand: AstNode }
@@ -636,16 +637,16 @@ type AstNode =
   | { readonly t: 'sub'; readonly value: AstNode; readonly index: AstNode }
 
 interface Token {
-  readonly kind: 'number' | 'name' | 'op' | 'end'
+  readonly kind: 'number' | 'string' | 'name' | 'op' | 'end'
   readonly text: string
-  readonly value?: bigint | number
+  readonly value?: bigint | number | string
 }
 
 const KEYWORDS = new Set(['if', 'else', 'and', 'or', 'not', 'True', 'False', 'None'])
 const MULTI_CHAR_OPS = ['**', '//', '<<', '>>', '<=', '>=', '==', '!=']
 const SINGLE_CHAR_OPS = new Set(['+', '-', '*', '/', '%', '<', '>', '|', '&', '^', '~', '(', ')', '[', ']', ','])
 
-function tokenize(rawExpression: string): Token[] {
+function tokenize(rawExpression: string, allowStrings = false): Token[] {
   // Python universal newlines: \r\n and lone \r are line terminators.
   const expression = rawExpression.replace(/\r\n?/g, '\n')
   const tokens: Token[] = []
@@ -712,7 +713,24 @@ function tokenize(rawExpression: string): Token[] {
     if (indented || lineIndent) fail('invalid expression: unexpected indent')
     if (terminated) fail('invalid expression: unexpected newline')
     logicalLineHasToken = true
-    if (char === '"' || char === "'") fail('expression values must be int, float, or bool')
+    if (char === '"' || char === "'") {
+      if (!allowStrings) fail('expression values must be int, float, or bool')
+      const start = index++
+      let value = ''
+      while (index < expression.length && expression[index] !== char) {
+        const next = expression[index++]!
+        if (next === '\n') fail('invalid expression: unterminated string', char)
+        if (next === '\\') {
+          // Do not guess Python escape semantics for strings outside the numeric subset.
+          throw new ExpressionInputUnknown('string escape')
+        }
+        value += next
+      }
+      if (expression[index] !== char) fail('invalid expression: unterminated string', char)
+      index += 1
+      tokens.push({ kind: 'string', text: expression.slice(start, index), value })
+      continue
+    }
     if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(expression[index + 1] ?? ''))) {
       const rest = expression.slice(index)
       // Python allows one underscore after the base prefix (0x_FF) as well
@@ -970,7 +988,7 @@ class Parser {
 
   private parseAtom(): AstNode {
     const token = this.peek()
-    if (token.kind === 'number') {
+    if (token.kind === 'number' || token.kind === 'string') {
       this.advance()
       this.nodeCount += 1
       return { t: 'const', v: token.value! }
@@ -1014,12 +1032,12 @@ export function countExpressionNodes(expression: string): number {
   return parser.nodeCount
 }
 
-function parse(expression: string): AstNode {
+function parse(expression: string, grammarVersion: number): AstNode {
   if (expression.trim() === '') fail('expression cannot be empty', '')
   if (expression.length > MAX_EXPRESSION_LENGTH) {
     fail(`expression exceeds ${MAX_EXPRESSION_LENGTH} characters`)
   }
-  const parser = new Parser(tokenize(expression))
+  const parser = new Parser(tokenize(expression, grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION))
   const node = parser.parseExpression()
   if (parser.nodeCount > MAX_EXPRESSION_NODES) {
     fail(`expression exceeds ${MAX_EXPRESSION_NODES} syntax nodes`)
@@ -1049,7 +1067,8 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
   const evaluate = (item: AstNode): EvalValue => evaluateNode(item, names, grammarVersion)
   switch (node.t) {
     case 'const':
-      return grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && node.v === null ? null : requireScalar(node.v)
+      return grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION && (node.v === null || typeof node.v === 'string')
+        ? node.v : requireScalar(node.v)
     case 'name': {
       const value = names.get(node.id)
       if (value === undefined && names.has(node.id)) throw new ExpressionInputUnknown(node.id)
@@ -1111,6 +1130,18 @@ function evaluateNode(node: AstNode, names: ReadonlyMap<string, EvalValue | unde
       }
       const args = node.args.map(evaluate)
       if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
+        (node.func === 'int' || node.func === 'float') && typeof args[0] === 'string') {
+        const text = args[0].trim()
+        if (node.func === 'int') {
+          if (!/^[+-]?[0-9](?:_?[0-9])*$/.test(text)) fail('cannot convert string to int')
+          return requireScalar(BigInt(text.replaceAll('_', '')))
+        }
+        if (!/^[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$/.test(text)) {
+          fail('cannot convert string to float')
+        }
+        return requireScalar(Number(text.replaceAll('_', '')))
+      }
+      if (grammarVersion === MATH_EXPRESSION_GRAMMAR_VERSION &&
         (node.func === 'min' || node.func === 'max') && args.length === 1 && !Array.isArray(args[0])) {
         fail(`function ${node.func} requires a sequence or multiple arguments`)
       }
@@ -1167,7 +1198,7 @@ function evaluateExpressionUnguarded(
   values: ReadonlyMap<string, ExpressionValue | undefined>,
   grammarVersion: number,
 ): ExpressionResult {
-  const parsed = parse(expression)
+  const parsed = parse(expression, grammarVersion)
   for (const name of values.keys()) {
     if (name.length !== 1 || !LOWERCASE.includes(name)) {
       fail(`expression input name must be one lowercase letter, got '${name}'`)

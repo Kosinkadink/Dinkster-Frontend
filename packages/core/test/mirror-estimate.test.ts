@@ -146,6 +146,13 @@ describe('deriveMirrorEstimates', () => {
 
     expect(preview('a / 2')).toEqual({ outputs: { FLOAT: -3.5, INT: -3, BOOL: true } })
     expect(preview('21 * 2')).toEqual({ outputs: { FLOAT: 42, INT: 42, BOOL: true } })
+    expect(preview('int("12")')).toEqual({ outputs: { FLOAT: 12, INT: 12, BOOL: true } })
+    expect(preview("float(' -3.5e1 ')")).toEqual({ outputs: { FLOAT: -35, INT: -35, BOOL: true } })
+    expect(preview('float("3.5")')).toEqual({ outputs: { FLOAT: 3.5, INT: 3, BOOL: true } })
+    expect(preview('int("-1_234")')).toEqual({ outputs: { FLOAT: -1234, INT: -1234, BOOL: true } })
+    expect(preview('int("3.5")')).toEqual({ outputs: {}, error: 'Cannot convert string to int' })
+    expect(preview('float("0x10")')).toEqual({ outputs: {}, error: 'Cannot convert string to float' })
+    expect(preview('int("\\x31")')).toBeUndefined()
     expect(preview('None or 3')).toEqual({ outputs: { FLOAT: 3, INT: 3, BOOL: true } })
     expect(preview('not None')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
     expect(preview('1 if True else clamp(a, 0, 1)')).toEqual({ outputs: { FLOAT: 1, INT: 1, BOOL: true } })
