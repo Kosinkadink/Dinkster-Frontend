@@ -8,6 +8,7 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  untrack,
   type JSX,
 } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
@@ -23,6 +24,7 @@ import { Dynamic } from 'solid-js/web'
 import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
+import { createProductMenuPresence } from './motion.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -106,6 +108,7 @@ function Menu(props: {
 }) {
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [query, setQuery] = createSignal('')
   const [activeItem, setActiveItem] = createSignal<HTMLButtonElement>()
   const entries = createMemo(() => {
@@ -127,13 +130,14 @@ function Menu(props: {
   let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
   const close = (restoreFocus = false) => {
+    if (!open()) return
     setOpen(false)
     if (restoreFocus) (props.contextMenu ? returnFocus : trigger)?.focus()
   }
   createEffect(() => {
     props.busy
     props.disabled
-    close()
+    untrack(close)
   })
   const enabledItems = () => [
     ...menu.querySelectorAll<HTMLButtonElement>(
@@ -181,7 +185,7 @@ function Menu(props: {
       if (container) {
         menu.style.width = `${container.width}px`
       }
-      const surface = menu.getBoundingClientRect()
+      const surface = { width: menu.offsetWidth, height: menu.offsetHeight }
       const margin = container ? 0 : tokens.space[8]
       const bounds = {
         left: container?.left ?? 0,
@@ -348,12 +352,15 @@ function Menu(props: {
         </Show>
       </Dynamic>
       </Show>
-      <Show when={open()}>
+      <Show when={presence.value()}>
         <div
           ref={menu}
           id={props.filter ? `${id}-surface` : id}
           class="dinkster-menu dinkster-menu-popover"
           popover="manual"
+          data-closing={!open() ? '' : undefined}
+          inert={!open()}
+          aria-hidden={!open() || undefined}
           data-fit-container={props.fitTo ? '' : undefined}
           data-account={props.account ? '' : undefined}
           data-project={props.project ? '' : undefined}

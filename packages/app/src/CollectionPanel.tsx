@@ -112,6 +112,8 @@ export function CollectionPanel(props: {
   readonly defaultMode?: CollectionViewMode
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
+  /** A list heading and its controls appear only after entries arrive or a search is active. */
+  readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
     scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
@@ -891,6 +893,8 @@ export function CollectionPanel(props: {
       onKeyDown={keydown}
       onScroll={(event) => loadNearEnd(event.currentTarget)}
     >
+      <Show when={props.populatedTitle === undefined || items().length > 0 || query() !== ''}>
+      <Show when={!firstLoadFailed() && props.populatedTitle}>{(title) => <h3 class="run-section-title">{title()}</h3>}</Show>
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
@@ -921,6 +925,7 @@ export function CollectionPanel(props: {
         {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
+      </Show>
 
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>

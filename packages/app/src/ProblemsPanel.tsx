@@ -309,6 +309,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             if (fix !== undefined && !fix.disabled) void runFix(fix)
             return
           }
+          if (action === 'trust-machine') {
+            props.app.openMachineTrust(problem.diagnostic.data!['machine'] as string)
+            return
+          }
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return

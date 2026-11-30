@@ -526,13 +526,14 @@ export function ProductPage(props: {
 }
 
 export function ProductSection(props: {
+  id?: string
   title: string
   description?: string
   children: JSX.Element
 }) {
   const id = createUniqueId()
   return (
-    <section class="dinkster-stack" aria-labelledby={id}>
+    <section id={props.id} class="dinkster-stack" aria-labelledby={id}>
       <h2 id={id} class="dinkster-heading">
         {props.title}
       </h2>

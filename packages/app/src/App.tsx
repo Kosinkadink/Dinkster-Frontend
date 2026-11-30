@@ -3,8 +3,10 @@
  * It uses the real signal store and backend loop.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
+import { animateProductNumber, createProductMenuPresence } from '@dinkster/ui'
+import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
@@ -30,7 +32,7 @@ import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -57,7 +59,7 @@ import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfi
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
-import { AccountControl, createAccountSession } from './AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from './AccountControl.js'
 import '@dinkster/ui/styles.css'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ExtensionsPanel } from './ExtensionsPanel.js'
@@ -251,6 +253,7 @@ export function DinksterAppMenu(props: {
   const message = useAppMessage()
   const [open, setOpen] = createSolidSignal(false)
   const [anchor, setAnchor] = createSolidSignal({ x: 0, y: 0 })
+  const menuPresence = createProductMenuPresence(() => open() ? anchor() : undefined)
   let root!: HTMLDivElement
   let button!: HTMLButtonElement
   let stopInvalidation = (): void => {}
@@ -339,15 +342,16 @@ export function DinksterAppMenu(props: {
           }
         }}
       />
-      <Show when={open()}>
+      <Show when={menuPresence.value()} keyed>{(position) => (
         <ContextMenu
-          menu={{ ...anchor(), worldX: 0, worldY: 0, groups: groups() }}
+          menu={{ ...position, worldX: 0, worldY: 0, groups: groups() }}
+          closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
           // Settings sits last; the window, not the shared 400 px cap, bounds this menu.
           maxHeight={Number.POSITIVE_INFINITY}
         />
-      </Show>
+      )}</Show>
     </div>
   )
 }
@@ -1191,7 +1195,7 @@ export function App(props: {
       restoreTabFocusAfter(() => setTabDrag({
         tabId: tab.id,
         title: tab.title,
-        icon: workflowTabIcon(tab, !isPageTab(tab) && tab.execution !== undefined),
+        icon: workflowTabIcon(tab, !isPageTab(tab) && isReadOnlyTab(tab)),
         sourceGroupId: groupId,
         x: event.clientX,
         y: event.clientY,
@@ -1793,7 +1797,7 @@ export function App(props: {
       </div>
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>
-        <Show when={loadError()}>{(error) => <p role="status" title={error()}>{error()}</p>}</Show>
+        <Show when={loadError()}>{(error) => <p role="status" data-tooltip-label={error()} data-tooltip-visible-label>{error()}</p>}</Show>
         <Show when={known()} fallback={<Show when={loaded()} fallback={<>
           {chosen()}
           <Show when={inspectOpen()}><div class="run-chosen-inspection" data-testid="run-inspection"><Facts /></div></Show>
@@ -1828,15 +1832,16 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
-        <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
-          options={(['workflow', 'all'] as const).map((scope) => ({
-            value: scope,
-            label: message(`runs.scope.${scope}`),
-            disabled: scope === 'workflow' && pageInFront() ? message('runs.scope.workflowUnavailable') : undefined,
-          }))}
-          onChange={(scope) => setRunScope(scope)} />
-      </div>
+      <Show when={!pageInFront()}>
+        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+          <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
+            options={(['workflow', 'all'] as const).map((scope) => ({
+              value: scope,
+              label: message(`runs.scope.${scope}`),
+            }))}
+            onChange={(scope) => setRunScope(scope)} />
+        </div>
+      </Show>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
@@ -1848,12 +1853,13 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <h3 class="run-section-title">{message('runs.section.finished')}</h3>
         <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
-          listOnly refreshTick={libraryTick} searchLabel={message('runs.search')}
-          renderState={(state) => state.kind === 'empty' && activeBackend().protocol === 'dinkster'
-            ? <ProductEmptyState title={message('runs.stored.empty')} /> : undefined}
+          listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
+          renderState={(state) => state.kind === 'empty'
+            ? <Show when={runningRuns().length === 0 && queuedRuns().length === 0}>
+                <ProductEmptyState title={message('runs.stored.empty')} />
+              </Show> : undefined}
           entryContent={(entry, selected) => <StoredRun entry={entry()} selected={selected} />}
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
@@ -1903,7 +1909,7 @@ export function App(props: {
       ...(execution === undefined ? [] : executionProblemDiagnostics(execution)),
     ]
     const diagnostics = uniqueProblemDiagnostics([...withoutPassedOnDefaults(solveDiagnostics(), others), ...others], tab?.store.doc)
-    if (tab === undefined || tab.execution) return diagnostics
+    if (tab === undefined || isReadOnlyTab(tab)) return diagnostics
     const managed = app.problemFixes.diagnostics(tab)
     return [
       ...diagnostics.filter((diagnostic) => diagnostic.code !== 'automatic.numberOutsideLimits' &&
@@ -1956,7 +1962,7 @@ export function App(props: {
     boundaryStateTick()
     backendsTick()
     const tab = activeTab()
-    if (tab === undefined || tab.execution || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
+    if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
     return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
@@ -1992,6 +1998,8 @@ export function App(props: {
     storageConnection={activeBackend().connection}
     backends={backends()}
     onOpenStorage={() => { app.modalPanel.set(''); openStorage() }}
+    accountMachinesUrl={account.status()?.signedIn ? account.status()?.machinesUrl : undefined}
+    machines={(() => { const backend = activeBackend(); return { connection: backend.connection, onTrusted: (machine: string) => app.machineTrusted(backend, machine) } })()}
     packSettings={'fetchPackSettings' in app.connection ? {
       client: app.connection,
       packs: () => [...(defaultRegistry()?.packs ?? [])]
@@ -2271,7 +2279,7 @@ export function App(props: {
           })
         }} />
       </Show>
-      <Show when={templatesEnabled() && activeEditorTab()?.execution === undefined && !sessionFailed() && empty()}>
+      <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
           <span>{message('templatesEntry.or')}{' '}<ProductTextButton label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
@@ -2517,6 +2525,29 @@ export function App(props: {
   const renderedDockWidth = () => sidePanelSizes().left
   const renderedRailWidth = () => sidePanelSizes().right
   const renderedBottomHeight = () => Math.min(bottomHeight(), maximumRegionSize('bottom'))
+  const [paintedDockWidth, setPaintedDockWidth] = createSolidSignal(0)
+  const [paintedRailWidth, setPaintedRailWidth] = createSolidSignal(0)
+  const [dockContentProgress, setDockContentProgress] = createSolidSignal(0)
+  const [railContentProgress, setRailContentProgress] = createSolidSignal(0)
+  for (const side of ['left', 'right'] as const) {
+    const target = createMemo(() => side === 'left' ? renderedDockWidth() : renderedRailWidth())
+    const painted = side === 'left' ? paintedDockWidth : paintedRailWidth
+    const publish = side === 'left' ? setPaintedDockWidth : setPaintedRailWidth
+    const content = side === 'left' ? dockContentProgress : railContentProgress
+    const publishContent = side === 'left' ? setDockContentProgress : setRailContentProgress
+    let previous: number | undefined
+    createEffect(() => {
+      const width = target()
+      // Include the shell gap in the animation so removing the host cannot jump the edge.
+      const end = width > 0 ? width + 6 : 0
+      const toggled = previous !== undefined && (previous === 0) !== (width === 0)
+      previous = width
+      const duration = toggled ? width > 0 ? productMotion.panelOpen : productMotion.panelClose : 0
+      const cancelWidth = animateProductNumber(untrack(painted), end, duration, publish)
+      const cancelContent = animateProductNumber(untrack(content), width > 0 ? 1 : 0, duration, publishContent)
+      onCleanup(() => { cancelWidth(); cancelContent() })
+    })
+  }
   const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
   let panelDragWidth = 0
   let panelDragPointerId: number | undefined
@@ -3044,7 +3075,7 @@ export function App(props: {
       backendsTick()
       tabTargets()
       const tab = paneActiveTab()
-      return tab && !tab.execution ? app.backendForTab(tab) : undefined
+      return tab && !isReadOnlyTab(tab) ? app.backendForTab(tab) : undefined
     }
     const host: EditorHostContext = {
       tabId: () => group().activeTabId,
@@ -3150,7 +3181,7 @@ export function App(props: {
               return isPageTab(tab) ? 'idle' : app.tabRunState(tab)
             }}
             isDirty={isDirty}
-            isFrozen={(tab) => !isPageTab(tab) && tab.execution !== undefined}
+            isFrozen={(tab) => !isPageTab(tab) && isReadOnlyTab(tab)}
             tooltip={(tab) => {
               if (isPageTab(tab) || tab.execution === undefined) return undefined
               executions()
@@ -3209,7 +3240,7 @@ export function App(props: {
                 return board !== undefined && board.shared === undefined && backends().some((backend) =>
                   backend.baseUrl === board.baseUrl && backend.protocol === 'dinkster')
               }
-              return tab.execution === undefined && !collabTabs().has(tab.id) && backends().some((backend) => backend.protocol === 'dinkster')
+              return !isReadOnlyTab(tab) && !collabTabs().has(tab.id) && backends().some((backend) => backend.protocol === 'dinkster')
             }}
             onShare={(tab) => {
               app.activeTabId.set(tab.id)
@@ -3246,7 +3277,7 @@ export function App(props: {
             }}
             previews={(tab) => isPageTab(tab) ? undefined : tab.store.doc.previews}
             onSetPreviews={(tab, mode) => {
-              if (isPageTab(tab) || tab.execution !== undefined) return
+              if (isPageTab(tab) || isReadOnlyTab(tab)) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
             }}
           />
@@ -3304,7 +3335,7 @@ export function App(props: {
           }}>
             <CanvasViewControls
               drilled={paneEditorKind() === GRAPH_EDITOR_KIND && paneGraphStack().length > 1}
-              disabled={!paneActiveTab() || paneActiveTab()!.execution !== undefined}
+              disabled={!paneActiveTab() || isReadOnlyTab(paneActiveTab())}
               activeView={paneEditorKind()}
               appViewEnabled={appViewEnabled()}
               activeLens={paneCanvasLens()}
@@ -3353,7 +3384,7 @@ export function App(props: {
                 its transient popover state. A real tab switch (new id)
                 still remounts. The inner Show resolves the live tab object
                 reactively. */}
-            <Show when={paneEditorKind() === GRAPH_EDITOR_KIND ? paneActiveTab()?.id : undefined} keyed>
+            <Show when={paneEditorKind() === GRAPH_EDITOR_KIND && !paneActiveTab()?.readOnlyDocument ? paneActiveTab()?.id : undefined} keyed>
               {(_tabId) => (
                 <Show when={paneActiveTab()}>
                   {(tab) => (
@@ -3459,6 +3490,7 @@ export function App(props: {
       <Show when={managedContext().kind !== 'panel'}>
       <div class="shell" ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
+      <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
       <Show when={pendingClose()} keyed>
         {(pending) => (
@@ -3629,13 +3661,13 @@ export function App(props: {
             )}
           </For>
         </IconBar>
-        <Show when={leftOpen()}>
+        <Show when={paintedDockWidth() > 0}>
           <aside
             class="dock-panel"
             data-testid="dock-panel"
             data-active-panel={leftActiveId()}
             aria-label={message('shell.primaryDockPanels')}
-            style={{ width: `${renderedDockWidth()}px` }}
+            style={{ width: `${Math.max(0, paintedDockWidth() - 6)}px`, 'min-width': '0', 'margin-right': `${Math.min(0, paintedDockWidth() - 6)}px`, '--panel-content-width': `${renderedDockWidth() || dockWidth()}px`, '--panel-content-opacity': dockContentProgress(), '--panel-content-offset': `${-productMotion.panelOffset * (1 - dockContentProgress())}px` }}
           >
             <DockZoneHost
               zone="left"
@@ -3738,7 +3770,7 @@ export function App(props: {
           </Show>
         </main>
 
-        <Show when={railOpen()}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${renderedRailWidth()}px` }}>
+        <Show when={paintedRailWidth() > 0}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${Math.max(0, paintedRailWidth() - 6)}px`, 'margin-left': `${Math.min(0, paintedRailWidth() - 6)}px`, '--panel-content-width': `${renderedRailWidth() || railWidth()}px`, '--panel-content-opacity': railContentProgress(), '--panel-content-offset': `${productMotion.panelOffset * (1 - railContentProgress())}px` }}>
           <ShellResizeHandle
             region="right"
             label={message('shell.resize.inspectorPanels')}
@@ -4060,7 +4092,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; details?: JS
       </Show>
       <div class="outputs runs-output-thumbnails" data-chosen={props.chosen !== undefined} aria-label={`${images().length} execution images`}>
         <For each={imageGroups()} fallback={<Show when={props.chosen === undefined || (emptyState().state !== 'empty' && emptyState().state !== 'error')}>
-          <span data-state={emptyState().state} role="status" title={emptyState().detail}>{emptyState().title}</span>
+          <span data-state={emptyState().state} role="status" data-tooltip-label={emptyState().detail}>{emptyState().title}</span>
         </Show>}>
           {(group) => (
             <section class="output-iteration-group" aria-label={group.label}>

@@ -344,7 +344,7 @@ describe('ASSET widget modal integration', () => {
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(60))
       expect(root.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search images')
-      expect(root.querySelector('[data-testid="asset-apply"]')?.textContent).toContain('Use image')
+      expect(root.querySelector('[data-testid="asset-apply"]')).toBeNull()
       const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
       expect(first.searchParams.getAll('mount')).toEqual(count === 1 ? ['pictures'] : ['pictures', 'archive'])
       expect(first.searchParams.get('sort')).toBe('newest')
@@ -364,7 +364,7 @@ describe('ASSET widget modal integration', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('pictures/portraits, this folder only'))
       const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
       search.value = 'final'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
-      await vi.waitFor(() => expect(root.textContent).toContain('No images match "final".'))
+      await vi.waitFor(() => expect(root.textContent).toContain('No matching images'))
       depth(true)
       await vi.waitFor(() => expect(root.textContent).toContain('portraits/nested/final.png'))
       expect(search.value).toBe('final')
@@ -519,7 +519,7 @@ describe('ASSET widget modal integration', () => {
       const add = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
         button.textContent?.includes(policy === null ? 'Add a file from this computer' : 'Upload a file'))
       expect(add).toBeDefined()
-      expect(add!.textContent).toContain(policy === null ? 'Any size' : 'Up to 7 MB')
+      expect(add!.textContent).toBe(policy === null ? 'Add a file from this computer' : 'Upload a fileup to 7 MB')
       const clicked = vi.spyOn(mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!, 'click').mockImplementation(() => {})
       add!.click()
       expect(clicked).toHaveBeenCalledOnce()
@@ -528,7 +528,7 @@ describe('ASSET widget modal integration', () => {
     } finally { dispose() }
   })
 
-  it('shows any size only when the selected backend supports the native transfer used by the field', async () => {
+  it('uses the same upload name and cap in the quick list and picker for the selected transfer', async () => {
     for (const capabilities of [
       { importFile: true, importProgress: true },
       { importFile: false, importProgress: true },
@@ -552,14 +552,16 @@ describe('ASSET widget modal integration', () => {
         viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
       try {
         const native = capabilities.importFile && capabilities.importProgress
-        await vi.waitFor(() => expect(mounted.root.textContent).toContain(native ? 'Any size' : 'Up to 7 MB'))
-        expect(mounted.root.textContent).not.toContain(native ? 'Up to 7 MB' : 'Any size')
+        await vi.waitFor(() => expect(mounted.root.textContent).toContain(native ? 'Add a file from this computer' : 'up to 7 MB'))
+        expect(mounted.root.textContent).not.toContain(native ? 'up to 7 MB' : 'Add a file from this computer')
         const browse = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse folders')!
         browse.click()
         expect(mounted.root.textContent).not.toMatch(/uploads up to/i)
         await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-editor"]')).not.toBeNull())
-        if (!native) await vi.waitFor(() => expect(mounted.root.textContent).toContain('Uploads up to 7 MB per file'))
-        else await vi.waitFor(() => expect(mounted.root.textContent).not.toMatch(/uploads up to/i))
+        await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-upload-trigger"]')?.textContent)
+          .toBe(native ? 'Add a file from this computer' : 'Upload a file'))
+        if (!native) expect(mounted.root.textContent).toContain('up to 7 MB')
+        else expect(mounted.root.textContent).not.toContain('up to')
         expect(mounted.dispatchTo).not.toHaveBeenCalled()
       } finally { dispose(); delete window.dinksterDesktop }
     }
@@ -853,7 +855,10 @@ describe('ASSET widget modal integration', () => {
         mediaType: 'application/x-safetensors', virtualPath: 'models/chosen.safetensors' }
       vi.spyOn(app.connection, 'listMounts').mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }])
       vi.spyOn(app.connection, 'listMountEntries').mockResolvedValue({ entries: [{ ...ref, kind: 'model/checkpoint' }] })
+      vi.spyOn(app.connection, 'listLocalAssets').mockResolvedValue({ assets: [] })
+      vi.spyOn(app.connection, 'checkAssetAvailability').mockResolvedValue([])
       vi.spyOn(app.connection, 'fetchAssetLocations').mockResolvedValue([])
+      vi.spyOn(app.connection, 'fetchAssetLocationDetails').mockResolvedValue([])
       const dispatch = vi.spyOn(app, 'dispatchEditTo')
       const root = document.createElement('div'); document.body.append(root)
       const mountPicker = () => render(() => <WidgetEditor app={app} ed={{ tab, graphId: 'g0',
@@ -898,11 +903,13 @@ describe('ASSET widget modal integration', () => {
     },
   )
 
-  it('stages an empty selection through Clear selection and only commits at the footer', async () => {
-    const mounted = catalogAssetEditor('model/checkpoint')
+  it.each([false, true])('shows Use none only when clearing a stored value, stored=%s', async (stored) => {
+    const initial = stored ? { digest: `blake3:${'c'.repeat(64)}`, name: 'previous.safetensors', size: 300,
+      mediaType: 'application/x-safetensors', virtualPath: '' } : null
+    const mounted = catalogAssetEditor('model/checkpoint', undefined, initial)
     const choices = await modelChoices(mounted.root, 2)
 
-    expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).toBeNull()
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]') === null).toBe(!stored)
     choices[0]!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).not.toBeNull())
     const remove = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')
@@ -911,12 +918,19 @@ describe('ASSET widget modal integration', () => {
     remove!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).toBeNull())
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
-      command: 'node.setValue',
-      params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
-    })
+    const apply = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')
+    if (stored) {
+      expect(apply?.textContent?.trim()).toBe('Use none')
+      expect(apply?.disabled).toBe(false)
+      apply!.click()
+      expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+        command: 'node.setValue',
+        params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
+      })
+    } else {
+      expect(apply).toBeNull()
+      expect(mounted.root.textContent).toContain('Cancel')
+    }
     mounted.unmount()
   })
 
@@ -1000,7 +1014,8 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.textContent).toContain('catalog unavailable'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models Try again'))
+    expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
     expect(refresh.disabled).toBe(false)
@@ -1009,10 +1024,18 @@ describe('ASSET widget modal integration', () => {
     search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(mounted.root.textContent).not.toContain('No matching models')
     search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    mounted.connection.listMountEntries.mockImplementation(async (...args) => {
+      if (args[0] === 'left') throw new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable')
+      return readEntries(...args)
+    })
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    await modelChoices(mounted.root, 1)
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Try again')
+    expect(mounted.root.textContent).toContain('shared.safetensors')
     mounted.connection.listMountEntries.mockImplementation(readEntries)
-    refresh.click()
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
     await modelChoices(mounted.root, 2)
-    expect(mounted.root.textContent).not.toContain('catalog unavailable')
+    expect(mounted.root.querySelector('[role="alert"]')).toBeNull()
     mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
     refresh.click()
     await vi.waitFor(() => expect(mounted.root.textContent).toContain('No models yet'))
@@ -1250,14 +1273,14 @@ describe('ASSET widget modal integration', () => {
     ), root)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
 
-    expect(root.querySelector('.asset-import-line')?.textContent).toContain('16 MB per file')
+    expect(root.querySelector('.asset-import-line')?.textContent).toContain('up to 16 MB')
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 255, 17])
     const file = new File([bytes], 'byte-proof.bin', { type: 'application/octet-stream' })
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
     const trigger = root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')!
     expect(trigger).not.toBeNull()
     expect(trigger.type).toBe('button')
-    expect(trigger.textContent).toBe('Add a file from this computer')
+    expect(trigger.textContent).toBe('Upload a file')
     expect(trigger.disabled).toBe(false)
     expect(root.querySelector('[data-testid="upload-destination"]')).toBeNull()
     expect(input.hidden).toBe(true)
@@ -1385,12 +1408,12 @@ describe('ASSET widget modal integration', () => {
     expect(dialog.getAttribute('aria-label')).toBe('Choose latent')
     expect(root.querySelector('.widget-modal-help')).toBeNull()
     expect(root.querySelector('.asset-section-eyebrow')).toBeNull()
-    await vi.waitFor(() => expect(root.textContent).toContain('No latents found.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('No latents found'))
     expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toBe('Nothing selected')
-    expect(root.querySelector('.asset-import-line')?.textContent).toContain('1 GB per file')
+    expect(root.querySelector('.asset-import-line')?.textContent).toContain('up to 1 GB')
     expect(root.querySelector('.asset-browser-section')?.getAttribute('aria-label')).toBe('Latents')
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search latents')
-    expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')?.textContent).toBe('Add a file from this computer')
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')?.textContent).toBe('Upload a file')
     expect(root.querySelector('[data-testid="upload-destination-summary"]')).toBeNull()
 
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
@@ -1614,7 +1637,7 @@ describe('ASSET widget modal integration', () => {
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={close} />, root)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const importLine = root.querySelector('.asset-import-line')?.textContent
-    if (label !== undefined) expect(importLine).toContain(label)
+    if (label !== undefined) expect(importLine).toContain(`up to ${label.replace(' per file', '')}`)
     else expect(importLine).not.toContain('per file')
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
     expect(input.accept).toBe('video/*')

@@ -83,6 +83,7 @@ import { activateProblem } from './ProblemsPanel.js'
 import {
   currentGraphId,
   editedSubgraphDefinition,
+  isReadOnlyTab,
   occurrenceReferencesDefinition,
   pushGraph,
   viewInstancePath,
@@ -204,7 +205,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     return { tab, parentGraphId, occurrenceNodeId, region: node.region }
   }
 
-  const frozen = (): boolean => activeTab()?.execution !== undefined
+  const frozen = (): boolean => isReadOnlyTab(activeTab())
 
   const resolver = () => {
     const ctx = context()

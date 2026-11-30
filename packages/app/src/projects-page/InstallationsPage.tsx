@@ -230,7 +230,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             {(result) => formatByteSize(result().space.allocatedBytes!)}
           </Show>
         </Show>,
-          note: space.value() && !space.error() && !space.pending()
+          note: space.value() && space.value()!.space.allocatedBytes !== null && !space.error() && !space.pending()
             ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
     ]} />}

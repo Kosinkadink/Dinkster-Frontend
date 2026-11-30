@@ -67,13 +67,59 @@ const project = (id: string, name: string, created: string, lastOpenedAt: string
 const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' }
 const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
 
+it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
+  const retainedRoot = `${stable.root}/retained`
+  const installationId = '/home/u/Dinkster/current'
+  const otherRoot = '/home/u/Dinkster/unrelated'
+  const requestedRoots: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+    const url = new URL(String(input), 'http://localhost')
+    const path = url.pathname
+    if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'main', name: 'Feature branch', installationId } })
+    if (path === '/supervisor/installations') return Response.json({ installations: [
+      { root: stable.root, name: 'Feature branch', installationId }, { root: nightly.root },
+      { root: otherRoot, name: 'Feature branch', installationId: '/home/u/Dinkster/other-current' },
+    ] })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  }))
+  const data = { ...source([project('p-valley', 'Valley', hoursAgo(1))]), installations: processSource().installations }
+  const navigation = shell()
+  const dispose = render(() => page === 'projects'
+    ? <ProjectsView shell={navigation} source={data} />
+    : <InstallationsView source={data} />, document.body)
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Feature branch'))
+    if (page === 'projects') {
+      button('Change')!.click()
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
+    } else {
+      expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
+      expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
+      expect(document.querySelector('[data-project-selection]')?.textContent).toContain('Running')
+      expect(requestedRoots).toContain(stable.root)
+      expect(requestedRoots).not.toContain(retainedRoot)
+    }
+    expect(button('Stable')).toBeUndefined()
+    const installations = await data.installations()
+    expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
+    expect(installations.open).toEqual({ root: stable.root, engine: 'main', name: 'Feature branch' })
+  } finally { dispose() }
+})
+
 function source(projects: readonly LibraryProject[]): ProjectsSource {
+  const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
     deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
     restoreProject: async (entry) => ({ ...entry, deleted: false, revision: entry.revision + 1 }),
+    projectInstallation: async (id) => bindings.get(id) ?? stable.root,
+    selectInstallation: async (entry, root) => {
+      bindings.set(entry.id, root)
+      return { ...entry, revision: entry.revision + 1 }
+    },
     listWorkflows: async () => [],
     needs: async () => ({ packs: [], extra: [], unknown: [] }),
     listOutputs: async (id) =>
@@ -355,6 +401,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
+  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
@@ -747,7 +794,8 @@ it.each([
   { required: ['a', 'b'], extra: [], unknown: 0, text: '2 needed by its workflows', names: 'a\nb' },
   { required: ['a', 'b'], extra: [], unknown: 2, text: 'At least 2 needed. 2 workflows not checked yet', names: 'a\nb' },
   { required: [], extra: [], unknown: 0, text: 'None needed', names: null },
-  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked', names: null },
+  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked yet', names: null },
+  { required: [], extra: ['c', 'd', 'c'], unknown: 1, text: '2 added. 1 workflow not checked yet', names: 'c\nd' },
   { required: [], extra: ['c'], unknown: 0, text: 'None needed, 1 added', names: 'c' },
 ])('shows project pack facts, not installation state: $text', async ({ required, extra, unknown, text, names }) => {
   render(() => <ProjectsView shell={shell()} source={{
@@ -977,6 +1025,7 @@ it('loads Default details without retry when the initial account status arrives 
       : path === '/api/library' ? { records: [] }
       : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
+      : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
   }))
   const navigation = shell()
@@ -1041,8 +1090,9 @@ it('explains a failed open with the project name and tries again on the installa
     failed: 'Nightly did not start',
     reason: 'port 3639 is taken',
   })
-  localStorage.setItem('dinkster.p.p-valley.projectsPage.runsOn', nightly.root)
-  render(() => <ProjectsView shell={navigation} source={source(projects)} />, document.body)
+  const data = source(projects)
+  data.projectInstallation = async () => nightly.root
+  render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
@@ -1210,7 +1260,8 @@ it('keeps the chosen installation, starting contents and one project identity ac
   ])
   expect([...stored.values()][0]?.name).toBe('My revised film')
   expect(rows().filter((row) => row?.startsWith('My revised film'))).toHaveLength(1)
-  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBe(nightly.root)
+  expect(await data.projectInstallation(saved!.id)).toBe(nightly.root)
+  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBeNull()
   installationsUnavailable = false
   globalThis.dispatchEvent(new Event('focus'))
   await settle()

@@ -85,12 +85,13 @@ export function ProductCopyValue(props: {
 
 export function ProductDisclosure(props: {
   title: string
+  ariaLabel?: string
   open?: boolean
   children: JSX.Element
 }) {
   return (
     <details class="dinkster-disclosure" open={props.open}>
-      <summary>
+      <summary aria-label={props.ariaLabel}>
         <ProductIcon icon={ChevronRight} />
         {props.title}
       </summary>

@@ -36,6 +36,29 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 describe('Assets dock body', () => {
+  it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as CanvasRenderingContext2D)
+    const long = 'looks-renders-study-000074.png'
+    const connection = stubConnection({
+      listMounts: async () => [{ id: 'pictures', mode: 'read', state: 'ready' }],
+      listMountEntries: async () => ({ entries: [long, 'tiny.png'].map((name) => ({
+        name, virtualPath: `mounts/pictures/${name}`, digest: `blake3:${name}`, size: 7, mediaType: 'image/png',
+      })) }),
+      assetUrl: () => '',
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
+    try {
+      await vi.waitFor(() => expect([...root.querySelectorAll('.collection-title')].map((node) => node.textContent))
+        .toEqual(['looks...000074.png', 'tiny.png']))
+      expect(root.querySelector('.collection-title')?.getAttribute('data-tooltip-label')).toBe(long)
+      expect(root.querySelectorAll('.collection-title')[1]?.hasAttribute('data-tooltip-label')).toBe(false)
+    } finally { dispose() }
+  })
+
   it('waits for discovery and files before replacing delayed loading, and retains files during refresh', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     let discover!: () => void
@@ -160,8 +183,8 @@ describe('Assets dock body', () => {
       }
       expect(rows[0]!.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
       expect(rows[1]!.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.000Z')
-      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('landscape')
-      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('portrait')
+      expect(rows[0]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('landscape')
+      expect(rows[1]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
@@ -415,7 +438,7 @@ describe('Assets dock body', () => {
     })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
-    const folders = () => [...root.querySelectorAll('.asset-entry-folder')].map((node) => node.textContent)
+    const folders = () => [...root.querySelectorAll('.asset-entry-folder .dinkster-visually-hidden')].map((node) => node.textContent)
     const depth = (recursive: boolean) => {
       const input = root.querySelector<HTMLInputElement>(`[aria-label="Folder depth"] input[value="${recursive}"]`)!
       input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true }))

@@ -68,6 +68,7 @@ export function ProductBoardCard(props: {
   readonly onRun: () => void
   readonly onStop: () => void
   readonly onOpen?: (() => void) | undefined
+  readonly openBlueprint?: boolean
   readonly onChooseInputs?: (() => void) | undefined
   readonly onOpenLastRun?: (() => void) | undefined
   readonly onContentHeight?: ((height: number) => void) | undefined
@@ -144,8 +145,8 @@ export function ProductBoardCard(props: {
             ...(props.onOpen
               ? [
                   {
-                    label: 'Open workflow',
-                    icon: Workflow,
+                    label: props.openBlueprint ? 'Open blueprint' : 'Open workflow',
+                    icon: props.openBlueprint ? BlueprintIcon : Workflow,
                     onSelect: props.onOpen,
                   },
                 ]

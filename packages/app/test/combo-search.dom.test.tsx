@@ -873,7 +873,7 @@ describe('combo search', () => {
     input.value = 'Infinity'
     commit.click()
     expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
-    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a finite number.')
+    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a number.')
 
     input.value = '20.25'
     commit.click()

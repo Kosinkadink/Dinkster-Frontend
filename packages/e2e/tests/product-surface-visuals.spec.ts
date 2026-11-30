@@ -38,6 +38,49 @@ const boot = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
 }
 
+test('side-panel content fades from its own edge and settles under reduced motion', async ({ page }) => {
+  await boot(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  for (const side of ['left', 'right'] as const) {
+    const toggle = (open: boolean) => page.evaluate(({ side, open }) => {
+      window.__dinksterTest!.app.dock.setOpen(side, open)
+    }, { side, open })
+    const content = page.getByTestId(`dock-zone-${side}`)
+    const sample = () => content.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { opacity: Number(style.opacity), offset: new DOMMatrix(style.transform).m41 }
+    })
+    await toggle(false)
+    await page.clock.runFor(240)
+    await toggle(true)
+    await page.clock.runFor(32)
+    const entering = await sample()
+    expect(entering.opacity).toBeGreaterThan(0)
+    expect(entering.opacity).toBeLessThan(1)
+    if (side === 'left') {
+      expect(entering.offset).toBeGreaterThan(-12)
+      expect(entering.offset).toBeLessThan(0)
+    } else {
+      expect(entering.offset).toBeGreaterThan(0)
+      expect(entering.offset).toBeLessThan(12)
+    }
+    await toggle(false)
+    expect(await sample()).toEqual(entering)
+    await page.clock.runFor(16)
+    expect((await sample()).opacity).toBeLessThan(entering.opacity)
+    await toggle(true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(sample).toEqual({ opacity: 1, offset: 0 })
+    await toggle(false)
+    await expect(content).toHaveCount(0)
+    await toggle(true)
+    expect(await sample()).toEqual({ opacity: 1, offset: 0 })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
 for (const theme of ['dark', 'light'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
     await page.addInitScript((selected) => {
@@ -416,26 +459,29 @@ test('stored run outputs load only after selection and retain their original ide
   await chooseRunScope(page, 'workflow')
   await chooseRunScope(page, 'all')
   const empty = page.getByTestId('runs-panel').getByTestId('collection-empty')
-  await expect(empty).toHaveText('No finished runs are stored')
+  await expect(empty).toHaveText('No runs yet')
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-search')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-source-action')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByRole('heading', { name: 'Finished', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('stored-runs-empty.png'), animations: 'disabled' })
-  await page.getByTestId('runs-panel').getByTestId('collection-search').fill('absent run')
-  await expect(empty).toHaveText('No matches.')
 })
 
 test('App view and in-node value failures stay below their controls without notice blocks', async ({ page }, testInfo) => {
   await boot(page)
   await closeGallery(page)
   await page.route('**/api/choices/panel-state-visual*', (route) => route.fulfill({ status: 503, body: 'visual source unavailable' }))
-  await page.evaluate(async () => {
+  const restoreDispatch = await page.evaluateHandle(async () => {
     const app = window.__dinksterTest!.app
     const dispatch = app.dispatchTo.bind(app)
+    const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
+    const dispatchEdit = editApp.dispatchEditTo.bind(app)
     app.dispatchTo = (tab, invocation) => {
       if ((invocation.command === 'node.setValue' && (invocation.params as { inputId: string }).inputId === 'staticChoice') || invocation.command === 'text.splice') {
         throw new Error('This value could not be saved.')
       }
       return dispatch(tab, invocation)
     }
-    ;(app as unknown as { dispatchEditTo: typeof app.dispatchTo }).dispatchEditTo = () => { throw new Error('This value could not be saved.') }
+    editApp.dispatchEditTo = () => { throw new Error('This value could not be saved.') }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
       body: [
@@ -447,10 +493,11 @@ test('App view and in-node value failures stay below their controls without noti
     }])
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'app-notice-visual', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { n: { id: 'n', type: 'AppNoticeVisual', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } } } } } },
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { n: { id: 'n', type: 'AppNoticeVisual', values: {} }, below: { id: 'below', type: 'AppNoticeVisual', values: { notes: 'Another node beneath the edited field' } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } }, below: { position: { x: 100, y: 290 } } } } } },
       ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
+    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit }
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
@@ -504,10 +551,19 @@ test('App view and in-node value failures stay below their controls without noti
   await editor.locator('textarea').press('Control+Enter')
   const error = editor.getByTestId('widget-commit-error')
   await expect(error).toHaveText('This value could not be saved.')
+  const surface = editor.locator('.app-tooltip')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
     await page.screenshot({ path: testInfo.outputPath(`in-node-error-${width}.png`), animations: 'disabled' })
+    await expect(surface).toBeVisible()
+    await expect(editor.locator('textarea')).toBeFocused()
+    const box = (await surface.boundingBox())!
+    const field = (await editor.boundingBox())!
+    expect(box.x).toBeCloseTo(field.x, 0)
+    expect(box.width).toBeLessThanOrEqual(field.width)
+    expect(box.y - field.y - field.height).toBeCloseTo(8, 0)
+    expect(await surface.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   }
   expect.soft(await error.getAttribute('class')).toBe('dinkster-field-error')
   expect.soft(await editor.locator('.dinkster-message').count()).toBe(0)
@@ -516,6 +572,45 @@ test('App view and in-node value failures stay below their controls without noti
   const line = await error.boundingBox()
   expect.soft(line!.y).toBeGreaterThanOrEqual(field!.y + field!.height)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.notes)).toBeUndefined()
+
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    renderer.setViewport({ x: 0, y: canvas.height - (node.y + row.y + row.height) - 12, scale: 1 })
+  })
+  await expect.poll(async () => {
+    const field = await editor.boundingBox()
+    const box = await error.boundingBox()
+    return box!.y + box!.height <= field!.y - 8
+  }).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('in-node-error-above-900.png'), animations: 'disabled' })
+  const bounds = (await page.getByTestId('graph-canvas').boundingBox())!
+  const flipped = (await error.boundingBox())!
+  expect(flipped.y).toBeGreaterThanOrEqual(bounds.y)
+  await expect(editor.locator('textarea')).toBeFocused()
+  await editor.locator('textarea').press('Escape')
+  await expect(error).toHaveCount(0)
+  await expect(editor).toHaveCount(0)
+
+  const reopenPoint = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 + viewport.y }
+  })
+  await page.mouse.click(reopenPoint.x, reopenPoint.y)
+  await editor.locator('textarea').fill('Accepted lake')
+  await editor.locator('textarea').press('Control+Enter')
+  await expect(error).toBeVisible()
+  await restoreDispatch.evaluate((restore) => restore())
+  await editor.locator('textarea').press('Control+Enter')
+  await expect(error).toHaveCount(0)
+  await expect(editor).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.notes)).toBe('Accepted lake')
 })
 
 test('backend add error and Resources rows at desktop and compact widths', async ({ page }) => {
@@ -1704,6 +1799,72 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   await control.getByTestId('queue-button').click()
   await expect(control.locator('..')).toHaveAttribute('data-queued', 'true')
   await page.evaluate(() => (window as unknown as { disposeQueueVisual(): void }).disposeQueueVisual())
+})
+
+test('Backend destinations stay reachable when the connection notice and actions need separate lines', async ({ page }, testInfo) => {
+  await boot(page)
+  await closeGallery(page)
+  await page.evaluate(async () => {
+    const componentPath = '/src/BackendsPanel.tsx'
+    const statePath = '/src/app-state.ts'
+    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const { BackendsPanel } = await import(componentPath)
+    const { AppState } = await import(statePath)
+    const { render } = await import(rendererPath)
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:0;max-width:720px;overflow:auto;z-index:100;background:var(--dinkster-surface-panel)'
+    host.setAttribute('aria-label', 'Backend destinations fixture')
+    document.body.append(host)
+    const app = new AppState()
+    const open = (destination: string) => { host.dataset['opened'] = destination }
+    const dispose = render(() => BackendsPanel({
+      app,
+      onOpenStorage: () => open('Storage'),
+      onOpenResources: () => open('Resources'),
+      onOpenSettings: () => open('Settings'),
+    }), host)
+    ;(window as unknown as { disposeDestinations(): void }).disposeDestinations = () => { dispose(); app.dispose(); host.remove() }
+  })
+  const fixture = page.getByRole('region', { name: 'Backend destinations fixture' })
+  const panel = fixture.getByTestId('backends-panel')
+  const row = panel.getByTestId('backend-row').first()
+  const notice = row.getByRole('status')
+  await expect(notice).toHaveText('Engine not connected Try again')
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.mouse.move(0, 0)
+    await panel.screenshot({ path: testInfo.outputPath(`backend-destinations-${width}.png`), animations: 'disabled' })
+  }
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = (await panel.boundingBox())!
+    const message = (await notice.boundingBox())!
+    const destinations = row.locator('.backend-row-destinations')
+    const actions = (await destinations.boundingBox())!
+    expect(await destinations.getByRole('button').allTextContents()).toEqual(['Storage', 'Resources', 'Settings'])
+    for (const name of ['Storage', 'Resources', 'Settings']) {
+      const action = destinations.getByRole('button', { name, exact: true })
+      const box = (await action.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await action.click()
+      await expect(fixture).toHaveAttribute('data-opened', name)
+    }
+    if (width < 1440) {
+      expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
+      const line = (await row.locator('.backend-row-actions').boundingBox())!
+      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+    } else {
+      expect(actions.y).toBeLessThan(message.y + message.height)
+      expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
+    }
+    if (width === 390) {
+      const copy = await notice.locator('.dinkster-panel-message-copy').boundingBox()
+      const retry = await notice.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+      expect(retry!.y + retry!.height).toBeLessThanOrEqual(copy!.y + await notice.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
+    }
+  }
+  await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())
 })
 
 test('Saved connection rows retain actions, credential editing and connection failure', async ({ page }) => {

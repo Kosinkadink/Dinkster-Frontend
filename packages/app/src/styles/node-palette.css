@@ -57,7 +57,7 @@
   margin: 0 auto var(--dinkster-space-8);
 }
 
-.widget-editor input:where(:not(.product-text-input)),
+.widget-editor input:where(:not(.product-text-input, .dinkster-visually-hidden)),
 .widget-editor textarea:where(:not(.product-text-area)),
 .widget-editor select {
   box-sizing: border-box;
