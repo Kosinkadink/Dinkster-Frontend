@@ -1658,6 +1658,7 @@
   "outputMountSettings.configure": "Configure output folder",
   "outputMountSettings.configureHint": "Existing assets remain available. Choose where new outputs will be saved.",
   "panel.engineNotConnected": "Engine not connected",
+  "panel.libraryLoadFailed": "Could not load the Library",
   "panel.assetsLoadFailed": "Could not load assets",
   "panel.runsLoadFailed": "Could not load runs",
   "panel.modelsLoadFailed": "Could not load models",

@@ -30,7 +30,6 @@ export interface LibraryPanelProps {
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
   readonly catalogRecovery?: JSX.Element
-  readonly renderContent?: (content: () => JSX.Element, sourceLabel: () => string) => JSX.Element
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
   /** Entry actions; a blueprint's rename carries the new name as `value`. */
   readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string, value?: string) => void | boolean | Promise<boolean | void>
@@ -431,7 +430,6 @@ export function LibraryPanel(props: LibraryPanelProps) {
   onCleanup(() => {
     for (const timer of settleTimers) clearTimeout(timer)
   })
-  const Content = (content: { readonly children: JSX.Element }) => props.renderContent?.(() => content.children, sourceLabel) ?? content.children
   return (
     <div
       class="library-panel"
@@ -466,13 +464,11 @@ export function LibraryPanel(props: LibraryPanelProps) {
           />
         </div>
       </Show>
-      <Content>
       <div class="library-collection-body" hidden={sourceId() === 'models'}>
       <CollectionPanel
         sources={panelSources()}
         sourceRail={({ selectedId, select }) => {
           selectCollection = select
-          untrack(() => { if (sourceId() !== 'models') select(sourceId()) })
           return <Show when={!props.models}><LibrarySourceControl
           sources={props.sources}
           selectedId={selectedId}
@@ -525,7 +521,6 @@ export function LibraryPanel(props: LibraryPanelProps) {
       />
       </div>
       <Show when={sourceId() === 'models'}>{props.models?.()}</Show>
-      </Content>
       <Show when={removing()}>
         {(entry) => (
           <ProductConfirmationDialog

@@ -1409,11 +1409,11 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={!disconnected() && !error()} fallback={
+    return <Show when={disconnected() || error()} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
-    }>{props.children}</Show>
+    </Show>
   }
   const [libraryModelsFocus, setLibraryModelsFocus] = createSolidSignal<{ readonly backend: Backend; readonly modelLocationId: string }>()
   createEffect(() => {
@@ -1455,12 +1455,11 @@ export function App(props: {
     /> : undefined}}
   </Show>
   const LibraryBody = () => (
+    <BackendMetadataState backend={libraryModelsBackend} inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       modelsFocus={libraryModelsFocus()}
       blueprintsFocus={blueprintLibraryRequest()}
-      renderContent={(content, sourceLabel) => <BackendMetadataState backend={libraryModelsBackend} inset
-        failureMessage={message('collection.state.failed', { source: sourceLabel().toLocaleLowerCase() })}>{content()}</BackendMetadataState>}
       onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
       models={libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined}
       backend={() => {
@@ -1474,6 +1473,7 @@ export function App(props: {
       onActivate={activateLibraryEntry}
       onAction={libraryEntryAction}
     />
+    </BackendMetadataState>
   )
   const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
   const openStorage = (backend = activeBackend()): void => {

@@ -1673,6 +1673,7 @@
   "outputMountSettings.configure": "配置输出文件夹",
   "outputMountSettings.configureHint": "现有资源仍然可用。请选择新输出的保存位置。",
   "panel.engineNotConnected": "引擎未连接",
+  "panel.libraryLoadFailed": "无法加载资料库",
   "panel.assetsLoadFailed": "无法加载资源",
   "panel.runsLoadFailed": "无法加载运行记录",
   "panel.modelsLoadFailed": "无法加载模型",
