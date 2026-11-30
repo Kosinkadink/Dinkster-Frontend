@@ -42,7 +42,7 @@ test('compares selected files without a run and clears only the side whose input
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const assets: unknown[] = []
-    for (const color of ['#ff0000', '#0000ff']) {
+    for (const color of ['#ff000080', '#0000ff']) {
       const canvas = document.createElement('canvas')
       canvas.width = 64; canvas.height = 36
       const context = canvas.getContext('2d')!

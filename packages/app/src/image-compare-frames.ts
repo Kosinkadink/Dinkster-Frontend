@@ -4,6 +4,7 @@ import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
+import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 
 export const IMAGE_COMPARE_SIDES = ['image_a', 'image_b'] as const
 export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
@@ -11,7 +12,8 @@ export type ImageCompareSide = typeof IMAGE_COMPARE_SIDES[number]
 /** A known wired image can be shown before the comparison node itself runs. */
 export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<readonly PreviewData[]> {
   let source = editorInputSource(app, tab, at, signal)
-  if (source === undefined) {
+  let opaque = false
+  if (source?.kind !== 'literal') {
     const graph = tab.store.doc.graphs[at.graphId]
     const resolve = app.registryForTab(tab)?.resolve
     const node = graph?.nodes[at.nodeId]
@@ -27,10 +29,13 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
       const producer = graph.nodes[arriving.node]
       const schema = producer === undefined ? undefined : resolve(producer.type)
       const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
-      if (producer === undefined || !supportsOutputRepresentation(represents)
-        || represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
-          choices.includes(producer.dynamic?.[id]?.selected ?? ''))) return []
-      literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
+      if (producer !== undefined && represents !== undefined
+        && (supportsOutputRepresentation(represents) || represents.rendition === 'decoded-image-rgb')
+        && (represents.applies === undefined || Object.entries(represents.applies).every(([id, choices]) =>
+          choices.includes(producer.dynamic?.[id]?.selected ?? '')))) {
+        literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
+        opaque = represents.rendition === 'decoded-image-rgb'
+      }
     }
     if (literal?.kind === 'literal') source = literal
   }
@@ -51,6 +56,23 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     if (signal.aborted || tab.store.revision !== revision || app.backendForTab(tab).connection !== backend.connection
       || bytes === undefined || bytes.byteLength > 64 * 1024 * 1024) return []
     payload = new Blob([bytes], { type: asset.mediaType })
+    if (opaque) {
+      const bitmap = await createImageBitmap(payload, { premultiplyAlpha: 'none' }).catch(() => undefined)
+      if (bitmap === undefined) return []
+      const runner = createGlslMirrorRunner()
+      try {
+        if (signal.aborted || tab.store.revision !== revision || bitmap.width > 4096 || bitmap.height > 4096) return []
+        // Dropping alpha before compositing preserves the RGB carried separately from MASK.
+        const image = runner.renderDisplay({
+          source: '#version 300 es\nprecision highp float;\nuniform sampler2D u_image;\nout vec4 color;\nvoid main() { color = vec4(texelFetch(u_image, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
+          images: [{ name: 'u_image', image: bitmap }], scalars: [], width: bitmap.width, height: bitmap.height,
+        })
+        return image === undefined ? [] : [{ channel: at.inputId, payload: { image }, timestamp: 0 }]
+      } finally {
+        bitmap.close()
+        runner.dispose()
+      }
+    }
   } else {
     const { values, query, current } = source
     const peek = await values.peek(query, { signal })
