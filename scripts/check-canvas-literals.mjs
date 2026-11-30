@@ -4,7 +4,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const tokenFile = resolve(repository, 'packages/canvas/src/tokens.ts')
+const tokenFile = ts.normalizePath(
+  resolve(repository, 'packages/canvas/src/tokens.ts'),
+)
 const geometry =
   /\b(?:width|height|size|radius|inset|padding|gap|stroke|offset|margin|spacing|overhang|clearance|opacity|alpha|dash|font weight|scale floor)\b/iu
 const colorLiteral =
@@ -53,7 +55,7 @@ export async function checkCanvasLiterals(args = []) {
     )
   const files = []
   async function collect(path) {
-    if (/\.[cm]?[jt]sx?$/u.test(path)) files.push(path)
+    if (/\.[cm]?[jt]sx?$/u.test(path)) files.push(ts.normalizePath(path))
     else
       for (const entry of await readdir(path, { withFileTypes: true })) {
         if (['node_modules', 'dist', '.git'].includes(entry.name)) continue
@@ -490,7 +492,9 @@ export async function checkCanvasLiterals(args = []) {
     const source = program.getSourceFile(file)
     const geometrySource =
       args.length > 0 ||
-      file.startsWith(resolve(repository, 'packages/canvas/src') + '/')
+      file.startsWith(
+        ts.normalizePath(resolve(repository, 'packages/canvas/src')) + '/',
+      )
     const isCanvasContext = (node) => {
       if (!node) return false
       const type = checker.getTypeAtLocation(node)

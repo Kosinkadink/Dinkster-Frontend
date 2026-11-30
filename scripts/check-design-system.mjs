@@ -140,7 +140,7 @@ export async function checkDesignSystem(args = []) {
         'storageSettings.cleared',
       ])
       const appCatalog = /^packages\/app\/src\/locales\/(?:en|zh)\.json$/u.test(
-        relative(repository, path),
+        ts.normalizePath(relative(repository, path)),
       )
       for (const [key, value] of Object.entries(JSON.parse(text)))
         if (
