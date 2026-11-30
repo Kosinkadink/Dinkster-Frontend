@@ -1310,6 +1310,8 @@ export class InteractionController {
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
     this.lineDrop = undefined
     this.hoveredLine = undefined
+    this.hoveredTextEdge = undefined
+    this.hoveredPreviewEdge = undefined
     this.canvas.style.cursor = ''
     const pointerId = this.activePointerId
     const kind = this.gesture.kind
@@ -3920,6 +3922,8 @@ export class InteractionController {
           this.textBoxFit = undefined
           this.commitTextBoxLines(scene, g.nodeId, g.valueKey, g.lines)
         }
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay() // drop the preview; scene rebuild follows commit
         return
       case 'resize': {
@@ -3948,6 +3952,8 @@ export class InteractionController {
             params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
           })
         }
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay() // drop the preview; scene rebuild follows commit
         return
       }
@@ -5031,11 +5037,11 @@ export class InteractionController {
     this.pushOverlay()
   }
 
-  /** The edge drawn hot: the one being dragged, else the focused one, else the hovered one. */
+  /** The edge drawn hot: the one being dragged, else the hovered one. */
   private activeTextEdge(): { readonly nodeId: string; readonly valueKey: string } | undefined {
     const g = this.gesture
     if (g.kind === 'text-box-lines') return { nodeId: g.nodeId, valueKey: g.valueKey }
-    return this.focusedTextEdge ?? this.hoveredTextEdge
+    return this.hoveredTextEdge
   }
 
   private setHoveredTextEdge(edge: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
@@ -5048,7 +5054,7 @@ export class InteractionController {
   private activePreviewEdge(): string | undefined {
     const g = this.gesture
     if (g.kind === 'resize' && g.handle === 's') return g.nodeId
-    return this.focusedPreviewEdge ?? this.hoveredPreviewEdge
+    return this.hoveredPreviewEdge
   }
 
   private setFocusedPreviewEdge(nodeId: string | undefined): void {

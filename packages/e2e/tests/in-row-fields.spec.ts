@@ -56,6 +56,85 @@ const value = (page: Page, key: string) => page.evaluate((key) => window.__dinks
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 const field = (page: Page) => page.locator('.widget-in-row-field input')
 
+test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
+  await openSampler(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
+  const showPreview = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer! as unknown as { setNodeOutputTexts(texts: Record<string, { text: string }>): void }
+    renderer.setNodeOutputTexts({ n1: { text: 'A preview result' } })
+  })
+  const grip = (preview: boolean) => page.evaluate((preview) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'notes')!
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=graph-canvas]')!
+    const rect = canvas.getBoundingClientRect()
+    const view = renderer.getViewport()
+    const x = node.x + node.layout.width / 2
+    const y = node.y + (preview ? node.layout.height - 4 : row.y + row.height - 4)
+    const ratio = canvas.width / rect.width
+    const pixel = canvas.getContext('2d')!.getImageData(
+      Math.round((x * view.scale + view.x - 15) * ratio),
+      Math.round((y * view.scale + view.y) * ratio), 1, 1,
+    ).data
+    return {
+      x: rect.left + x * view.scale + view.x,
+      y: rect.top + y * view.scale + view.y,
+      outside: rect.left + (node.x + node.layout.width + 80) * view.scale + view.x,
+      height: node.layout.height,
+      pixel: [...pixel].slice(0, 3),
+    }
+  }, preview)
+
+  for (const preview of [false, true]) {
+    if (preview) await showPreview()
+    const start = await grip(preview)
+    await page.mouse.move(start.x, start.y)
+    await expect.poll(async () => (await grip(preview)).pixel).toEqual([164, 181, 183])
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-hover.png' : 'text-hover.png') })
+    await page.mouse.down()
+    await page.mouse.move(start.outside, start.y + 40)
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-drag.png' : 'text-drag.png') })
+    await page.mouse.up()
+    if (preview) await showPreview()
+    await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(start.height)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+    await page.mouse.move(start.outside + 1, start.y + 40)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-rest.png' : 'text-rest.png') })
+    const beforeKey = (await grip(preview)).height
+    await page.keyboard.press('ArrowDown')
+    if (preview) await showPreview()
+    await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(beforeKey)
+    await page.keyboard.press('Escape')
+  }
+
+  const notes = await rowPoint(page, 'n1', 'notes')
+  await page.mouse.click(notes.x, notes.y)
+  const textarea = page.locator('[data-editor-surface="in-node"] textarea')
+  await textarea.press('ControlOrMeta+A')
+  await expect(textarea).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const selection = await textarea.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))
+  expect(selection).toEqual({ background: 'rgb(60, 69, 70)', color: selection.text, text: selection.text })
+  await page.screenshot({ path: testInfo.outputPath('node-text-selection.png') })
+  await textarea.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('topbar-search').click()
+  const search = page.getByTestId('universal-search-input')
+  await search.fill('Sampler')
+  await search.press('ControlOrMeta+A')
+  expect(await search.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))).toEqual(selection)
+  await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
+})
+
 for (const [key, type, draft, stored, incoming] of [['steps', 'INT', '31', 20, 7], ['notes', 'STRING', 'unfinished text', 'first', 'arriving text']] as const) for (const known of [false, true]) {
   test(`a new ${known ? 'known' : 'unknown'} wire discards the ${key} draft without changing its stored value`, async ({ page }, testInfo) => {
     await openSampler(page)
