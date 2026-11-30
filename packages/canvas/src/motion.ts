@@ -39,7 +39,7 @@ export interface FoldPaint {
 /** Keep stable row identities while the enclosing boxes and pin anchors reflow. */
 export function foldForPaint(from: NodeLayout, to: NodeLayout, elapsed: number, initial?: FoldPaint): FoldPaint {
   const progress = productMotionProgress(elapsed / productMotion.fold)
-  const fade = Math.max(0, Math.min(1, (elapsed - productMotion.foldRowsDelay) / productMotion.foldRows))
+  const fade = productMotionProgress((elapsed - productMotion.foldRowsDelay) / productMotion.foldRows)
   const mix = (a: number, b: number) => a + (b - a) * progress
   const fromRows = new Map(from.rows.map((row) => [rowMotionKey(row), row]))
   const toRows = new Map(to.rows.map((row) => [rowMotionKey(row), row]))

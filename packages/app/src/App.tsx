@@ -2523,10 +2523,14 @@ export function App(props: {
   const renderedBottomHeight = () => Math.min(bottomHeight(), maximumRegionSize('bottom'))
   const [paintedDockWidth, setPaintedDockWidth] = createSolidSignal(0)
   const [paintedRailWidth, setPaintedRailWidth] = createSolidSignal(0)
+  const [dockContentProgress, setDockContentProgress] = createSolidSignal(0)
+  const [railContentProgress, setRailContentProgress] = createSolidSignal(0)
   for (const side of ['left', 'right'] as const) {
     const target = createMemo(() => side === 'left' ? renderedDockWidth() : renderedRailWidth())
     const painted = side === 'left' ? paintedDockWidth : paintedRailWidth
     const publish = side === 'left' ? setPaintedDockWidth : setPaintedRailWidth
+    const content = side === 'left' ? dockContentProgress : railContentProgress
+    const publishContent = side === 'left' ? setDockContentProgress : setRailContentProgress
     let previous: number | undefined
     createEffect(() => {
       const width = target()
@@ -2534,9 +2538,10 @@ export function App(props: {
       const end = width > 0 ? width + 6 : 0
       const toggled = previous !== undefined && (previous === 0) !== (width === 0)
       previous = width
-      const cancel = animateProductNumber(untrack(painted), end,
-        toggled ? width > 0 ? productMotion.panelOpen : productMotion.panelClose : 0, publish)
-      onCleanup(cancel)
+      const duration = toggled ? width > 0 ? productMotion.panelOpen : productMotion.panelClose : 0
+      const cancelWidth = animateProductNumber(untrack(painted), end, duration, publish)
+      const cancelContent = animateProductNumber(untrack(content), width > 0 ? 1 : 0, duration, publishContent)
+      onCleanup(() => { cancelWidth(); cancelContent() })
     })
   }
   const [panelDrag, setPanelDrag] = createSolidSignal<PanelDragModel>()
@@ -3657,7 +3662,7 @@ export function App(props: {
             data-testid="dock-panel"
             data-active-panel={leftActiveId()}
             aria-label={message('shell.primaryDockPanels')}
-            style={{ width: `${Math.max(0, paintedDockWidth() - 6)}px`, 'min-width': '0', 'margin-right': `${Math.min(0, paintedDockWidth() - 6)}px`, '--panel-content-width': `${renderedDockWidth() || dockWidth()}px` }}
+            style={{ width: `${Math.max(0, paintedDockWidth() - 6)}px`, 'min-width': '0', 'margin-right': `${Math.min(0, paintedDockWidth() - 6)}px`, '--panel-content-width': `${renderedDockWidth() || dockWidth()}px`, '--panel-content-opacity': dockContentProgress(), '--panel-content-offset': `${-productMotion.panelOffset * (1 - dockContentProgress())}px` }}
           >
             <DockZoneHost
               zone="left"
@@ -3760,7 +3765,7 @@ export function App(props: {
           </Show>
         </main>
 
-        <Show when={paintedRailWidth() > 0}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${Math.max(0, paintedRailWidth() - 6)}px`, 'margin-left': `${Math.min(0, paintedRailWidth() - 6)}px`, '--panel-content-width': `${renderedRailWidth() || railWidth()}px` }}>
+        <Show when={paintedRailWidth() > 0}><aside class="rail" aria-label={message('shell.inspectorPanels')} style={{ width: `${Math.max(0, paintedRailWidth() - 6)}px`, 'margin-left': `${Math.min(0, paintedRailWidth() - 6)}px`, '--panel-content-width': `${renderedRailWidth() || railWidth()}px`, '--panel-content-opacity': railContentProgress(), '--panel-content-offset': `${productMotion.panelOffset * (1 - railContentProgress())}px` }}>
           <ShellResizeHandle
             region="right"
             label={message('shell.resize.inspectorPanels')}

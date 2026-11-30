@@ -167,7 +167,13 @@
 }
 
 .body > :is(.dock-panel, .rail) { clip-path: inset(0 -6px); }
-.body > :is(.dock-panel, .rail) > .dock-zone { flex: none; width: var(--panel-content-width); height: 100%; }
+.body > :is(.dock-panel, .rail) > .dock-zone {
+  flex: none;
+  width: var(--panel-content-width);
+  height: 100%;
+  opacity: var(--panel-content-opacity);
+  transform: translateX(var(--panel-content-offset));
+}
 .body > .rail > .dock-zone { align-self: flex-end; }
 
 .dock-header {
