@@ -427,6 +427,9 @@ function Gallery() {
               <Section title="Standing notices" components="ProductNotice">
                 <ProductNotice>Choose a folder for the installation.</ProductNotice>
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
+                <ProductPanel fill="quiet">
+                  <ProductNotice tone="warning" inline>Not available: bubblewrap is missing.</ProductNotice>
+                </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
               </Section>
               <Section title="Choice descriptions" components="ProductMenu">

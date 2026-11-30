@@ -30,9 +30,10 @@ export function ProductPanelMessage(props: {
 export function ProductNotice(props: {
   children: JSX.Element
   tone?: 'info' | 'warning' | 'error'
+  inline?: boolean
 }) {
   return (
-    <div class="dinkster-message" data-kind={props.tone ?? 'info'} role={props.tone === 'error' ? 'alert' : 'note'}>
+    <div class="dinkster-message" data-kind={props.tone ?? 'info'} data-inline={props.inline ? '' : undefined} role={props.tone === 'error' ? 'alert' : 'note'}>
       <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
       <span class="dinkster-message-copy">{props.children}</span>
     </div>
