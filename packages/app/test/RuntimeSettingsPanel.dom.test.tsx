@@ -36,7 +36,10 @@ describe('RuntimeSettingsPanel', () => {
     const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
     let stored = { diffusion: 'float16', textEncoder: 'bfloat16', vae: 'auto' }
     let refuse = true
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
     const clear = vi.fn(async (_category: string, field?: string) => {
+      await pending
       if (refuse) throw new RuntimeSettingsError(403, { error: 'settings-changes-disabled', category: 'dtype-policy', granted: [] })
       stored = { ...stored, [field!]: defaults[field as keyof typeof defaults] }
       return section(stored, { default: defaults, source: 'runtime' })
@@ -51,6 +54,13 @@ describe('RuntimeSettingsPanel', () => {
     expect(row('vae').dataset.modified).toBe('false')
     expect(row('vae').querySelector('button')?.textContent).not.toBe('Reset')
     row('diffusion').querySelector<HTMLButtonElement>('button')!.click()
+    await flush()
+    expect(row('diffusion').textContent).toContain('Auto')
+    for (const field of ['diffusion', 'textEncoder', 'vae']) {
+      expect(row(field).getAttribute('aria-disabled')).not.toBe('true')
+    }
+    expect(row('textEncoder').textContent).toContain('BF16')
+    release()
     await flush()
     expect(row('diffusion').textContent).toContain('FP16')
     expect(row('diffusion').querySelector('[role="alert"]')).not.toBeNull()
