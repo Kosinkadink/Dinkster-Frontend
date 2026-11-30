@@ -484,9 +484,18 @@ export function ProjectsView(props: {
     return { project, workflows, outputs, usage, definitions, documents, needs }
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
+  const [detailArrival, setDetailArrival] = createSignal<'fade' | 'none'>('fade')
   createEffect(on(selected, (project) => {
-    if (project) void projectDetail.load(() => readDetail(project), { retainValue: projectDetail.value()?.project.id === project.id })
+    if (!project) return
+    setDetailArrival(projectDetail.value() && !projectDetail.loading() ? 'none' : 'fade')
+    void projectDetail.load(() => readDetail(project), {
+      retainValue: projectDetail.value()?.project.id === project.id ? true : 'until-loading',
+    })
   }))
+  createEffect(() => {
+    if (projectDetail.loading()) setDetailArrival('fade')
+  })
+  const displayed = createMemo(() => live()?.find((project) => project.id === projectDetail.value()?.project.id) ?? selected())
 
   const when = (at: number) => {
     locale()
@@ -536,6 +545,7 @@ export function ProjectsView(props: {
     setDialog(undefined)
     setDialogError(undefined)
   }
+  createEffect(on(selectedId, closeDialog, { defer: true }))
   const act = async (work: () => Promise<void>) => {
     setBusy(true)
     setDialogError(undefined)
@@ -657,7 +667,8 @@ export function ProjectsView(props: {
         page={projectDetail}
         read={() => readDetail(project())}
         loadingLabel={message('projects.detail.loading')}
-        arrival="fade"
+        arrival={detailArrival()}
+        inert={project().id !== selectedId()}
         known={<>
         <Show when={data()} fallback={<ProductProjectHeader title={project().name} />}>
         <ProductProjectHeader
@@ -1206,10 +1217,10 @@ export function ProjectsView(props: {
       >
         <Show when={!newProject()} fallback={newProjectForm()}>
           <Show
-            when={selected()?.id}
+            when={displayed()?.id}
             keyed
           >
-            {(_id) => detail(() => selected()!)}
+            {(_id) => detail(() => displayed()!)}
           </Show>
         </Show>
       </ProductProjectsView>

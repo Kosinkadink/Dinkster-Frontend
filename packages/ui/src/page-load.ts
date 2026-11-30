@@ -21,16 +21,19 @@ export function createPageLoad<T>() {
     cancel()
   })
 
-  const load = async (read: () => Promise<T>, options: { retainValue?: boolean } = {}): Promise<void> => {
+  const load = async (read: () => Promise<T>, options: { retainValue?: boolean | 'until-loading' } = {}): Promise<void> => {
     const current = ++generation
     cancel()
     let revealTimer: ReturnType<typeof setTimeout> | undefined
     let finishWait = () => {}
     const loadingTimer = setTimeout(() => {
-      if (!result()) {
-        shownAt ??= performance.now()
-        setLoading(true)
-      }
+      batch(() => {
+        if (options.retainValue === 'until-loading') setResult(undefined)
+        if (!result()) {
+          shownAt ??= performance.now()
+          setLoading(true)
+        }
+      })
     }, 200)
     cancel = () => {
       clearTimeout(loadingTimer)
@@ -63,6 +66,7 @@ export function createPageLoad<T>() {
     shownAt = undefined
     batch(() => {
       if (next) setResult(next)
+      else if (options.retainValue === 'until-loading') setResult(undefined)
       setError(failure)
       setLoading(false)
       setPending(false)
