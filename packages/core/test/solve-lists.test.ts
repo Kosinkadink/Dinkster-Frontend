@@ -314,7 +314,7 @@ describe('declared list counts', () => {
       ['frames(file) + frames(other)', [asset.digest, other.digest]],
       ['frames(file) if 1 == 1 else frames(other)', [asset.digest]],
     ] as const) {
-      const pair: NodeSchema = { ...frames, body: [frames.body[0]!, { ...frames.body[0]!, id: 'other' },
+      const pair: NodeSchema = { ...frames, body: [frames.body[0]!, input('other', concrete('ASSET')),
         { ...output('out', strings), listCount: { formula } }] }
       const twoFiles: GraphDef = { ...selected, nodes: { ...selected.nodes,
         source: { ...selected.nodes['source']!, values: { file: asset, other } } } }
