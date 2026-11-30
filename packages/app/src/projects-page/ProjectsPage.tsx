@@ -764,7 +764,7 @@ export function ProjectsView(props: {
         />
         <ProductProjectSection
           title={message('projects.workflows.title')}
-          aside={<span class="dinkster-metadata">{workflows()?.length ?? ''}</span>}
+          aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
         </>}
       >

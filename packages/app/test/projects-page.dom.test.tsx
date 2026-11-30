@@ -772,6 +772,7 @@ it('lists projects by opening time, with never-opened projects last regardless o
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Opened 2 hours ago')
   expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.querySelector('.dinkster-project-section-header')?.textContent).toBe('Workflows')
   document.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click()
   await settle()
   expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Never opened')

@@ -668,7 +668,7 @@ export function ProjectsGallery() {
       <ProductProjectSection
         title="Workflows"
         aside={
-          <span class="dinkster-metadata">{project().workflows.length}</span>
+          <Show when={project().workflows.length}><span class="dinkster-metadata">{project().workflows.length}</span></Show>
         }
       >
         <Show

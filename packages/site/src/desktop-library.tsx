@@ -154,7 +154,7 @@ function Library() {
       onNavigate={() => {}}
     >
       <ProductPage
-        title={project()?.name ?? installation()?.name ?? 'Projects'}
+        title={project()?.name ?? installation()?.name ?? 'Installations'}
       >
         <Show when={error()}>
           {(detail) => (

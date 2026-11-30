@@ -84,6 +84,7 @@ test('browse projects and separately paged workflows and files without network a
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
   await page.goto('/desktop-library.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toContainText('Local studio')
