@@ -20,7 +20,8 @@ import {
   type BoardCardSource,
 } from '@dinkster/core'
 import { HISTORY_STATES, type ExecutionState, type HistoryPage, type HistoryRunRecord, type LibraryRecord, type TemplateDescriptor } from '@dinkster/client'
-import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState, type Backend } from './app-state.js'
+import { BLUEPRINT_LABEL, LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState, type Backend } from './app-state.js'
+import { activeProjectId } from './projects.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
 import type { BoardEntry } from './board-workspace.js'
 
@@ -393,6 +394,42 @@ const packBlueprintEntries = (backend: Backend): CollectionEntry[] =>
       diagnostics: JSON.stringify({ ...blueprint, pack: packId, backend: backend.label }, null, 2),
       ref: { kind: 'pack', packId, blueprintId: blueprint.id, digest: blueprint.digest } satisfies BoardCardSource,
     })))
+
+/** One saved blueprint of this project; pack blueprints are not listed here. */
+const blueprintEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => ({
+  id: r.id,
+  owner: backend.id,
+  title: r.name,
+  subtitle: `Saved ${formatCollectionDate(r.modified * 1000)}`,
+  actions: [{ id: 'rename', label: 'Rename' }, { id: 'remove', label: 'Remove' }],
+})
+
+/** The open project's saved blueprints, newest first, paged by the engine like Workflows. */
+export function blueprintsSource(app: AppState): CollectionSource {
+  return {
+    id: 'blueprints',
+    label: 'Blueprints',
+    page: async (req) => {
+      const backend = app.libraryBackend()
+      if (!backend) return { items: [], total: 0 }
+      const cursor = decodeOwnedCursor(backend.id, req.cursor)
+      const page = await backend.connection.listLibrary({
+        scope: LIBRARY_SCOPE,
+        query: req.query,
+        label: BLUEPRINT_LABEL,
+        project: activeProjectId(),
+        limit: req.limit,
+        ...(cursor !== undefined ? { cursor } : {}),
+      })
+      const nextCursor = encodeOwnedCursor(backend.id, page.cursor)
+      return {
+        owner: backend.id,
+        items: page.records.map((r) => blueprintEntry(r, backend)),
+        ...(nextCursor !== undefined ? { cursor: nextCursor } : {}),
+      }
+    },
+  }
+}
 
 /** Saved project and enabled-pack blueprints share one ungrouped picker. */
 export function boardBlueprintsSource(backendForPage: () => Backend | undefined, project: string): CollectionSource {

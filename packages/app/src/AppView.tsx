@@ -37,6 +37,7 @@ import {
   exposedKey,
   exposedPreviewKey,
   hasPreviewSurface,
+  uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
   type CommandOutcome,
@@ -576,7 +577,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     // view of a run calls no lookups.
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined)
+    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined,
+      tab.execution === undefined ? backend.fileFacts.read : undefined)
   })
 
   const previewCandidates = createMemo((): readonly PreviewRow[] => {
@@ -903,7 +905,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }
 
   const freshLayoutId = (kind: string): string =>
-    `app-${kind}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`
+    `app-${kind}-${uuidv4()}`
 
   const layoutGroups = (): readonly AppLayoutGroupItem[] =>
     (documentLayout()?.desktop.items ?? []).filter((item): item is AppLayoutGroupItem => item.kind === 'group')

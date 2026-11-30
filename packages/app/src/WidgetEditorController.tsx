@@ -169,6 +169,7 @@ export interface WidgetEditorState {
     readonly recordSelectionDepth?: number
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
+    readonly optional?: true
     /** A seed's after-run mode. */
     readonly controllerMode?: 'fixed' | 'increment' | 'decrement' | 'randomize'
     /** The field's switchable looks and where its choice is kept, when it has two or more. */
@@ -215,6 +216,8 @@ export interface WidgetEditorProps {
   ed: WidgetEditorState
   /** Main canvas viewport, sampled once to place a newly opened popover. */
   viewport: () => { x: number; y: number; scale: number }
+  /** Display-only draft; undefined retracts it without changing the document. */
+  previewValue?: (value: Json | undefined) => void
   /** Puts the keyboard on a row of the node with nothing open, as after Enter. */
   focusRow?: (from: { readonly nodeId: string; readonly valueKey: string }) => void
   /** Opens the next (1) or previous (-1) row of the same node that Tab stops on. */

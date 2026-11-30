@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductProgress, type ProductModel } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -37,6 +37,7 @@ export function LibraryModels(props: {
   const [folder, setFolder] = createSignal('')
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [confirmation, setConfirmation] = createSignal<{
     readonly modelId: string
@@ -101,8 +102,9 @@ export function LibraryModels(props: {
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
       setError(errors.join('\n'))
-    } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : String(cause))
+      setLoadFailed(false)
+    } catch {
+      if (current()) setLoadFailed(true)
     } finally {
       if (current()) setLoading(false)
     }
@@ -121,6 +123,7 @@ export function LibraryModels(props: {
     setFolder('')
     setLoading(true)
     setError('')
+    setLoadFailed(false)
     cancelHide()
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
@@ -141,6 +144,15 @@ export function LibraryModels(props: {
       ...[...destinations.values()].filter((job) => !configured.some((location) => location.mounts.includes(job.mount)))
         .map((job) => ({ id: job.mount, mounts: [job.mount], path: job.destination.replace(/[\\/][^\\/]*$/, '') })),
     ]
+  })
+  const reading = createMemo(() => {
+    const readers = mounts().filter((mount) => mount.state === 'scanning' && locations().some((location) =>
+      (folder() === '' || location.id === folder()) && location.mounts.includes(mount.id)))
+    return readers.length === 0 ? undefined : readers.reduce((sum, mount) => ({
+      filesDone: sum.filesDone + (mount.scanProgress?.filesDone ?? 0), filesTotal: sum.filesTotal + (mount.scanProgress?.filesTotal ?? 0),
+      bytesDone: sum.bytesDone + (mount.scanProgress?.bytesDone ?? 0), bytesTotal: sum.bytesTotal + (mount.scanProgress?.bytesTotal ?? 0),
+      waitingForRun: sum.waitingForRun && mount.scanProgress?.waitingForRun === true,
+    }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, waitingForRun: true })
   })
   const providersFor = (variant: LogicalModelVariant) => locations().filter((location) =>
     (folder() === '' || location.id === folder()) && variant.providers.some((provider) => location.mounts.some((mount) => provider.sourceId === `mount:${mount}`)))
@@ -284,9 +296,12 @@ export function LibraryModels(props: {
   const folderCount = () => new Set(visible().flatMap((model) => model.variants.flatMap((variant) => providersFor(variant).map((location) => location.id)))).size
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
+    <Show when={!loadFailed()} fallback={<ProductEmptyState tone="error" title={message('panel.modelsLoadFailed')} action={
+      <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} />
+    } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
-        <ProductButton intent="add" onClick={props.onAddModelFolder}>{message('library.models.addFolder')}</ProductButton>
+        <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
       } />}>
         <div class="library-model-filters">
           <div class="library-model-search">
@@ -304,17 +319,21 @@ export function LibraryModels(props: {
             ...locations().map((location) => ({ id: location.id, label: location.id, value: location.id })),
           ]} onSelect={(option) => setFolder(option.value)} />
         </div>
-        <For each={mounts().filter((mount) => mount.state === 'scanning' && locations().some((location) => (folder() === '' || location.id === folder()) && location.mounts.includes(mount.id)))}>
-          {(mount) => <div role="status">
-            {message('library.models.reading', { folder: mount.id })}
-            <Show when={mount.scanProgress}>{(progress) => <>
-              <span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span>
-              <ProductProgress label={mount.id} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
-            </>}</Show>
+        <Show when={reading()}>
+          {(progress) => <div role="status" class="dinkster-progress-group dinkster-metadata">
+            <div class="dinkster-progress-caption">
+              <span>{message('library.models.reading')}</span>
+              <Show when={progress().waitingForRun} fallback={
+                <Show when={progress().bytesTotal > 0}><span>{message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}</span></Show>
+              }><span>{message('library.models.waitingForRun')}</span></Show>
+            </div>
+            <Show when={progress().bytesTotal > 0}>
+              <ProductProgress label={message('library.models.reading')} value={progress().bytesDone / progress().bytesTotal} />
+            </Show>
           </div>}
-        </For>
+        </Show>
         <div class="library-model-items">
-          <Show when={rows().length > 0} fallback={<ProductEmptyState title={message('library.models.noMatch')} />}>
+          <Show when={rows().length > 0} fallback={<Show when={!reading()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
             <ProductModelList label={message('library.models.title')} models={rows()}
               onDownload={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)
@@ -348,6 +367,7 @@ export function LibraryModels(props: {
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
         })}</footer>
       </Show>
+    </Show>
     </Show>
   </section>
 }

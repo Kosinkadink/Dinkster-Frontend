@@ -11,13 +11,12 @@ import {
   solveGraphTypes,
   DinksterNormalizer,
   diag,
-  type DiagnosticOrigin,
   type NodeSchema,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { ExecutionStore } from '@dinkster/client'
-import { composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
+import { composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
 import { problemBoxLines } from '../src/problem-box.js'
 
 const schema: NodeSchema = {
@@ -162,7 +161,7 @@ describe('problemDisplay', () => {
 
 })
 
-describe('groupProblemDiagnostics', () => {
+describe('groupNodeProblems', () => {
   it.each([false, true])('shows one selected-type cause on both surfaces, reversed=%s', (reversed) => {
     const refs = [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'model', direction: 'input' as const }]
     const data = { sourceNode: 'producer', sourcePort: 'latent' }
@@ -173,7 +172,7 @@ describe('groupProblemDiagnostics', () => {
       refs, data: { ...data, nodeMessage: 'Source is set to image, but Load latent sends latent data.' },
     })
     const diagnostics = reversed ? [selected, mismatch] : [mismatch, selected]
-    expect(groupProblemDiagnostics(diagnostics)[0]?.diagnostics).toEqual([selected])
+    expect(groupNodeProblems(diagnostics, document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([selected])
     const projection = deriveProblemProjection({ diagnostics, graphId: 'g0', instancePath: [] })
     expect(projection.nodes['n5-a1b2']).toEqual([{ kind: 'warning', row: 'model', diagnostic: selected }])
     expect(projection.rows).toEqual({ 'n5-a1b2': { model: 'warning' } })
@@ -187,63 +186,7 @@ describe('groupProblemDiagnostics', () => {
       { ...mismatch, refs: [{ ...refs[0]!, graphId: 'other' }] },
       { ...mismatch, anchor: { occurrence: { node: asNodeId('n5-a1b2'), instancePath: [asNodeId('other')] } } },
       { ...mismatch, severity: 'error' as const },
-    ]) expect(groupProblemDiagnostics([other, selected])[0]?.diagnostics).toEqual([other, selected])
-  })
-
-  it('maps every origin to the four ordered user actions, including information notices', () => {
-    const expected = {
-      runtime: 'execution', validation: 'execution',
-      compile: 'workflow', invariant: 'workflow', environment: 'workflow',
-      import: 'workflow', schema: 'packs', extension: 'packs', command: 'packs', collab: 'collaboration',
-    } satisfies Record<DiagnosticOrigin, string>
-    const origins = Object.keys(expected) as DiagnosticOrigin[]
-    for (const origin of origins) {
-      expect(groupProblemDiagnostics([diag('info', origin, 'test', 'Notice')])[0]?.title).toBe(expected[origin])
-    }
-    const groups = groupProblemDiagnostics(origins.reverse().map((origin) => diag('info', origin, origin, 'Notice')))
-    expect(groups.map((group) => group.title)).toEqual(['execution', 'workflow', 'packs', 'collaboration'])
-    expect(groups.every((group) => group.severity === 'info')).toBe(true)
-    expect(groupProblemDiagnostics([])).toEqual([])
-  })
-
-  it('lists type check problems under this workflow, where their wires are fixed', () => {
-    const groups = groupProblemDiagnostics([
-      diag('error', 'schema', 'solve.varConflict', 'These inputs must be the same type: a is INT, b is STRING.'),
-      diag('warning', 'schema', 'solve.linkMismatch', 'a.b: INT cannot feed STRING'),
-      diag('warning', 'schema', 'schema.unresolvedType', 'EmptyImage: not available on backend Local'),
-    ])
-    expect(groups.map((group) => [group.title, group.diagnostics.map((d) => d.code)])).toEqual([
-      ['workflow', ['solve.varConflict', 'solve.linkMismatch']],
-      ['packs', ['schema.unresolvedType']],
-    ])
-  })
-
-  it('groups command diagnostics in Packs and backend and computes maximum severity', () => {
-    const first = diag('info', 'command', 'first', 'first', { refs: [{ graphId: 'g0', nodeId: 'n5-a1b2' }] })
-    const second = diag('error', 'command', 'second', 'second', { refs: [
-      { graphId: 'g0', nodeId: 'n5-a1b2', portId: 'model' },
-      { graphId: 'g0', nodeId: 'n6-c3d4' },
-    ] })
-    const groups = groupProblemDiagnostics([first, second], document('My sampler'))
-
-    expect(groups).toHaveLength(1)
-    expect(groups[0]?.title).toBe('packs')
-    expect(groups[0]?.severity).toBe('error')
-    expect(groups[0]?.diagnostics).toEqual([first, second])
-  })
-
-  it('separates execution and workflow diagnostics even for the same node', () => {
-    const referenced = diag('error', 'validation', 'validation.node', 'invalid', {
-      refs: [{ graphId: 'g0', nodeId: 'n5-a1b2' }],
-    })
-    const anchored = diag('warning', 'compile', 'compile.input.missing', 'missing', {
-      anchor: { occurrence: { instancePath: [], node: asNodeId('n5-a1b2') } },
-    })
-    const groups = groupProblemDiagnostics([referenced, anchored], document())
-
-    expect(groups).toHaveLength(2)
-    expect(groups.map((group) => group.diagnostics)).toEqual([[referenced], [anchored]])
-    expect(groups[0]?.severity).toBe('error')
+    ]) expect(groupNodeProblems([other, selected], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([other, selected])
   })
 
 })
@@ -324,7 +267,7 @@ describe('deriveNodeProblems', () => {
     if (result.ok) throw new Error('Run should be refused')
     expect(result.diagnostics.filter((entry) => entry.code === 'compile.typeVariableConflict')).toHaveLength(2)
     for (const diagnostics of [editing, [...editing, ...result.diagnostics], [...result.diagnostics, ...editing]]) {
-      expect(groupProblemDiagnostics(diagnostics, workflow).flatMap((group) => group.diagnostics)).toHaveLength(2)
+      expect(uniqueProblemDiagnostics(diagnostics, workflow)).toHaveLength(2)
       const projection = deriveProblemProjection({ diagnostics, document: workflow, graphId: 'g0', instancePath: [] })
       for (const node of pairs) {
         expect(projection.nodes[node]).toHaveLength(1)
@@ -338,7 +281,7 @@ describe('deriveNodeProblems', () => {
     }
     const first = result.diagnostics.find((entry) => entry.code === 'compile.typeVariableConflict')!
     const repeatedInstance = { ...first, anchor: { ...first.anchor, occurrence: { ...first.anchor!.occurrence!, instancePath: [asNodeId('instance')] } } }
-    expect(groupProblemDiagnostics([first, repeatedInstance], workflow).flatMap((group) => group.diagnostics)).toHaveLength(2)
+    expect(uniqueProblemDiagnostics([first, repeatedInstance], workflow)).toHaveLength(2)
   })
 
   it('counts a failed node rule once when the editor and compile both report it', () => {
@@ -359,7 +302,7 @@ describe('deriveNodeProblems', () => {
       diagnostics: composeCanvasProblemDiagnostics({ owned: [fromCompile], scene: [fromEditor, otherRule] }),
     }).nodes['n5-a1b2']
     expect(lines?.map((line) => [line.row, line.diagnostic.data?.['rule']])).toEqual([['width', 0], [undefined, 1]])
-    expect(groupProblemDiagnostics([fromEditor, fromCompile, otherRule], document()).flatMap((group) => group.diagnostics)).toHaveLength(2)
+    expect(uniqueProblemDiagnostics([fromEditor, fromCompile, otherRule], document())).toHaveLength(2)
   })
 
   it('lists an automatic default passed on to another node once, by the warning that names that node', () => {
@@ -493,14 +436,15 @@ describe('deriveNodeProblems', () => {
       },
     })
     const diagnostics = composeCanvasProblemDiagnostics({ owned: [warning], scene: [], execution: [runtime] })
-    const groups = groupProblemDiagnostics(diagnostics, document())
+    const groups = groupNodeProblems(diagnostics, document(), 'g0', [])
     const projection = deriveProblemProjection({
       document: document(), graphId: 'g0', instancePath: [], diagnostics,
     })
 
-    expect(groups).toHaveLength(2)
-    expect(groups.map((group) => group.diagnostics)).toEqual([[runtime], [warning]])
-    expect(groups[0]?.severity).toBe('error')
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.lines.map((line) => [line.kind, line.diagnostic])).toEqual([
+      ['error', warning], ['error', runtime],
+    ])
     expect(projection.nodes['n5-a1b2']?.map((line) => line.diagnostic)).toEqual([warning, runtime])
     expect(projection.rows['n5-a1b2']?.['model']).toBe('error')
   })

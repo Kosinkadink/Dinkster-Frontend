@@ -27,6 +27,138 @@ afterEach(() => {
 })
 
 describe('LibraryPanel', () => {
+  it('keeps a named blueprint removal open while pending or refused, then removes it on retry', async () => {
+    const entry: CollectionEntry = {
+      id: 'saved-color-tools', title: 'Color tools', subtitle: 'Saved today',
+      actions: [{ id: 'remove', label: 'Remove' }],
+    }
+    const [entries, setEntries] = createSignal<readonly CollectionEntry[]>([entry])
+    const [tick, setTick] = createSignal(0)
+    const [blueprintsFocus, setBlueprintsFocus] = createSignal<object>()
+    let settle!: (ok: boolean) => void
+    const blueprints: CollectionSource = {
+      id: 'blueprints', label: 'Blueprints',
+      page: async () => ({ items: entries(), total: entries().length }),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryPanel backend={() => backend}
+      sources={[source('packs', 'Packs', [{ id: 'pack', title: 'Installed pack' }]), blueprints]}
+      blueprintsFocus={blueprintsFocus()} refreshTick={tick}
+      onAction={async () => {
+        const ok = await new Promise<boolean>((resolve) => { settle = resolve })
+        if (ok) { setEntries([]); setTick((value) => value + 1) }
+        return ok
+      }} />, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('Installed pack'))
+      setBlueprintsFocus({})
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('[data-testid="collection-source"][data-source="packs"]')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain('Installed pack'))
+      setBlueprintsFocus({})
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="saved-color-tools"]')!.click()
+      expect(root.querySelector('.library-detail-initials svg')).not.toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"][data-action="remove"]')!.click()
+      const dialog = () => root.querySelector<HTMLDialogElement>('dialog')!
+      const button = (label: string) => [...dialog().querySelectorAll('button')].find((item) => item.textContent === label)!
+      await vi.waitFor(() => expect(document.activeElement).toBe(button('Cancel')))
+      expect(dialog().textContent).toContain('Color tools')
+      expect(dialog().querySelector('.dinkster-row svg')).not.toBeNull()
+      button('Cancel').click()
+      expect(dialog()).toBeNull()
+      expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull()
+
+      root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"][data-action="remove"]')!.click()
+      button('Remove blueprint').click()
+      expect(button('Cancel').disabled).toBe(true)
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      dialog().dispatchEvent(escape)
+      expect(escape.defaultPrevented).toBe(true)
+      expect(dialog().open).toBe(true)
+      settle(false)
+      await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Color tools'))
+      expect(button('Cancel').disabled).toBe(false)
+      expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull()
+      button('Remove blueprint').click()
+      settle(true)
+      await vi.waitFor(() => {
+        expect(dialog()).toBeNull()
+        expect(root.querySelector('[data-entry="saved-color-tools"]')).toBeNull()
+      })
+    } finally {
+      dispose()
+    }
+  })
+
+  it('sums filtered readers in one status and keeps progress while all readers wait for a run', async () => {
+    const locations = [
+      { id: 'Studio', path: '/models/studio', mode: 'read', visibility: 'default-on', mounts: ['checkpoints', 'loras'], enabled: true, active: true },
+      { id: 'Archive', path: '/models/archive', mode: 'read', visibility: 'default-on', mounts: ['archive'], enabled: true, active: true },
+    ]
+    let phase: 'mixed' | 'waiting' | 'reading' = 'mixed'
+    let ready = false
+    let changed = () => {}
+    const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
+      const path = new URL(String(input), 'http://example.test').pathname
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/mounts') return Response.json({ mounts: ['checkpoints', 'loras', 'archive'].map((id) => ({
+        id, mode: 'read', state: ready ? 'ready' : 'scanning', kind: 'model/checkpoint',
+        ...(!ready ? { scanProgress: {
+          filesDone: id === 'checkpoints' ? 2 : id === 'loras' ? 1 : 0, filesTotal: id === 'checkpoints' ? 7 : id === 'loras' ? 4 : 0,
+          bytesDone: id === 'checkpoints' ? 3072 : id === 'loras' ? 1024 : 0, bytesTotal: id === 'checkpoints' ? 8192 : id === 'loras' ? 2048 : 0,
+          elapsedSeconds: 1, waitingForRun: phase === 'waiting' || (phase === 'mixed' && id !== 'archive'),
+        } } : {}),
+      })) })
+      if (path.endsWith('/entries')) return Response.json({ entries: [] })
+      throw new Error(`Unexpected route ${path}`)
+    } })
+    vi.spyOn(connection, 'onMountsChanged').mockImplementation((listener) => { changed = listener; return () => {} })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryModels connection={connection} onOpenStorage={() => {}} onAddModelFolder={() => {}} />, root)
+    const status = () => [...root.querySelectorAll<HTMLElement>('[role="status"]')].filter((row) => row.textContent?.includes('Reading model folders'))
+    const selectFolder = (name: string) => {
+      root.querySelector<HTMLButtonElement>('[aria-label="Model folder"]')!.click()
+      ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!.click()
+    }
+    try {
+      await vi.waitFor(() => expect(status()).toHaveLength(1))
+      expect(status()[0]!.textContent).toContain('3 of 11 files')
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      expect(root.textContent).not.toContain('No matching models')
+      selectFolder('Studio')
+      expect(status()[0]!.textContent).toContain('Waiting for the run')
+      expect(status()[0]!.textContent).not.toContain('files')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      selectFolder('Archive')
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')).toBeNull()
+      expect(status()[0]!.textContent).not.toContain('files')
+      phase = 'waiting'
+      changed()
+      await vi.waitFor(() => expect(status()[0]!.textContent).toContain('Waiting for the run'))
+      expect(status()[0]!.querySelector('[role="progressbar"]')).toBeNull()
+      expect(status()[0]!.textContent).not.toContain('files')
+      selectFolder('All model folders')
+      expect(status()).toHaveLength(1)
+      expect(status()[0]!.textContent).toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      phase = 'reading'
+      changed()
+      await vi.waitFor(() => expect(status()[0]!.textContent).toContain('3 of 11 files'))
+      expect(status()[0]!.textContent).not.toContain('Waiting for the run')
+      expect(status()[0]!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.4')
+      ready = true
+      changed()
+      await vi.waitFor(() => expect(status()).toHaveLength(0))
+      expect(root.textContent).toContain('No matching models')
+      expect(root.querySelector('[role="progressbar"]')).toBeNull()
+    } finally { dispose(); root.remove() }
+  })
+
   it('unites folder models with exact job versions and removes stopped lines when their records disappear', async () => {
     vi.useFakeTimers()
     const digest = `blake3:${'a'.repeat(64)}`
@@ -370,7 +502,7 @@ describe('LibraryPanel', () => {
       setFocus({ modelLocationId: 'archive' })
       await vi.waitFor(() => expect(root.textContent).toContain('1 model in 1 folder'))
       expect(root.textContent).not.toContain('unique.safetensors')
-      expect(root.textContent).toContain('Reading archive')
+      expect(root.textContent).toContain('Reading model folders')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain('renamed/zeta.safetensors'))
       const action = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
@@ -396,7 +528,8 @@ describe('LibraryPanel', () => {
       expect(action('Cancel').disabled).toBe(false)
       rejectHide = false
       action('Hide in this project').click()
-      await vi.waitFor(() => expect(root.textContent).toContain('No matching models'))
+      await vi.waitFor(() => expect(root.textContent).toContain('0 models in 0 folders'))
+      expect(root.textContent).not.toContain('No matching models')
       expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
     } finally { dispose() }
   })
@@ -519,7 +652,6 @@ describe('LibraryPanel', () => {
     setLocale('de-DE')
     const transition = root.querySelector<HTMLElement>('[data-testid="library-source-transition"]')!
     expect(transition.textContent).toContain('[Lade templates]')
-    expect(transition.textContent).toContain('[Lese Templates von Studio backend.]')
     expect(transition.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('[Ergebnisse: Templates]')
     releaseTemplates({ items: [], total: 0 })
     dispose()
@@ -562,7 +694,6 @@ describe('LibraryPanel', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(tabs[1]))
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search templates')
     await vi.waitFor(() => expect(root.textContent).toContain('No templates available'))
-    expect(root.textContent).toContain('No workflow templates are available from Studio backend.')
     setBackendContext({ ...backend, status: 'disconnected' })
     await vi.waitFor(() => expect(root.querySelector('.library-backend-context')?.textContent).toContain('disconnected'))
     expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('templates')
@@ -667,7 +798,7 @@ describe('LibraryPanel', () => {
 
     const failed: CollectionSource = { id: 'templates', label: 'Templates', page: async () => { throw new RequestFailure('GET', '/api/templates', 503, 'catalog offline') } }
     const disposeFailed = render(() => <LibraryPanel backend={() => backend} sources={[failed]} />, root)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load Templates.'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load templates'))
     expect(root.querySelector('[data-testid="library-detail-rail"]')).toBeNull()
     expect(root.querySelector('[role="alert"] [data-testid="collection-retry"]')).not.toBeNull()
     expect(root.textContent).not.toContain('catalog offline')
@@ -675,7 +806,6 @@ describe('LibraryPanel', () => {
 
     const disposeHistory = render(() => <LibraryPanel backend={() => backend} sources={[source('history', 'History', [])]} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-collection-state="empty"]')?.textContent).toContain('No local execution snapshots'))
-    expect(root.textContent).toContain('backend acceptance')
     disposeHistory()
   })
 

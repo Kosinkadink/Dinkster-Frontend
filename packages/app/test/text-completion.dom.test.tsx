@@ -49,6 +49,7 @@ function mountEditor(
   })
   const app = {
     backendForTab: () => ({ protocol: 'v1' }),
+    registryForTab: () => undefined,
     commands: { get: () => undefined },
     dispatchEditTo,
     liveEmbeddingAndLoraInventory,

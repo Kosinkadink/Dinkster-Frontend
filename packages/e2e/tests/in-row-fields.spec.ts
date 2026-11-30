@@ -14,20 +14,20 @@ async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): 
   }, { nodeId, inputId, at })
 }
 
-async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promise<void> {
+async function openSampler(page: Page, access?: 'readOnly' | 'disabled', preview = false): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'inrow-fixture', schemaWire: 2, graphFeatures: ['decimalInt'] }, nodes: {},
   } }))
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async (access) => {
+  await page.evaluate(async ({ access, preview }) => {
     const widget = (id: string, widgetType: string, defaultValue: unknown, options: Record<string, unknown> = {}) => ({
       kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: false,
       widget: { widgetType, options, default: defaultValue },
     })
     window.__dinksterTest!.app.registerSchemas([{
-      type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: false,
+      type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: preview,
       body: [
         {
           ...widget('steps', access === undefined ? 'INT' : 'FLOAT', 20, { min: 1, max: 10000, step: 1, tooltip: 'How many denoising steps to run.' }),
@@ -39,6 +39,7 @@ async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promis
         widget('denoise', 'FLOAT', 1, { min: 0, max: 1, step: 0.01, display: 'slider' }),
         { ...widget('seed', 'INT', 42, { min: 0, max: 9007199254740991, step: 1 }), widget: { widgetType: 'INT', options: { min: 0, max: 9007199254740991, step: 1 }, default: 42, controller: 'after_generate', controllerInitial: 'randomize' } },
         widget('notes', 'STRING', 'first', { multiline: true }),
+        ...(preview ? [{ kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' } }] : []),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -49,12 +50,143 @@ async function openSampler(page: Page, access?: 'readOnly' | 'disabled'): Promis
       view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } } } } } },
     } as never, 'Sampler')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
-  }, access)
+  }, { access, preview })
 }
 
 const value = (page: Page, key: string) => page.evaluate((key) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values[key], key)
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 const field = (page: Page) => page.locator('.widget-in-row-field input')
+
+test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
+  await openSampler(page, undefined, true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
+  const showPreview = () => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`compile failed: ${JSON.stringify(compiled?.diagnostics)}`)
+    const execution = { connection: compiled.artifact.connection, prompt: 'resize-preview' }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({
+      kind: 'nodeStates', execution, timestamp: Date.now(),
+      nodes: { n1: { state: 'done', outputs: { text: { typeId: 'STRING', value: 'A preview result' } } } },
+    })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
+  })
+  const grip = (preview: boolean) => page.evaluate((preview) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'notes')!
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=graph-canvas]')!
+    const rect = canvas.getBoundingClientRect()
+    const view = renderer.getViewport()
+    const x = node.x + node.layout.width / 2
+    const y = node.y + (preview ? node.layout.height - 4 : row.y + row.height - 4)
+    const ratio = canvas.width / rect.width
+    const pixel = canvas.getContext('2d')!.getImageData(
+      Math.round((x * view.scale + view.x - 15) * ratio),
+      Math.round((y * view.scale + view.y) * ratio), 1, 1,
+    ).data
+    return {
+      x: rect.left + x * view.scale + view.x,
+      y: rect.top + y * view.scale + view.y,
+      outside: rect.left + (node.x + node.layout.width + 80) * view.scale + view.x,
+      height: node.layout.height,
+      pixel: [...pixel].slice(0, 3),
+    }
+  }, preview)
+
+  for (const preview of [false, true]) {
+    if (preview) await showPreview()
+    const start = await grip(preview)
+    await page.mouse.move(start.x, start.y)
+    await expect.poll(async () => (await grip(preview)).pixel).toEqual([164, 181, 183])
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-hover.png' : 'text-hover.png') })
+    await page.mouse.down()
+    await page.mouse.move(start.outside, start.y + 40)
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-drag.png' : 'text-drag.png') })
+    await page.mouse.up()
+    await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(start.height)
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-release.png' : 'text-release.png') })
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+    await page.mouse.move(start.outside + 1, start.y + 40)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+    await page.screenshot({ path: testInfo.outputPath(preview ? 'preview-rest.png' : 'text-rest.png') })
+    const beforeKey = (await grip(preview)).height
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(async () => (await grip(preview)).height).toBeGreaterThan(beforeKey)
+    await page.keyboard.press('Escape')
+
+    const cancel = await grip(preview)
+    await page.mouse.move(cancel.x, cancel.y)
+    await page.mouse.down()
+    await page.mouse.move(cancel.outside, cancel.y + 30)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    expect((await grip(preview)).height).toBe(cancel.height)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+
+    const click = await grip(preview)
+    await page.mouse.click(click.x, click.y)
+    await expect.poll(async () => (await grip(preview)).pixel).toEqual([164, 181, 183])
+    await page.mouse.move(1, 1)
+    await expect.poll(async () => (await grip(preview)).pixel).not.toEqual([164, 181, 183])
+  }
+
+  const notes = await rowPoint(page, 'n1', 'notes')
+  await page.mouse.click(notes.x, notes.y)
+  const textarea = page.locator('[data-editor-surface="in-node"] textarea')
+  await textarea.press('ControlOrMeta+A')
+  const selection = await textarea.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))
+  expect(selection).toEqual({ background: 'rgb(60, 69, 70)', color: selection.text, text: selection.text })
+  await page.screenshot({ path: testInfo.outputPath('node-text-selection.png') })
+  await textarea.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('topbar-search').click()
+  const search = page.getByTestId('universal-search-input')
+  await search.fill('Sampler')
+  await search.press('ControlOrMeta+A')
+  expect(await search.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))).toEqual(selection)
+  await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
+  await search.press('Escape')
+  await search.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('combobox', { name: 'Search settings', exact: true })
+  await settings.fill('Theme')
+  await settings.press('ControlOrMeta+A')
+  expect(await settings.evaluate((element) => ({
+    background: getComputedStyle(element, '::selection').backgroundColor,
+    color: getComputedStyle(element, '::selection').color,
+    text: getComputedStyle(element).color,
+  }))).toEqual(selection)
+  await page.screenshot({ path: testInfo.outputPath('settings-text-selection.png') })
+
+  await openMixed(page)
+  for (const key of ['steps', 'prefix', 'sampler']) {
+    const point = await rowPoint(page, 'n1', key)
+    await page.mouse.click(point.x, point.y)
+    const input = field(page)
+    if (key === 'sampler') await input.fill('eu')
+    await input.press('ControlOrMeta+A')
+    expect(await input.evaluate((element) => ({
+      background: getComputedStyle(element, '::selection').backgroundColor,
+      color: getComputedStyle(element, '::selection').color,
+      text: getComputedStyle(element).color,
+    }))).toEqual(selection)
+    expect(await input.evaluate((element: HTMLInputElement) => element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0))).not.toBe('')
+    await page.screenshot({ path: testInfo.outputPath(`${key}-text-selection.png`) })
+    await input.press('Escape')
+  }
+})
 
 for (const [key, type, draft, stored, incoming] of [['steps', 'INT', '31', 20, 7], ['notes', 'STRING', 'unfinished text', 'first', 'arriving text']] as const) for (const known of [false, true]) {
   test(`a new ${known ? 'known' : 'unknown'} wire discards the ${key} draft without changing its stored value`, async ({ page }, testInfo) => {

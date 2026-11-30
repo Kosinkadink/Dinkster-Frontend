@@ -111,7 +111,6 @@ export function StatusBar(props: {
   readonly context: () => string | undefined
   readonly visible: () => boolean
   readonly placement: () => string | undefined
-  readonly transient: () => string | undefined
   readonly extensions: JSX.Element
   readonly setupStatus?: () => SetupStatus | undefined
   readonly openPanel: (id: string) => void
@@ -197,10 +196,9 @@ export function StatusBar(props: {
       const next = new Map(current); if (entries.length === 0) next.delete(backend.id); else next.set(backend.id, entries); return next
     })} />}</For>
     <footer ref={footer} class="statusbar statusbar-state" data-testid="status-bar" aria-label={message('shell.applicationStatus')}
-      hidden={!props.visible() && props.placement() === undefined && props.transient() === undefined}>
+      hidden={!props.visible() && props.placement() === undefined}>
       <div ref={row} class="status-items">
         <Show when={props.placement()}>{(value) => <span class="placement-status" data-testid="placement-status">{value()}</span>}</Show>
-        <Show when={props.transient()}>{(value) => <span class="transient-status">{value()}</span>}</Show>
         <ProductButton variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
           data-state={connection()} aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{props.backend().label}</span>
@@ -232,7 +230,7 @@ export function StatusBar(props: {
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
         <Show when={props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status !== 'ready'}>
-          <span class="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('backendsPanel.schema.unavailable') : message('shell.status.loadingSchemas')}</span>
+          <span class="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('shell.status.nodeTypesUnavailable') : message('shell.status.loadingSchemas')}</span>
         </Show>
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">

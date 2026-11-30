@@ -14,13 +14,13 @@ export function failureReason(error: unknown): string | undefined {
   })
 }
 
-export function folderFailureMessage(error: unknown, onFailure?: (detail: string) => void): string {
+export function folderFailureMessage(error: unknown, onFailure?: (detail: string) => void, count = 1): string {
   const detail = error instanceof RequestFailure ? error.serverMessage ?? error.message
     : error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   if (detail) onFailure?.(detail)
-  if (/not a directory|not a folder|ENOTDIR/i.test(detail)) return t('storagePanel.notFolder')
-  if (/permission denied|not allowed to read|EACCES|EPERM/i.test(detail)) return t('storagePanel.readDenied')
-  return t('storagePanel.unreachable')
+  if (/not a directory|not a folder|ENOTDIR/i.test(detail)) return t('storagePanel.notFolder', { count })
+  if (/permission denied|not allowed to read|EACCES|EPERM/i.test(detail)) return t('storagePanel.readDenied', { count })
+  return t('storagePanel.unreachable', { count })
 }
 
 export function folderWriteFailureMessage(detail: string): string {

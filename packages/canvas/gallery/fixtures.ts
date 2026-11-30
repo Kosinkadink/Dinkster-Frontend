@@ -2046,14 +2046,18 @@ export function createCanvasGalleryFixture(
       for (const id of ids)
         add(
           id,
-          schema(id, [
-            {
-              kind: 'input',
-              id: 'images',
-              type: concrete('IMAGE'),
-              optional: false,
-            },
-          ]),
+          {
+            ...schema(id, [
+              {
+                kind: 'input',
+                id: 'images',
+                type: concrete('IMAGE'),
+                optional: false,
+              },
+              { kind: 'output', id: 'images', type: concrete('IMAGE') },
+            ]),
+            isOutputNode: true,
+          },
         )
     fixture.previews = {
       Loading: { status: 'loading' },

@@ -35,6 +35,7 @@ import {
   createPageLoad,
   ProductPageAnswer,
   ProductPageLoad,
+  ProductPath,
   ProductProjectFacts,
   ProductProjectHeader,
   ProductProjectListHeader,
@@ -53,7 +54,7 @@ import {
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
-import { desktopFileBridge } from '../desktop-bridge.js'
+import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
 import { setupInProgress } from '../setup-job.js'
 import { AccountControl, createAccountSession } from '../AccountControl.js'
@@ -66,6 +67,7 @@ import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
+import { InstallationsView } from './InstallationsPage.js'
 import { failureMessage } from '../request-failure.js'
 import { templateCollectionSource, type TemplateCollectionRef } from '../collections.js'
 import { RemoteTemplateCatalog } from '../template-catalog.js'
@@ -376,6 +378,9 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
             </Match>
+            <Match when={place() === 'installations'}>
+              <InstallationsView source={source} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
+            </Match>
             <Match when={true}>
               <ProductProjectsView>
                 <ProductProjectHeader title={message(`projects.place.${place()}`)} />
@@ -442,7 +447,7 @@ export function ProjectsView(props: {
   const painted = () => page.value() !== undefined
   const projectHeading = createUniqueId()
   const renameForm = createUniqueId()
-  const folderForm = createUniqueId()
+  const folderChooser = createFolderChooser()
   void rereadPage()
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
@@ -635,7 +640,7 @@ export function ProjectsView(props: {
     const locationFacts = createMemo(() => [
       ...(project().filesFolder || project().folder ? [{
         label: message('projects.facts.filesFolder'),
-        value: <ProductPageAnswer page={page}>{project().filesFolder ?? project().folder}</ProductPageAnswer>,
+        value: <ProductPageAnswer page={page}><ProductPath value={(project().filesFolder ?? project().folder)!} /></ProductPageAnswer>,
         action: <Show when={installations()?.openFolder}>
           <ProductTextButton label={message('projects.facts.showInFolder')} onClick={() => {
             setFolderFailed(undefined)
@@ -925,7 +930,6 @@ export function ProjectsView(props: {
   const [creating, setCreating] = createSignal(false)
   const [creationAttempt, setCreationAttempt] = createSignal<{ readonly id: string; readonly creation: ProjectCreation }>()
   const [filesChoice, setFilesChoice] = createSignal<string>()
-  const [folderDraft, setFolderDraft] = createSignal<string>()
   const [choosingFolder, setChoosingFolder] = createSignal(false)
   const [startChoice, setStartChoice] = createSignal('empty')
   const [copySource, setCopySource] = createSignal<string>()
@@ -983,12 +987,8 @@ export function ProjectsView(props: {
   const chooseFilesFolder = async () => {
     setChoosingFolder(true)
     try {
-      const bridge = desktopFileBridge()
-      const url = new URL('/', location.href).href
-      if (bridge && (await bridge.fileCapabilities(url)).nativeFolderChoice) {
-        const chosen = await bridge.chooseDirectory(url)
-        if (chosen) setFilesChoice(chosen)
-      } else setFolderDraft(filesFolder())
+      const chosen = await folderChooser.choose(filesFolder())
+      if (chosen) setFilesChoice(chosen)
     } catch {
       setCreateError(message('projects.new.folderFailed'))
     } finally {
@@ -1075,8 +1075,10 @@ export function ProjectsView(props: {
         <div class="dinkster-project-form-folder">
           <span>{message('projects.facts.filesFolder')}</span>
           <span class="dinkster-project-form-path">
-            <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
-            <ProductTextButton label={message('projects.facts.change')} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} />
+            <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+              <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
+            </Show>
+            <Show when={folderChooser.available()}><ProductTextButton label={message('projects.facts.change')} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} /></Show>
           </span>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
@@ -1126,14 +1128,7 @@ export function ProjectsView(props: {
           </ProductButton>
         </div>
       </form>
-      <Show when={folderDraft() !== undefined}>
-        <ProductDialog title={message('projects.new.changeFolder')} onDismiss={() => setFolderDraft(undefined)}
-          action={<ProductButton type="submit" form={folderForm} fill="solid" disabled={!folderDraft()!.trim()}>{message('projects.new.useFolder')}</ProductButton>}>
-          <form id={folderForm} class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); if (folderDraft()!.trim()) { setFilesChoice(folderDraft()!.trim()); setFolderDraft(undefined) } }}>
-            <ProductField label={message('projects.facts.filesFolder')}>{(attributes) => <ProductTextInput {...attributes} value={folderDraft()} onInput={(event) => setFolderDraft(event.currentTarget.value)} required />}</ProductField>
-          </form>
-        </ProductDialog>
-      </Show>
+      <folderChooser.Dialog />
     </>
   )
 

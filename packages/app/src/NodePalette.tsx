@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, on, Show, type JSX } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
 import {
   defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
@@ -8,8 +9,8 @@ import {
   autoConnectTarget, cardinalityOf, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters,
   rankSearch, schemaInputTypes, schemaMatchesLinkDrop,
-  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, typeExprFromTypeId,
-  type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type WidgetRegistry,
+  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, typeExprFromTypeId, typeIdOwner, typeListOwners,
+  type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
@@ -43,7 +44,10 @@ export interface PaletteEntry {
   readonly pack?: string
   readonly kind: 'node' | 'subgraph' | 'blueprint' | 'utility'
   readonly schema?: NodeSchema
-  readonly blueprint?: { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
+  /** Blueprint descriptor and its pack or saved library record. */
+  readonly blueprint?:
+    | { readonly packId: string; readonly descriptor: PackBlueprintDescriptor }
+    | { readonly recordId: string; readonly descriptor: PackBlueprintDescriptor }
   /** Catalog snapshot identity, revalidated by the shared install action. */
   readonly install?: SearchAction
   readonly fields: readonly { readonly text: string; readonly weight: number }[]
@@ -55,7 +59,9 @@ export function paletteEntryIdentity(
   duplicateNames: ReadonlySet<string>,
 ): { readonly visible?: string; readonly accessible: string } {
   if (!duplicateNames.has(entry.name)) return { accessible: entry.name }
-  const context = [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
+  const context = entry.blueprint !== undefined && 'recordId' in entry.blueprint
+    ? [entry.category, 'Blueprint']
+    : [...(entry.pack === undefined ? [] : [entry.pack]), entry.category, entry.type]
   return { visible: context.join(' - '), accessible: [entry.name, ...context].join(', ') }
 }
 
@@ -125,10 +131,10 @@ export function buildCategoryTree(categories: readonly string[]): { folders: Cat
   return { folders: freeze(roots), uncategorized }
 }
 
-export const typeLabelOf = (type: TypeExpr): string => {
+export const typeLabelOf = (type: TypeExpr, names?: TypeDisplayNames): string => {
   if (type.kind === 'variable' && !hasKnownLinkDropAnchorType(type)) return 'Any'
-  if (type.kind === 'list') return `${typeLabelOf(type.element)} list`
-  return productSearchTypeName(presentedType(defaultTokens, type).label)
+  if (type.kind === 'list') return `${typeLabelOf(type.element, names)} list`
+  return productSearchTypeName(presentedType({ ...defaultTokens, typeDisplayNames: names }, type).label)
 }
 
 /** The host owns corpus and placement; all browsing state lasts only for this open. */
@@ -137,8 +143,9 @@ export function NodePalette(props: {
   entries: () => PaletteEntry[]
   recentTypes: () => readonly string[]
   widgetRegistry: WidgetRegistry
+  typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
-  bounds: () => { width: number; height: number }
+  bounds: () => { left: number; top: number; width: number; height: number }
   onCommit: (entry: PaletteEntry) => void
   onHelp?: (entry: PaletteEntry) => void
   onRemoveLinkDrop: () => void
@@ -267,7 +274,8 @@ export function NodePalette(props: {
       const descriptor = entry.blueprint?.descriptor
       for (const type of (direction === 'in' ? descriptor?.boundaryInputs : descriptor?.boundaryOutputs) ?? []) found.add(type)
     }
-    return productSearchTypeOptions(found)
+    return productSearchTypeOptions(found, (type) =>
+      `${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}\0${typeIdOwner(type, props.typeDisplayNames) ?? ''}`)
   }
   const typeShape = (type: string) => cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' as const : 'circle' as const
   let searchInput!: HTMLInputElement
@@ -287,12 +295,15 @@ export function NodePalette(props: {
       searchInput.focus({ preventScroll: true })
     }
     const label = () => message(direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')
+    const options = () => typeOptions(direction === 'takes' ? 'in' : 'out')
+    const owners = () => typeListOwners(options(), props.typeDisplayNames)
     return <ProductMenu fill="quiet" align="end"
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
-      items={typeOptions(direction === 'takes' ? 'in' : 'out').map((type) => ({
-          label: `${label()} ${productSearchTypeName(typeIdDisplayLabel(type))}`,
-          labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} />,
+      items={options().map((type) => ({
+          label: `${label()} ${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}`,
+          accessibleDescription: type,
+          labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
           checked: selected(type),
           onSelect: () => change(type),
         }))} />
@@ -304,20 +315,20 @@ export function NodePalette(props: {
     const bounds = props.bounds()
     panel.style.maxWidth = ''
     const placement = placeFloatingSurface({
-      // Reserve the full available height so changing results cannot move the field.
-      surface: { width: panel.offsetWidth, height: bounds.height },
+      // Reserve a stable opening height so typing cannot move the field.
+      surface: { width: panel.offsetWidth, height: Math.min(bounds.height, semanticDesignTokens.space[32] * 12) },
       anchor: { left: props.anchor.x, right: props.anchor.x, top: props.anchor.y, bottom: props.anchor.y },
       bounds: { left: 0, top: 0, right: bounds.width, bottom: bounds.height },
       direction: 'point', align: 'center', margin: semanticDesignTokens.space[4], gap: 0,
     })
-    panel.style.left = `${placement.left}px`
-    panel.style.top = `${placement.top}px`
+    panel.style.left = `${bounds.left + placement.left}px`
+    panel.style.top = `${bounds.top + placement.top}px`
     panel.style.maxWidth = `${placement.maxWidth}px`
-    panel.style.maxHeight = `${placement.maxHeight}px`
+    panel.style.maxHeight = `${bounds.height - placement.top - semanticDesignTokens.space[4]}px`
   }
   createEffect(() => { props.bounds(); queueMicrotask(place) })
-  return <div class="palette-layer node-palette-layer" data-testid="palette-backdrop">
-    <div class="node-palette" data-testid="node-palette" role="dialog" aria-modal="true"
+  return <Portal><div class="dinkster-root palette-layer node-palette-layer" data-testid="palette-backdrop">
+    <div class="node-palette search-dialog" data-testid="node-palette" role="dialog" aria-modal="true"
       aria-label={message(props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
       data-link-drop={props.anchor.linkDrop?.seeking}
       onKeyDown={(event) => {
@@ -337,16 +348,16 @@ export function NodePalette(props: {
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[
           ...(props.anchor.linkDrop === undefined ? [] : [{
-          label: typeLabelOf(props.anchor.linkDrop.anchorType),
-          name: `${message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.takes' : 'palette.filter.gives')} ${typeLabelOf(props.anchor.linkDrop.anchorType)}`,
+          label: typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames),
+          name: `${message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.takes' : 'palette.filter.gives')} ${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}`,
           direction: props.anchor.linkDrop.seeking === 'in' ? 'takes' as const : 'gives' as const,
           color: presentedType(defaultTokens, props.anchor.linkDrop.anchorType).color,
           shape: cardinalityOf(props.anchor.linkDrop.anchorType) === 'list' ? 'diamond' as const : 'circle' as const,
           removeLabel: message('palette.filter.removeConnection'), onRemove: props.onRemoveLinkDrop,
           }]),
           ...requirements().map((item) => {
-            const label = productSearchTypeName(typeIdDisplayLabel(item.type))
-            const name = `${message(item.direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')} ${label}`
+            const label = productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
+            const name = `${message(item.direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')} ${label}${label === item.type ? '' : ` (${item.type})`}`
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
               removeLabel: message('palette.filter.removeType', { type: name }),
               onRemove: () => { setRequirements((items) => items.filter((candidate) => candidate !== item)); setCurrent(undefined) } }
@@ -366,7 +377,7 @@ export function NodePalette(props: {
           ...(props.catalogRecovery === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
           { keys: ['Esc'], label: message('search.hint.close') },
         ]}
-        preview={<Show when={selected()}>{(entry) => <>
+        preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
             {...(entry().description === undefined ? {} : { description: entry().description! })}
             place={[searchPlace(entry().category), entry().pack].filter(Boolean).join(' - ')}
@@ -377,12 +388,12 @@ export function NodePalette(props: {
               ...(entry().schema !== undefined && isDeprecated(entry().schema!) ? [message('palette.status.deprecated')] : []),
               ...(entry().schema?.experimental === true ? [message('palette.status.experimental')] : []),
             ]}
-            drawing={<Show when={palettePreviewSchema(entry())}>{(schema) => <SchemaPreview schema={schema()} widgets={props.widgetRegistry} maximize subgraph={entry().kind === 'subgraph' || entry().kind === 'blueprint'} />}</Show>} />
+            drawing={<Show when={palettePreviewSchema(entry(), props.typeDisplayNames)}>{(schema) => <SchemaPreview schema={schema()} widgets={props.widgetRegistry} typeDisplayNames={props.typeDisplayNames} maximize subgraph={entry().kind === 'subgraph' || entry().kind === 'blueprint'} />}</Show>} />
           <Show when={entry().schema?.hasDocs === true && props.onHelp !== undefined}>
             <ProductButton onClick={() => props.onHelp?.(entry())}>{message('nodeHelp.action.help')}</ProductButton>
           </Show>
         </>}</Show>}
-        previewPlace="beside" />
+        previewPlace="floating" />
     </div>
-  </div>
+  </div></Portal>
 }

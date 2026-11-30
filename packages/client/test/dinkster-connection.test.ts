@@ -25,6 +25,7 @@ import {
   type NormalizedEvent,
   type Prompt,
   type WorkflowDocument,
+  typeAtomDisplayLabel,
 } from '@dinkster/core'
 import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
@@ -74,6 +75,37 @@ const C0 = asConnectionId('c0')
 const registry = buildDinksterRegistry(C0, nodesPayload)
 const liveRegistry = buildDinksterRegistry(C0, liveNodesPayload)
 const ref = (jobId: string): ExecutionRef => ({ connection: C0, prompt: asPromptId(jobId) })
+
+it('keeps pack type names plain without borrowing storage identity', () => {
+  const payload = {
+    ...nodesPayload,
+    typeOwners: {
+      'seg-pack.SEGS': 'seg-pack', 'other-pack.SEGS': 'other-pack',
+      'absent-pack.SEGS': 'absent-pack', 'seg-pack.Mixed.Case': 'seg-pack',
+      'wrong-prefix.Name': 'seg-pack', 'unowned.Value': null,
+      'comfy.IMAGE': 'comfy', constructor: null,
+    },
+    packs: {
+      'seg-pack': { displayName: 'Segments', typeStorage: { 'unowned.Value': 'seg-pack' } },
+      'other-pack': { displayName: 'Other' },
+    },
+  }
+  const first = buildDinksterRegistry(C0, payload)
+  const label = (id: string) => typeAtomDisplayLabel(id, first.typeDisplayNames)
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+  expect(label('other-pack.SEGS')).toBe('SEGS')
+  expect(label('absent-pack.SEGS')).toBe('SEGS')
+  expect(label('seg-pack.Mixed.Case')).toBe('Mixed.Case')
+  expect(label('wrong-prefix.Name')).toBe('wrong-prefix.Name')
+  expect(label('unowned.Value')).toBe('unowned.Value')
+  expect(label('not-in-catalog.Name')).toBe('not-in-catalog.Name')
+  expect(label('comfy.IMAGE')).toBe('IMAGE')
+  expect(label('constructor')).toBe('constructor')
+  expect(first.hash).toBe(buildDinksterRegistry(C0, { ...payload, typeOwners: {} }).hash)
+  const second = buildDinksterRegistry(C0, { ...payload, packs: { 'seg-pack': payload.packs['seg-pack'] } })
+  expect(typeAtomDisplayLabel('seg-pack.SEGS', second.typeDisplayNames)).toBe('SEGS')
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+})
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -671,6 +703,85 @@ describe('model download planning and owned jobs', () => {
   })
 })
 
+describe('named secrets', () => {
+  it('reads fresh account presence and exposes only authorized removal fallback', async () => {
+    const absent = { name: 'service_key', set: false, source: null, fallback: false, canManageDeployment: false }
+    const own = { name: 'service_key', set: true, source: 'account', fallback: true, canManageDeployment: false }
+    const deployment = { name: 'service_key', set: true, source: 'deployment', fallback: false, canManageDeployment: false }
+    let presence = absent as unknown
+    const mutations: { method: string; body: unknown }[] = []
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'secrets', token: 'account-session',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        if (url === '/engine/api/secrets') {
+          expect(init?.cache).toBe('no-store')
+          return jsonResponse(200, { names: ['service_key', 'work-key'], canManageDeployment: false })
+        }
+        expect(url).toBe(`/engine/api/secrets/service_key${init?.method === 'DELETE' ? '?scope=account' : ''}`)
+        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer account-session')
+        expect(init?.cache).toBe('no-store')
+        expect(init?.redirect).toBe('error')
+        if (init?.method === 'PUT') {
+          mutations.push({ method: 'PUT', body: JSON.parse(String(init.body)) as unknown })
+          presence = own
+        } else if (init?.method === 'DELETE') {
+          mutations.push({ method: 'DELETE', body: init.body })
+          presence = deployment
+        }
+        return jsonResponse(200, presence)
+      } })
+    expect(await connection.fetchSecretNames()).toEqual({ names: ['service_key', 'work-key'], canManageDeployment: false })
+    expect(await connection.fetchSecretPresence('service_key')).toEqual(absent)
+    expect(await connection.saveSecret('service_key', 'synthetic credential')).toEqual(own)
+    expect(mutations).toEqual([{ method: 'PUT', body: { value: 'synthetic credential', scope: 'account' } }])
+    expect(await connection.removeSecret('service_key')).toEqual(deployment)
+    presence = absent
+    expect(await connection.fetchSecretPresence('service_key')).toEqual(absent)
+    expect(mutations).toHaveLength(2)
+    presence = { ...absent, canManageDeployment: true }
+    expect((await connection.fetchSecretPresence('service_key')).canManageDeployment).toBe(true)
+    // A host that has not added the permission field must never expose deployment writes.
+    presence = { name: 'service_key', set: true, source: 'deployment', fallback: false }
+    expect((await connection.fetchSecretPresence('service_key')).canManageDeployment).toBe(false)
+    presence = { ...absent, canManageDeployment: 'true' }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+  })
+
+  it('never exports reflected credential values through replies or failures or replays a save', async () => {
+    const secret = 'synthetic-only-private-value'
+    let status = 200
+    let body: unknown = { name: 'service_key', set: true, source: 'account', fallback: false, value: secret }
+    let networkFailure = false
+    let cancel: AbortController | undefined
+    let writes = 0
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'secrets',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_url, init) => {
+        if (init?.method === 'PUT') writes++
+        if (networkFailure) throw new Error(secret)
+        cancel?.abort()
+        return jsonResponse(status, body)
+      } })
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    status = 403
+    body = { error: secret }
+    await expect(connection.saveSecret('service_key', secret)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    expect(writes).toBe(1)
+    networkFailure = true
+    await expect(connection.saveSecret('service_key', secret)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    expect(writes).toBe(2)
+    networkFailure = false
+    status = 200
+    body = { name: 'another_name', set: true, source: 'account', fallback: false }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    body = { name: 'service_key', set: false, source: 'deployment', fallback: true }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    await expect(connection.fetchSecretPresence('../secrets')).rejects.toThrow('Choose a secret name')
+    await expect(connection.fetchSecretPresence('service_key\n')).rejects.toThrow('Choose a secret name')
+    body = { name: 'service_key', set: true, source: 'account', fallback: false }
+    cancel = new AbortController()
+    await expect(connection.fetchSecretPresence('service_key', cancel.signal)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+  })
+})
+
 describe('shared model management', () => {
   const folder = { id: 'studio', path: '/models/checkpoints', mode: 'read' as const, visibility: 'opt-in' as const, kind: 'model/checkpoint' }
   const state = { settings: { version: 1 as const, locations: [folder], downloadLocation: null },
@@ -693,6 +804,10 @@ describe('shared model management', () => {
     payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
     const loaded = await connection.fetchModelSettings()
     expect(loaded.settings.readFoldersWhileRunning).toBe(true)
+    payload = { ...state, locations: [{ ...state.locations[0], readError: 'Permission denied: /models/checkpoints' }] }
+    const unreadable = await connection.fetchModelSettings()
+    expect(unreadable.locations[0]?.readError).toBe('Permission denied: /models/checkpoints')
+    expect(unreadable.settings).toEqual(state.settings)
     await connection.updateModelSettings({ ...loaded.settings, locations: [] }, loaded.revision)
     expect(calls.at(-1)?.body).toEqual({
       settings: { ...state.settings, locations: [], readFoldersWhileRunning: true }, revision: state.revision,
@@ -713,6 +828,7 @@ describe('shared model management', () => {
     { ...state, changesAllowed: 'true' },
     { ...state, settings: { ...state.settings, readFoldersWhileRunning: 'true' } },
     { ...state, locations: [{ ...state.locations[0], enabled: 'false' }] },
+    { ...state, locations: [{ ...state.locations[0], readError: true }] },
     { ...state, locations: [{ ...state.locations[0], path: '/another/folder' }] },
     { ...state, locations: [] },
     { ...state, settings: { ...state.settings, downloadLocation: 'studio' } },
@@ -759,6 +875,32 @@ describe('shared model management', () => {
     expect(urls[0]?.searchParams.get('q')).toBe('asymmetric')
     expect(urls[0]?.searchParams.get('recursive')).toBe('false')
     expect(urls[1]?.searchParams.get('path')).toBe('nested')
+  })
+
+  it('pages the requested mount scope in server order with modification times', async () => {
+    const calls: { url: URL; signal: AbortSignal | null | undefined }[] = []
+    const entry = { virtualPath: 'mounts/output/nested/a.png', name: 'a.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000123.75 }
+    let status = 200
+    const connection = new DinksterConnection({ id: C0, baseUrl: 'https://engine.example', clientId: 'test', project: 'work / client',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        calls.push({ url: new URL(url), signal: init?.signal })
+        return jsonResponse(status, { entries: [entry, { ...entry, modifiedAt: 'yesterday' }], cursor: 'next', total: 63 })
+      } })
+    const signal = new AbortController().signal
+    const page = await connection.listMountEntries(undefined, { q: 'a', recursive: true, sort: 'newest', limit: 60, signal })
+    expect(page).toEqual({ entries: [entry], cursor: 'next', total: 63 })
+    expect(calls[0]?.url.pathname).toBe('/api/mounts/entries')
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ project: 'work / client', q: 'a', recursive: 'true', sort: 'newest', limit: '60' })
+    expect(calls[0]?.signal).toBe(signal)
+    await connection.listMountEntries('output / extra', { path: 'nested', recursive: false, sort: 'name', cursor: page.cursor! })
+    expect(calls[1]?.url.pathname).toBe('/api/mounts/output%20%2F%20extra/entries')
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({ project: 'work / client', path: 'nested', recursive: 'false', sort: 'name', cursor: 'next' })
+    await connection.listMountEntries(undefined, { mountIds: ['input / local', 'output'], sort: 'newest' })
+    expect(calls[2]?.url.searchParams.getAll('mount')).toEqual(['input / local', 'output'])
+    expect(await connection.listMountEntries(undefined, { mountIds: [] })).toEqual({ entries: [], total: 0 })
+    expect(calls).toHaveLength(3)
+    status = 400
+    await expect(connection.listMountEntries(undefined, { cursor: page.cursor! })).rejects.toMatchObject({ method: 'GET', path: '/api/mounts/entries', status: 400 })
   })
 })
 
@@ -3567,6 +3709,33 @@ describe('workflow library wire', () => {
     expect(new Uint8Array((await conn.fetchAssetBytes(DIGEST))!)).toEqual(new Uint8Array([0, 255, 17]))
     const { conn: missing } = submitHarness(() => jsonResponse(404, {}))
     expect(await missing.fetchAssetBytes(DIGEST)).toBeUndefined()
+  })
+
+  it('reads metadata in the selected scope without cached authority or a scope fallback', async () => {
+    const answer = { digest: DIGEST, metadata: { facts: { width: 13, height: 7, frames: 1 } } }
+    let status = 200
+    const { conn, requests } = submitHarness(() => jsonResponse(status, status === 200 ? answer : {}))
+    const controller = new AbortController()
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/A & B', signal: controller.signal })).resolves.toEqual(answer)
+    expect(requests[0]).toEqual({
+      url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata?scope=shared%3Aboard%2FA+%26+B`,
+      init: { cache: 'no-store', signal: controller.signal },
+    })
+    status = 404
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/B' })).resolves.toBeUndefined()
+    status = 403
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/B' })).rejects.toThrow('403')
+    expect(requests).toHaveLength(3)
+    expect(requests.slice(1).map(({ url }) => new URL(url).searchParams.get('scope'))).toEqual(['shared:board/B', 'shared:board/B'])
+    status = 400
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: '' })).rejects.toThrow('400')
+    expect(new URL(requests.at(-1)!.url).searchParams.get('scope')).toBe('')
+    status = 200
+    await expect(conn.fetchAssetMetadata(DIGEST)).resolves.toEqual(answer)
+    expect(requests.at(-1)).toEqual({ url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata`, init: undefined })
+    const { conn: cancelled } = submitHarness((_url, init) => { init?.signal?.throwIfAborted(); return jsonResponse(200, answer) })
+    controller.abort(new Error('file context retired'))
+    await expect(cancelled.fetchAssetMetadata(DIGEST, { scope: 'shared:board/A', signal: controller.signal })).rejects.toThrow('file context retired')
   })
 
   it('cancels an asset byte read while the response body is pending', async () => {

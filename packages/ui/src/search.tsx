@@ -1,12 +1,17 @@
 import {
   For,
   Show,
+  batch,
   createEffect,
+  createMemo,
+  createSelector,
+  createSignal,
   createUniqueId,
   onCleanup,
   onMount,
   type JSX,
 } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { DraftingCompass, ChevronRight, Search, X, type LucideIcon } from 'lucide-solid'
 import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
@@ -95,7 +100,7 @@ export function productSearchTypeName(type: string): string {
 }
 
 /** A type's list and file forms stay directly beneath it, including nested forms. */
-export function productSearchTypeOptions(types: Iterable<string>): string[] {
+export function productSearchTypeOptions(types: Iterable<string>, nameOf: (type: string) => string = productSearchTypeName): string[] {
   const children = new Map<string, Set<string>>()
   const add = (type: string) => {
     const parent = parseListTypeId(type) ?? parseAssetTypeId(type) ?? parseStreamTypeId(type)
@@ -108,7 +113,7 @@ export function productSearchTypeOptions(types: Iterable<string>): string[] {
   const rank = (type: string) => parseListTypeId(type) !== undefined ? 0 : parseAssetTypeId(type) !== undefined ? 1 : 2
   const ordered: string[] = []
   const append = (parent: string) => {
-    for (const type of [...(children.get(parent) ?? [])].sort((a, b) => rank(a) - rank(b) || productSearchTypeName(a).localeCompare(productSearchTypeName(b)))) {
+    for (const type of [...(children.get(parent) ?? [])].sort((a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b)))) {
       ordered.push(type)
       append(type)
     }
@@ -123,7 +128,10 @@ export function ProductSearchTypeLabel(props: {
   direction: 'takes' | 'gives'
   color?: string | undefined
   shape?: 'circle' | 'diamond' | undefined
+  owner?: string | undefined
+  pinAtEnd?: boolean
 }) {
+  const pinAtEnd = () => props.pinAtEnd ?? props.direction === 'gives'
   const dot = () => (
     <svg class="dinkster-search-chip-dot" data-shape={props.shape ?? 'circle'} viewBox="0 0 8 8" aria-hidden="true">
       <Show when={props.shape === 'diamond'} fallback={<circle cx="4" cy="4" r="4" fill={props.color ?? 'currentColor'} />}>
@@ -131,10 +139,11 @@ export function ProductSearchTypeLabel(props: {
       </Show>
     </svg>
   )
-  return <span class="dinkster-search-type-label" data-direction={props.direction}>
-    <Show when={props.direction === 'takes'}>{dot()}</Show>
+  return <span class="dinkster-search-type-label" data-pin-at-end={pinAtEnd() ? '' : undefined}>
+    <Show when={!pinAtEnd()}>{dot()}</Show>
     <span>{props.label}</span>
-    <Show when={props.direction === 'gives'}>{dot()}</Show>
+    <Show when={props.owner}>{(owner) => <span class="dinkster-search-type-owner">{owner()}</span>}</Show>
+    <Show when={pinAtEnd()}>{dot()}</Show>
   </span>
 }
 
@@ -268,6 +277,9 @@ export function ProductSearch(props: {
   inputRef?: (element: HTMLInputElement) => void
   testId?: string
 }) {
+  const [groups, setGroups] = createStore<ProductSearchGroup[]>([])
+  // Provider completions must not detach a result between pointer down and click.
+  createEffect(() => setGroups(reconcile([...props.groups], { key: 'key' })))
   const id = createUniqueId()
   const listId = `${id}-list`
   const optionId = (key: string) =>
@@ -276,14 +288,16 @@ export function ProductSearch(props: {
   let root!: HTMLDivElement
   let list!: HTMLDivElement
   let floating: HTMLElement | undefined
-  const keys = () => props.resultsVisible === false ? [] : productSearchKeys(props.groups)
-  const rows = () => props.groups.flatMap((group) => group.rows)
-  const current = () => {
+  const windows = new Set<{ update: () => void; reveal: (key: string) => void }>()
+  const keys = createMemo(() => props.resultsVisible === false ? [] : productSearchKeys(props.groups))
+  const rows = createMemo(() => props.groups.flatMap((group) => group.rows))
+  const current = createMemo(() => {
     const all = keys()
     return props.current !== undefined && all.includes(props.current)
       ? props.current
       : all[0]
-  }
+  })
+  const isCurrent = createSelector(current)
   const currentRow = () => rows().find((row) => row.key === current())
   const status = () => {
     if (props.resultsVisible === false) return ''
@@ -334,6 +348,7 @@ export function ProductSearch(props: {
     const key = current()
     if (key === undefined) return
     queueMicrotask(() => {
+      for (const window of windows) window.reveal(key)
       const row = list?.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
       if (row === undefined || row === null) return
       const bounds = row.getBoundingClientRect()
@@ -372,17 +387,19 @@ export function ProductSearch(props: {
       window.removeEventListener('resize', placeFloating)
     })
   })
-  const Row = (rowProps: { row: ProductSearchRow }) => {
+  const Row = (rowProps: { row: ProductSearchRow; position?: number; size?: number }) => {
     const row = rowProps.row
-    const kind = row.kind ?? 'result'
-    const selected = () => current() === row.key
+    const kind = () => row.kind ?? 'result'
+    const selected = () => isCurrent(row.key)
     const content = (
       <div
         id={optionId(row.key)}
         class="dinkster-list-row dinkster-search-row"
         role="option"
         aria-selected={selected()}
-        data-kind={kind}
+        aria-posinset={rowProps.position}
+        aria-setsize={rowProps.size}
+        data-kind={kind()}
         data-key={row.key}
         data-modified={row.modified}
         data-full-width={row.fullWidth}
@@ -400,7 +417,7 @@ export function ProductSearch(props: {
           )}
         </Show>
         <span class="dinkster-search-row-title">
-          <Show when={kind === 'result'} fallback={row.title}>
+          <Show when={kind() === 'result'} fallback={row.title}>
             <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
           </Show>
           <Show when={row.note}>
@@ -437,7 +454,7 @@ export function ProductSearch(props: {
           <Show when={row.control}><div class="dinkster-search-row-control"
             onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
             onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
-          <Show when={kind === 'folder'}>
+          <Show when={kind() === 'folder'}>
             <Show when={row.count !== undefined}>
               <span class="dinkster-search-row-detail">{row.count}</span>
             </Show>
@@ -450,6 +467,70 @@ export function ProductSearch(props: {
     )
     return <Show when={row.menu} fallback={content}>{(menu) => <ProductContextMenu label={menu().label} items={menu().items}>{content}</ProductContextMenu>}</Show>
   }
+  const WindowedRows = (groupProps: { rows: readonly ProductSearchRow[] }) => {
+    const all = groupProps.rows
+    let body!: HTMLDivElement
+    let before!: HTMLDivElement
+    let after!: HTMLDivElement
+    let stride = 0
+    let gap = 0
+    const [start, setStart] = createSignal(0)
+    const [end, setEnd] = createSignal(24)
+    const [spacing, setSpacing] = createSignal(0)
+    createEffect(() => {
+      before.style.height = `${Math.max(0, start() * spacing() - gap)}px`
+      after.style.height = `${Math.max(0, (all.length - end()) * spacing() - gap)}px`
+    })
+    const offset = () => body.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - list.clientTop
+    const update = () => {
+      const row = body.querySelector<HTMLElement>('[role="option"]')
+      if (row === null) return
+      gap = parseFloat(getComputedStyle(body).rowGap) || 0
+      stride = row.getBoundingClientRect().height + gap
+      if (stride <= 0) return
+      const first = Math.max(0, Math.min(all.length - 1, Math.floor((list.scrollTop - offset()) / stride) - 3))
+      batch(() => {
+        setSpacing(stride)
+        setEnd(Math.min(all.length, first + Math.ceil(list.clientHeight / stride) + 7))
+        setStart(first)
+      })
+    }
+    createEffect(() => { if (all.length > 0) update() })
+    const window = {
+      update,
+      reveal: (key: string) => {
+        const index = all.findIndex((row) => row.key === key)
+        if (index < 0 || stride <= 0) return
+        const top = offset() + index * stride
+        if (top < list.scrollTop) list.scrollTop = top
+        else if (top + stride - gap > list.scrollTop + list.clientHeight) list.scrollTop = top + stride - gap - list.clientHeight
+        update()
+      },
+    }
+    onMount(() => {
+      windows.add(window)
+      update()
+      const observer = new ResizeObserver(() => {
+        const key = current()
+        if (key === undefined) update()
+        else window.reveal(key)
+      })
+      observer.observe(list)
+      onCleanup(() => { windows.delete(window); observer.disconnect() })
+    })
+    return <div ref={body} class="dinkster-search-group">
+      <div ref={before} hidden={start() === 0} aria-hidden="true" />
+      <For each={all.slice(start(), end())}>{(row, index) => <Row row={row} position={start() + index() + 1} size={all.length} />}</For>
+      <div ref={after} hidden={end() === all.length} aria-hidden="true" />
+    </div>
+  }
+  const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => (
+    // Editor rows may wrap or expand; only uniform one-line lists window.
+    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth)}
+      fallback={<For each={groupProps.rows}>{(row) => <Row row={row} />}</For>}>
+      <WindowedRows rows={groupProps.rows} />
+    </Show>
+  )
   return (
     <div
       ref={root}
@@ -542,8 +623,9 @@ export function ProductSearch(props: {
             class="dinkster-search-list"
             role="listbox"
             aria-label={props.label}
+            onScroll={() => { for (const window of windows) window.update() }}
           >
-            <For each={props.groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
+            <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
                 const heading = `${id}-group-${encodeURIComponent(group.key).replace(/%/gu, '_')}`
                 return (
@@ -566,7 +648,7 @@ export function ProductSearch(props: {
                     <Show when={group.rows.length === 0 && group.note}>
                       {(note) => <p class="dinkster-search-note">{note()}</p>}
                     </Show>
-                    <For each={group.rows}>{(row) => <Row row={row} />}</For>
+                    <GroupRows rows={group.rows} />
                   </div>
                 )
               }}

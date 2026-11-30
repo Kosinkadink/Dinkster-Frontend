@@ -542,7 +542,7 @@ for (const scope of ['every-project', 'only-project']) {
     })
     await expect(
       dialog.getByRole('button', { name: 'Close', exact: true }),
-    ).toBeDisabled()
+    ).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
     await finishRestore(false)

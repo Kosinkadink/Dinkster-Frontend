@@ -66,13 +66,13 @@ test('removed pack parts open with a notice for the replaced option, anchored ro
   await expect(notice.locator('.dinkster-fixes-review-row[aria-current="true"]')).toContainText('Removed option')
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  await expect(panel.locator('.problems-group-title')).not.toContainText(['Upgraded on open'])
-  const upgrades = panel.locator('[data-section="workflow"] details.problem').filter({ hasText: 'is no longer part of this node' })
+  await expect(panel).not.toContainText('Upgraded on open')
+  const upgrades = panel.getByTestId('problem-box-line').filter({ hasText: 'is no longer part of this node' })
   await expect(upgrades).toHaveCount(2)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.option!.dynamic!.mode!.selected)).toBe('current')
   await expect(page.getByTestId('status-bar')).not.toContainText('Workflow dynamic identities are invalid')
   await page.screenshot({ path: evidencePath('removed-pack-parts', 'opened.png'), animations: 'disabled' })
-  await upgrades.locator('summary').filter({ hasText: 'Removed group:' }).click()
+  await panel.getByRole('group', { name: 'Removed group' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   expect(await page.evaluate(() => {
     const nodes = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes
@@ -81,7 +81,7 @@ test('removed pack parts open with a notice for the replaced option, anchored ro
     choice: { mode: { selected: 'current' }, old: { selected: 'previous' } } })
 })
 
-test('Problems presents four ordered sections with one-line rows and debug-only codes', async ({ page }) => {
+test('Problems lists error blocks first and draws whole messages without codes', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
@@ -113,26 +113,19 @@ test('Problems presents four ordered sections with one-line rows and debug-only 
   })
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  await expect(panel.locator('.problems-group-title')).toHaveText([
-    'Execution', 'This workflow', 'Packs and backend', 'Collaboration',
-  ])
-  const rows = panel.locator('details.problem summary')
-  await expect(rows).toHaveCount(5)
-  await panel.screenshot({ path: evidencePath('problems-sections', 'four-sections.png'), animations: 'disabled' })
-  for (const row of await rows.all()) {
-    await expect(row).not.toContainText(/\[(error|warning|info)\]|(?:runtime|schema|compile|import|collab)\./)
-    const line = row.locator('.problem-message')
-    expect(await line.evaluate((element) => {
-      const style = getComputedStyle(element)
-      const text = document.createRange()
-      text.selectNodeContents(element)
-      return { whiteSpace: style.whiteSpace, lines: [...new Set(Array.from(text.getClientRects(), (rect) => rect.top))] }
-    })).toMatchObject({ whiteSpace: 'nowrap', lines: [expect.any(Number)] })
+  const blocks = panel.locator('.dinkster-problem-block')
+  // The node's own block, with its error, comes before the problems no node owns.
+  await expect(blocks.first().locator('.dinkster-problem-block-heading')).toHaveText('Sampler')
+  await expect(blocks.first().getByTestId('problem-box-line')).toHaveAttribute('data-kind', 'error')
+  const lines = panel.getByTestId('problem-box-line')
+  await expect(lines).toHaveCount(5)
+  await panel.screenshot({ path: evidencePath('problems-sections', 'node-blocks.png'), animations: 'disabled' })
+  await expect(panel).not.toContainText(/\[(error|warning|info)\]|(?:runtime|schema|compile|import|collab)\.|\.\.\.|\u2026/)
+  for (const line of await lines.all()) {
+    // A message wraps inside the panel; it is never cut.
+    expect(await line.locator('.problem-box-text').evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true)
   }
-  await rows.first().click()
-  await expect(panel.locator('details.problem').first().locator('.problem-detail')).toContainText('runtime.failed')
-  await expect(rows.first()).toHaveAttribute('title', 'Sampler: model memory is exhausted')
-  await expect(panel.getByText('Sampler: model memory is exhausted', { exact: true })).toHaveCount(1)
-  await panel.screenshot({ path: evidencePath('problems-sections', 'expanded-detail.png'), animations: 'disabled' })
+  await expect(panel.getByText('model memory is exhausted', { exact: false })).toHaveCount(1)
+  await blocks.first().click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
 })

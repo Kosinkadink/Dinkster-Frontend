@@ -147,7 +147,6 @@ describe('ExtensionsPanel', () => {
       'extensions.action.enablePack': '[PAKET {id} AKTIVIEREN]',
       'extensions.aria.category': '[KATEGORIE {category}]',
       'extensions.aria.pack': '[ERWEITERUNGSPAKET {id}]',
-      'extensions.description': '[HOST-RICHTLINIE SETZT DIE AUSSERE GRENZE]',
       'extensions.state.active': '[AKTIV]',
       'extensions.state.activeRegistered': '[AKTIV UND REGISTRIERT]',
       'extensions.state.disabledByUser': '[VOM BENUTZER DEAKTIVIERT]',
@@ -180,7 +179,6 @@ describe('ExtensionsPanel', () => {
     await flush()
 
     expect(root.querySelector('h2')?.textContent).toBe('[ERWEITERUNGSVERWALTUNG]')
-    expect(root.textContent).toContain('[HOST-RICHTLINIE SETZT DIE AUSSERE GRENZE]')
     expect(pack.getAttribute('aria-label')).toBe('[ERWEITERUNGSPAKET raw.pack]')
     expect(category.getAttribute('aria-label')).toBe('[KATEGORIE setting]')
     expect(root.querySelector('[data-testid="extension-pack-toggle"]')?.getAttribute('aria-label')).toBe('[PAKET raw.pack AKTIVIEREN]')

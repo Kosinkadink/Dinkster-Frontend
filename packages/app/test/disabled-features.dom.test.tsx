@@ -2,7 +2,7 @@ import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSignal, DINKSTER_SCHEMA_WIRE_VERSION, type SharedSessionStatus, type Signal } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
-import type { ConnectionStatus, DocsPage } from '@dinkster/client'
+import type { ConnectionStatus } from '@dinkster/client'
 import { App } from '../src/App.js'
 import { AppState, type CollabTabState } from '../src/app-state.js'
 
@@ -36,6 +36,9 @@ it('retains the loaded Library page and selection when a dock resize is committe
     packs: Object.fromEntries(ids.map((id) => [id, { displayName: id }])),
     nodes: Object.fromEntries(ids.map((id) => [id, { displayName: id, pack: id, signature: id, body: [] }])),
   }))
+  vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue(backend.registry.get()!)
+  ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
   const host = document.createElement('div')
   document.body.append(host)
   dispose = render(() => <App app={app} />, host)
@@ -76,9 +79,12 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   let resolveOld!: (paths: string[]) => void
   const pending = new Promise<string[]>((resolve) => { resolveOld = resolve })
   for (const [backend, assets] of [[old, [first, delayed]], [next, [current]]] as const) {
-    vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
-    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: assets.map((asset) => ({ asset, aliases: [asset.name], observations: [] })) })
-    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue(assets.map(({ digest }) => ({ digest, status: 'available' as const })))
+    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({ connection: backend.id, hash: 'assets-test', schemas: new Map(), diagnostics: [], resolve: () => undefined })
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+    const mounts = [{ id: 'output', mode: 'readwrite' as const, state: 'ready' as const }]
+    vi.spyOn(backend.connection, 'listMounts').mockResolvedValue(mounts)
+    vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts, outputMount: 'output', mountChangesAllowed: false })
+    vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [...assets] })
   }
   vi.spyOn(old.connection, 'fetchAssetLocations').mockImplementation((digest) => digest === delayed.digest ? pending : Promise.resolve(['/old/output/old.bin']))
   vi.spyOn(next.connection, 'fetchAssetLocations').mockResolvedValue(['/next/output/current.bin'])
@@ -98,7 +104,7 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   const select = (name: string) => [...host.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((row) => row.textContent?.includes(name))!
   await vi.waitFor(() => expect(select(first.name)).toBeDefined())
   select(first.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"]')?.textContent).toContain('/old/output/old.bin'))
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/old/output/old.bin"]')).not.toBeNull())
   select(delayed.name).click()
   await vi.waitFor(() => expect(old.connection.fetchAssetLocations).toHaveBeenCalledWith(delayed.digest))
 
@@ -108,16 +114,16 @@ it('replaces Assets backend ownership and rejects pending old file locations whe
   expect(select(first.name)).toBeUndefined()
   expect(host.querySelector('[data-testid="asset-file-location"]')).toBeNull()
   select(current.name).click()
-  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"]')?.textContent).toContain('/next/output/current.bin'))
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="asset-file-location"] button[title="/next/output/current.bin"]')).not.toBeNull())
   resolveOld(['/old/output/delayed.bin'])
   await pending
   await Promise.resolve()
   const locations = host.querySelector('[data-testid="asset-file-location"]')!
-  expect(locations.textContent).toContain('Next workstation')
-  expect(locations.textContent).not.toContain('/old/')
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy server path')!.click()
+  expect(locations.querySelector('button[title="/next/output/current.bin"]')).not.toBeNull()
+  expect(locations.querySelector('button[title^="/old/"]')).toBeNull()
+  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!.click()
   await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('/next/output/current.bin'))
-  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show file on this computer')!.click()
+  ;[...locations.querySelectorAll('button')].find((button) => button.textContent === 'Show in folder')!.click()
   await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://next.test:9000/', { digest: current.digest, scope: 'local', project: 'default' }))
   expect(revealFile).toHaveBeenCalledTimes(1)
 })
@@ -260,31 +266,17 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   await vi.waitFor(expectDisabled)
 })
 
-it('keeps the project name and Help from the stopped first frame while guide catalogs change', async () => {
+it('keeps the project name from the stopped first frame until the engine is ready', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"mounts":[]}', {
     headers: { 'Content-Type': 'application/json' },
   }))
   app = new AppState()
   const active = app.backends.get()[0]!
-  const guides = app.addBackend('http://guides.test:9000', 'Guide server', false)!
-  const guide = {
-    kind: 'guide' as const, pack: 'guide-pack', id: 'first-guide', defaultLocale: 'en',
-    locales: { en: { title: 'First guide', summary: 'Read this guide.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-  }
-  for (const backend of [active, guides]) {
-    vi.spyOn(backend.connection, 'fetchSchemas').mockResolvedValue({
-      connection: backend.id, hash: 'empty', schemas: new Map(), diagnostics: [], resolve: () => undefined,
-    })
-    vi.spyOn(backend.connection, 'listDocs').mockResolvedValue({ docs: [] })
-  }
-  const status = guides.connection.status as Signal<ConnectionStatus>
   const host = document.createElement('div')
   document.body.append(host)
   active.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 1 })
   dispose = render(() => <App app={app} initialProjectName="Bookshop diorama" />, host)
-  const toggle = () => host.querySelector<HTMLButtonElement>('[data-testid="learn-toggle"]')
-  const firstHelp = toggle()
-  expect(firstHelp).not.toBeNull()
+  expect(host.querySelector('[data-testid="learn-toggle"]')).toBeNull()
   expect(host.querySelector('[data-testid="projects-button"]')).toBeNull()
   expect(host.textContent).toContain('Bookshop diorama')
   expect(host.querySelector('[data-testid="engine-banner"]')).toBeNull()
@@ -295,37 +287,7 @@ it('keeps the project name and Help from the stopped first frame while guide cat
   expect(host.querySelector('[data-testid="engine-start"]')).toBeNull()
   expect(host.textContent).not.toContain('Starting engine')
   expect(host.querySelector('[data-testid="queue-button"]')).not.toBeNull()
-  expect(toggle()).toBe(firstHelp)
   expect(host.textContent).toContain('Bookshop diorama')
-  status.set('connected')
-  await vi.waitFor(() => expect(guides.schemaState.get().status).toBe('ready'))
-  expect(toggle()).toBe(firstHelp)
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [guide] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(guides.guidesAvailable.get()).toBe(true))
-  expect(toggle()).toBe(firstHelp)
-  expect(app.backendForTab(app.activeTab()!)).toBe(active)
-
-  let resolveOld!: (page: DocsPage) => void
-  vi.mocked(guides.connection.listDocs).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
-  guides.refreshDiagnostics()
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(guides.guidesAvailable.get()).toBe(false))
-  resolveOld({ docs: [guide] })
-  await Promise.resolve()
-  expect(toggle()).toBe(firstHelp)
-  expect(guides.guidesAvailable.get()).toBe(false)
-
-  vi.mocked(guides.connection.listDocs).mockResolvedValue({ docs: [guide] })
-  guides.refreshDiagnostics()
-  await vi.waitFor(() => expect(guides.guidesAvailable.get()).toBe(true))
-  guides.refreshDiagnostics()
-  status.set('disconnected')
-  await Promise.resolve()
-  expect(toggle()).toBe(firstHelp)
-  expect(host.textContent).toContain('Bookshop diorama')
-  expect(guides.guidesAvailable.get()).toBe(false)
 })
 
 it('renders backend targeting, review state and live shared-session tooltip hints', async () => {

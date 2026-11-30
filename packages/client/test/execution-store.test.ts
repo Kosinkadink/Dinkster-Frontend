@@ -32,6 +32,43 @@ function replay(name: string): { store: ExecutionStore; fixture: StreamFixture }
 const promptIdOf = (f: StreamFixture, i = 0): string =>
   f.submits[i]!.body['prompt_id'] as string
 
+describe('reported progress lines', () => {
+  it('retains actual reports and their first arrival across later output and node exit', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('reports') }
+    let now = 1000
+    const normalizer = new DinksterNormalizer(connection, () => now)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'run_started', jobId: 'reports' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'log', seq: 7, data: { level: 'info', message: 'Before progress' } })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 2, total: 17, text: 'Sampling' } })
+    now = 2600
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'decoder', event: 'progress', data: { step: 3, text: 'Decoding' } })
+    now = 4000
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 8, total: 17, text: 'Refining' } })
+    store.apply({ kind: 'nodeStates', execution, timestamp: 5000, snapshot: true, nodes: { sampler: { state: 'running', value: 0.1 } } })
+    expect(store.get(execution)?.progressReports).toEqual({
+      sampler: { step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7 },
+      decoder: { step: 3, text: 'Decoding', startedAt: 2600, updatedAt: 2600, initialStep: 3, afterLogSeq: 7 },
+    })
+    now = 7000
+    receive({ type: 'node_finished', jobId: 'reports', nodeId: 'sampler' })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7, endedAt: 7000,
+    })
+    expect(store.get(execution)?.logs.map((log) => log.message)).toEqual(['Before progress'])
+    now = 8000
+    receive({ type: 'node_started', jobId: 'reports', nodeId: 'sampler' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 1, total: 3 } })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 1, total: 3, startedAt: 8000, updatedAt: 8000, initialStep: 1, afterLogSeq: 7,
+    })
+  })
+})
+
 describe('connection queue status', () => {
   it('keeps cancellation distinct from failure and stops late node progress', () => {
     const store = new ExecutionStore()
@@ -65,6 +102,44 @@ describe('connection queue status', () => {
     expect(store.queueRemaining.get()).toEqual(new Map([[first, 0], [second, 2]]))
     expect(store.executions.get().size).toBe(0)
   })
+})
+
+it('names refused secrets and repairs only existing refusals on that connection without erasing history', () => {
+  const store = new ExecutionStore()
+  const local = asConnectionId('local')
+  const remote = asConnectionId('remote')
+  const artifact = { prompt: { caption: { class_type: 'Caption', inputs: { credential: 'caption-service' } } } } as never
+  const refuse = (connection: typeof local, prompt: string) => {
+    const ref = { connection, prompt: asPromptId(prompt) }
+    store.apply({ kind: 'error', execution: ref, runtimeNodeId: 'caption', timestamp: 1,
+      detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+        hints: [{ code: 'secret-rejected', inputId: 'credential', message: 'The service refused this secret.' }] } })
+    // Socket errors can arrive before the submission returns its compiled artifact.
+    store.register(ref, artifact)
+    return ref
+  }
+  const first = refuse(local, 'first')
+  const other = refuse(remote, 'other')
+  expect(store.get(first)!.errors[0]!.message).toBe('The service refused the secret "caption-service".')
+  expect(store.get(first)!.errors[0]!.runtime!.hints![0]!.message).toBe('The service refused the secret "caption-service".')
+  store.resolveSecretErrors(local, 'different-service')
+  expect(store.get(first)!.resolvedSecretErrors).toBeUndefined()
+  const sameConnection = refuse(local, 'same-connection')
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'another', inputId: 'credential' })
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'caption', inputId: 'other' })
+  expect(store.get(first)!.resolvedSecretErrors).toBeUndefined()
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'caption', inputId: 'credential' })
+  expect(store.get(first)!.resolvedSecretErrors).toEqual([store.get(first)!.errors[0]])
+  expect(store.get(first)!.errors).toHaveLength(1)
+  expect(store.get(sameConnection)!.resolvedSecretErrors).toBeUndefined()
+  expect(store.get(other)!.resolvedSecretErrors).toBeUndefined()
+  store.resolveSecretErrors(local, 'caption-service')
+  expect(store.get(first)!.resolvedSecretErrors).toEqual(store.get(first)!.errors)
+  expect(store.get(first)!.status).toBe('error')
+  expect(store.get(first)!.errors).toHaveLength(1)
+  expect(store.get(other)!.resolvedSecretErrors).toBeUndefined()
+  const next = refuse(local, 'next')
+  expect(store.get(next)!.resolvedSecretErrors).toBeUndefined()
 })
 
 describe('attributed previews', () => {

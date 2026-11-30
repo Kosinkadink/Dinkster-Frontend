@@ -2,13 +2,12 @@ import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import type { AppLogEntry } from './app-state.js'
 import { ActivityLog } from './ActivityLog.js'
 import { ExecutionLogPanel, type ExecutionLogPanelProps } from './ExecutionLogPanel.js'
-import { ProductButton } from './ProductControls.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 
 export function LogPanel(props: ExecutionLogPanelProps & {
   readonly entries: () => readonly AppLogEntry[]
-  readonly clearArmed: () => boolean
+  readonly dropped?: () => number
   readonly onClear: () => void
   readonly appScopeRequest?: () => number | undefined
 }) {
@@ -23,10 +22,7 @@ export function LogPanel(props: ExecutionLogPanelProps & {
     if (props.appScopeRequest?.() !== undefined) setScope('app')
   })
 
-  return (
-    <section class="combined-log" data-testid="log-panel">
-      <div class="execution-log-controls">
-        <ProductSelect
+  const scopeControl = () => <ProductSelect
           testId="log-scope"
           ariaLabel={message('log.field.scope')}
           selectedId={scope()}
@@ -36,17 +32,13 @@ export function LogPanel(props: ExecutionLogPanelProps & {
           ]}
           onSelect={(option) => setScope(option.value)}
         />
-        <Show when={scope() === 'app'}>
-          <ProductButton size="compact" variant="ghost" data-testid="logs-clear" onClick={props.onClear}>
-            {message('shell.action.clear')}
-          </ProductButton>
-        </Show>
-      </div>
+  return (
+    <section class="combined-log" data-testid="log-panel">
       <div class="combined-log-feed" hidden={scope() !== 'app'}>
-        <ActivityLog entries={props.entries} clearArmed={props.clearArmed} />
+        <ActivityLog entries={props.entries} {...(props.dropped === undefined ? {} : { dropped: props.dropped })} controls={() => <Show when={scope() === 'app'}>{scopeControl()}</Show>} onClear={props.onClear} />
       </div>
       <div class="combined-log-feed" hidden={scope() !== 'run'}>
-        <ExecutionLogPanel {...props} />
+        <ExecutionLogPanel {...props} scopeControl={() => <Show when={scope() === 'run'}>{scopeControl()}</Show>} />
       </div>
     </section>
   )

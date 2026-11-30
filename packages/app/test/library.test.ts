@@ -1129,7 +1129,7 @@ describe('saveWorkflow', () => {
     expect(app.problems.get().some((entry) => entry.code === 'import.notice')).toBe(false)
     expect(app.problems.get().some((entry) => entry.code === 'schema.notice')).toBe(true)
     expect(app.isTabDirty(tab.id)).toBe(false)
-    expect(app.transientStatus.get()).toBe('Saved to Native library')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Saved to Native library')
     // The uploaded bytes are the tab's own document (stamping is advisory
     // and registry-dependent; the FORMAT is what must round-trip).
     const uploadedBody = upload.mock.calls[0]![0]
@@ -1237,7 +1237,7 @@ describe('saveWorkflow', () => {
     expect(await app.saveWorkflow(tab.id)).toBe(false)
     expect(app.problems.get().some((entry) => entry.code === 'import.notice')).toBe(true)
     expect(app.problems.get().some((d) => d.code === 'library.saveFailed')).toBe(true)
-    expect(app.transientStatus.get()).toBe('The workflow could not be saved on Native.')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('The workflow could not be saved on Native.')
   })
 
   it('AP2: an edit made while the save is in flight keeps the tab dirty', async () => {
@@ -1258,7 +1258,7 @@ describe('saveWorkflow', () => {
     expect(await saving).toBe(true)
     // The record holds the pre-edit snapshot; the newer edit is unsaved.
     expect(app.isTabDirty(tab.id)).toBe(true)
-    expect(app.transientStatus.get()).toContain('newer changes remain unsaved')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('newer changes remain unsaved')
   })
 
   it('AP2: concurrent saves serialize - one record, then a patch, never duplicates', async () => {
@@ -1444,7 +1444,7 @@ describe('sourceDocument stamp on queue', () => {
     const originalPrompt = { 'old-7': { class_type: 'Original', inputs: { seed: 17 } } }
     for (const prompt of [undefined, originalPrompt, {}]) {
       const opened = await app.importWorkflowFile({ name: 'original.json', text: async () => JSON.stringify(source) }, () => true, prompt)
-      expect(opened, app.transientStatus.get()).toBe(true)
+      expect(opened, app.toastNotifications.get().at(-1)?.message).toBe(true)
       const imported = app.activeTab()!
       app.setTabTarget(imported.id, backend.id)
       expect((await app.dispatchTo(imported, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'a', value: 99 } })).ok).toBe(true)

@@ -169,8 +169,6 @@
 .modal-surface[data-modal='node-install'] .search-result-preview { min-height: 0; max-height: none; }
 .node-install-review { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .search-feedback { margin: var(--dinkster-space-8); }
-.search-progress { display: inline-flex; animation: search-progress-spin var(--dinkster-motion-standard) linear infinite; }
-@keyframes search-progress-spin { to { transform: rotate(360deg); } }
 .search-announcement { position: absolute; inset-inline: var(--dinkster-space-8); width: auto; height: 1px; overflow: hidden; clip-path: inset(50%); overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
@@ -184,9 +182,6 @@
   .search-result-preview p { line-height: inherit; }
   .search-result-preview dl > div { display: grid; grid-template-columns: calc(var(--dinkster-space-32) * 3) minmax(0, 1fr); gap: var(--dinkster-space-8); }
   .search-result-preview dd { margin-top: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .search-progress { animation-duration: var(--dinkster-motion-reduced); }
 }
 .settings-button,
 .sidebar-button,

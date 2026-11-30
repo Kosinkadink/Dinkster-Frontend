@@ -107,6 +107,7 @@ export default defineConfig({
         ...NATIVE_STARTUP_SPECS,
         'extension-contract-pack.spec.ts',
         'product-surface-visuals.spec.ts',
+        'plain-http-startup.spec.ts',
       ].map((f) => `tests/${f}`),
     },
     {

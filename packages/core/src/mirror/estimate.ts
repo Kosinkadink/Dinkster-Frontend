@@ -26,9 +26,12 @@ import { outputsOf, type NodeSchema } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import {
   EXPRESSION_GRAMMAR_VERSION,
+  PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION,
+  ExpressionInputUnknown,
   ExpressionMirrorError,
   evaluateExpression,
   expressionMirrorErrorMessage,
+  isMathExpressionGrammar,
   validateExpressionText,
   type ExpressionScalar,
 } from './expression.js'
@@ -56,7 +59,8 @@ export interface MirrorEstimateOptions {
 /** Whether this frontend can evaluate `schema`'s declared mirror. */
 export const supportsExpressionMirror = (schema: NodeSchema): boolean =>
   schema.mirror?.kind === 'expression' &&
-  schema.mirror.grammarVersion === EXPRESSION_GRAMMAR_VERSION
+  (schema.mirror.grammarVersion === EXPRESSION_GRAMMAR_VERSION ||
+    isMathExpressionGrammar(schema.mirror.grammarVersion))
 
 /** The widget port an expression mirror reads its expression text from. */
 const EXPRESSION_MIRROR_INPUT_ID = 'expression'
@@ -78,6 +82,7 @@ const MAX_SAFE_JSON_INT = 9007199254740991n
 const scalarOfJson = (value: Json | undefined): ExpressionScalar | undefined => {
   if (typeof value === 'boolean') return value
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return undefined
   return Number.isInteger(value) ? BigInt(value) : value
 }
 
@@ -151,7 +156,7 @@ export function deriveMirrorEstimates(
     if (!inputs) return finish()
 
     let expression: string | undefined
-    const variables = new Map<string, ExpressionScalar>()
+    const variables = new Map<string, ExpressionScalar | undefined>()
     const inputNames: string[] = []
     let supportedInputShape = true
     let resolvable = true
@@ -180,6 +185,7 @@ export function deriveMirrorEstimates(
       })
       const driver = index.inputDriverOf.get(key)
       let value: Json | undefined
+      let preserveFloat = false
       const from = driver?.from ?? index.netSourceOf.get(key)
       if (from) {
         const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
@@ -188,6 +194,17 @@ export function deriveMirrorEstimates(
         } else if (source?.kind === 'producer') {
           value = options.producerValue?.(source.node, source.output)
             ?? estimateNode(source.node)?.outputs[source.output]
+          if (schema.mirror?.grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
+            typeof value === 'number' && Number.isInteger(value)) {
+            const producer = def.nodes[source.node]
+            const producerSchema = producer && resolveSchema(producer.type)
+            const output = producerSchema && outputsOf(producerSchema).find((output) => output.id === source.output)
+            // Integral FLOAT results are still floats. An unresolved output type
+            // cannot promise either numeric kind on an unknown runtime.
+            const type = output?.type.kind === 'concrete' ? output.type.name : undefined
+            preserveFloat = type === 'FLOAT'
+            if (type !== 'FLOAT' && type !== 'INT') value = undefined
+          }
         }
         // Selectors, cycles, and undriven chains fall through with no value.
       } else {
@@ -197,36 +214,36 @@ export function deriveMirrorEstimates(
       const scalar = scalarOfJson(value)
       if (scalar === undefined) {
         resolvable = false
-        continue
       }
-      variables.set(name, scalar)
+      variables.set(name, preserveFloat && typeof scalar === 'bigint' ? Number(scalar) : scalar)
     }
     if (!supportedInputShape || expression === undefined) return finish()
     if (!resolvable) {
-      const validation = validateExpressionText(expression, inputNames)
-      return finish(validation.kind === 'valid'
-        ? undefined
-        : { outputs: {}, error: validation.message })
+      const validation = validateExpressionText(expression, inputNames, schema.mirror?.grammarVersion)
+      if (validation.kind !== 'valid') return finish({ outputs: {}, error: validation.message })
     }
 
     try {
-      const result = evaluateExpression(expression, variables)
+      const result = evaluateExpression(expression, variables, schema.mirror?.grammarVersion)
       if (result.kind !== 'scalar') return finish()
-      const declared = new Set(outputsOf(schema).map((o) => o.id))
       const outputs: Record<string, Json> = {}
-      if (declared.has('boolean')) outputs['boolean'] = result.boolean
-      if (declared.has('float') && Number.isFinite(result.float)) outputs['float'] = result.float
-      if (
-        declared.has('int') &&
-        result.int >= -MAX_SAFE_JSON_INT &&
-        result.int <= MAX_SAFE_JSON_INT
-      ) {
-        outputs['int'] = Number(result.int)
+      for (const output of outputsOf(schema)) {
+        if (output.type.kind !== 'concrete') continue
+        if (output.type.name === 'BOOLEAN') outputs[output.id] = result.boolean
+        if (output.type.name === 'FLOAT' && Number.isFinite(result.float)) outputs[output.id] = result.float
+        if (
+          output.type.name === 'INT' &&
+          result.int >= -MAX_SAFE_JSON_INT &&
+          result.int <= MAX_SAFE_JSON_INT
+        ) {
+          outputs[output.id] = Number(result.int)
+        }
       }
       return finish(Object.keys(outputs).length > 0 ? { outputs } : undefined)
     } catch (error) {
+      if (error instanceof ExpressionInputUnknown) return finish()
       if (!(error instanceof ExpressionMirrorError)) throw error
-      return finish({ outputs: {}, error: expressionMirrorErrorMessage(error) })
+      return finish({ outputs: {}, error: expressionMirrorErrorMessage(error, schema.mirror?.grammarVersion) })
     }
   }
 

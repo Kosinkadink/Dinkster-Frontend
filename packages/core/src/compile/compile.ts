@@ -160,7 +160,8 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
       return derived.schema
     },
     {
-      ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole })
+      ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+      ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
     }
   )
   return resolve
@@ -312,6 +313,8 @@ export interface CompileInput {
    * field passes on its default.
    */
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
+  /** The same authorized held file facts used when drawing automatic fields. */
+  readonly fileFacts?: ElaborateOptions['fileFacts']
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -893,6 +896,7 @@ function compileImpl(
     const e = elaborateInterface(schema, state, connectivity, {
       promoteGhosts: false, nodeId,
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
+      ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -1998,6 +2002,7 @@ function compileImpl(
     const inputs = tappedInputs(path, defId, nodeId, inputId, sink)
     if (inputs === 'muted') return 'muted'
     if (!inputs || inputs.length === 0) return undefined
+    if (inputs.some((entry) => entry.input.spec.secret === true)) return undefined
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
@@ -2126,6 +2131,9 @@ function compileImpl(
             { anchor: anchorOf(path, link.from.node) }))
         } else if (!tapped && !givesNothing) {
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
+          continue
+        } else if (tapped && tapped !== 'muted' && tapped.some((entry) => entry.input.spec.secret === true)) {
+          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', { anchor: anchorOf(path, link.from.node) }))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
@@ -3146,6 +3154,7 @@ function compileImpl(
       for (const conflict of solvedTypes.get(fn.graphId)?.diagnostics ?? []) {
         if (conflict.code !== 'solve.varConflict' || conflict.severity !== 'error' || conflict.data?.['node'] !== fn.node.id) continue
         diags.push(diag('error', 'compile', 'compile.typeVariableConflict', conflict.message, {
+          ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
           anchor: { occurrence: fn.occ, ...(conflict.anchor?.port !== undefined ? { port: conflict.anchor.port } : {}) },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),
           ...(conflict.data === undefined ? {} : { data: conflict.data }),

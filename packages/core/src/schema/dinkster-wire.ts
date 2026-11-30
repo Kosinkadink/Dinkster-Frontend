@@ -275,6 +275,8 @@ export interface DinksterNodesPayload {
   readonly extensionSnapshotDigest?: unknown
   /** packId -> presentation table (additive; absent on older backends). */
   readonly packs?: unknown
+  /** Atom id -> namespace-owning public pack, or null for unowned atoms. */
+  readonly typeOwners?: unknown
   /** Server identity header {version, schemaWire} (additive; absent on older backends). */
   readonly dinkster?: unknown
   /**
@@ -400,7 +402,9 @@ function checkWidgetFields(descriptor: Record<string, unknown>, allowed: readonl
     return
   }
   for (const field of unknown) {
-    diags.push(diag('warning', 'schema', 'schema.widget.unknownField', `${where}: unknown field '${field}'`))
+    diags.push(diag('warning', 'schema', 'schema.widget.unknownField', `${where}: unknown field '${field}'`, {
+      data: { nodeMessage: 'Some field settings are not recognized by this version. The node can still be used.' },
+    }))
   }
 }
 
@@ -1632,7 +1636,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
@@ -1686,7 +1690,23 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     diags,
     wireType(entry['type'], `${where}.type`),
   )
-  let widget = decoded.widget
+  const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
+  if (secret) {
+    if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
+      || entry['widget'] !== undefined || entry['acceptsList'] === true || automatic !== undefined
+      || onEdit.length > 0 || afterRun !== undefined) {
+      throw new Error(`${where}: a secret requires an unwireable STRING name without a widget, formula, steps or lazy/list behavior`)
+    }
+    if (entry['default'] !== undefined && entry['default'] !== null
+      && (typeof entry['default'] !== 'string' || entry['default'].length > 128
+        || !/^[A-Za-z_]/.test(entry['default']) || /[^A-Za-z0-9_.-]/.test(entry['default']))) {
+      throw new Error(`${where}: secret default must be a credential name`)
+    }
+  }
+  // Secret names must not inherit the implicit STRING field.
+  let widget: WidgetSpec | undefined = secret
+    ? { widgetType: 'SECRET', options: {}, ...(entry['default'] !== undefined && entry['default'] !== null ? { default: entry['default'] } : {}) }
+    : decoded.widget
   if (afterRun !== undefined) {
     // As the engine checks it: every field the row can show is a number or
     // list field, or the row has no field and a number or list type.
@@ -1705,6 +1725,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...wirePortCommon(entry, where),
     ...(widget !== undefined ? { widget } : {}),
     ...(pinFirst ? { forceInput: true } : {}),
+    ...(secret ? { secret: true } : {}),
     ...(!pin ? { socketless: true } : {}),
     ...(!sent ? { sent: false as const } : {}),
     ...(hidden ? { hidden: true } : {}),
@@ -2812,6 +2833,15 @@ export function serverInfoFromDinksterWire(payload: DinksterNodesPayload): {
     ? (h.services as { name?: unknown }).name : undefined
   return { version: h.version, schemaWire: h.schemaWire,
     ...(name === 'production' || name === 'qa' || name === 'custom' ? { services: { name } } : {}) }
+}
+
+/** Namespace ownership is presentation metadata, never a storage-provider fallback. */
+export function typeOwnersFromDinksterWire(payload: DinksterNodesPayload): ReadonlyMap<string, string | null> {
+  const raw = payload.typeOwners
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return new Map()
+  return new Map(Object.entries(raw).filter((entry): entry is [string, string | null] =>
+    entry[1] === null || (typeof entry[1] === 'string' && entry[1].length > 0),
+  ))
 }
 
 /**

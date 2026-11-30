@@ -13,7 +13,8 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
-import { AppState } from '../src/app-state.js'
+import { AppState, WORKFLOW_MEDIA_TYPE } from '../src/app-state.js'
+import { initializeProjectScope } from '../src/projects.js'
 import { SharedWorkerDocumentAuthority, type WorkerPortLike } from '../src/shared-worker-authority.js'
 import {
   SharedWorkerCollabConnection,
@@ -154,6 +155,93 @@ class EventChannel {
 }
 
 describe('AppState multi-window workspace', () => {
+  it('shares saved ownership without cleaning newer edits and recovers the saved title separately', async () => {
+    initializeProjectScope('p-saved-workspace', 'alice')
+    const factories = authorityFactories()
+    const a = createEditableApp(), b = createEditableApp()
+    const initialBlank = a.activeTab()!
+    let release: (() => void) | undefined
+    let pause = false
+    let revision = 1
+    const patches: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/library/')) {
+        if (init?.method === 'PATCH') {
+          patches.push(JSON.parse(String(init.body)))
+          if (pause) await new Promise<void>((resolve) => { release = resolve })
+          revision += 1
+        }
+        return Response.json({ id: 'saved', name: 'Saved workflow', scope: 'local', project: 'p-saved-workspace',
+          digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+          labels: ['workflow'], created: 1, modified: 2, revision })
+      }
+      if (url.endsWith('/api/assets') && init?.method === 'POST') return Response.json({ digest: `blake3:${'a'.repeat(64)}` })
+      if (url.includes('/api/assets/')) return new Response(JSON.stringify(workflow()))
+      return new Response('{}', { status: 404 })
+    })
+    try {
+      await a.enableWorkspaceAuthority(factories.document, factories.workspace)
+      await b.enableWorkspaceAuthority(factories.document, factories.workspace)
+      expect(a.isTabDirty(initialBlank.id)).toBe(false)
+      expect(b.isTabDirty(initialBlank.id)).toBe(false)
+      expect(b.tabs.get().find((tab) => tab.id === initialBlank.id)!.store.doc).toEqual(initialBlank.store.doc)
+      expect(await a.openFromLibrary('saved', 'local')).toBe(true)
+      const id = workflow().lineage
+      await vi.waitFor(() => {
+        expect(b.tabs.get().some((tab) => tab.id === id)).toBe(true)
+        expect(b.isTabDirty(id)).toBe(false)
+      })
+      b.activeTabId.set(id)
+      pause = true
+      const saving = a.saveWorkflow(id)
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      const peer = b.tabs.get().find((tab) => tab.id === id)!
+      expect((await b.dispatchTo(peer, { command: 'node.setTitle', params: {
+        graphId: 'g0', nodeId: 'n1', title: 'Newer peer node',
+      } })).ok).toBe(true)
+      b.renameTab(id, 'Newer peer title')
+      await vi.waitFor(() => expect(a.tabs.get().find((tab) => tab.id === id)?.title).toBe('Newer peer title'))
+      release!()
+      expect(await saving).toBe(true)
+      await drainTasks()
+      expect(b.isTabDirty(id)).toBe(true)
+      expect(b.tabs.get().find((tab) => tab.id === id)!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Newer peer node')
+      pause = false
+      expect(await b.saveWorkflow(id)).toBe(true)
+      expect(patches.at(-1)?.name).toBe('Newer peer title')
+      await vi.waitFor(() => expect(a.isTabDirty(id)).toBe(false))
+      pause = true
+      release = undefined
+      const savingBeforeRename = a.saveWorkflow(id)
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      b.renameTab(id, 'Renamed before refresh')
+      await vi.waitFor(() => expect(a.tabs.get().find((tab) => tab.id === id)?.title).toBe('Renamed before refresh'))
+      release!()
+      expect(await savingBeforeRename).toBe(true)
+      await drainTasks()
+      expect(b.isTabDirty(id)).toBe(true)
+      pause = false
+      a.dispose()
+      b.dispose()
+      const recovered = createEditableApp()
+      await recovered.openLastProjectWorkflow()
+      expect(recovered.activeTab()?.title).toBe('Renamed before refresh')
+      expect(await recovered.saveWorkflow(id)).toBe(true)
+      expect(patches.at(-1)?.name).toBe('Renamed before refresh')
+      const other = { ...workflow(), lineage: asLineageId('other-draft') }
+      await recovered.openDocument(other, 'Other draft')
+      recovered.dispose()
+      const reopened = createEditableApp()
+      await reopened.openLastProjectWorkflow()
+      expect(reopened.tabs.get().map((tab) => tab.title)).toEqual(['Other draft'])
+    } finally {
+      a.dispose()
+      b.dispose()
+      initializeProjectScope(undefined)
+    }
+  })
+
   it.each(['unchanged', 'edited', 'asset', 'registry', 'extensions', 'target', 'remote', 'replacement'] as const)(
     'keeps comparison proof only for an equivalent authority continuation: %s', async (scenario) => {
       vi.stubGlobal('requestAnimationFrame', () => 1)

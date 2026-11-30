@@ -1,7 +1,16 @@
-import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
-import { TriangleAlert, X } from 'lucide-solid'
+import {
+  For,
+  Show,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  type JSX,
+} from 'solid-js'
+import { SlidersHorizontal, TriangleAlert, X } from 'lucide-solid'
 import {
   ProductButton,
+  ProductIcon,
   ProductIconButton,
   ProductTextButton,
 } from './controls.js'
@@ -41,6 +50,8 @@ export type FixesNoticeState = 'ready' | 'refused' | 'undone'
 export interface FixesNoticeStrings {
   /** "12 things were adjusted" */
   readonly adjusted: (count: number) => string
+  /** A short count, such as "12 adjusted", for narrow toasts. */
+  readonly adjustedCompact?: (count: number) => string
   /** "Adjustments undone" */
   readonly undone: string
   readonly review: string
@@ -120,6 +131,7 @@ export function ProductFixesNotice(props: {
   changes: readonly FixesNoticeChange[]
   state: FixesNoticeState
   strings: FixesNoticeStrings
+  presentation?: 'toast'
   /** Opens with Review open, as when the status bar count brings it back. */
   reviewOpen?: boolean
   onChoose: (target: string) => void
@@ -136,10 +148,33 @@ export function ProductFixesNotice(props: {
   const nodes = () => new Set(props.changes.map((change) => change.target)).size
   const count = () => fixesNoticeCount(props.changes)
   const reviewing = () => review() && props.state !== 'undone'
+  let title!: HTMLSpanElement
+  let fullTitle!: HTMLSpanElement
+  const [compact, setCompact] = createSignal(false)
+  onMount(() => {
+    if (props.presentation !== 'toast') return
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(title)
+      const available =
+        title.getBoundingClientRect().width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight)
+      setCompact(fullTitle.getBoundingClientRect().width > available)
+    })
+    observer.observe(title)
+    observer.observe(fullTitle)
+    onCleanup(() => observer.disconnect())
+  })
+  const compactTitle = () =>
+    props.presentation === 'toast' &&
+    props.state !== 'undone' &&
+    props.strings.adjustedCompact !== undefined &&
+    compact()
   return (
     <section
       class="dinkster-fixes-notice"
       data-state={props.state}
+      data-presentation={props.presentation}
       aria-label={
         props.state === 'undone'
           ? props.strings.undone
@@ -234,12 +269,36 @@ export function ProductFixesNotice(props: {
           </Show>
         </div>
       </Show>
-      <div class="dinkster-fixes-line" role="status">
+      <div
+        class="dinkster-fixes-line"
+        role="status"
+        aria-label={
+          props.state === 'undone'
+            ? props.strings.undone
+            : props.strings.adjusted(count())
+        }
+      >
         <div class="dinkster-fixes-actions">
-          <span class="dinkster-fixes-title">
-            {props.state === 'undone'
-              ? props.strings.undone
-              : props.strings.adjusted(count())}
+          <Show when={props.presentation === 'toast'}><ProductIcon icon={SlidersHorizontal} /></Show>
+          <span
+            ref={title}
+            class="dinkster-fixes-title"
+            data-compact={compactTitle() ? '' : undefined}
+          >
+            <span
+              ref={fullTitle}
+              class="dinkster-fixes-title-full"
+              aria-hidden={props.presentation === 'toast' ? 'true' : undefined}
+            >
+              {props.state === 'undone'
+                ? props.strings.undone
+                : props.strings.adjusted(count())}
+            </span>
+            <Show when={compactTitle()}>
+              <span class="dinkster-fixes-title-compact" aria-hidden="true">
+                {props.strings.adjustedCompact?.(count())}
+              </span>
+            </Show>
           </span>
           <span class="canvas-chrome-divider" aria-hidden="true" />
           <Show
@@ -270,7 +329,7 @@ export function ProductFixesNotice(props: {
           />
         </div>
         <Show when={props.state === 'refused'}>
-          <CanvasEditorNote tone="warning">
+          <CanvasEditorNote tone="warning" wrap={props.presentation === 'toast'}>
             <TriangleAlert
               class="dinkster-canvas-editor-note-icon"
               aria-hidden="true"

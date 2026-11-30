@@ -119,9 +119,9 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
-  it('keeps the fixed zoom saved but uneditable in Automatic, including search', () => {
+  it('hides fixed zoom in Automatic and restores its saved value in Fixed, including search', () => {
     const settings = isolatedSettings()
-    settings.register({ id: 'canvas.detailMode', name: 'Hide node details', type: 'combo', defaultValue: 'automatic', options: [{ value: 'automatic', label: 'Automatic' }, { value: 'fixed', label: 'Fixed zoom' }] })
+    settings.register({ id: 'canvas.detailMode', name: 'Hide node details', description: 'Automatic keeps details longer when fewer nodes are on screen.', type: 'combo', defaultValue: 'automatic', options: [{ value: 'automatic', label: 'Automatic' }, { value: 'fixed', label: 'Fixed zoom' }] })
     settings.register({ id: 'canvas.detailMinPercent', name: 'Fixed zoom (%)', type: 'number', defaultValue: 30, min: 10, max: 75 })
     settings.set('canvas.detailMinPercent', 42)
     const root = document.createElement('div')
@@ -129,23 +129,27 @@ describe('SettingsDialog search', () => {
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} />, root)
     root.querySelector<HTMLAnchorElement>('a[href="#canvas"]')!.click()
     const field = () => root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('42')
+    expect(field()).toBeNull()
+    expect(root.textContent).toContain('Automatic keeps details longer')
+    expect(root.querySelector('[data-setting-id="canvas.detailMinPercent"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[role="combobox"][id="setting-canvas.detailMode"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.includes('Fixed zoom'))!.click()
     expect(field().disabled).toBe(false)
+    expect(field().value).toBe('42')
+    expect(root.textContent).not.toContain('Automatic keeps details longer')
     field().value = '37'
     field().dispatchEvent(new InputEvent('input', { bubbles: true }))
     field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(settings.get('canvas.detailMinPercent')).toBe(37)
     settings.set('canvas.detailMode', 'automatic')
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('37')
+    expect(field()).toBeNull()
+    expect(root.textContent).toContain('Automatic keeps details longer')
     searchFor(root, 'Fixed zoom')
-    expect(field().disabled).toBe(true)
-    expect(field().value).toBe('37')
-    expect([...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Reset')!.disabled).toBe(true)
+    expect(field()).toBeNull()
     expect(settings.get('canvas.detailMinPercent')).toBe(37)
+    settings.set('canvas.detailMode', 'fixed')
+    expect(field().disabled).toBe(false)
+    expect(field().value).toBe('37')
     unmount()
   })
 
@@ -202,7 +206,8 @@ describe('SettingsDialog search', () => {
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
       keybindings={new KeybindingRegistry(settings)} storageConnection={connection()}
       request={{ category: 'storage', id: 'library-storage-limit' }} />, root)
-    expect(root.textContent).toContain('Loading storage sizes')
+    expect(root.querySelector('[role="switch"]')).toBeNull()
+    expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
     setConnection({ ...readingPreferences(), fetchLibraryStorage: async () => status, updateLibraryStorageLimit: async () => {},
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } })
     await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
@@ -215,12 +220,13 @@ describe('SettingsDialog search', () => {
 
   it('distinguishes unknown storage from zero and saves a limit without enabling Clear', async () => {
     let limit: number | null = 8193
+    let write = Promise.resolve()
     const connection = {
       ...readingPreferences(),
       fetchLibraryStorage: async () => ({ temporaryBytes: 8193, vaultBytes: 8193, adoptedBytes: 0,
         reclaimableBytes: null, blocked: ['owner_completeness_unknown'], collectionEnabled: false,
         policyAvailable: true, limitBytes: limit }),
-      updateLibraryStorageLimit: async (next: number | null) => { limit = next },
+      updateLibraryStorageLimit: async (next: number | null) => { await write; limit = next },
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') },
     }
     const root = document.createElement('div')
@@ -228,8 +234,8 @@ describe('SettingsDialog search', () => {
     const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
     await vi.waitFor(() => expect(root.querySelector('#library-storage-adoptedBytes')?.textContent).toBe('0 bytes'))
     expect(root.querySelector('#library-storage-reclaimableBytes')).toBeNull()
-    const clear = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Clear')!
-    expect(clear.disabled).toBe(true)
+    const clear = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Clear')
+    expect(clear()).toBeUndefined()
     const overLimit = 'Files in use are kept, so the total can stay above the limit.'
     expect(root.textContent).not.toContain(overLimit)
     const input = root.querySelector<HTMLInputElement>('#library-storage-limit')!
@@ -242,14 +248,86 @@ describe('SettingsDialog search', () => {
       expect(root.textContent?.includes(overLimit)).toBe(above)
     }
     await vi.waitFor(() => expect(input.disabled).toBe(false))
+    let release!: () => void
+    write = new Promise((resolve) => { release = resolve })
+    for (const raw of ['12289', '16385']) {
+      input.value = `${raw} B`
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(input.disabled).toBe(false)
+    }
+    release()
+    await vi.waitFor(() => expect(limit).toBe(16385))
     root.querySelector<HTMLButtonElement>('#library-storage-limited')!.click()
     await vi.waitFor(() => expect(limit).toBeNull())
     await vi.waitFor(() => expect(root.querySelector('#library-storage-limit')).toBeNull())
-    expect(clear.disabled).toBe(true)
+    expect(clear()).toBeUndefined()
     expect(root.textContent).toContain('The backend cannot confirm which files are in use.')
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('Apply limit')
     unmount()
+  })
+
+  it('waits for both storage answers and keeps the loaded answer through refresh failure and retry', async () => {
+    const preferences = readingPreferences()
+    const enabled = { ...await preferences.fetchModelSettings(), settings: {
+      version: 1 as const, locations: [], downloadLocation: null, readFoldersWhileRunning: true,
+    } }
+    const status: LibraryStorage = { temporaryBytes: 37, vaultBytes: 313, adoptedBytes: 211,
+      reclaimableBytes: null, blocked: ['reference_state_unavailable'], collectionEnabled: false,
+      policyAvailable: false, limitBytes: null }
+    let finishSettings!: (value: ModelSettingsState) => void
+    let settingsRead = new Promise<ModelSettingsState>((resolve) => { finishSettings = resolve })
+    let storageRead = Promise.resolve(status)
+    let finishWrite!: (value: ModelSettingsState) => void
+    const write = new Promise<ModelSettingsState>((resolve) => { finishWrite = resolve })
+    const connection = { ...preferences, fetchModelSettings: () => settingsRead,
+      updateModelSettings: () => write,
+      fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
+      clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
+    const root = document.createElement('div'); document.body.append(root)
+    const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
+    const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
+    const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      expect(reading()).toBeNull()
+      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
+      finishSettings(enabled)
+      await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      const mounted = reading()
+      storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
+      button('Refresh').click()
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Accounting unavailable'))
+      expect(reading()).toBe(mounted)
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      storageRead = Promise.resolve({ ...status, temporaryBytes: 83 })
+      settingsRead = Promise.resolve(enabled)
+      button('Try again').click()
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('83 bytes'))
+      expect(reading()).toBe(mounted)
+      expect(root.querySelector('[role="alert"]')).toBeNull()
+      let finishStorage!: (value: LibraryStorage) => void
+      storageRead = new Promise((resolve) => { finishStorage = resolve })
+      settingsRead = Promise.resolve({ ...enabled, settings: { ...enabled.settings, readFoldersWhileRunning: false } })
+      preferences.principalGeneration.set(1)
+      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      expect(reading()).toBeNull()
+      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
+      finishStorage({ ...status, temporaryBytes: 149 })
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('149 bytes'))
+      expect(reading()?.getAttribute('aria-checked')).toBe('false')
+      storageRead = new Promise((resolve) => { finishStorage = resolve })
+      reading()!.click()
+      button('Refresh').click()
+      finishWrite(enabled)
+      await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
+      finishStorage({ ...status, temporaryBytes: 197 })
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('197 bytes'))
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+    } finally { unmount() }
   })
 
   it('shows cleanup progress, inline failure, explicit retry and backend refusal', async () => {
@@ -276,36 +354,37 @@ describe('SettingsDialog search', () => {
     document.body.append(root)
     const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
     await vi.waitFor(() => expect(root.querySelector('#library-storage-reclaimableBytes')?.textContent).toBe('113 bytes'))
-    const clear = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Clear')!
-    await vi.waitFor(() => expect(clear.disabled).toBe(false))
-    clear.click()
+    const clear = () => [...root.querySelectorAll('button')].find((button) => button.textContent === 'Clear')!
+    await vi.waitFor(() => expect(clear()).toBeDefined())
+    clear().click()
     expect(root.querySelector('dialog')?.textContent).toContain('Removes 113 bytes of files that no run or project is using. This cannot be undone.')
     ;[...root.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'Cancel')!.click()
     expect(clearRequests).toBe(0)
     expect(root.querySelector('dialog')).toBeNull()
     const confirm = () => [...root.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'Clear')!
-    clear.click()
+    clear().click()
     confirm().click()
-    expect(confirm().getAttribute('aria-disabled')).toBe('true')
-    confirm().click()
+    expect(confirm()).toBeUndefined()
+    expect(root.querySelector('dialog')?.textContent).toContain('Removes 113 bytes of files that no run or project is using. This cannot be undone.')
+    expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('The action could not be completed. Cleanup unavailable'))
     expect(root.querySelector('[role="alert"]')?.closest('.dinkster-settings-section')).not.toBeNull()
-    expect(clear.disabled).toBe(false)
+    expect(clear()).toBeDefined()
     fail = false
     pending = Promise.resolve()
-    clear.click()
+    clear().click()
     confirm().click()
     await vi.waitFor(() => expect(root.querySelector('dialog')).toBeNull())
     expect(root.querySelector('[role="alert"]')).toBeNull()
     expect(root.querySelector('[role="status"]')).toBeNull()
-    await vi.waitFor(() => expect(clear.disabled).toBe(false))
+    await vi.waitFor(() => expect(clear()).toBeDefined())
     enabled = false
-    clear.click()
+    clear().click()
     confirm().click()
     await vi.waitFor(() => expect(root.textContent).toContain('The backend cannot confirm which files are in use.'))
-    expect(clear.disabled).toBe(true)
+    expect(clear()).toBeUndefined()
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('owner_completeness_unknown')
     unmount()
@@ -324,13 +403,13 @@ describe('SettingsDialog search', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
-    await vi.waitFor(() => expect(root.textContent).toContain('The saved policy is unavailable'))
-    const limited = root.querySelector<HTMLButtonElement>('#library-storage-limited')!
-    expect(limited.getAttribute('aria-checked')).toBe('false')
-    expect(limited.disabled).toBe(true)
+    await vi.waitFor(() => expect(root.textContent).toContain('The limit could not be read.'))
+    expect(root.querySelector('button#library-storage-limited')).toBeNull()
+    expect(root.querySelector('output#library-storage-limited')).toBeNull()
     available = true
     ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Refresh')!.click()
-    await vi.waitFor(() => expect(limited.disabled).toBe(false))
+    await vi.waitFor(() => expect(root.querySelector('button#library-storage-limited')).not.toBeNull())
+    const limited = root.querySelector<HTMLButtonElement>('#library-storage-limited')!
     limited.click()
     await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Operator permission denied'))
     expect(limited.getAttribute('aria-checked')).toBe('true')
@@ -376,12 +455,13 @@ describe('SettingsDialog search', () => {
     const root = document.createElement('div'); document.body.append(root)
     const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
       keybindings={new KeybindingRegistry(settings)} storageConnection={connection} request={{ category: 'storage', id: 'library-storage-reading' }} />, root)
-    const toggle = root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Read folders while a workflow runs"]')!
-    await vi.waitFor(() => expect(toggle.disabled).toBe(false))
+    const readingSwitch = () => root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Read folders while a workflow runs"]')
+    await vi.waitFor(() => expect(readingSwitch()?.disabled).toBe(false))
+    let toggle = readingSwitch()!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     toggle.click()
-    expect(toggle.disabled).toBe(true)
-    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+    expect(toggle.disabled).toBe(false)
+    await vi.waitFor(() => expect(state.settings.readFoldersWhileRunning).toBe(true))
     expect(state.settings).toEqual({ version: 1, locations: [folder], downloadLocation: 'studio', readFoldersWhileRunning: true })
     expect(root.querySelector('#library-storage-vaultBytes')).toBeNull()
     expect(root.textContent).not.toContain('Folder reading setting saved.')
@@ -397,15 +477,17 @@ describe('SettingsDialog search', () => {
     let finish!: (value: Response) => void
     delayed = new Promise((resolve) => { finish = resolve })
     toggle.click()
+    await vi.waitFor(() => expect(state.settings.readFoldersWhileRunning).toBe(false))
     const old = state
     state = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true }, revision: 'other', changesAllowed: false }
     principal = 'other'
     await connection.accountStatus()
-    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+    await vi.waitFor(() => expect(root.querySelector('output#library-storage-reading')?.textContent).toBe('On'))
+    expect(readingSwitch()).toBeNull()
     finish(response(old))
     await Promise.resolve(); await Promise.resolve()
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    expect(toggle.disabled).toBe(true)
+    expect(root.querySelector('output#library-storage-reading')?.textContent).toBe('On')
+    expect(readingSwitch()).toBeNull()
     expect(root.textContent).not.toContain('Folder reading setting saved.')
     unmount()
     connection.disconnect()
@@ -787,7 +869,14 @@ describe('SettingsDialog search', () => {
       values: { enabled: true, quality: 2 },
     }
     const fetchPackSettings = vi.fn(async () => packSettings)
-    const updatePackSettings = vi.fn(async (_packId: string, values: Readonly<Record<string, string | number | boolean>>) => ({ ...packSettings, values }))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let stored = packSettings
+    const updatePackSettings = vi.fn(async (_packId: string, values: Readonly<Record<string, string | number | boolean>>) => {
+      await held
+      stored = { ...packSettings, values }
+      return stored
+    })
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
@@ -799,11 +888,19 @@ describe('SettingsDialog search', () => {
     expect(enabled.getAttribute('aria-describedby')).toBe('pack-setting-render.pack-enabled-description')
     enabled.click()
     await vi.waitFor(() => expect(updatePackSettings).toHaveBeenCalledWith('render.pack', { enabled: false, quality: 2 }))
+    expect(enabled.disabled).toBe(false)
     const quality = root.querySelector<HTMLInputElement>('[data-pack-setting-id="quality"] [role="spinbutton"]')!
+    expect(quality.disabled).toBe(false)
     quality.value = '4'
     quality.dispatchEvent(new InputEvent('input', { bubbles: true }))
     quality.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(updatePackSettings).toHaveBeenLastCalledWith('render.pack', { enabled: false, quality: 4 }))
+    enabled.click()
+    expect(quality.value).toBe('4')
+    expect(enabled.getAttribute('aria-checked')).toBe('true')
+    release()
+    await vi.waitFor(() => expect(stored.values).toEqual({ enabled: true, quality: 4 }))
+    expect(quality.value).toBe('4')
+    expect(enabled.getAttribute('aria-checked')).toBe('true')
     expect(fetchPackSettings).toHaveBeenCalledWith('render.pack')
     unmount()
   })
