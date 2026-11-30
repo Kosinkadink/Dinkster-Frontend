@@ -1305,9 +1305,11 @@ it('refuses an invalid workflow file and preserves a valid file as the starting 
 it('renames an installation everywhere and keeps empty or refused saves in the shared dialog', async () => {
   let name = 'Feature branch'
   let refused = true
+  let saves = 0
   vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname === '/supervisor/installations/name') {
+      saves++
       if (refused) return Response.json({ message: 'Could not save this name.' }, { status: 503 })
       name = (JSON.parse(init!.body as string) as { name: string }).name
       return Response.json({ root: stable.root, name })
@@ -1332,9 +1334,16 @@ it('renames an installation everywhere and keeps empty or refused saves in the s
   menuItem('Rename')!.click()
   await settle()
   expect(document.querySelector('dialog')?.textContent).toContain('Rename installation')
+  expect(button('Save')!.disabled).toBe(false)
+  button('Save')!.click()
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(saves).toBe(0)
+  document.querySelector<HTMLButtonElement>('[aria-label="Installation actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
   const input = document.querySelector<HTMLInputElement>('dialog input')!
   expect(input.value).toBe('Feature branch')
-  expect(button('Save')!.disabled).toBe(true)
   const enter = async (value: string) => {
     input.value = value
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1365,6 +1374,21 @@ it('renames the selected project at the revision it read', async () => {
   const renamed = vi.spyOn(data, 'renameProject')
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
+  document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
+  expect(button('Save')!.disabled).toBe(false)
+  button('Save')!.click()
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
+  document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
+  document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
   menuItem('Rename')!.click()
   await settle()
