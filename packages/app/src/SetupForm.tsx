@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
+import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
 import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
@@ -118,7 +119,7 @@ export function SetupForm(props: {
       if (!assigned?.includes(card.id) || (graphicsVendor() && (card.vendor ?? 'nvidia') !== graphicsVendor())) continue
       counts.set(card.name, (counts.get(card.name) ?? 0) + 1)
     }
-    return [...counts].map(([name, count]) => count > 1 ? `${count} x ${name}` : name)
+    return [...counts].map(([name, count]) => count > 1 ? `${count} x ${graphicsCardName(name)}` : graphicsCardName(name))
   }
   const repairable = () => setup.plan()?.unusableCards?.some((card) =>
     card.reason === 'driver-too-old' || card.reason === 'detection-tool-missing' || card.reason === 'detection-tool-failed') ?? false
@@ -136,13 +137,13 @@ export function SetupForm(props: {
     }
     return [...groups.values()].map(({ card, count }) => {
       const vendor = card.vendor ? { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel' }[card.vendor] : ''
-      const name = card.name || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
+      const name = graphicsCardName(card.name ?? '') || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
       const params = {
         name: count > 1 ? `${count} x ${name}` : name,
         vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
         system: message(`setup.graphics.system.${setup.plan()?.system}`),
       }
-      if (!description && card.vendor === 'intel' && card.reason === 'driver-too-old') {
+      if (!description && card.vendor === 'intel' && setup.plan()?.system === 'linux' && card.reason === 'driver-too-old') {
         return message('setup.graphics.driverRequirement', params)
       }
       const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason

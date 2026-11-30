@@ -498,6 +498,37 @@ it.each([false, true])('shows completed setup without changes or a note about se
   expect(button('Set up')).toBeUndefined()
 })
 
+it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card names without driver legal marks in %s', async (state) => {
+  vi.useFakeTimers()
+  const cpu = plan.choices![1]!
+  for (const [reported, displayed] of [
+    ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
+    ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
+    ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
+    ['AMD Radeon RX 7600', 'AMD Radeon RX 7600'],
+    ['Card (revision C)  with spaces', 'Card (revision C)  with spaces'],
+  ] as const) {
+    const current: SetupPlan = { ...plan, variant: state === 'build' ? 'win-intel' : cpu.variant,
+      buildLabel: state === 'build' ? 'Intel graphics' : cpu.label, system: 'windows',
+      graphicsVendor: state === 'build' ? 'intel' : null,
+      choices: state === 'build' ? [{ variant: 'win-intel', vendor: 'intel', gpus: ['0'], label: 'Intel graphics', reason: '' }, cpu] : [cpu],
+      gpus: state === 'build' ? ['0'] : [],
+      detectedCards: [{ id: '0', vendor: 'intel', name: reported, driver: '32.0.101.6257', computeCapability: null, memoryMiB: 8192 }],
+      unusableCards: state === 'build' ? [] : [{ id: '0', vendor: 'intel', name: reported, reason: state, driver: '32.0.101.6257', minimumDriver: '32.0.101.8801' }],
+    }
+    vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
+      ? `${displayed}: no build for Intel graphics on Windows yet.`
+      : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)
+    expect(current.detectedCards![0]!.name).toBe(reported)
+    if (state !== 'build') expect(current.unusableCards![0]!.name).toBe(reported)
+    dispose!()
+  }
+})
+
 it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %s job without exposing identifiers and groups matching cards', async (variant) => {
   vi.useFakeTimers()
   const card = { id: '0', name: 'NVIDIA GeForce RTX 4090', driver: '595.84', computeCapability: '8.9', memoryMiB: 24564 }
