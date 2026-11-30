@@ -91,7 +91,7 @@ const defOf = (parts: {
 const n = asNodeId
 
 describe('declared record connections', () => {
-  it('binds a generated Change to its complete producer record through independent subgraph instances', () => {
+  it.each([false, true])('binds a generated Change to its complete producer record through independent subgraph instances (catalog=%s)', (withAcceptance) => {
     const atom = (name: string) => ({ kind: 'concrete', types: [name] })
     const field = (id: string, name: string, type: unknown) => ({ id, name, type, optional: false })
     const record = (name: string, fields: unknown[]) => ({ kind: 'record', types: [name], fields })
@@ -130,7 +130,8 @@ describe('declared record connections', () => {
         incoming: { from: ['source', 'out'], to: ['first', 'record'] },
         second: { from: ['other', 'out'], to: ['second', 'record'] },
       } })
-      const solve = () => solveGraphTypes(graph, (name) => catalog[name])
+      const solve = () => solveGraphTypes(graph, Object.assign((name: string) => catalog[name],
+        withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
       let result = solve()
       const firstType = result.portTypeOf(n('source'), 'output', 'out')
       const secondType = result.portTypeOf(n('other'), 'output', 'out')
