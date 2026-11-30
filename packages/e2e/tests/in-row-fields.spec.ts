@@ -157,7 +157,6 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }))).toEqual(selection)
   await page.screenshot({ path: testInfo.outputPath('dialog-text-selection.png') })
   await search.press('Escape')
-  await search.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Search Dinkster', exact: true })).not.toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -589,8 +588,8 @@ for (const access of ['readOnly', 'disabled'] as const) {
     })
     const wired = await rowPoint(page, 'n1', 'steps')
     await page.mouse.click(wired.x, wired.y)
-    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.0.')
-    await expect(page.getByTestId('row-focus')).toContainText('Stored 24.0, used again when the wire is removed.')
+    await expect(page.getByTestId('row-focus')).toContainText('The wire brings 37.')
+    await expect(page.getByTestId('row-focus')).toContainText('Stored 24, used again when the wire is removed.')
     await expect(page.getByTestId('row-focus')).toContainText(reason)
     await expect(page.getByTestId('row-focus')).not.toContainText('How many denoising steps to run.')
     await expect(page.getByTestId('row-focus')).not.toContainText('Default')
@@ -1130,14 +1129,14 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   await page.locator('.dinkster-canvas-side-link', { hasText: '20' }).click()
   await expect.poll(() => value(page, 'steps')).toBe(20)
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
-  // Text with a line break opens in the multiline editor.
+  // A single-line row retains its line breaks in a one-row textarea.
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'prefix', value: 'a\nb' } })
   })
   const prefix = await rowPoint(page, 'n1', 'prefix')
   await page.mouse.click(prefix.x, prefix.y)
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeVisible()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toHaveValue('a\nb')
   await expect(page.locator('.widget-in-row-field input')).toHaveCount(0)
   await page.keyboard.press('Escape')
   // Tab onto a row below the canvas edge pans just enough.
@@ -1146,7 +1145,7 @@ test('line break, default link, and Tab brings a hidden row into view', async ({
   const cfg = await rowPoint(page, 'n1', 'cfg')
   await page.mouse.click(cfg.x, cfg.y)
   await page.keyboard.press('Tab')
-  await expect(page.locator('[data-editor-surface="in-node"] textarea')).toBeFocused()
+  await expect(page.locator('[data-editor-surface="in-row"] textarea')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('denoise')
   await page.keyboard.press('Tab')
