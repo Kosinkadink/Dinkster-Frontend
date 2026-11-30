@@ -307,7 +307,7 @@ export interface SettingsViewState {
 }
 
 function EngineSettingsPage(props: {
-  readonly backends: readonly Backend[]
+  readonly backends: readonly Pick<Backend, 'label' | 'connection'>[]
   readonly onCopyId: (id: string) => void
 }) {
   const message = useAppMessage()
