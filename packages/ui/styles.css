@@ -280,7 +280,7 @@
   .dinkster-field[data-layout='responsive']:has(> .dinkster-segmented, > div > .dinkster-segmented) > label { align-self: center; }
 }
 @media (width < 520px) {
-  .dinkster-field[data-layout='responsive'] { grid-template-columns: minmax(0, 1fr); }
+  .dinkster-field[data-layout='responsive'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
   .dinkster-field[data-layout='responsive'] > label { line-height: inherit; }
   .dinkster-field[data-layout='responsive'] > :is(.dinkster-description, .dinkster-field-error) { grid-column: 1; }
 }
