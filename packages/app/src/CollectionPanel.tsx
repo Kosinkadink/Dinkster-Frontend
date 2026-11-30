@@ -69,7 +69,6 @@ export function CollectionPanel(props: {
     readonly mode: () => CollectionViewMode
     readonly setMode: (mode: CollectionViewMode) => void
   }) => JSX.Element
-  readonly toolbarActions?: JSX.Element
   readonly recursive?: boolean
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
@@ -855,7 +854,6 @@ export function CollectionPanel(props: {
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed() || props.navigation !== undefined} fallback={<SourceControl />}>
         <Controls />
-        {props.toolbarActions}
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
             <button

@@ -24,6 +24,26 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('shows one host toolbar action bound to the selected source', async () => {
+    const sources: CollectionSource[] = ['first', 'second'].map((id) => ({
+      id, label: id, page: async () => ({ items: [file(id)], total: 1 }),
+    }))
+    const activated: string[] = []
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={sources}
+      toolbarActions={(id) => <button data-testid="host-action" onClick={() => activated.push(id)}>{id}</button>} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelectorAll('.collection-title')).toHaveLength(1))
+      expect(root.querySelectorAll('[data-testid="host-action"]')).toHaveLength(1)
+      root.querySelector<HTMLButtonElement>('[data-testid="host-action"]')!.click()
+      root.querySelector<HTMLButtonElement>('[data-source="second"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="host-action"]')?.textContent).toBe('second'))
+      expect(root.querySelectorAll('[data-testid="host-action"]')).toHaveLength(1)
+      root.querySelector<HTMLButtonElement>('[data-testid="host-action"]')!.click()
+      expect(activated).toEqual(['first', 'second'])
+    } finally { dispose() }
+  })
+
   it('keeps selected mount scope and order through scroll pages and explicit shallow search', async () => {
     const requests: URL[] = []
     const connection = new DinksterConnection({
