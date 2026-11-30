@@ -172,7 +172,8 @@ it('shows recorded history newest first and keeps current generations, imports a
   unavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Recorded history cannot be read')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation history')
+  expect(document.body.textContent).not.toContain('Recorded history cannot be read')
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
