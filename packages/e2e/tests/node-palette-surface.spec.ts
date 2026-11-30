@@ -199,10 +199,11 @@ test('palette insertion awaits acceptance without stealing newer selection or na
   expect(await state()).toEqual({ nodes: [], selection: [] })
   await page.screenshot({ path: testInfo.outputPath('palette-pending.png') })
   await page.evaluate(() => (window as any).__completePalette(false))
-  await expect(page.getByTestId('gesture-refusal-toast')).toContainText('Palette insertion refused for test')
+  const refusal = page.locator('.dinkster-toast-message').filter({ hasText: 'Cannot make that change: it is not supported here.' })
+  await expect(refusal).toBeVisible()
   expect(await state()).toEqual({ nodes: [], selection: [] })
   await page.screenshot({ path: testInfo.outputPath('palette-refused.png') })
-  await page.getByTestId('gesture-refusal-toast').getByRole('button').click()
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
 
   const firstId = await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store as any).predictedNodeId('g0'))
   expect(firstId).toBeTruthy()
@@ -224,7 +225,7 @@ test('palette insertion awaits acceptance without stealing newer selection or na
     app.activeTabId.set(original.id)
   })
   await page.evaluate(() => (window as any).__completePalette(false))
-  await expect(page.getByTestId('gesture-refusal-toast')).toHaveCount(0)
+  await expect(refusal).toHaveCount(0)
   expect(await state()).toEqual({ nodes: [firstId, secondId], selection: [] })
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
   await expect.poll(state).toEqual({ nodes: [firstId], selection: [] })
@@ -456,10 +457,11 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
       const categoryBox = (await active.locator('.dinkster-search-row-end').boundingBox())!
       expect(titleBox.width).toBeGreaterThan(categoryBox.width)
       await page.setViewportSize({ width: 240, height: viewport.height })
-      const narrowTabBoxes = await Promise.all(tabs.map((tab) => tab.boundingBox()))
-      expect(new Set(narrowTabBoxes.map((box) => box!.y)).size).toBe(1)
-      await tabs.at(-1)!.scrollIntoViewIfNeeded()
-      await expect(tabs.at(-1)!).toBeInViewport()
+      await expect.poll(() => palette.getByRole('tab').evaluateAll((elements) =>
+        elements.length > 0 && elements.every((element) => element.getBoundingClientRect().height > 0) &&
+        new Set(elements.map((element) => element.getBoundingClientRect().y)).size === 1)).toBe(true)
+      await palette.getByRole('tablist').evaluate((element) => { element.scrollLeft = element.scrollWidth })
+      await expect(palette.getByRole('tab').last()).toBeInViewport()
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await outputFilter.focus()
       await page.keyboard.press('Tab')
@@ -585,6 +587,9 @@ test('type-menu selections require every input and output type and agree with ty
   await field.fill('Palette in:IMAGE in:MODEL out:IMAGE out:LATENT')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteBothDirections')
+  for (const name of ['Takes IMAGE', 'Takes MODEL', 'Gives IMAGE']) {
+    await palette.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
+  }
   await field.fill('Palette image consumer in:asset<image>')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteImageConsumer')
