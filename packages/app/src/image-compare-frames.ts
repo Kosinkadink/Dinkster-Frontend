@@ -1,6 +1,6 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { PreviewData } from '@dinkster/client'
-import { companionSourcesOf, defaultValuesOf, isAssetRefValue, occurrencesForView, outputsOf, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type Json, type WidgetParts } from '@dinkster/core'
+import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, occurrencesForView, outputsOf, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type Json, type WidgetParts } from '@dinkster/core'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editorInputSource, type EditorInputAddress } from './in-node-editor-source.js'
@@ -16,13 +16,13 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
     const resolve = app.registryForTab(tab)?.resolve
     const node = graph?.nodes[at.nodeId]
     if (graph === undefined || node === undefined || resolve === undefined) return []
-    const sources = companionSourcesOf(graph, undefined, (id, input) => {
+    const defaultValue = (id: string, input: string): Json | undefined => {
       const producer = graph.nodes[id]
       const schema = producer === undefined ? undefined : resolve(producer.type)
       return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[input]
-    }, resolve)
-    const arriving = sources.get(at.nodeId)?.get(at.inputId)
-    let value = node.values[at.inputId]
+    }
+    const arriving = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, defaultValue, resolve)
+    let literal = arriving
     if (arriving?.kind === 'producer') {
       const producer = graph.nodes[arriving.node]
       const schema = producer === undefined ? undefined : resolve(producer.type)
@@ -30,11 +30,9 @@ export async function readImageCompareInput(app: AppState, tab: Tab, at: EditorI
       if (producer === undefined || !supportsOutputRepresentation(represents)
         || represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
           choices.includes(producer.dynamic?.[id]?.selected ?? ''))) return []
-      const selected = sources.get(producer.id)?.get(represents.input)
-      value = selected?.kind === 'literal' ? selected.value
-        : selected === undefined ? producer.values[represents.input] : undefined
-    } else if (arriving !== undefined) return []
-    if (value !== undefined) source = { kind: 'literal', value }
+      literal = companionSourceOf(graph, { node: producer.id, tap: asPortId(represents.input) }, undefined, defaultValue, resolve)
+    }
+    if (literal?.kind === 'literal') source = literal
   }
   if (source === undefined) return []
   let payload: Blob
