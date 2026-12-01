@@ -1775,6 +1775,8 @@
   "problemBox.dismiss": "Dismiss",
   "problemBox.required": "{label} is required.",
   "problemBox.requiredHidden": "this node requires it but hides it, so it cannot be set. The node's author has to fix this.",
+  "problemBox.listIntoSingle": "This input takes one value and a list is wired to it.",
+  "problemBox.singleIntoList": "This input takes a list and one value is wired to it.",
   "problems.action.showOnCanvas": "Show on canvas",
   "problems.action.locateAsset": "Locate or replace",
   "problems.action.reviewModel": "Download models",
