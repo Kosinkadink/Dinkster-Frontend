@@ -67,9 +67,11 @@ test('wheel scrolls overflowing tab rows without changing the workspace', async 
   await expect.poll(scroll).toBe(150)
   await page.mouse.wheel(110, 0)
   await expect.poll(scroll).toBe(260)
-  // A diagonal trackpad gesture uses one dominant axis, not both added together.
+  // Preserve the horizontal component of a trackpad gesture without adding Y.
   await page.mouse.wheel(60, -10)
   await expect.poll(scroll).toBe(320)
+  await page.mouse.wheel(10, -60)
+  await expect.poll(scroll).toBe(330)
   await page.mouse.wheel(0, 100_000)
   const end = await row.evaluate((element) => element.scrollWidth - element.clientWidth)
   await expect.poll(scroll).toBe(end)

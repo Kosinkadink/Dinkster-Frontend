@@ -5,7 +5,7 @@ export function scrollTabRow(event: WheelEvent & { readonly currentTarget: HTMLE
   // Own the gesture even at an end, rather than scrolling a parent surface.
   event.preventDefault()
   event.stopPropagation()
-  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  const delta = event.deltaX || event.deltaY
   const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
     ? Number.parseFloat(getComputedStyle(row).lineHeight) || row.clientHeight
     : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth : 1
