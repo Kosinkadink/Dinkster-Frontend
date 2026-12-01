@@ -478,6 +478,40 @@ it('offers hidden Repeat fields only for the clicked occurrence delivery and kee
   const store = new DocumentStore(document, coreCommandRegistry())
   expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'container', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)
   expect(menu(store.doc, 'second')?.checked).toBe(true)
+  const alternatives = loadDocument({ ...store.doc, graphs: { ...store.doc.graphs,
+    container: { ...store.doc.graphs.container!, nodes: { ...store.doc.graphs.container!.nodes,
+      loop: { ...store.doc.graphs.container!.nodes.loop!, values: { value: 2, other: 3, third: 5 } },
+    } },
+    body: { ...store.doc.graphs.body!, nodes: { ...store.doc.graphs.body!.nodes,
+      ...Object.fromEntries(['other', 'third', 'hidden'].map((id) => [id, { id, type: 'Work', values: {} }])),
+    }, boundary: { body: [...store.doc.graphs.body!.boundary!.body,
+      ...['other', 'third', 'hidden'].map((id) => ({ kind: 'input', id, displayName: id,
+        ...(id === 'hidden' ? { promoted: true, wireHidden: true } : {}),
+        binds: { kind: 'port', node: id, port: 'value' },
+      })),
+    ] } },
+  } })
+  expect(alternatives.diagnostics).toEqual([])
+  const changed = new DocumentStore(alternatives.document!, coreCommandRegistry())
+  const choices = menu(changed.doc, 'second')!.children!
+  expect(choices.map((item) => [item.label, item.checked])).toEqual([
+    ['value', true], ['other', false], ['third', false],
+  ])
+  const move = choices[1]!
+  if (move.action?.kind !== 'command') throw new Error('move pair command missing')
+  expect(changed.dispatch(move.action.invocation).ok).toBe(true)
+  expect(changed.doc.graphs.container!.nodes.loop!.region).toMatchObject({
+    statePorts: ['other'], outputRoles: { next: { kind: 'state', statePort: 'other' } },
+  })
+  expect(changed.undo()).toBe(true)
+  expect(changed.doc).toEqual(alternatives.document)
+  const unpair = choices[0]!
+  if (unpair.action?.kind !== 'command') throw new Error('unpair command missing')
+  expect(changed.dispatch(unpair.action.invocation).ok).toBe(true)
+  expect(changed.doc.graphs.container!.nodes.loop!.region?.statePorts).toBeUndefined()
+  expect(menu(changed.doc, 'second')!.children!.map((item) => item.label)).toEqual(['other', 'third'])
+  expect(changed.undo()).toBe(true)
+  expect(changed.doc).toEqual(alternatives.document)
 })
 
 it('disconnects Until through its short menu without changing its body or sibling', () => {

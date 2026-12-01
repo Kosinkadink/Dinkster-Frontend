@@ -233,12 +233,14 @@ export function carriedPairMenuGroup(input: {
   const connected = occurrenceDynamicView(input.document, input.resolve, input.instancePath).inputPorts.get(node.id) ?? []
   const wireless = new Set(boundaryItems(body.boundary, 'inputs')
     .filter((item) => item.wireHidden === true && !connected.includes(item.id)).map((item) => item.id))
-  const inputs = elabInputsOf(elab).map((pin) => pin.spec)
-    .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort && !wireless.has(pin.id))
-  const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)
   const existing = input.side === 'in'
     ? Object.entries(region.outputRoles ?? {}).find(([, role]) => role.kind === 'state' && role.statePort === input.port)
     : Object.entries(region.outputRoles ?? {}).find(([id, role]) => id === input.port && role.kind === 'state')
+  const partner = existing?.[1].kind === 'state' ? input.side === 'in' ? existing[0] : existing[1].statePort : undefined
+  const inputs = elabInputsOf(elab).map((pin) => pin.spec)
+    .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort &&
+      (!wireless.has(pin.id) || input.side === 'out' && pin.id === partner))
+  const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)
   const action = (inputId: string, outputId: string, carried: boolean) => ({ kind: 'command' as const, invocation: {
     command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
   } })
@@ -248,7 +250,6 @@ export function carriedPairMenuGroup(input: {
   } : undefined
   const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
   if (target === undefined) return unpair === undefined ? undefined : { group: '41-repeat-carry', items: [unpair] }
-  const partner = existing?.[1].kind === 'state' ? input.side === 'in' ? existing[0] : existing[1].statePort : undefined
   const candidates = (input.side === 'in' ? outputs : inputs).filter((pin) => {
     if (pin.id === partner) return true
     const from = input.side === 'in' ? pin.type : target.type
