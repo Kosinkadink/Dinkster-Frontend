@@ -589,7 +589,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               const partsLeft = parts === undefined && alignRight
                 ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens) : undefined
-              if (Math.abs(textY - nameY) < tokens.fontSize && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
+              if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - iconReserve : textX - before) - paint.labelValueGap)
               }
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)

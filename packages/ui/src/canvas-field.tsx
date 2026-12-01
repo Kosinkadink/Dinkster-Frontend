@@ -597,7 +597,7 @@ export function CanvasRowField(
     createEffect(() => { void [props.value, props.placeholder, props.label, props.rowWidth, props.mark]; fit() })
     const observer = new ResizeObserver(fit)
     observer.observe(label.parentElement!)
-    void document.fonts.ready.then(fit)
+    void document.fonts?.ready.then(fit)
     onCleanup(() => { live = false; observer.disconnect() })
   })
   // In the flat-title look the open field is its row's field grown by one
