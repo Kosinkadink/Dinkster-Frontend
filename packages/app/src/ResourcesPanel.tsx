@@ -1,16 +1,14 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
-import { RuntimeSettingsError } from '@dinkster/client'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductByteSizeInput, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductIcon, ProductPanelMessage, ProductResourceUsage, ProductTextButton, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
+import { ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPanelMessage, ProductResourceUsage, ProductTextButton, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
 import { MemoryStatusController } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
-import { ProductSlider } from './ProductSlider.js'
 import { useSignal } from './solid-adapter.js'
-import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
+import { ResourceLimits } from './ResourceLimits.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 
@@ -38,10 +36,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [details, setDetails] = createSignal<MemoryStatus['consumerDetails']>()
   const [settings, setSettings] = createSignal<RuntimeSettings>()
   const [error, setError] = createSignal('')
-  const [budgetError, setBudgetError] = createSignal<{ device: string; text: string }>()
   const [telemetryError, setTelemetryError] = createSignal('')
-  const [budgetDraft, setBudgetDraft] = createSignal<Readonly<Record<string, number>>>({})
-  const [headroomDraft, setHeadroomDraft] = createSignal<number>()
   const [pending, setPending] = createSignal(false)
   const [clock, setClock] = createSignal(Date.now())
   const [receivedAt, setReceivedAt] = createSignal(0)
@@ -92,50 +87,20 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     setOpen(next)
     controller?.setExpanded('resources', next)
   }
-  const act = async (run: () => Promise<unknown>, budgetDevice?: string): Promise<void> => {
+  const act = async (run: () => Promise<unknown>): Promise<void> => {
     if (pending() || stale()) return
     setPending(true)
     setError('')
-    setBudgetError(undefined)
     try {
       await run()
       accept(await connection().fetchMemoryStatus(), false)
       controller?.refreshDetails()
     } catch (cause) {
-      if (budgetDevice !== undefined) {
-        setBudgetError({ device: budgetDevice, text: cause instanceof RuntimeSettingsError && cause.body?.error === 'invalid-settings' ? message('resources.invalidBudget') : failureMessage(cause, message('request.resourcesSaveFailed')) })
-      } else setError(failureMessage(cause, message('request.resourcesSaveFailed')))
+      setError(failureMessage(cause, message('request.resourcesSaveFailed')))
     }
     finally { setPending(false) }
   }
-  const granted = (category: string) => settings()?.categories.granted.includes(category) === true && settings()?.settings[category]?.writable === true
   const limit = (device: string) => status()?.acceleratorPolicy?.devices[device]?.governorAdmission.effectiveBudgetBytes ?? status()?.memoryGovernor?.[device]?.budgetBytes ?? undefined
-  const budgetValue = (device: string) => budgetDraft()[device] ?? limit(device) ?? status()!.memoryGovernor![device]!.measured!.totalBytes
-  const configuredBudgets = () => (settings()?.settings['memory-budgets']?.value ?? {}) as Record<string, unknown>
-  const otherBudgets = createMemo<string[]>((previous) => [...new Set([...previous, ...Object.keys(configuredBudgets()), ...Object.keys(status()?.memoryGovernor ?? {})])].filter((device) => !cards().includes(device)), [])
-  const budgetName = (device: string) => device === 'ram' ? message('resources.systemMemory') : device === 'disk' ? message('resources.disk') : device
-  const configuredBudgetValue = (device: string) => {
-    const value = configuredBudgets()[device]
-    return typeof value === 'number' || typeof value === 'string' ? value : undefined
-  }
-  const updateOtherBudget = (device: string, budget: number | string | undefined) => {
-    const value = { ...configuredBudgets() }
-    if (budget === undefined) delete value[device]
-    else value[device] = budget
-    void update('memory-budgets', value, device)
-  }
-  const headroom = () => {
-    const configured = settings()?.settings['memory-headroom']?.value
-    return status()?.acceleratorPolicy?.physicalHeadroomBytes ?? (typeof configured === 'number' ? configured : undefined)
-  }
-  const update = async (category: string, value: unknown, budgetDevice?: string): Promise<void> => {
-    await act(async () => {
-      const section = await connection().updateRuntimeSetting(category, value)
-      setSettings((current) => current ? { ...current, settings: { ...current.settings, [category]: section } } : current)
-    }, budgetDevice)
-    if (category === 'memory-budgets') setBudgetDraft({})
-    if (category === 'memory-headroom') setHeadroomDraft(undefined)
-  }
   const models = (device: string) => Object.entries(details() ?? {}).flatMap(([consumer, items]) => items.filter((item) => (item.bytesByResidency[device] ?? 0) > 0).map((item) => ({ key: JSON.stringify([consumer, item.itemId]), consumer, item, bytes: item.bytesByResidency[device]! })))
   const segments = (device: string): readonly ProductResourceSegment[] => {
     const row = status()!.memoryGovernor![device]!
@@ -224,19 +189,10 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             <p class="dinkster-metadata">{message('resources.otherMemoryDescription')}</p>
           </ProductDisclosure>
         </Show>
-        <Show when={granted('memory-budgets') || granted('memory-headroom') || granted('aimdo-policy')}>
+        <Show when={settings() && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)}>
           <ProductDisclosure title={message('resources.limits')}>
-            <Show when={granted('aimdo-policy')}><RuntimeSettingsPanel connection={connection()} backendLabel={props.backend.label} categories={['aimdo-policy']} alwaysOpen /></Show>
-            <Show when={granted('memory-budgets')}><For each={cards()}>{(device) => <div class="dinkster-resource-limit-control"><span>{cards().length > 1 ? message('resources.cardLimit', { name: graphicsCardName(status()!.memoryGovernor![device]!.measured?.gpuName ?? device) }) : message('resources.memoryLimit')}</span><ProductSlider ariaLabel={message('resources.cardLimit', { name: device })} min={0} max={status()!.memoryGovernor![device]!.measured!.totalBytes} step={64 * 1024 ** 2} value={budgetValue(device)} disabled={pending() || stale()} onInput={(value) => setBudgetDraft((current) => ({ ...current, [device]: value }))} onCommit={(value) => void update('memory-budgets', { ...settings()!.settings['memory-budgets']!.value as Record<string, unknown>, [device]: value })} /><span>{budgetDraft()[device] === undefined && limit(device) === undefined ? message('resources.automatic') : formatByteSize(budgetValue(device))}</span></div>}</For></Show>
-            <Show when={granted('memory-budgets') && otherBudgets().length > 0}>
-              <div class="dinkster-stack">
-                <strong>{message('resources.otherLimits')}</strong>
-                <For each={otherBudgets()}>{(device) => <ProductField label={budgetName(device)}>{(attributes) =>
-                  <ProductByteSizeInput {...attributes} allowExpressions value={configuredBudgetValue(device)} placeholder={message('resources.automatic')} error={budgetError()?.device === device ? budgetError()?.text : undefined} disabled={pending() || stale()} onCommit={(value) => updateOtherBudget(device, value)} />
-                }</ProductField>}</For>
-              </div>
-            </Show>
-            <Show when={granted('memory-headroom') && headroom() !== undefined}><div class="dinkster-resource-limit-control"><span>{message('resources.keepFree')}</span><ProductSlider ariaLabel={message('resources.keepFree')} min={0} max={Math.max(...cards().map((device) => status()!.memoryGovernor![device]!.measured?.totalBytes ?? 0), headroom()!, 1024 ** 3)} step={64 * 1024 ** 2} value={headroomDraft() ?? headroom()!} disabled={pending() || stale()} onInput={setHeadroomDraft} onCommit={(value) => void update('memory-headroom', value)} /><span>{formatByteSize(headroomDraft() ?? headroom()!)}</span></div></Show>
+            <ResourceLimits connection={connection()} settings={settings()!} stale={stale()} onSaved={setSettings}
+              devices={cards().map((id, index) => ({ id, label: `${graphicsCardName(status()!.memoryGovernor![id]!.measured?.gpuName ?? id)}${cards().length > 1 ? ` ${message('resources.cardPosition', { number: index + 1, count: cards().length })}` : ''}` }))} />
           </ProductDisclosure>
         </Show>
         </div>
