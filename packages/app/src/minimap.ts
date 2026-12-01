@@ -172,19 +172,9 @@ export function setupMinimapSurface<Scene>(deps: {
       tf = drawMinimapGraph(graphContext, {
         width,
         height,
-<<<<<<< HEAD
         ...graph,
         viewport: deps.viewport(),
         tokens: deps.tokens(),
-=======
-        ...minimapSceneInput(sc, settings, states),
-        viewport: {
-          ...renderer.getViewport(),
-          canvasWidth: mainCanvas.clientWidth,
-          canvasHeight: mainCanvas.clientHeight,
-        },
-        tokens: renderer.getTokens(),
->>>>>>> origin/feature/node-declaration
       })
       graphContext.restore()
       graphScene = sc
