@@ -321,7 +321,8 @@
 .dinkster-root .dinkster-search-entry > .dinkster-input[type='search'] { padding-inline-end: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
 .dinkster-search-entry > .dinkster-input::-webkit-search-cancel-button,
 .dinkster-search-entry > .dinkster-input::-webkit-search-decoration { appearance: none; display: none; }
-.dinkster-root .dinkster-search-entry > .dinkster-button { position: absolute; inset-inline-end: var(--dinkster-space-4); top: 50%; transform: translateY(-50%); height: calc(100% - var(--dinkster-space-4)); min-height: 0; max-width: var(--dinkster-control-compact-height); }
+.dinkster-root .dinkster-search-entry > .dinkster-button { position: absolute; inset-inline-end: var(--dinkster-space-4); top: 50%; transform: translateY(-50%); height: calc(100% - var(--dinkster-space-8)); min-height: 0; max-width: var(--dinkster-control-compact-height); }
+.dinkster-root .dinkster-search-entry > .dinkster-button:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 .dinkster-search-entry > .dinkster-input:is(:placeholder-shown, :disabled, [readonly]) + .dinkster-button { display: none; }
 .dinkster-color-input { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-8); width: calc(7ch + var(--dinkster-space-24) + var(--dinkster-space-8) + var(--dinkster-space-12) * 2 + var(--dinkster-border-width) * 2); font-family: var(--dinkster-font-mono); cursor: pointer; white-space: nowrap; }
 .dinkster-color-input:disabled { color: var(--dinkster-text-disabled); cursor: default; }
