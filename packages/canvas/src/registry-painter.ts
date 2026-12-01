@@ -167,7 +167,7 @@ export function subgraphMarkRect(
   const multiline = row.viewId === 'core.text'
   const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? stepperZone : 0
   return {
-    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined ? geometry.stepperLabelInset : paint.labelInset),
+    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
     y: multiline ? geometry.fieldInsetY + (tokens.multilineText.labelHeight - size) / 2 : (rowHeight - size) / 2,
     size,
   }
@@ -340,7 +340,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
     const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
       || (rowsRaisedForEditors && row.viewId === 'core.mount')
-    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
+    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
     const usableWidth = Math.max(0, width - leftControl - rightControl)
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
@@ -414,7 +414,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
       paintCenteredText(ctx,
         ellipsize(ctx, row.label, Math.max(0, (multiline ? width : labelWidth) - lead - paint.labelClipPadding)),
-        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined ? geometry.stepperLabelInset : paint.labelInset),
+        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
