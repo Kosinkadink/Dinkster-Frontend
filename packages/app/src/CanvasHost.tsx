@@ -156,7 +156,7 @@ import {
   widgetRepresentationChoices,
 } from '@dinkster/core'
 import CheckCircle2 from 'lucide-solid/icons/circle-check'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, FolderOpen, Images, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import FileUp from 'lucide-solid/icons/file-up'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Snowflake from 'lucide-solid/icons/snowflake'
@@ -1253,7 +1253,7 @@ export function NodeOutputPager(props: {
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
           </Show>
-          <Show when={props.onReveal}><ProductButton icon={FolderOpen} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
+          <Show when={props.onReveal}><ProductButton icon={ExternalLink} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
         <Show when={savedPaths().length > 0}>
           <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
