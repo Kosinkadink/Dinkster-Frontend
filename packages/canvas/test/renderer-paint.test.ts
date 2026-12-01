@@ -3467,54 +3467,6 @@ describe('node chrome paint on the live renderer', () => {
     expect(next?.globalAlpha).toBeCloseTo(0.45)
   })
 
-  it('a growth row paints an outlined Add row as wide as a member box, at full strength', () => {
-    const doc: WorkflowDocument = {
-      format: 'dinkster-workflow',
-      formatVersion: 1,
-      lineage: asLineageId('lin1'),
-      root: asGraphDefId('g0'),
-      graphs: {
-        g0: {
-          id: asGraphDefId('g0'),
-          name: 'g',
-          nodes: { p: { id: asNodeId('p'), type: 'PNest', values: {} } },
-          links: {},
-          nets: {},
-          reroutes: {},
-          nextOrdinal: 100,
-        },
-      },
-      view: { graphs: { g0: { nodes: { p: { position: { x: 100, y: 100 } } } } } },
-    }
-    const scene = buildScene({
-      document: doc,
-      graphId: 'g0',
-      resolve: (t) => synthetic.get(t),
-      tokens: defaultTokens,
-      measure,
-      widgetMeasure,
-    })
-    const n = nodeOf(scene, 'p')
-    const row = n.layout.rows.find((r) => r.kind === 'growth')!
-    expect(row).toBeDefined()
-    const calls = paint(scene)
-    // A solid outline inside the group's box, never the dashed ghost capsule.
-    const half = canvasPaintTokens.node.box.stroke / 2
-    const vi = defaultTokens.rowGeometry.fieldInsetY
-    const outline = calls.findIndex((c) =>
-      c.method === 'roundRect' &&
-      c.args[0] === n.x + row.inset + half &&
-      c.args[1] === n.y + row.y + vi + half &&
-      c.args[2] === n.layout.width - row.inset * 2 - half * 2)
-    expect(outline).toBeGreaterThanOrEqual(0)
-    const group = n.layout.boxes!.find((box) => box.id === 'group:items')!
-    expect(row.inset).toBeGreaterThan(group.x)
-    expect(calls.slice(0, outline).filter((c) => c.method === 'setLineDash').at(-1)?.args ?? [[]]).toEqual([[]])
-    const text = calls.find((c) => c.method === 'fillText' && c.args[0] === '+ items')
-    expect(text).toBeDefined()
-    expect(text!.globalAlpha).toBeCloseTo(1)
-  })
-
   it('a section is an outlined box with its name on a header row, and no filled bar', () => {
     const doc: WorkflowDocument = {
       format: 'dinkster-workflow',

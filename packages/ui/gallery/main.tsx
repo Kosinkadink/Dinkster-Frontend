@@ -751,9 +751,9 @@ function Gallery() {
                       <div class="dinkster-actions">
                         <ProductButton
                           intent={intent}
-                          onClick={() => complete(`${label} outline chosen`)}
+                          onClick={() => complete(`${label} dim chosen`)}
                         >
-                          {label} outline
+                          {label} dim
                         </ProductButton>
                         <ProductButton
                           intent={intent}
@@ -777,6 +777,21 @@ function Gallery() {
                       </div>
                     )
                   }}
+                </For>
+              </Section>
+              <Section title="Buttons on every surface" components="ProductButton">
+                <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>
+                  {(surface) => (
+                    <div class="dinkster-button-surface" data-surface={surface}>
+                      <span>{surface}</span>
+                      <div class="dinkster-actions">
+                        <ProductButton intent="add" onClick={() => complete('Add chosen')}>Add media</ProductButton>
+                        <ProductButton onClick={() => complete('Check chosen')}>Check again</ProductButton>
+                        <ProductButton intent="remove" onClick={() => setDialog(true)}>Remove</ProductButton>
+                        <ProductButton fill="solid" onClick={() => complete('Set up chosen')}>Set up</ProductButton>
+                      </div>
+                    </div>
+                  )}
                 </For>
               </Section>
               <Section

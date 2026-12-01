@@ -61,6 +61,9 @@ async function openStructuralWorkflow(page: Page): Promise<void> {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('producers')
+  // Opening the unstamped fixture plans requirements asynchronously.
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .some((problem) => problem.code === 'workflow.requirements'))).toBe(true)
 }
 
 async function rerouteCenter(page: Page): Promise<{ x: number; y: number }> {
