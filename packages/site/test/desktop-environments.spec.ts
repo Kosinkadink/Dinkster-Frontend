@@ -305,6 +305,37 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
       ),
     )
     .toEqual([{ kind: 'apply', token: 'native-retained-token' }])
+  await page.evaluate(() => {
+    const host = window.dinksterProjects!
+    const list = host.list
+    let reads = 0
+    Object.assign(host, {
+      list: async () => {
+        reads++
+        if (reads === 1) throw new Error('Private refresh details')
+        await new Promise<void>(resolve => {
+          Object.assign(window, { releaseEnvironmentRetry: resolve })
+        })
+        return list()
+      },
+    })
+  })
+  await page.getByText('Connect a remote environment', { exact: true }).click()
+  const remoteName = page.getByLabel('Remote environment name', { exact: true })
+  await remoteName.fill('Remote lab')
+  await page.getByLabel('Server URL', { exact: true }).fill('http://127.0.0.1:18400')
+  await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+  await expect(remoteName).toHaveValue('Remote lab')
+  await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(remoteName).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Save remote binding', exact: true })).toBeDisabled()
+  await expect(saved).not.toContainText('Remote lab')
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentRetry(): void }).releaseEnvironmentRetry())
+  await expect(saved).toContainText('Remote lab')
+  await expect(remoteName).toBeEnabled()
+  await expect(remoteName).toHaveValue('Remote lab')
 })
 
 for (const selection of [

@@ -93,7 +93,8 @@ function Environments() {
     url: '',
     channel: 'stable',
   })
-  const [busy, setBusy] = createSignal(false)
+  const [operationBusy, setBusy] = createSignal(false)
+  const busy = () => operationBusy() || page.pending()
   const [error, setError] = createSignal<string>()
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
