@@ -146,6 +146,36 @@ function run(testCase: VectorCase): string | undefined {
 }
 
 describe('formula vector file', () => {
+  it('evaluates list bounds and pairing from held counts without reading opaque values', () => {
+    const scope: FormulaScope = {
+      names: new Map([['left', 'opaque'], ['right', 'opaque'], ['index', 'int']]),
+      inputs: new Set(['left', 'right', 'index']),
+    }
+    const bounds = Formula.parse('-list_count(left) <= index < list_count(left)', scope)
+    const paired = Formula.parse('list_count(left) == list_count(right)', scope)
+    const available = Formula.parse('known(list_count(left))', scope)
+    for (const [index, expected] of [[-5n, false], [-4n, true], [3n, true], [4n, false]] as const) {
+      const values: FormulaValues = {
+        values: new Map([['index', index]]),
+        facts: new Map([['list_count(left)', 4n], ['list_count(right)', 3n]]),
+      }
+      expect(bounds.evaluate(values)).toEqual({ kind: 'value', value: expected })
+      expect(paired.evaluate(values)).toEqual({ kind: 'value', value: false })
+      expect(available.evaluate(values)).toEqual({ kind: 'value', value: true })
+    }
+    const empty: FormulaValues = { values: new Map([['index', 0n]]), facts: new Map([['list_count(left)', 0n]]) }
+    expect(bounds.evaluate(empty)).toEqual({ kind: 'value', value: false })
+    expect(available.evaluate(empty)).toEqual({ kind: 'value', value: true })
+    expect(paired.evaluate(empty)).toEqual({ kind: 'unknown' })
+    expect(bounds.evaluate({ values: new Map([['index', 0n]]) })).toEqual({ kind: 'unknown' })
+    expect(available.evaluate({})).toEqual({ kind: 'value', value: false })
+    expect(paired.evaluate({ facts: new Map([['list_count(left)', 4n], ['list_count(right)', 4n]]) }))
+      .toEqual({ kind: 'value', value: true })
+    for (const text of ['list_count(missing)', 'list_count("left")', 'len(left)']) {
+      expect(() => Formula.parse(text, scope)).toThrow(FormulaRefused)
+    }
+  })
+
   it('preserves primitive kinds and lazy unknowns in mirror-only aliases', () => {
     const scope: FormulaScope = { names: new Map(), mirrorNames: new Map([['value', 'scalar'], ['items', 'list']]) }
     const scalar = Formula.parse('value', scope)
