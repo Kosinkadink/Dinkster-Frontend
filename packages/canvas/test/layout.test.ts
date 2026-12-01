@@ -392,7 +392,7 @@ describe('pairing', () => {
     const leastLayout = layoutWith(['file0'])
     const least = leastLayout.rows.find((row) => row.kind === 'button')!
     expect(least).toMatchObject({ remove: {
-      construct: 'files', member: 'file0', disabledReason: 'The group already has its fewest members.',
+      construct: 'files', member: 'file0', disabledReason: 'This group cannot have fewer rows.',
     } })
     expect(least.kind === 'button' && leastLayout.width - least.crossInset! - canvasPaintTokens.node.box.cross.size - least.inset - least.width!).toBeCloseTo(4)
     const offered = layoutWith([]).rows
@@ -1400,7 +1400,7 @@ describe('sections', () => {
     }
     expect(members.filter((m) => m.remove === undefined).map((m) => m.id)).toEqual(grows === 'button' ? [] : ['prompts.prompt3'])
     expect(fields(['prompt0']).filter((m) => m.remove !== undefined).map((m) => m.remove!.disabledReason))
-      .toEqual(['The group already has its fewest members.'])
+      .toEqual(['This group cannot have fewer rows.'])
     expect(fields(['prompt0', 'prompt1'], { ...defaultTokens, memberRemoveCross: false }).every((field) => field.cross === undefined && field.right === field.inset)).toBe(true)
   })
 
