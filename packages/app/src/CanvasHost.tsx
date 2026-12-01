@@ -2700,7 +2700,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         shape: type !== undefined && cardinalityOf(type) === 'list' ? 'diamond' as const : 'circle' as const }
     })
     return { wires, rows: plan.rowLosses.map((row) => message('palette.replace.row', {
-      row: row.label, node: owner.document.graphs[owner.graphId]!.name,
+      row: row.label, node: owner.document.graphs[row.graphId ?? owner.graphId]!.name,
     })) }
   }
   const searchCatalog = useSignal(props.app.searchCatalog)

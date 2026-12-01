@@ -258,12 +258,11 @@ describe('replace a node or selection', () => {
 
   it.each(
     (['input', 'output'] as const).flatMap((direction) =>
-      (['value', 'direct', 'net', ...(direction === 'input' ? ['tap' as const] : [])] as const).map((delivery) => ({
-        direction,
-        delivery,
-      })),
+      (['value', 'direct', 'net', ...(direction === 'input' ? ['tap' as const] : [])] as const).flatMap((delivery) =>
+        [false, true].map((nested) => ({ direction, delivery, nested })),
+      ),
     ),
-  )('counts a removed ordinary $direction row once and removes its $delivery caller delivery with Undo', ({ direction, delivery }) => {
+  )('removes ordinary $direction rows and $delivery caller deliveries with Undo, nested=$nested', ({ direction, delivery, nested }) => {
     const old = schema('old', [
       direction === 'input'
         ? { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
@@ -299,7 +298,7 @@ describe('replace a node or selection', () => {
       [],
       { boundary: { body: [{ kind: direction, id: 'mode', displayName: 'Mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
       {
-        root: 'parent',
+        root: nested ? 'outer' : 'parent',
         graphs: {
           parent: {
             id: 'parent',
@@ -312,24 +311,140 @@ describe('replace a node or selection', () => {
             links: delivery === 'direct' || delivery === 'tap' ? { wire: { id: 'wire', from, to } } : {},
             nets: delivery === 'net' ? { wire: { id: 'wire', name: 'Flag', source: from, sinks: [to] } } : {},
             reroutes: {},
+            ...(nested
+              ? { boundary: { body: [{ kind: direction, id: 'forwarded', binds: { kind: 'port', node: 'instance', port: 'mode' } }] } }
+              : {}),
           },
+          ...(nested
+            ? {
+                outer: {
+                  id: 'outer',
+                  name: 'Outer caller',
+                  nextOrdinal: 0,
+                  nodes: { wrapper: { id: 'wrapper', type: '#parent', values: {} }, source: { id: 'source', type: 'remote', values: {} } },
+                  links: {
+                    outside: {
+                      id: 'outside',
+                      from: direction === 'input' ? { node: 'source', port: 'flag' } : { node: 'wrapper', port: 'forwarded' },
+                      to: direction === 'input' ? { node: 'wrapper', port: 'forwarded' } : { node: 'source', port: 'flag' },
+                    },
+                  },
+                  nets: {},
+                  reroutes: {},
+                },
+              }
+            : {}),
         },
       },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      { owner: { instancePath: nested ? ['wrapper' as never] : [], node: 'instance' as never }, plannerAvailable: true },
     )
     const plan = test.replace(['old'], target)
     expect(plan.losses).toEqual([])
-    expect(plan.rowLosses).toEqual([{ side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'mode', label: 'Mode' }])
-    expect(plan.callerLosses).toHaveLength(delivery === 'value' ? 0 : 1)
+    expect(plan.rowLosses).toEqual([
+      { side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'mode', label: 'Mode' },
+      ...(nested
+        ? [{ graphId: 'parent', side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'forwarded', label: 'forwarded' }]
+        : []),
+    ])
+    expect(plan.callerLosses).toHaveLength((delivery === 'value' ? 0 : 1) + (nested ? 1 : 0))
     expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
     expect(test.store.doc.graphs.parent!.nodes.instance!.values).toEqual({ mode: true })
     expect(test.store.doc.graphs.parent!.links).toEqual({})
     expect(test.store.doc.graphs.parent!.nets).toEqual(
       delivery === 'net' && direction === 'input' ? { wire: { id: 'wire', name: 'Flag', source: from, sinks: [] } } : {},
     )
+    if (nested) {
+      expect(test.store.doc.graphs.parent!.boundary!.body).toEqual([])
+      expect(test.store.doc.graphs.outer!.links).toEqual({})
+    }
     test.undo()
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    if (nested) expect(test.store.doc.graphs.outer).toEqual(test.document.graphs.outer)
   })
+
+  it.each([false, true].flatMap((routed) => [false, true].map((widget) => ({ routed, widget }))))(
+    'discloses a removed ancestor branch and cleans up unsupported taps, routed=$routed widget=$widget',
+    ({ routed, widget }) => {
+      const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
+      const old = schema('old', [mode])
+      const keeper = schema('keeper', [widget ? mode : input('mode', 'BOOLEAN')])
+      const target = schema('target', [])
+      const remote = schema('remote', [input('flag', 'BOOLEAN')])
+      const test = fixture(
+        [old, keeper, target, remote],
+        { old: 'old' },
+        [],
+        { boundary: { body: [{ kind: 'input', id: 'mode', promoted: true, binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+        {
+          root: routed ? 'g0' : 'top',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Parent',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: {} }, keeper: { id: 'keeper', type: 'keeper', values: {} } },
+              links: routed ? { branch: { id: 'branch', from: { reroute: 'junction' }, to: { node: 'instance', port: 'mode' } } } : {},
+              nets: {},
+              reroutes: routed ? { junction: { id: 'junction' } } : {},
+              boundary: {
+                body: [
+                  {
+                    kind: 'input',
+                    id: 'forwarded',
+                    promoted: true,
+                    binds: { kind: 'port', node: 'instance', port: 'mode', ...(routed ? { viaReroute: 'junction' } : {}) },
+                    alsoBinds: [{ kind: 'port', node: 'keeper', port: 'mode' }],
+                  },
+                ],
+              },
+            },
+            outer: {
+              id: 'outer',
+              name: 'Outer',
+              nextOrdinal: 0,
+              nodes: { wrapper: { id: 'wrapper', type: '#parent', values: {} }, sink: { id: 'sink', type: 'remote', values: {} } },
+              links: { tap: { id: 'tap', from: { node: 'wrapper', tap: 'forwarded' }, to: { node: 'sink', port: 'flag' } } },
+              nets: {},
+              reroutes: {},
+              boundary: { body: [{ kind: 'output', id: 'published', binds: { kind: 'widgetTap', node: 'wrapper', tap: 'forwarded' } }] },
+            },
+            top: {
+              id: 'top',
+              name: 'Top',
+              nextOrdinal: 0,
+              nodes: { outer: { id: 'outer', type: '#outer', values: {} }, sink: { id: 'sink', type: 'remote', values: {} } },
+              links: { published: { id: 'published', from: { node: 'outer', port: 'published' }, to: { node: 'sink', port: 'flag' } } },
+              nets: {},
+              reroutes: {},
+            },
+          },
+        },
+      )
+      expect(
+        replacementSlotMappings(
+          test.scene(test.store.doc),
+          new Set(['old']),
+          schema('#parent', []),
+          test.store.doc.graphs.g0!,
+          (type) => [old, keeper, target, remote].find((item) => item.type === type),
+          test.store.doc,
+        ).stable,
+      ).toBe(false)
+      const plan = test.replace(['old'], target)
+      expect(plan.rowLosses.map((row) => [row.graphId ?? 'g0', row.itemId])).toEqual([
+        ['g0', 'mode'],
+        ...(widget ? [] : [['outer', 'published']]),
+      ])
+      expect(plan.callerLosses).toHaveLength((widget ? 1 : 3) + (routed ? 1 : 0))
+      expect(test.store.doc.graphs.parent!.boundary!.body).toEqual([
+        { kind: 'input', id: 'forwarded', promoted: true, binds: { kind: 'port', node: 'keeper', port: 'mode' } },
+      ])
+      expect(test.store.doc.graphs.outer!.links).toEqual(widget ? test.document.graphs.outer!.links : {})
+      expect(test.store.doc.graphs.top!.links).toEqual(widget ? test.document.graphs.top!.links : {})
+      test.undo()
+      for (const id of ['parent', 'outer', 'top']) expect(test.store.doc.graphs[id]).toEqual(test.document.graphs[id])
+    },
+  )
 
   it.each(['input', 'output'] as const)('removes incompatible exposed %s rows and every caller wire in one undo', (direction) => {
     const group: BodyRow = {
