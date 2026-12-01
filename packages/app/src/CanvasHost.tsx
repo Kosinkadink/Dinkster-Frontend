@@ -2897,6 +2897,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // DOM focus, so the capture-phase host must defer to the target handler.
       if (editorOpen && isInside(event, '.product-select[aria-expanded="true"]')) return
       if (editorOpen && isInside(event, '.dinkster-canvas-side-representation-list')) return
+      if (editorOpen && isInside(event, '[data-editor-surface="choice-options"]')) return
       // So does the open mount list in a save target's box: it closes before the box.
       if (editorOpen && isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')) return
       // A shared type menu owns the first Escape and restores its trigger focus.
@@ -6336,7 +6337,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           storedAtOpen: stored ?? null,
           ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
-          handOff: () => setRowHandedOff(untrack(editor)),
+          handOff: (popover = true) => setRowHandedOff(popover ? untrack(editor) : undefined),
           ...(help === undefined ? {} : { help }),
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
           ...(hit.row.controllerMode === undefined ? {} : { controllerMode: hit.row.controllerMode }),

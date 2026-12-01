@@ -46,14 +46,14 @@
 }
 
 .combo-authoring {
-  display: grid;
-  flex: none;
+  display: flex;
+  flex-direction: column;
   gap: var(--dinkster-space-8);
   padding: var(--dinkster-space-8);
-  border-bottom: 1px solid var(--dinkster-border-subtle);
 }
-.combo-authoring textarea { resize: vertical; font-family: var(--dinkster-font-mono); }
-.editable-combo-dropdown .combo-options { min-height: var(--dinkster-space-32); max-height: calc(var(--dinkster-space-32) * 5); flex-shrink: 0; }
+.combo-authoring > .widget-editor-header, .combo-authoring > .product-action-footer { flex-shrink: 0; }
+.combo-authoring > .dinkster-text-list-editor { min-height: 0; overflow-y: auto; }
+.combo-authoring .dinkster-text-list-rows { max-height: calc(var(--dinkster-space-32) * 8); }
 
 .combo-options {
   min-height: 0;

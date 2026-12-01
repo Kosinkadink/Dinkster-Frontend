@@ -1,4 +1,4 @@
-import { For, createSignal, onMount } from 'solid-js'
+import { For, createSignal } from 'solid-js'
 import { GripVertical, Plus, X } from 'lucide-solid'
 import { ProductButton, ProductIcon, ProductIconButton, ProductTextInput } from './controls.js'
 
@@ -34,9 +34,20 @@ export function ProductTextListEditor(props: {
     changed()
     queueMicrotask(() => next.input?.focus())
   }
-  onMount(() => rows()[0]?.input?.focus())
   return <div class="dinkster-text-list-editor" role="group" aria-label={props.label}>
-    <div class="dinkster-text-list-rows" ref={list}>
+    <div class="dinkster-text-list-rows" ref={list}
+      onPointerMove={(event) => {
+        const item = dragged()
+        if (item === undefined) return
+        const elements = [...list.children] as HTMLElement[]
+        const target = elements.findIndex((element) => event.clientY < element.getBoundingClientRect().bottom)
+        const destination = target < 0 ? rows().length - 1 : target
+        if (destination !== rows().indexOf(item)) move(item, destination)
+      }}
+      onPointerUp={() => setDragged(undefined)}
+      onPointerCancel={() => setDragged(undefined)}
+      onLostPointerCapture={() => setDragged(undefined)}
+    >
       <For each={rows()}>{(item, index) => <div class="dinkster-text-list-row" data-dragging={dragged() === item ? 'true' : undefined}>
         <ProductIconButton
           ref={(element) => { item.handle = element }}
@@ -53,19 +64,9 @@ export function ProductTextListEditor(props: {
             if (event.button !== 0 || props.disabled) return
             event.preventDefault()
             event.currentTarget.focus()
-            event.currentTarget.setPointerCapture(event.pointerId)
+            list.setPointerCapture(event.pointerId)
             setDragged(item)
           }}
-          onPointerMove={(event) => {
-            if (dragged() !== item) return
-            const elements = [...list.children] as HTMLElement[]
-            const target = elements.findIndex((element) => event.clientY < element.getBoundingClientRect().bottom)
-            const destination = target < 0 ? rows().length - 1 : target
-            if (destination !== index()) move(item, destination)
-          }}
-          onPointerUp={() => setDragged(undefined)}
-          onPointerCancel={() => setDragged(undefined)}
-          onLostPointerCapture={() => setDragged(undefined)}
         />
         <ProductTextInput
           ref={(element) => { item.input = element }}
