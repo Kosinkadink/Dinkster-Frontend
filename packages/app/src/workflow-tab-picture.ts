@@ -22,8 +22,7 @@ export function workflowTabPicture(app: AppState, tab: Tab): TooltipContent['pic
   canvas.width = Math.round(width * dpr)
   canvas.height = Math.round(height * dpr)
   ctx.scale(dpr, dpr)
-  const theme = app.settings.get<string>('dinkster.theme') === 'light' ? 'light' : 'dark'
-  const tokens = { ...defaultTokens, colors: canvasColorsForTheme(theme), ...canvasTypePaintForTheme(theme) }
+  const tokens = { ...defaultTokens, colors: canvasColorsForTheme('dark'), ...canvasTypePaintForTheme('dark') }
   const scene = buildScene({
     document: doc,
     graphId: doc.root,

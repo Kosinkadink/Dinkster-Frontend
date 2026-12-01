@@ -389,12 +389,14 @@ for source options.
 
 One-level list<STRING>, list<INT>, and list<FLOAT> inputs retain their array
 value and present the schema's scalar widget constraints per element. The
-canvas popover and exposed AppView field edit an exact JSON array. Use
-Ctrl+Enter or Commit in the canvas popover; AppView commits on blur. Empty
-lists are valid. Scalars, nested lists, and mismatched element types are
-rejected without changing the document. INT values outside JavaScript's safe
-numeric range use quoted canonical decimal integers. FLOAT precision applies
-per element; `round: false` preserves the entered numbers.
+canvas popover edits an exact JSON array; use Ctrl+Enter or Commit. It rejects
+scalars, nested lists, and mismatched element types without changing the
+document. INT values outside JavaScript's safe numeric range use quoted
+canonical decimal integers. The exposed AppView field displays items joined
+by newlines and commits one typed item per line on blur, retaining the draft
+and stored value when a line cannot be read as the declared item type. Empty
+lists are valid. FLOAT precision applies per element; `round: false`
+preserves the entered numbers.
 
 List inputs do not turn scalars into singleton lists or flatten nested output
 payloads. Without an explicit list default, the displayed and submitted
