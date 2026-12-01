@@ -96,6 +96,7 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
   await page.keyboard.press('ArrowRight')
   await expect(pager).toContainText('3/9')
   await expect(nextImage).toBeFocused()
+  await expect(pager.getByRole('button', { name: 'Open image 3 of 9 for Image batch' })).toHaveText('3/9')
   await page.screenshot({ path: testInfo.outputPath('canvas-batch-pager.png') })
   for (const scale of [0.75, 0.5, 1]) {
     await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale }), scale)

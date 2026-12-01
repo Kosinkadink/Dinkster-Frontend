@@ -1151,8 +1151,6 @@ export function NodeOutputPager(props: {
   readonly download?: NonNullable<NodePreview['download']> | undefined
   readonly savedPaths?: readonly string[] | undefined
   readonly onReveal?: (() => void) | undefined
-  readonly width?: number
-  readonly height?: number
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly opacity?: number
@@ -1242,9 +1240,6 @@ export function NodeOutputPager(props: {
             }>
               <ProductButton size="compact" type="button" class="node-output-position" aria-label={`Open ${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`} onClick={() => props.onOpen?.()}>
                 <span>{props.index + 1}/{props.count}</span>
-                <Show when={props.width !== undefined && props.height !== undefined}>
-                  <small>{props.width}x{props.height}</small>
-                </Show>
               </ProductButton>
             </Show>
             <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={props.index >= props.count - 1} onClick={() => page(props.onNext)}>Next</ProductButton>
@@ -1739,8 +1734,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly preview: EditorWorldRect
     readonly output: ExecutedImagePreview
     readonly download?: NodePreview['download']
-    readonly width?: number
-    readonly height?: number
   }[]>([])
   createEffect(() => {
     const live = new Set([
@@ -6130,8 +6123,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(content?.download === undefined || (output.mediaKind !== undefined && output.mediaKind !== 'image')
                 ? {}
                 : { download: content.download }),
-              ...(content?.width === undefined ? {} : { width: content.width }),
-              ...(content?.height === undefined ? {} : { height: content.height }),
             }]
           : []
       })
@@ -8684,8 +8675,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     outputKey={key}
                     refusal={current().output.refusal}
                     {...(current().output.mediaKind === undefined ? {} : { mediaKind: current().output.mediaKind })}
-                    {...(current().width === undefined ? {} : { width: current().width })}
-                    {...(current().height === undefined ? {} : { height: current().height })}
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
