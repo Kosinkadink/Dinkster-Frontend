@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { coreCommandRegistry, DocumentStore, type MenuItem, type NodeSchema } from '@dinkster/core'
-import { type Scene } from '@dinkster/canvas'
+import { boundaryItems, coreCommandRegistry, documentResolver, DocumentStore, loadDocument, type Json, type MenuItem, type NodeSchema } from '@dinkster/core'
+import { buildScene, defaultTokens, type Scene } from '@dinkster/canvas'
 
 vi.mock('lucide-solid', () => ({
   ArrowDown: {}, ArrowUp: {}, Ban: {}, Camera: {}, Check: {}, Circle: {}, CirclePlay: {}, CircleSlash2: {}, Frame: {}, MessageCircleWarning: {}, Route: {}, Copy: {}, CopyPlus: {}, Dice5: {}, DraftingCompass: {}, Eye: {},
@@ -458,6 +458,55 @@ describe('reviewed fixes', () => {
       seeking: 'in', anchorType: { kind: 'concrete', name: 'AUDIO' }, anchorX: 0, anchorY: 0,
       fixedFrom: { node: 'source', port: 'audio' },
     }, 'g0', 'batch', batch)).toEqual([])
+  })
+
+  it('inserts a wire-drop result across nested frame edges in one undo step', () => {
+    const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+    const graph = (id: string, nodes: Record<string, unknown>) => ({ id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 })
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'drop-frame', root: 'root', graphs: {
+      root: graph('root', { source: { id: 'source', type: 'Amount', values: {} }, frame: { id: 'frame', type: '#body', values: {} } }),
+      body: graph('body', { nested: { id: 'nested', type: '#leaf', values: {} } }),
+      leaf: graph('leaf', { inner: { id: 'inner', type: 'Amount', values: {} } }),
+    }, view: { graphs: {
+      root: { nodes: { frame: { frame: { open: true } } } }, body: { nodes: { nested: { frame: { open: true } } } },
+    } } }).document!
+    for (const outward of [false, true]) {
+      const store = new DocumentStore(document, coreCommandRegistry())
+      const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const frame = scene.nodes.find((node) => node.frame?.graphId === 'leaf')!
+      const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
+      const graphId = outward ? 'root' : 'leaf'
+      const nodeId = 'n1'
+      const drop = { seeking: 'in' as const, anchorType: { kind: 'concrete' as const, name: 'INT' }, anchorX: 0, anchorY: 0,
+        fixedFrom: { node: outward ? inner.id : 'source', port: 'out' },
+        destination: outward ? { graphId } : { graphId, frameId: frame.id } }
+      const invocations = [{ command: 'node.add', params: { graphId, type: schema.type, values: {}, position: { x: 57, y: 93 } } },
+        ...linkDropInvocations(drop, graphId, nodeId, schema, scene, document)]
+      expect(store.dispatch({ command: 'batch', params: { invocations } as unknown as Json }).ok).toBe(true)
+      expect(store.doc.graphs[graphId]!.nodes[nodeId]?.type).toBe(schema.type)
+      expect(store.doc.view.graphs[graphId]?.nodes[nodeId]?.position).toEqual({ x: 57, y: 93 })
+      const side = outward ? 'outputs' : 'inputs'
+      expect(boundaryItems(store.doc.graphs.leaf!.boundary, side)[0]?.binds).toEqual({ kind: 'port', node: outward ? 'inner' : nodeId, port: outward ? 'out' : 'amount' })
+      expect(boundaryItems(store.doc.graphs.body!.boundary, side)[0]?.binds).toMatchObject({ kind: 'port', node: 'nested' })
+      expect(Object.values(store.doc.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+        outward ? { from: { node: 'frame', port: 'out' }, to: { node: nodeId, port: 'amount' } }
+          : { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
+      ])
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+      expect(store.doc.graphs.leaf!.boundary).toBeUndefined()
+      expect(store.doc.graphs.body!.boundary).toBeUndefined()
+      expect(store.doc.graphs.root!.links).toEqual({})
+      expect(store.doc.view).toEqual(document.view)
+      const rejected = new DocumentStore(document, coreCommandRegistry())
+      expect(rejected.dispatch({ command: 'batch', params: { invocations: [...invocations,
+        { command: 'link.connect', params: { graphId: 'root', from: { node: 'missing', port: 'out' }, to: { node: 'source', port: 'amount' } } },
+      ] } as unknown as Json }).ok).toBe(false)
+      expect(rejected.doc).toEqual(document)
+    }
   })
 
   it('excludes a schema whose only compatible port is outside the fresh choice option', () => {

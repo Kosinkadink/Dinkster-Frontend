@@ -150,22 +150,27 @@ const rowValueCommand = (row: Extract<LayoutRow, { kind: 'widget' }>, graphId: s
   } })
 
 /** Resolve projected scene addresses before commands reach the document store. */
-export function commandForScene(scene: Scene, invocation: CommandInvocation, document?: WorkflowDocument): CommandInvocation {
-  if (!scene.nodes.some((node) => node.source !== undefined)) return invocation
+export function commandForScene(
+  scene: Scene,
+  invocation: CommandInvocation,
+  document?: WorkflowDocument,
+  addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+): CommandInvocation {
+  if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined)) return invocation
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
   if (!object(params)) return invocation
   if (command === 'batch' && Array.isArray(params.invocations)) {
     const invocations = params.invocations.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
-      const routed = commandForScene(scene, item as unknown as CommandInvocation, document)
+      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
     })
     return { command, params: { ...params, invocations } }
   }
   if (params.graphId !== scene.graphId) return invocation
-  const sourceOf = (id: string) => scene.nodes.find((node) => node.id === id)?.source
+  const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
   if (command === 'link.connect' && object(params.from) && object(params.to) &&
     typeof params.from.node === 'string' && typeof params.to.node === 'string') {
     const from = sourceOf(params.from.node)
@@ -446,6 +451,11 @@ export interface LinkDropContext {
   readonly seeking: 'in' | 'out'
   readonly anchorType: TypeExpr
   readonly anchorTypeName?: string
+  /** The body receiving a search result; coordinates remain on the visible canvas. */
+  readonly destination?: {
+    readonly graphId: string
+    readonly frameId?: string
+  }
   /** Fixed endpoint's world position - lets the host keep the dropped
    * noodle rendered (via setPaletteGhost) while its palette is open. */
   readonly anchorX: number
@@ -3084,6 +3094,7 @@ export class InteractionController {
     node: SceneNode,
     w: { x: number; y: number },
   ): boolean {
+    if (node.frame !== undefined) return false
     if (node.layout.minimized) return true
     const localX = w.x - node.x
     const localY = w.y - node.y
@@ -4707,9 +4718,36 @@ export class InteractionController {
       // A MOVED fresh drag released over truly empty canvas opens the
       // compatible-node search; any other miss (node body, incompatible
       // pin, unmoved click) stays a no-op. Rewires never reach here.
+      const frameSurface = (hit.kind === 'body' || hit.kind === 'resize') && hit.node.frame !== undefined
+      const empty = hit.kind === 'empty' || frameSurface
+      let destination: LinkDropContext['destination']
+      if (empty && scene.nodes.some((node) => node.frame !== undefined)) {
+        const frames = scene.nodes.filter((node) => node.frame !== undefined &&
+          w.x >= node.x - PIN_HIT_RADIUS && w.x <= node.x + node.layout.width + PIN_HIT_RADIUS &&
+          w.y >= node.y + node.layout.headerHeight && w.y <= node.y + node.layout.height + PIN_HIT_RADIUS)
+          .sort((a, b) => b.frame!.depth - a.frame!.depth)
+        let frame = frames[0]
+        const fixed = g.seeking === 'in' ? fixedFrom : fixedInto
+        let fixedFrame = fixed !== undefined && 'node' in fixed && typeof fixed.node === 'string'
+          ? scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId : undefined
+        let fromInside = false
+        while (fixedFrame !== undefined) {
+          if (fixedFrame === frame?.id) { fromInside = true; break }
+          fixedFrame = scene.nodes.find((node) => node.id === fixedFrame)?.source?.frameId
+        }
+        if (frame !== undefined && fromInside &&
+          Math.min(Math.abs(w.x - frame.x), Math.abs(w.x - frame.x - frame.layout.width),
+            Math.abs(w.y - frame.y - frame.layout.height)) <= PIN_HIT_RADIUS) {
+          const parent = frame.source?.frameId
+          frame = parent === undefined ? undefined : scene.nodes.find((node) => node.id === parent)
+        }
+        destination = frame?.frame === undefined
+          ? { graphId: scene.graphId }
+          : { graphId: frame.frame.graphId, frameId: frame.id }
+      }
       if (
         g.moved &&
-        hit.kind === 'empty' &&
+        empty &&
         !g.preserveInputDriver &&
         (g.seeking === 'in' ? fixedFrom : fixedInto) !== undefined
       ) {
@@ -4717,6 +4755,7 @@ export class InteractionController {
           {
             seeking: g.seeking,
             anchorType: g.anchorType,
+            ...(destination === undefined ? {} : { destination }),
             ...(g.anchorTypeName !== undefined ? { anchorTypeName: g.anchorTypeName } : {}),
             anchorX: g.anchor.x,
             anchorY: g.anchor.y,

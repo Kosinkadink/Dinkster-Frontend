@@ -12,7 +12,7 @@ import {
   boundaryOf,
   boundaryItems,
 } from '@dinkster/core'
-import { InteractionController, commandForScene, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost } from '../src/interaction.js'
+import { InteractionController, commandForScene, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost, type LinkDropContext } from '../src/interaction.js'
 import { subgraphMarkRect } from '../src/registry-painter.js'
 import { hitTestBoundaryPin, PIN_HIT_RADIUS } from '../src/hit.js'
 import { BOUNDARY_ADD_SLOT, layoutNode, memberAt, sectionSubgraphMarkRect, type LayoutRow } from '../src/layout.js'
@@ -631,6 +631,30 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(driven.undo()).toBe(true)
   expect(driven.doc.graphs.leaf!.links.oldWire?.from).toEqual({ node: 'old', port: 'out' })
   expect(driven.doc.graphs.leaf!.boundary).toBeUndefined()
+  const searches: LinkDropContext[] = []
+  const searchScene = scene()
+  const searchHarness = interactionHarness(searchScene, { onLinkDropOnEmpty: (drop) => searches.push(drop) })
+  const outer = searchScene.nodes.find((node) => node.id === 'frame')!
+  const nested = searchScene.nodes.find((node) => node.source?.nodeId === 'nested')!
+  const searchInner = searchScene.nodes.find((node) => node.source?.nodeId === 'inner')!
+  const dropFrom = (node: SceneNode, x: number, y: number): void => {
+    const output = node.layout.pins.find((pin) => pin.direction === 'out')!
+    searchHarness.fire('pointerdown', node.x + node.layout.width, node.y + output.y)
+    searchHarness.fire('pointermove', x, y)
+    searchHarness.fire('pointerup', x, y)
+  }
+  dropFrom(source, outer.x + 10, outer.y + outer.layout.height - 12)
+  expect(searches.at(-1)?.destination).toEqual({ graphId: 'body', frameId: outer.id })
+  dropFrom(source, nested.x + 12, nested.y + nested.layout.height - 12)
+  expect(searches.at(-1)?.destination?.graphId).toBe('leaf')
+  dropFrom(searchInner, nested.x, nested.y + nested.layout.height - 12)
+  expect(searches.at(-1)?.destination?.frameId).toBe(outer.id)
+  dropFrom(searchInner, outer.x, outer.y + outer.layout.height - 12)
+  expect(searches.at(-1)?.destination).toEqual({ graphId: 'root' })
+  const count = searches.length
+  dropFrom(source, searchInner.x, searchInner.y + input.y)
+  expect(searches).toHaveLength(count)
+  expect(store.doc).toBe(before)
 })
 
 describe('node resize geometry', () => {
