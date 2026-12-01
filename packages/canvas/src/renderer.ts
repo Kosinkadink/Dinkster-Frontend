@@ -2147,7 +2147,7 @@ export class CanvasRenderer {
           )
       if (node === undefined || pin === undefined) return fallback
       const x = node.id === frameId ? pin.innerX ?? pin.x : pin.x
-      return { x: node.x + (x ?? (direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
+      return { x: node.x + (x ?? (pin.direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
     }
     const links = scene.links.map((link) => {
       const from = anchor(link.from, 'out', { x: link.x1, y: link.y1 }, link.source?.frameId)
