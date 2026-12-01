@@ -1355,7 +1355,7 @@ test('uint64 INT values edit, step, reload, and compile without precision loss',
   const editor = page.getByTestId('widget-editor')
   await expect(editor.locator('input')).toHaveValue('18446744073709551615')
   // The type's own maximum counts as no limit, so the range has one side.
-  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('range0 or more')
+  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('Range0 or more')
   const screenshotPath = testInfo.outputPath('uint64-exact-integer-editor.png')
   await page.screenshot({ path: screenshotPath, animations: 'disabled' })
   await testInfo.attach('uint64-exact-integer-editor', { path: screenshotPath, contentType: 'image/png' })
@@ -1505,9 +1505,9 @@ test('numeric compact stepping stays primary while the in-row field supports exa
   await expect(editor.getByRole('button', { name: 'Decrease' })).toBeVisible()
   await expect(editor.getByRole('button', { name: 'Increase' })).toBeVisible()
   const facts = editor.locator('.dinkster-canvas-side-facts')
-  await expect(facts).toContainText('range0 to 100')
-  await expect(facts).toContainText('step5')
-  await expect(facts).toContainText('default5')
+  await expect(facts).toContainText('Range0 to 100')
+  await expect(facts).toContainText('Step5')
+  await expect(facts).toContainText('Default5')
 
   await editor.locator('input').fill('44')
   await editor.locator('input').press('Escape')
@@ -1908,8 +1908,8 @@ test('numeric edge controls step an intrinsic default while body activation rema
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await openEditor(page, 'value')
   await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('range2 to 4')
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('step0.5')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Range2.0 to 4.0')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Step0.5')
 })
 
 test('tap companions keep INT and STRING defaults, edits, and dormant sink values in the same neutral presentation', async ({ page }) => {

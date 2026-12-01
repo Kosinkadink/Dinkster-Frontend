@@ -988,10 +988,12 @@ function compileImpl(
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
+      const boundary = d.code.startsWith('boundary.')
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
         ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
-          : d.refs !== undefined ? { refs: d.refs } : {}),
+          : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
+            ...(boundary ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
       })
       diags.push(diagnostic)
       elaborationDiagnosticOwners.set(diagnostic, owner)
@@ -1133,7 +1135,7 @@ function compileImpl(
           lastMutedReason = problem.message
           return 'muted'
         }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }] }))
         return undefined
       }
       // Fan-out (alsoBinds): one boundary input drives EVERY bound inner
@@ -1279,7 +1281,7 @@ function compileImpl(
           lastMutedReason = problem.message
           return 'muted'
         }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'output' }] }))
         return undefined
       }
       if (item.binds.viaReroute !== undefined) {

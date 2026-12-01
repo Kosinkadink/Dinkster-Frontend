@@ -158,10 +158,10 @@ test('refused file notes retain specific reasons and keep Details usable on narr
 
 test('file picker distinguishes empty folders, failed lists and selected-file failures', async ({ page }, testInfo) => {
   const asset = { digest: `blake3:${'b'.repeat(64)}`, name: 'selected.png', size: 42, mediaType: 'image/png', virtualPath: 'mounts/pictures/selected.png' }
+  const kinds = ['media/image', 'media/video', 'media/audio', 'model/checkpoint']
   let kind = 'media/image'
   let mountsFail = false
   let previewFails = false
-  let locationsFail = false
   let storageFails = false
   let listedMount = false
   let entriesFail = false
@@ -177,33 +177,37 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   await page.route('/api/assets/availability*', (route) => route.fulfill({ json: { statuses: [] } }))
   await page.route('/api/assets/blake3%3A*', (route) => previewFails
     ? route.fulfill({ status: 503 }) : route.fulfill({ status: 404 }))
-  await page.route('/api/mounts/locations*', (route) => new URL(route.request().url()).searchParams.has('digest')
-    ? locationsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { locations: [] } })
-    : storageFails ? route.fulfill({ status: 503 }) : route.fulfill({ json: {
+  await page.route('/api/mounts/locations*', (route) => storageFails
+    ? route.fulfill({ status: 503 }) : route.fulfill({ json: {
       mounts: listedMount ? [mount] : [], activeMounts: listedMount ? [mount] : [], ...(listedMount ? { importMount: mount.id } : {}),
     } }))
   await page.route('**/api/mounts/*/entries*', (route) => entriesFail
     ? route.fulfill({ status: 503 }) : route.fulfill({ json: { entries: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'picker-folder-messages', schemaWire: 2 },
-    nodes: { File: { schemaVersion: 2, displayName: 'File', body: [
+    nodes: Object.fromEntries(kinds.map((kind) => [kind, { schemaVersion: 2, displayName: 'File', body: [
       { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
         widget: { type: 'ASSET', kind, accept: [], ...(!kind.startsWith('model/') ? { allowUpload: true } : {}) },
         ...(!kind.startsWith('model/') ? { sourceFilename: { kind, category: 'input' } } : {}),
       },
-    ] } },
+    ] }])),
   } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page, kinds.length)
   const open = async (selected = false) => {
-    await page.goto('/?dinksterTheme=dark')
-    await waitForWorkspaceReady(page, 1)
-    await page.evaluate(async ({ asset, selected }) => {
+    const editor = page.getByTestId('asset-editor')
+    if (await editor.isVisible()) {
+      await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(editor).toHaveCount(0)
+    }
+    await page.evaluate(async ({ asset, selected, kind }) => {
       const app = window.__dinksterTest!.app
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'picker-folder-messages', root: 'g0',
-        graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type: 'File', values: { file: selected ? asset : null } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+        graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type: kind, values: { file: selected ? asset : null } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
         view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 } } } } } },
       }, 'File')
       app.dock.setOpen('right', false)
-    }, { asset, selected })
+    }, { asset, selected, kind })
     const point = await page.waitForFunction(() => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().nodes.find((item) => item.id === 'file')
@@ -223,7 +227,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   }
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
-    for (kind of ['media/image', 'media/video', 'media/audio', 'model/checkpoint']) {
+    for (kind of kinds) {
       await open()
       const list = page.locator('.asset-browser-section')
       await expect(list.getByRole('status')).toHaveText(kind.startsWith('model/') ? 'No model folders' : 'No folders to browse')
@@ -247,7 +251,6 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await expect(editor.getByRole('alert')).toHaveCount(0)
     mountsFail = true
     previewFails = true
-    locationsFail = true
     storageFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
     await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('The backend is not connected.')
@@ -261,7 +264,6 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await page.screenshot({ path: testInfo.outputPath(`backend-offline-${width}.png`) })
     mountsFail = false
     previewFails = false
-    locationsFail = false
     storageFails = false
     const beforeReconnect = mountRequests
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).connect())
@@ -280,14 +282,12 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = false
     mountsFail = true
     previewFails = true
-    locationsFail = true
     await open(true)
     editor = page.getByTestId('asset-editor')
     const list = editor.locator('.asset-browser-section')
     await expect(list.getByRole('alert')).toHaveText('Could not load files Try again')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
     await expect(editor.locator('.asset-selection-content')).toContainText('Could not load preview')
-    await expect(editor.getByTestId('asset-file-location')).toContainText('Could not load assets')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
     const retry = list.getByRole('button', { name: 'Try again', exact: true })
@@ -298,7 +298,6 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.file!.values.file)).toEqual(asset)
     previewFails = false
-    locationsFail = false
   }
 })
 

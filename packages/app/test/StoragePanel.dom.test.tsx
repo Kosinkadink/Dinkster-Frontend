@@ -879,7 +879,7 @@ it('selects the default save folder from a writable mount menu', async () => {
   expect(root.querySelector('[data-mount-id="renders"]')?.textContent).not.toContain('New saves go here')
 })
 
-it('moves only visible Mounts and disables movement at both ends and for a single Mount', async () => {
+it('moves only visible Mounts and omits movement at both ends and for a single Mount', async () => {
   let mounts: MountDescriptor[] = [
     { id: 'model-a', mode: 'read', state: 'ready', source: 'shared-models' },
     { id: 'alpha', mode: 'readwrite', state: 'ready' },
@@ -903,13 +903,13 @@ it('moves only visible Mounts and disables movement at both ends and for a singl
   const close = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
   open('alpha')
-  expect(item('Move up').disabled).toBe(true)
+  expect(item('Move up')).toBeUndefined()
   expect(item('Move down').disabled).toBe(false)
   item('Move down').click()
   await vi.waitFor(() => expect(order()).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
   open('alpha')
-  expect(item('Move down').disabled).toBe(true)
+  expect(item('Move down')).toBeUndefined()
   expect(item('Move up').disabled).toBe(false)
   item('Move up').click()
   await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
@@ -917,9 +917,8 @@ it('moves only visible Mounts and disables movement at both ends and for a singl
   changed()
   await vi.waitFor(() => expect(order()).toEqual(['alpha']))
   open('alpha')
-  expect(item('Move up').disabled).toBe(true)
-  expect(item('Move down').disabled).toBe(true)
-  item('Move down').click()
+  expect(item('Move up')).toBeUndefined()
+  expect(item('Move down')).toBeUndefined()
   expect(order()).toEqual(['alpha'])
   close()
 })

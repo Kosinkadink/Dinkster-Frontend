@@ -76,6 +76,7 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductRefusal,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -216,6 +217,7 @@ function Gallery() {
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
+  const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
@@ -306,6 +308,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#refusals'
+            ? 'Pointer refusals'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -1398,6 +1402,18 @@ function Gallery() {
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+            </Match>
+            <Match when={route() === '#refusals'}>
+              <Section title="Pointer refusals" components="ProductRefusal">
+                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
+                <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
+                })} onDismiss={() => setRefusal(undefined)}>
+                  Desktop is still working. Try again when it is done.
+                </ProductRefusal>}</Show>
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>

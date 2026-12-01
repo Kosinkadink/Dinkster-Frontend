@@ -312,7 +312,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => { if (!props.closing) focusRoot.focus() })
+    queueMicrotask(() => { if (!props.closing) focusRoot?.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -355,6 +355,7 @@ export function ContextMenu(props: {
   }
 
   return (
+    <Show when={rootEntries().length > 0}>
     <div
       class="context-menu-cascade"
       data-closing={props.closing ? '' : undefined}
@@ -489,5 +490,6 @@ export function ContextMenu(props: {
         }}
       </For>
     </div>
+    </Show>
   )
 }

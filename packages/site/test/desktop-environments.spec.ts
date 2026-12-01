@@ -308,8 +308,15 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   await page.evaluate(() => {
     const host = window.dinksterProjects!
     const list = host.list
+    const save = host.save
     let reads = 0
     Object.assign(host, {
+      save: async (value: DesktopEnvironment) => {
+        await new Promise<void>(resolve => {
+          Object.assign(window, { releaseEnvironmentSave: resolve })
+        })
+        return save(value)
+      },
       list: async () => {
         reads++
         if (reads === 1) throw new Error('Private refresh details')
@@ -324,18 +331,47 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   const remoteName = page.getByLabel('Remote environment name', { exact: true })
   await remoteName.fill('Remote lab')
   await page.getByLabel('Server URL', { exact: true }).fill('http://127.0.0.1:18400')
-  await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+  const savedHeading = page.getByRole('heading', { name: 'Saved environments', exact: true })
+  const headingTop = () => savedHeading.evaluate(element => element.getBoundingClientRect().top + window.scrollY)
+  const settledTop = await headingTop()
+  const saveRemote = page.getByRole('button', { name: 'Save remote binding', exact: true })
+  await saveRemote.click()
+  await expect(saveRemote).toHaveAttribute('aria-busy', 'true')
+  expect(await headingTop()).toBe(settledTop)
+  await expect(remoteName).toBeEnabled()
+  await remoteName.click()
+  await expect(remoteName).not.toBeFocused()
+  await page.keyboard.type('Do not accept')
+  await expect(remoteName).toHaveValue('Remote lab')
+  await expect(page.getByRole('alert')).toHaveText('Desktop is still working. Try again when it is done.')
+  await expect(page.getByRole('alert')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.getByLabel('Remote channel', { exact: true }).click()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await expect(page.getByLabel('Remote channel', { exact: true })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove binding', exact: true }).first().click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentSave(): void }).releaseEnvironmentSave())
+  await expect(page.getByRole('alert')).toContainText('Could not refresh environments.')
+  expect(await headingTop()).toBe(settledTop)
   await expect(remoteName).toHaveValue('Remote lab')
   await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(remoteName).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Save remote binding', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await remoteName.click()
+  await expect(remoteName).not.toBeFocused()
+  await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
+  await expect(page.getByText('Desktop is still working. Try again when it is done.', { exact: true })).toHaveCount(1)
   await expect(saved).not.toContainText('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
   await page.evaluate(() => (window as unknown as { releaseEnvironmentRetry(): void }).releaseEnvironmentRetry())
   await expect(saved).toContainText('Remote lab')
+  await expect(page.getByText('Could not refresh environments.', { exact: true })).toHaveCount(0)
   await expect(remoteName).toBeEnabled()
   await expect(remoteName).toHaveValue('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
 })
 
 for (const selection of [
@@ -828,20 +864,25 @@ test('pending Apply locks edits and dismissal and consumes the retained token on
     .click()
   await expect(
     page.getByLabel('Environment name', { exact: true }),
-  ).toBeDisabled()
-  await expect(page.getByLabel('Operation', { exact: true })).toBeDisabled()
+  ).toBeEnabled()
+  await page.getByLabel('Environment name', { exact: true }).click()
+  await expect(page.getByLabel('Environment name', { exact: true })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await expect(page.getByLabel('Operation', { exact: true })).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Manage Preview', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Review environment plan', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Dismiss', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Confirm and apply', exact: true }),
-  ).toHaveCount(0)
+  ).toHaveAttribute('aria-busy', 'true')
   await page.keyboard.press('Escape')
   await expect(
     page.getByLabel('Reviewed environment details', { exact: true }),
@@ -1092,4 +1133,28 @@ test('narrow advanced settings remain reachable and removal requires confirmatio
       environment: expect.objectContaining({ id: 'studio', name: longName }),
     },
   ])
+  await page.evaluate(() => {
+    const host = window.dinksterProjects!
+    const remove = host.remove
+    host.remove = async (id) => {
+      await new Promise<void>((resolve) => Object.assign(window, { releaseEnvironmentRemoval: resolve }))
+      return remove(id)
+    }
+  })
+  await page.getByRole('button', { name: 'Remove binding', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Remove environment binding' })
+  await dialog.getByRole('button', { name: 'Remove binding', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Remove binding', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Desktop is still working.' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentRemoval(): void }).releaseEnvironmentRemoval())
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('No environments yet', { exact: true })).toBeVisible()
 })
