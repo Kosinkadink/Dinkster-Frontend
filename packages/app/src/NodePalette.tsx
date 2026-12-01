@@ -234,6 +234,13 @@ export function NodePalette(props: {
     }
   }
   const groups = createMemo((): readonly ProductSearchGroup[] => {
+    const suggested = props.anchor.linkDrop !== undefined && parseSearchFilters(query()).text === ''
+      ? matches().find(entry => entry.type === props.anchor.suggestedNode?.type) : undefined
+    if (suggested !== undefined) return [{
+      key: 'matches', label: message('palette.kind.nodes'), count: matches().length,
+      rows: [suggested, ...recentFirst(matches().filter(entry => entry !== suggested),
+        entry => entry.type, props.recentTypes(), matches().length)].map(row),
+    }]
     const recent = parseSearchFilters(query()).text === ''
       ? recentFirst(matches().filter((entry) => props.recentTypes().includes(entry.type)), (entry) => entry.type, props.recentTypes(), 8)
       : []

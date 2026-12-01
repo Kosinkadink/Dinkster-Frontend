@@ -131,6 +131,28 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
+  it('puts the wire unpacking suggestion before recent and alphabetical nodes without overriding a typed search', async () => {
+    const alpha = entry('alpha', 'Alpha')
+    const recent = entry('recent', 'Recent')
+    const unpack = entry('unpack', 'Unpack')
+    const commit = vi.fn()
+    const view = mount(() => [alpha, recent, unpack], {
+      recent: ['recent'], onCommit: commit,
+      anchor: { x: 10, y: 10, worldX: 0, worldY: 0,
+        linkDrop: { seeking: 'in', anchorType: { kind: 'concrete', name: 'IMAGE' } } as PaletteAnchor['linkDrop'] & {},
+        suggestedNode: { type: 'unpack', values: {} },
+      },
+    })
+    try {
+      await flush()
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:unpack', 'entry:recent', 'entry:alpha'])
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledExactlyOnceWith(unpack)
+      view.search('Alpha')
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:alpha'])
+    } finally { view.dispose() }
+  })
+
   it('updates an empty query result from a live corpus and keeps input/listbox ownership', async () => {
     const [entries, setEntries] = createSignal([entry('alpha', 'Alpha')])
     const commit = vi.fn()
