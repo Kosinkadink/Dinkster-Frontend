@@ -2012,11 +2012,11 @@ button.dinkster-row-main { cursor: pointer; }
 .run-rows { gap: var(--dinkster-space-4); }
 /* Each run sits in its own rounded box with a quiet fill and no outline; the shared list row raises it under the pointer and while chosen. */
 .run-row { gap: var(--dinkster-space-4); padding-block: var(--dinkster-space-4); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
-.run-row.dinkster-list-row::before { background: var(--dinkster-surface-selected); }
+.run-row.dinkster-list-row::before { background: var(--dinkster-accent-rest-border); }
 .run-row-line { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-control-compact-height); }
 .run-row-mark { display: inline-flex; flex: none; color: var(--dinkster-text-secondary); }
-.run-row-mark[data-status='running'] { color: var(--dinkster-surface-selected); }
-.run-row .run-progress > .dinkster-product-progress > svg { fill: var(--dinkster-surface-selected); }
+.run-row-mark[data-status='running'] { color: var(--dinkster-accent-rest-border); }
+.run-row .run-progress > .dinkster-product-progress > svg { fill: var(--dinkster-accent-rest-border); }
 .run-row-mark[data-status='running'] > svg { animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
 @media (prefers-reduced-motion: reduce) { .run-row-mark[data-status='running'] > svg { animation: none !important; } }
 .run-row-mark > svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
