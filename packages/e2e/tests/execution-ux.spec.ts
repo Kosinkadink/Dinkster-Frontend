@@ -121,8 +121,8 @@ test('a finished run menu remains usable after a late log', async ({ page }, inf
   const execution = await latestExecution(page)
   const row = page.getByTestId('execution-row').first()
   await row.getByRole('button', { name: /^More for / }).click()
-  const inspect = page.getByRole('menuitem', { name: 'Inspect run', exact: true })
-  await expect(inspect).toBeVisible()
+  const details = page.getByRole('menuitem', { name: 'Details', exact: true })
+  await expect(details).toBeVisible()
   await page.screenshot({ path: info.outputPath('run-menu-before-log.png') })
   await page.evaluate((execution) => {
     const store = window.__dinksterTest!.app.store as Pick<import('@dinkster/client').ExecutionStore, 'apply'>
@@ -130,10 +130,10 @@ test('a finished run menu remains usable after a late log', async ({ page }, inf
       level: 'info', message: 'Late completed-run diagnostic', seq: 1000000 })
   }, execution)
   await page.screenshot({ path: info.outputPath('run-menu-after-log.png') })
-  await expect(inspect).toBeVisible()
-  await inspect.click()
-  await expect(row.getByTestId('run-inspection')).toBeVisible()
-  await expect(row.getByTestId('run-details').locator('.execution-status')).toHaveText('Completed')
+  await expect(details).toBeVisible()
+  await details.click()
+  await expect(row.getByTestId('run-details')).toBeVisible()
+  await expect(row.getByTestId('run-details')).toContainText('Nodes')
 })
 
 test('execution row opens a frozen view pinned to that execution', async ({ page }) => {
@@ -274,7 +274,8 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
 
   const row = page.getByTestId('execution-row').first()
   await expect(row).toHaveAttribute('data-status', 'error')
-  await expect((await executionDetails(row)).locator('.execution-errors')).toHaveText('1 error')
+  await executionDetails(row)
+  await expect(row.locator('.run-chosen-reason')).toContainText('preview exploded')
 
   // The badge anchors to the failed node on the canvas.
   await expect
@@ -406,8 +407,8 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
   const row = page.getByTestId('execution-row').first()
   await expect(row).toBeVisible({ timeout: 10_000 })
   const details = await executionDetails(row)
-  await expect(details.locator('.execution-scope')).toHaveText('Partial run - 1 target')
-  await expect(details.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  await expect(details).toContainText('Part of the workflow')
+  await expect(row).toHaveAttribute('data-status', 'completed', { timeout: 30_000 })
 
   const exec = await latestExecution(page)
   expect(exec.scopeKind).toBe('partial')

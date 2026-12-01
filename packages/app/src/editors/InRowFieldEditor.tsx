@@ -64,7 +64,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   const typed = createMemo(() =>
-    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed) : undefined)
+    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed, message) : undefined)
   const note = (): string | undefined =>
     numeric && !unfixed && draft() === initialText ? storedNumberNote(spec, ed.initial as IntegerWidgetValue) : undefined
   const problemId = createUniqueId()
@@ -314,7 +314,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
-          key: fact.key,
+          key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined

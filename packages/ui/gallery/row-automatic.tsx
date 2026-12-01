@@ -9,6 +9,7 @@ import {
 import {
   defaultValuesOf,
   loadDocument,
+  t,
   type Json,
   type NodeSchema,
   type WidgetRegistry,
@@ -485,7 +486,7 @@ function AutomaticExampleView(props: {
       <CanvasSidePart
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
         facts={numberFieldFacts(target.row.spec).map((fact) => ({
-          key: fact.key,
+          key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
               <span class="dinkster-canvas-side-loading">
