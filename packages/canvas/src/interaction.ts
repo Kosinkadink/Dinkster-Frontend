@@ -143,6 +143,69 @@ const rowValueCommand = (row: Extract<LayoutRow, { kind: 'widget' }>, graphId: s
     value,
   } })
 
+/** Resolve projected scene addresses before commands reach the document store. */
+export function commandForScene(scene: Scene, invocation: CommandInvocation): CommandInvocation {
+  if (!scene.nodes.some((node) => node.source !== undefined)) return invocation
+  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
+  const { command, params } = invocation
+  if (!object(params)) return invocation
+  if (command === 'batch' && Array.isArray(params.invocations)) {
+    const invocations = params.invocations.flatMap((item) => {
+      if (!object(item) || typeof item.command !== 'string') return [item]
+      const routed = commandForScene(scene, item as unknown as CommandInvocation)
+      return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
+        ? routed.params.invocations : [routed as unknown as Json]
+    })
+    return { command, params: { ...params, invocations } }
+  }
+  if (params.graphId !== scene.graphId) return invocation
+  const sourceOf = (id: string) => scene.nodes.find((node) => node.id === id)?.source
+  if (typeof params.nodeId === 'string') {
+    const source = sourceOf(params.nodeId)
+    if (source === undefined) return invocation
+    const position = params.position
+    return { command, params: { ...params, graphId: source.graphId, nodeId: source.nodeId,
+      ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+        ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
+    } }
+  }
+  if (Array.isArray(params.nodeIds) && command !== 'graph.deleteItems') {
+    const graphs = new Map<string, Set<string>>()
+    for (const id of params.nodeIds) {
+      if (typeof id !== 'string') continue
+      const source = sourceOf(id)
+      const graphId = source?.graphId ?? scene.graphId
+      const nodes = graphs.get(graphId) ?? new Set<string>()
+      nodes.add(source?.nodeId ?? id)
+      graphs.set(graphId, nodes)
+    }
+    const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: { ...params, graphId, nodeIds: [...nodes] } }))
+    return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
+  }
+  if (command === 'node.move' && object(params.positions)) {
+    const positions = params.positions
+    const graphs = new Map<string, Record<string, Json>>()
+    for (const [id, position] of Object.entries(positions)) {
+      if (!object(position) || typeof position.x !== 'number' || typeof position.y !== 'number') continue
+      const source = sourceOf(id)
+      let parent = source?.frameId
+      let carried = false
+      while (parent !== undefined) {
+        if (Object.hasOwn(positions, parent)) { carried = true; break }
+        parent = sourceOf(parent)?.frameId
+      }
+      if (carried) continue
+      const graphId = source?.graphId ?? scene.graphId
+      const group = graphs.get(graphId) ?? {}
+      group[source?.nodeId ?? id] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
+      graphs.set(graphId, group)
+    }
+    const invocations = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))
+    return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
+  }
+  return invocation
+}
+
 /** Whole lines a text box shows now, counting any resize surplus it was given. */
 const visibleTextBoxLines = (row: Extract<LayoutRow, { kind: 'widget' }>, tokens: DesignTokens): number =>
   Math.max(row.rows, Math.floor((row.height - multilineWidgetHeight(0, tokens)) / tokens.multilineText.lineHeight))
@@ -927,6 +990,7 @@ export class InteractionController {
     private readonly renderer: CanvasRenderer,
     private readonly host: InteractionHost,
   ) {
+    this.host = { ...host, dispatch: (invocation) => host.dispatch(commandForScene(renderer.getScene(), invocation)) }
     this.lastSceneGraphId = renderer.getScene().graphId
     const onWheel = (e: WheelEvent) => this.onWheel(e)
     const onPointerDown = (e: PointerEvent) => {
@@ -3333,6 +3397,13 @@ export class InteractionController {
         const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
         const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
         const scene = this.renderer.getScene()
+        for (const node of scene.nodes) {
+          let parent = node.source?.frameId
+          while (parent !== undefined) {
+            if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
+            parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+          }
+        }
         const geometry = groupItemGeometry(scene)
         const membership = scene.groupMembership ?? initialGroupMembership(geometry)
         const snap = (v: number) => Math.round(v * 100) / 100

@@ -2460,6 +2460,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     frames.set(node.id, { ...frame, layout })
     nodes.push({ ...frame, layout }, ...body.nodes.map((child): SceneNode => ({ ...child, id: scopedId('node', child.id),
       x: child.x + offsetX, y: child.y + offsetY,
+      layout: { ...child.layout, rows: child.layout.rows.map((row) => row.kind !== 'widget' || row.familyOwner !== undefined
+        ? row : { ...row, familyOwner: {
+          graphId: child.source?.graphId ?? graphId, nodeId: child.source?.nodeId ?? child.id,
+          construct: row.selector?.construct ?? row.valueKey, valueKey: row.selector?.construct ?? row.valueKey,
+        } }) },
       source: child.source === undefined
         ? { graphId, nodeId: child.id, instancePath, frameId: node.id, offsetX, offsetY }
         : { ...child.source, frameId: scopedId('node', child.source.frameId),

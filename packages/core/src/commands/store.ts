@@ -960,5 +960,28 @@ export function replayHistoryOps(
     cur = applyOwnedOps(cur, [effective])
     applied.push(effective)
   }
+  // History can replace a whole view subtree. Keep the current open/closed
+  // choice for surviving subgraphs while replaying their recorded geometry.
+  const final = cur as unknown as WorkflowDocument
+  const views = createTransactionBuilder(final)
+  for (const [graphId, graphView] of Object.entries(doc.view.graphs)) {
+    for (const [nodeId, view] of Object.entries(graphView.nodes)) {
+      if (view.frame === undefined) continue
+      const before = doc.graphs[graphId]?.nodes[nodeId]
+      const after = final.graphs[graphId]?.nodes[nodeId]
+      if (after === undefined || after.type !== before?.type || subgraphDefIdOf(after.type) === undefined) continue
+      const current = views.current.view.graphs[graphId]?.nodes[nodeId]
+      if (current?.frame?.open === view.frame.open) continue
+      if (views.current.view.graphs[graphId] === undefined)
+        views.set(['view', 'graphs', graphId], { nodes: {} })
+      if (current === undefined)
+        views.set(['view', 'graphs', graphId, 'nodes', nodeId], { frame: { open: view.frame.open } })
+      else
+        views.set(['view', 'graphs', graphId, 'nodes', nodeId, 'frame'], { ...current.frame, open: view.frame.open })
+    }
+  }
+  const retained = views.result()
+  cur = retained.doc as unknown as Json
+  applied.push(...retained.forward)
   return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied) }
 }

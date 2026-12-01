@@ -23,6 +23,7 @@ import {
   defaultTokens,
   hitTest,
   InteractionController,
+  commandForScene,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -3283,7 +3284,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, invocation, logGestureRefusal)
+        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
@@ -6290,9 +6291,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // own folds apart from the subgraph node outside. Such an editor has
       // no other place to open.
       if (IN_NODE_EDITORS[hit.row.viewId] !== undefined) {
-        const graphId = currentGraphId(tab)
+        const graphId = hit.node.source?.graphId ?? currentGraphId(tab)
+        const nodeId = hit.node.source?.nodeId ?? hit.node.id
         const owner = hit.bnode !== undefined ? { inputsPanel: true }
-          : tab.store.doc.graphs[graphId]?.nodes[hit.node.id] !== undefined ? { nodeId: hit.node.id } : undefined
+          : tab.store.doc.graphs[graphId]?.nodes[nodeId] !== undefined ? { nodeId } : undefined
         if (owner !== undefined) {
           void props.app.dispatchTo(tab, {
             command: 'view.setEditorUnfolded',

@@ -483,6 +483,50 @@ function controllerScene(mode: 'fixed' | 'increment' | 'decrement' | 'randomize'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('edits and moves shared inner nodes through their frame without moving the body when the frame moves', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: { min: 0, max: 100 }, default: 7 } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-edit', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 7 } } } },
+  }, view: { graphs: {
+    root: { nodes: { first: { position: { x: 200, y: 100 }, frame: { open: true } }, second: { position: { x: 900, y: 200 } } } },
+    body: { nodes: { inner: { position: { x: 45, y: 30 } } } },
+  } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const harness = interactionHarness(scene(), { dispatch: (invocation) => store.dispatch(invocation) })
+  const child = harness.renderer.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+  const row = child.layout.rows.find((row) => row.kind === 'widget')!
+  harness.fire('pointerdown', child.x + child.layout.width - 12, child.y + row.y + row.height / 2)
+  harness.fire('pointerup', child.x + child.layout.width - 12, child.y + row.y + row.height / 2)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(8)
+  expect(store.doc.graphs.root!.nodes.first!.values).toEqual({})
+  harness.replaceScene(scene())
+  harness.fire('pointerdown', child.x + 35, child.y + 10)
+  harness.fire('pointermove', child.x + 66, child.y + 27)
+  harness.fire('pointerup', child.x + 66, child.y + 27)
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 76, y: 47 })
+  harness.replaceScene(scene())
+  harness.controller.setSelection(['first', child.id])
+  harness.fire('pointerdown', 235, 110)
+  harness.fire('pointermove', 288, 139)
+  harness.fire('pointerup', 288, 139)
+  expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 253, y: 129 })
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 76, y: 47 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 200, y: 100 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+})
+
 describe('node resize geometry', () => {
   const start = { x: 100, y: 80, width: 200, height: 120 }
 
