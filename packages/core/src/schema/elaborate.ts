@@ -635,8 +635,8 @@ export interface ElaboratedInterface {
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
   readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
-  /** Membership dependencies, including counted groups with no current members. */
-  readonly countGroupConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
+  /** Membership dependencies for choices and groups, including empty groups. */
+  readonly countPathConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -828,6 +828,8 @@ export interface FormulaContext {
 export interface ScopedFormula {
   readonly formula: string
   readonly context: FormulaContext
+  /** The selected key a choice leader must reproduce. */
+  readonly value?: FormulaValue
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,7 +1098,7 @@ function elaboratePass(
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
   const mirrorMembers: Record<string, string[]> = {}
-  const countGroupConditions: Record<string, readonly ScopedFormula[]> = {}
+  const countPathConditions: Record<string, readonly ScopedFormula[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -2328,7 +2330,7 @@ function elaboratePass(
     const countConditions = typeof grows === 'object' && 'count' in grows
       ? [...scope.countConditions ?? [], { formula: grows.count, context: contextOf(scope) }]
       : scope.countConditions
-    if (countConditions !== undefined) countGroupConditions[path] = countConditions
+    if (countConditions !== undefined) countPathConditions[path] = countConditions
     let keys: string[]
     let storedCount: number
     let estimatedCount = false
@@ -2582,8 +2584,6 @@ function elaboratePass(
   }
 
   const choiceBody = (row: ChoiceSpec, path: string, scope: Scope): void => {
-    if (row.leader !== undefined) scope = { ...scope,
-      countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope) }] }
     const keys = row.options.map((option) => option.key)
     const storedKey = row.leader === undefined ? stateOf(path)?.selected : undefined
     let key: string | undefined
@@ -2635,6 +2635,9 @@ function elaboratePass(
       // On a subgraph node that shows the choice whole, the default is the definition's pick.
       key = row.required ? row.default ?? keys[0] : shownWhole(scope) ? row.default : undefined
     }
+    if (row.leader !== undefined) scope = { ...scope,
+      countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope), value: key ?? null }] }
+    if (scope.countConditions !== undefined) countPathConditions[path] = scope.countConditions
     if (!startOfPlace) chosen.set(path, key ?? null)
     const inRun = !scope.ghost && !scope.dormant
     if (inRun && scope.kept === undefined) formulaDefaults.set(path, key ?? null)
@@ -3240,7 +3243,7 @@ function elaboratePass(
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
     ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
-    ...(Object.keys(countGroupConditions).length > 0 ? { countGroupConditions } : {}),
+    ...(Object.keys(countPathConditions).length > 0 ? { countPathConditions } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

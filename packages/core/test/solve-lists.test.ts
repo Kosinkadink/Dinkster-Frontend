@@ -338,13 +338,22 @@ describe('declared list counts', () => {
         member: [{ ...output('out', strings), listCount: 3 }],
       }, {
         kind: 'choice', id: 'pick', required: true, leader: '"yes" if size > 0 else "no"', shared: [],
-        options: [{ key: 'yes', rows: [{ ...output('out', strings), listCount: 5 }] }, { key: 'no', rows: [] }],
+        options: [{ key: 'yes', rows: [{ ...output('out', strings), listCount: 5 }, {
+          ...input('width', concrete('INT')), widget: { widgetType: 'INT', options: {}, default: 3 },
+        }, {
+          kind: 'group', id: 'vacant', grows: { count: '0' }, minMembers: 0, maxMembers: 8,
+          keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 },
+          member: [input('value', concrete('INT'))],
+        }] }, { key: 'no', rows: [] }],
       }, {
         kind: 'group', id: 'joined', grows: { count: 'size' },
         keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, minMembers: 0, maxMembers: 8,
         value: { ...input('value', strings),
           widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['a', 'b'] } },
-      }, { ...output('joinedOut', strings), listCount: { input: 'value', group: 'joined' } }] }
+      }, { ...output('joinedOut', strings), listCount: { input: 'value', group: 'joined' } },
+      { ...output('keyCount', strings), listCount: { formula: '3 if pick == "yes" else 0' } },
+      { ...output('fieldCount', strings), listCount: { formula: 'pick.width' } },
+      { ...output('emptyCount', strings), listCount: { formula: 'len(pick.vacant.value)' } }] }
       for (const authored of [false, true]) {
         const base = defOf({ nodes: { source: { type: 'Source' } } })
         const graph: GraphDef = { ...base, nodes: { ...base.nodes,
@@ -353,7 +362,8 @@ describe('declared list counts', () => {
         for (const held of [false, true]) {
           const solved = solveGraphTypes(graph, () => source, held
             ? { lookupAnswers: () => ({ state: 'ready', answer: 1 }) } : {})
-          for (const [port, count] of [['parts.part1.out', 3], ['pick.out', 5], ['joinedOut', 2]] as const) {
+          for (const [port, count] of [['parts.part1.out', 3], ['pick.out', 5], ['joinedOut', 2],
+            ['keyCount', 3], ['fieldCount', 3], ['emptyCount', 0]] as const) {
             expect.soft(solved.listCountFactOf(n('source'), 'output', port))
               .toEqual(authored || 'formula' in automatic ? { kind: 'known', count } : undefined)
           }
