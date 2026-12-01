@@ -293,6 +293,7 @@ export interface SceneNode {
     readonly depth: number
     readonly offsetX: number
     readonly offsetY: number
+    readonly padding?: { readonly x: number; readonly y: number }
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -2401,6 +2402,32 @@ export function buildScene(input: BuildSceneInput): Scene {
   return projectSubgraphFrames(input, result)
 }
 
+/** Grow edited frames around moving children without translating their other contents. */
+export function frameBoundsForMoves(
+  scene: Scene,
+  moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
+): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+  const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
+  const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
+  for (const frame of frames) {
+    if (moves.has(frame.id)) continue
+    const children = scene.nodes.filter((node) => node.source?.frameId === frame.id)
+    if (!children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
+    const padding = frame.frame!.padding!
+    const geometry = children.map((node) => {
+      const grown = bounds.get(node.id)
+      const move = moves.get(node.id)
+      return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.layout.width, height: node.layout.height }
+    })
+    const x = Math.min(frame.x, ...geometry.map((item) => item.x - padding.x))
+    const y = Math.min(frame.y, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight))
+    const right = Math.max(frame.x + frame.layout.width, ...geometry.map((item) => item.x + item.width + padding.x))
+    const bottom = Math.max(frame.y + frame.layout.height, ...geometry.map((item) => item.y + item.height + padding.y))
+    bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
+  }
+  return bounds
+}
+
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
   const open = scene.nodes.filter((node) => node.isSubgraph &&
@@ -2432,11 +2459,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const top = Math.min(0, ...geometry.map((item) => item.y))
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
-    const offsetX = node.x + pad - left
-    const offsetY = node.y + node.layout.headerHeight + pad - top
-    const minWidth = Math.max(node.layout.minWidth, right - left + pad * 2)
-    const minHeight = node.layout.headerHeight + bottom - top + pad * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+    const origin = view?.origin ?? { x: pad - left, y: node.layout.headerHeight + pad - top }
+    const offsetX = node.x + origin.x
+    const offsetY = node.y + origin.y
+    const minWidth = Math.max(node.layout.minWidth, origin.x + right + pad)
+    const minHeight = origin.y + bottom + pad
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
     const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
@@ -2455,7 +2483,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
     const frame: SceneNode = { ...node,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY },
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, padding: { x: pad, y: pad } },
       layout: { ...node.layout, width, height, minWidth, minHeight, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
           y: pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + pad, pin.y),

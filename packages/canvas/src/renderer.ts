@@ -29,6 +29,7 @@ import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPi
 import {
   boundaryFieldNode,
   boundarySceneId,
+  frameBoundsForMoves,
   GROUP_HEADER_HEIGHT,
   previewFoldedOf,
   REROUTE_RADIUS,
@@ -1209,6 +1210,7 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
+  private frameDragBounds: ReturnType<typeof frameBoundsForMoves> = new Map()
 
   /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
   setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
@@ -1305,6 +1307,13 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
+    const previousFrameBounds = this.frameDragBounds
+    this.frameDragBounds = frameBoundsForMoves(this.scene, overlay.dragOffsets ?? new Map())
+    if (previousFrameBounds.size > 0 || this.frameDragBounds.size > 0) {
+      this.overlay = overlay
+      this.invalidate()
+      return
+    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -3203,8 +3212,9 @@ export class CanvasRenderer {
     }
 
     // Frame sockets pass a wire through, rather than producing its value.
-    for (const node of scene.nodes) {
-      if (node.frame === undefined) continue
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame === undefined) continue
+      const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       ctx.save()
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
@@ -3214,7 +3224,7 @@ export class CanvasRenderer {
         const y = node.y + o.dy + pin.y
         ctx.beginPath()
         ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
-        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
         ctx.fill()
         ctx.strokeStyle = pinColorOf(t, pin.type)
         ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
@@ -3836,7 +3846,8 @@ export class CanvasRenderer {
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node) &&
+          !this.frameDragBounds.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
@@ -3856,6 +3867,15 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
+    const frameBounds = this.frameDragBounds.get(node.id)
+    if (frameBounds !== undefined) {
+      const dy = node.y - frameBounds.y
+      node = { ...node, x: frameBounds.x, y: frameBounds.y,
+        layout: { ...node.layout, width: frameBounds.width, height: frameBounds.height,
+          pins: node.layout.pins.map((pin) => ({ ...pin, y: pin.y + dy })),
+        },
+      }
+    }
     const fold = this.foldPaint.get(node.id)
     if (fold !== undefined) node = { ...node, layout: fold.layout }
     const lines = this.overlay.textBoxLines

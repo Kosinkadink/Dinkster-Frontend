@@ -551,6 +551,29 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.undo()).toBe(true)
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.links).toEqual({})
+  for (const [dx, dy] of [[-250, 0], [0, -160], [500, 0], [0, 350]]) {
+    const before = scene()
+    const moving = before.nodes.find((node) => node.source?.nodeId === 'inner')!
+    const stationary = before.nodes.find((node) => node.source?.nodeId === 'target')!
+    const frame = before.nodes.find((node) => node.id === 'first')!
+    expect(store.dispatch(commandForScene(before, { command: 'node.move', params: {
+      graphId: 'root', positions: { [moving.id]: { x: moving.x + dx!, y: moving.y + dy! } },
+    } })).ok).toBe(true)
+    const after = scene()
+    const moved = after.nodes.find((node) => node.id === moving.id)!
+    const still = after.nodes.find((node) => node.id === stationary.id)!
+    const grown = after.nodes.find((node) => node.id === 'first')!
+    expect({ x: moved.x, y: moved.y }).toEqual({ x: moving.x + dx!, y: moving.y + dy! })
+    expect({ x: still.x, y: still.y }).toEqual({ x: stationary.x, y: stationary.y })
+    expect(moved.x).toBeGreaterThanOrEqual(grown.x + grown.frame!.padding!.x)
+    expect(moved.y).toBeGreaterThanOrEqual(grown.y + grown.layout.headerHeight + grown.frame!.padding!.y)
+    expect(moved.x + moved.layout.width).toBeLessThanOrEqual(grown.x + grown.layout.width - grown.frame!.padding!.x)
+    expect(moved.y + moved.layout.height).toBeLessThanOrEqual(grown.y + grown.layout.height - grown.frame!.padding!.y)
+    expect(store.doc.view.graphs.root!.nodes.second!.position).toEqual({ x: 900, y: 200 })
+    expect(grown.layout.width >= frame.layout.width && grown.layout.height >= frame.layout.height).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(scene()).toEqual(before)
+  }
   harness.replaceScene(scene())
   harness.fire('pointerdown', child.x + 35, child.y + 10)
   harness.fire('pointermove', child.x + 66, child.y + 27)
@@ -686,6 +709,20 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   dropFrom(source, searchInner.x, searchInner.y + input.y)
   expect(searches).toHaveLength(count)
   expect(store.doc).toBe(before)
+  const beforeMove = scene()
+  const moving = beforeMove.nodes.find((node) => node.source?.nodeId === 'inner')!
+  expect(store.dispatch(commandForScene(beforeMove, { command: 'node.move', params: {
+    graphId: 'root', positions: { [moving.id]: { x: moving.x - 220, y: moving.y - 170 } },
+  } })).ok).toBe(true)
+  const moved = scene().nodes.find((node) => node.id === moving.id)!
+  expect({ x: moved.x, y: moved.y }).toEqual({ x: moving.x - 220, y: moving.y - 170 })
+  for (const id of ['source', 'sink']) {
+    const old = beforeMove.nodes.find((node) => node.id === id)!
+    const next = scene().nodes.find((node) => node.id === id)!
+    expect({ x: next.x, y: next.y }).toEqual({ x: old.x, y: old.y })
+  }
+  expect(store.undo()).toBe(true)
+  expect(scene()).toEqual(beforeMove)
 })
 
 describe('node resize geometry', () => {

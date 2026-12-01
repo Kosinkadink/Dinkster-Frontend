@@ -616,6 +616,7 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     c.bool(v['frame']['open'], `${path}.frame.open`)
     if (v['frame']['width'] !== undefined) c.num(v['frame']['width'], `${path}.frame.width`)
     if (v['frame']['height'] !== undefined) c.num(v['frame']['height'], `${path}.frame.height`)
+    if (v['frame']['origin'] !== undefined) checkVec2(c, v['frame']['origin'], `${path}.frame.origin`)
   }
   c.optBool(v['collapsed'], `${path}.collapsed`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {

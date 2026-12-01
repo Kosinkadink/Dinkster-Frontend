@@ -106,6 +106,7 @@ import {
   nodesInGroup,
   groupsInGroup,
   groupItemGeometry,
+  frameBoundsForMoves,
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
@@ -288,11 +289,15 @@ export function commandForScene(
   }
   if (typeof params.nodeId === 'string') {
     const source = sourceOf(params.nodeId)
-    if (source === undefined) return invocation
+    const frame = scene.nodes.find((node) => node.id === params.nodeId)?.frame
     const position = params.position
-    return { command, params: { ...params, graphId: source.graphId, nodeId: source.nodeId,
+    if (source === undefined && !(command === 'view.setNodeSize' && frame !== undefined)) return invocation
+    return { command, params: { ...params, graphId: source?.graphId ?? scene.graphId, nodeId: source?.nodeId ?? params.nodeId,
       ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
-        ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
+        ? { position: { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) },
+          ...(command === 'view.setNodeSize' && frame !== undefined
+            ? { origin: { x: frame.offsetX - position.x, y: frame.offsetY - position.y } } : {}),
+        } : {}),
     } }
   }
   if (Array.isArray(params.nodeIds)) {
@@ -329,7 +334,27 @@ export function commandForScene(
       group[localId] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
       graphs.set(graphId, group)
     }
-    const invocations = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))
+    const invocations: { command: string; params: JsonObject }[] = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))
+    if (command === 'node.move') {
+      const moves = new Map<string, { dx: number; dy: number }>()
+      for (const node of scene.nodes) {
+        const position = positions[node.id]
+        if (object(position) && typeof position.x === 'number' && typeof position.y === 'number')
+          moves.set(node.id, { dx: position.x - node.x, dy: position.y - node.y })
+      }
+      const grown = frameBoundsForMoves(scene, moves)
+      for (const [id, bounds] of grown) {
+        const node = scene.nodes.find((node) => node.id === id)!
+        const offsetX = node.source?.offsetX ?? 0
+        const offsetY = node.source?.offsetY ?? 0
+        invocations.push({ command: 'view.setNodeSize', params: {
+          graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? id,
+          position: { x: bounds.x - offsetX, y: bounds.y - offsetY },
+          size: { width: bounds.width, height: bounds.height },
+          origin: { x: node.frame!.offsetX - bounds.x, y: node.frame!.offsetY - bounds.y },
+        } })
+      }
+    }
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
   return invocation

@@ -1737,6 +1737,8 @@ const viewSetNodeSize: CommandDefinition = {
       return [err('params.invalid', 'view.setNodeSize: size must be {width,height} or null')]
     if (params.position !== undefined && !isVec2(params.position))
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
+    if (params.origin !== undefined && !isVec2(params.origin))
+      return [err('params.invalid', 'view.setNodeSize: origin must be {x,y}')]
     if (!viewNode) {
       // A semantic node can legally lack view state (the scene paints it at
       // a fallback position). A resize commit always carries the position it
@@ -1755,6 +1757,8 @@ const viewSetNodeSize: CommandDefinition = {
     if (viewNode.frame?.open === true) {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'width'], params.size.width)
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'height'], params.size.height)
+      if (params.origin !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'origin'], params.origin)
     } else {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'], {
         width: params.size.width,
