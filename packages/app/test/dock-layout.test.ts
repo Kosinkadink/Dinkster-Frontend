@@ -160,6 +160,31 @@ describe('placement legality', () => {
 
 describe('registry-derived default membership', () => {
 
+  it('prioritizes Runs and Problems by default without reordering saved tabs when a panel arrives', () => {
+    const panels = [
+      panel('node-help', 'rail', -30),
+      panel('runs', 'rail', 100),
+      panel('problems', 'rail', 200),
+      panel('pack-panel', 'rail', -100),
+    ]
+    const layout = new DockLayout(new SettingsRegistry(storage()), () => panels)
+    expect(layout.effective().zones.right.sections[0]).toEqual({
+      tabs: ['runs', 'problems', 'pack-panel', 'node-help'], activeTab: 'runs',
+    })
+    layout.dock('node-help', 'right', 0)
+    layout.dock('runs', 'right', 3)
+    layout.activate('right', 'pack-panel')
+    const saved = encodeDockState(layout.effective())
+    const restored = new DockLayout(new SettingsRegistry(storage(JSON.stringify({
+      v: 1, values: { [DOCK_LAYOUT_SETTING]: saved },
+    }))), () => panels)
+    expect(encodeDockState(restored.effective())).toBe(saved)
+    panels.push(panel('later-panel', 'rail', 500))
+    expect(restored.effective().zones.right.sections[0]).toEqual({
+      tabs: ['later-panel', 'node-help', 'problems', 'pack-panel', 'runs'], activeTab: 'pack-panel',
+    })
+  })
+
   it('appends unstored zone-default panels to their default zone in order', () => {
     const state = effectiveDockState(emptyDockState(), [
       panel('memory', 'rail', 20),

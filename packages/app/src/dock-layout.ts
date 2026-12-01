@@ -270,10 +270,14 @@ export const defaultZoneOf = (placement: PanelPlacement): DockZoneId | undefined
 /** Zones a fresh (never-persisted) layout opens once they gain tabs. */
 const OPEN_BY_DEFAULT: Readonly<Record<DockZoneId, boolean>> = { left: false, right: true, bottom: false }
 
+const RIGHT_DEFAULT_PRIORITY: Readonly<Record<string, number>> = { runs: -2, problems: -1, 'node-help': 1 }
+
 /**
  * Membership as the shell uses it: the stored state plus every registered
- * zone-default panel that is stored in no legal zone, appended to its
- * default zone's first section in `order`. A registered panel is removed
+ * zone-default panel that is stored in no legal zone, inserted into its
+ * default zone's first section in `order`. Right-zone defaults put Runs and
+ * Problems first and Help last; new tabs join before stored Help without
+ * reordering existing tabs. A registered panel is removed
  * from stored zones its descriptor no longer permits; an unregistered id
  * keeps its place so registration order never destroys persisted
  * membership. A fresh state (never persisted) opens zones per
@@ -312,7 +316,10 @@ export function effectiveDockState(
       : current.open
     if (extra.length === 0 && open === current.open) continue
     const first = current.sections[0]!
-    const tabs = extra.length === 0 ? first.tabs : [...first.tabs, ...extra]
+    if (zone === 'right') extra.sort((a, b) => (RIGHT_DEFAULT_PRIORITY[a] ?? 0) - (RIGHT_DEFAULT_PRIORITY[b] ?? 0))
+    const helpIndex = zone === 'right' ? first.tabs.indexOf('node-help') : -1
+    const insertAt = helpIndex < 0 ? first.tabs.length : helpIndex
+    const tabs = extra.length === 0 ? first.tabs : [...first.tabs.slice(0, insertAt), ...extra, ...first.tabs.slice(insertAt)]
     const sections = extra.length === 0
       ? current.sections
       : current.sections.map((section, index) =>
