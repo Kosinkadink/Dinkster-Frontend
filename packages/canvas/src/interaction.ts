@@ -287,6 +287,22 @@ export function commandForScene(
           moves.set(id, { dx: position.x - item.x, dy: position.y - item.y })
       }
     }
+    for (const items of [scene.nodes, scene.groups, scene.reroutes]) {
+      const sharedMoves = new Map<string, { dx: number; dy: number }>()
+      for (const item of items) {
+        const move = moves.get(item.id)
+        if (move !== undefined && item.source !== undefined) sharedMoves.set(JSON.stringify([
+          item.source.graphId, 'nodeId' in item.source ? item.source.nodeId : item.source.id,
+        ]), move)
+      }
+      for (const item of items) {
+        if (item.source === undefined) continue
+        const move = sharedMoves.get(JSON.stringify([
+          item.source.graphId, 'nodeId' in item.source ? item.source.nodeId : item.source.id,
+        ]))
+        if (move !== undefined) moves.set(item.id, move)
+      }
+    }
     const resized = typeof bounds.width === 'number' && typeof bounds.height === 'number'
       ? { ...scene, groups: scene.groups.map((item) => item.source?.graphId === source.graphId && item.source.id === source.id
         ? { ...item, width: bounds.width as number, height: bounds.height as number } : item) }
