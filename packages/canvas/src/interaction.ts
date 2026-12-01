@@ -542,7 +542,7 @@ interface WidgetTapEndpointJson extends JsonObject {
   readonly tap: string
 }
 
-type BoundaryEndpointJson = PortEndpointJson | WidgetTapEndpointJson
+type BoundaryEndpointJson = (PortEndpointJson | WidgetTapEndpointJson) & { readonly viaReroute?: string }
 
 /** Unknown catalog relations retain the solver's advisory compatibility. */
 const linkTypesCompatible = (scene: Scene, from: TypeExpr, to: TypeExpr, acceptsList = false): boolean => {
@@ -2776,7 +2776,24 @@ export class InteractionController {
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
+    if (direction === 'out') for (const reroute of scene.reroutes) {
+      if (this.rerouteOutputEndpoint(scene, reroute.id) !== undefined) keys.add(rerouteTargetKey(reroute.id))
+    }
     return keys
+  }
+
+  private rerouteOutputEndpoint(scene: Scene, reroute: string): BoundaryEndpointJson | undefined {
+    const visited = new Set<string>()
+    let id = reroute
+    while (!visited.has(id)) {
+      visited.add(id)
+      const from = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
+      if (from?.kind === 'port') return { node: from.node, port: from.port, viaReroute: reroute }
+      if (from?.kind === 'widgetTap') return { node: from.node, tap: from.input, viaReroute: reroute }
+      if (from?.kind !== 'reroute') return undefined
+      id = from.reroute
+    }
+    return undefined
   }
 
   /**
@@ -2895,7 +2912,9 @@ export class InteractionController {
       anchorType,
       ...(reroute.typeName ? { anchorTypeName: reroute.typeName } : {}),
       fromReroute: reroute.id,
-      dropTargets: this.compatibleTargets(scene, anchorType, 'in', '', reroute.id),
+      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined
+        ? this.compatibleTargets(scene, anchorType, 'in', '', reroute.id)
+        : this.withBoundaryTargets(scene, this.compatibleTargets(scene, anchorType, 'in', '', reroute.id), anchorType, 'in'),
       moved: false,
     }
   }
@@ -4480,8 +4499,8 @@ export class InteractionController {
       a.node === b.node && a.port === b.port
     const endParams = (end: BoundaryEndpointJson): JsonObject =>
       'tap' in end
-        ? { node: end.node, tap: end.tap }
-        : { node: end.node, port: end.port }
+        ? { node: end.node, tap: end.tap, ...(end.viaReroute !== undefined ? { viaReroute: end.viaReroute } : {}) }
+        : { node: end.node, port: end.port, ...(end.viaReroute !== undefined ? { viaReroute: end.viaReroute } : {}) }
 
     // Shift fan-out move: a legal drop re-sources every grabbed link in one
     // link.rewireSource transaction. A committed empty-canvas drop disconnects
@@ -4676,10 +4695,11 @@ export class InteractionController {
     // Fresh drag FROM a boundary pseudo-node pin: exposure edits on drop.
     if (g.boundarySource !== undefined) {
       const bs = g.boundarySource
-      if ((pinLegal && hit.direction === g.seeking) || (bs.side === 'outputs' && tapLegal)) {
-        const end: BoundaryEndpointJson = tapLegal
+      const rerouteEnd = bs.side === 'outputs' && rerouteLegal ? this.rerouteOutputEndpoint(scene, hit.reroute.id) : undefined
+      const end: BoundaryEndpointJson | undefined = rerouteEnd ?? (bs.side === 'outputs' && tapLegal
           ? { node: hit.node.id, tap: hit.input }
-          : pinEndpoint(hit.node.id, hit.pin)
+          : pinLegal ? pinEndpoint(hit.node.id, hit.pin) : undefined)
+      if (end !== undefined) {
         const op: CommandInvocation =
           bs.side === 'inputs'
             ? bs.item === undefined
@@ -4715,8 +4735,9 @@ export class InteractionController {
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
         this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
-      } else if (hit.bnode.side === 'outputs' && g.seeking === 'in' && (g.fromPort !== undefined || g.fromTap !== undefined)) {
-        const source = g.fromPort ?? g.fromTap!
+      } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
+        const source = g.fromPort ?? g.fromTap ?? (g.fromReroute === undefined ? undefined : this.rerouteOutputEndpoint(scene, g.fromReroute))
+        if (source === undefined) return
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source) } } as CommandInvocation)

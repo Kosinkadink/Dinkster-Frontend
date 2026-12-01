@@ -1258,6 +1258,11 @@ function compileImpl(
         return undefined
       }
       if (item.binds.kind === 'unbound') return undefined
+      if (item.binds.viaReroute !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path: [...path, node.id], defId: childId, endpoint: { reroute: item.binds.viaReroute } } }
+      }
       if (item.binds.kind === 'widgetTap') {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined

@@ -353,7 +353,7 @@ export interface PortBoundaryBinding {
   readonly node: NodeId
   readonly port: PortId
   readonly tap?: never
-  /** Input-only junction attachment; node/port remains the schema authority. */
+  /** Retained junction attachment; node/port names its schema authority. */
   readonly viaReroute?: RerouteId
 }
 
@@ -370,7 +370,7 @@ export interface WidgetTapBoundaryBinding {
   readonly node: NodeId
   readonly tap: PortId
   readonly port?: never
-  readonly viaReroute?: never
+  readonly viaReroute?: RerouteId
 }
 
 /** An authored interface slot with no endpoint inside the definition. */
@@ -667,7 +667,7 @@ const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
     ? [binding.kind, binding.type as unknown as Json]
     : binding.kind === 'widgetTap'
-    ? [binding.kind, binding.node, binding.tap]
+    ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [
         binding.kind,
         binding.node,

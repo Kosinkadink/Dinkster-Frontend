@@ -2186,7 +2186,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
       if (binds.kind === 'unbound') return undefined
       if (binds.viaReroute !== undefined) {
-        const reroute = direction === 'in' ? rerouteById.get(binds.viaReroute) : undefined
+        const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
       const node = byId.get(binds.node)
