@@ -6,6 +6,7 @@ import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
+import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
 import { buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
@@ -109,6 +110,12 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
+    multiCombo={<ExposedMultiChoiceField app={props.app} row={props.row} backend={props.backend} labelId={labelId}
+      captureCurrent={() => {
+        const backend = props.backend
+        const row = props.row
+        return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
+      }} onCommit={commit} />}
     asset={<ExposedAssetField row={props.row} backend={props.backend} labelId={labelId}
       captureCurrent={() => {
         const backend = props.backend
@@ -254,7 +261,7 @@ export function BoardCard(props: {
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const supported = (row: LiveRow) => row.spec !== undefined &&
-    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'ASSET'].includes(row.spec.widgetType)
+    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType)
   const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))

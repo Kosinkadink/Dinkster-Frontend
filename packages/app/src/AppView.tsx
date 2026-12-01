@@ -42,6 +42,7 @@ import {
   inputsOf,
   isCanonicalUnsafeInteger,
   isAssetWidgetInput,
+  isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
@@ -80,6 +81,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
+import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -321,7 +323,7 @@ function AppViewColorPicker(props: {
 }
 
 function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'COMBO'
+  return isComboWidgetInput(row.item.spec)
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
@@ -359,6 +361,7 @@ export function ExposedParameterInput(props: {
   readonly onError: (message: string | undefined) => void
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
+  readonly multiCombo?: JSX.Element
   readonly video?: JSX.Element
   readonly asset?: JSX.Element
 }) {
@@ -408,6 +411,7 @@ export function ExposedParameterInput(props: {
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
+    <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
     <Match when={isVideoParameter(props.row)}>{props.video}</Match>
     <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
@@ -1395,7 +1399,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })
   }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT', 'ASSET'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
     parameterValueEditable(row) &&
@@ -1904,6 +1908,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         onCommit={(value, current) => commit(liveRow(), value, current)}
         onError={(error) => setError(liveRow().entry, error)} onDraftActive={inlineDraftActive}
         combo={<ComboControl row={liveRow()} problemId={optionProblem() === undefined ? undefined : optionProblemId} />}
+        multiCombo={<ExposedMultiChoiceField app={props.app} row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+          captureCurrent={() => {
+            const tab = activeTab()!
+            const store = tab.store
+            const registry = props.app.registryForTab(tab)
+            const owner = commitOwner
+            return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
+          }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
         asset={<AssetControl />}
         video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
           onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
