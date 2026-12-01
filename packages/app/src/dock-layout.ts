@@ -330,7 +330,7 @@ export function effectiveDockState(
 }
 
 export const encodeDockState = (state: PanelDockState): string =>
-  JSON.stringify({ v: 2, zones: state.zones })
+  JSON.stringify({ v: 3, zones: state.zones })
 
 const decodeSectionTabs = (value: unknown, claimed: Set<string>): readonly string[] | undefined => {
   if (!Array.isArray(value)) return undefined
@@ -355,20 +355,7 @@ const decodeSection = (value: unknown, claimed: Set<string>): DockSectionState |
   return { tabs, activeTab }
 }
 
-const decodeZoneV1 = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
-  if (value === null || typeof value !== 'object') return undefined
-  const row = value as Record<string, unknown>
-  if (typeof row['open'] !== 'boolean') return undefined
-  const section = decodeSection(value, claimed)
-  if (section === undefined) return undefined
-  return {
-    sections: [section],
-    split: DEFAULT_ZONE_SPLIT,
-    open: row['open'] && section.tabs.length > 0,
-  }
-}
-
-const decodeZoneV2 = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
+const decodeZone = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
   if (value === null || typeof value !== 'object') return undefined
   const row = value as Record<string, unknown>
   if (typeof row['open'] !== 'boolean') return undefined
@@ -394,8 +381,8 @@ const decodeZoneV2 = (value: unknown, claimed: Set<string>): DockZoneState | und
 
 /**
  * Read-boundary decode (FR11): anything structurally wrong yields undefined
- * so the caller falls back. Accepts the current v2 envelope and the
- * pre-section v1 envelope, which loads as one section per zone. Duplicate
+ * so the caller falls back. Only v3 layouts retain user arrangements;
+ * older layouts fall back to the Runs-first defaults. Duplicate
  * ids keep their first spot; the active-tab, lone-empty-section, and
  * empty-zone-closed invariants are restored; the split clamps.
  */
@@ -409,15 +396,14 @@ export function decodeDockState(raw: string): PanelDockState | undefined {
   }
   if (parsed === null || typeof parsed !== 'object') return undefined
   const envelope = parsed as Record<string, unknown>
-  const version = envelope['v']
-  if (version !== 1 && version !== 2) return undefined
+  if (envelope['v'] !== 3) return undefined
   const zonesRaw = envelope['zones']
   if (zonesRaw === null || typeof zonesRaw !== 'object') return undefined
   const zones = {} as Record<DockZoneId, DockZoneState>
   const claimed = new Set<string>()
   for (const zone of DOCK_ZONE_IDS) {
     const value = (zonesRaw as Record<string, unknown>)[zone]
-    const decoded = version === 1 ? decodeZoneV1(value, claimed) : decodeZoneV2(value, claimed)
+    const decoded = decodeZone(value, claimed)
     if (decoded === undefined) return undefined
     zones[zone] = decoded
   }
