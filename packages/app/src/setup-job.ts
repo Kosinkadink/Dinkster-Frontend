@@ -34,7 +34,7 @@ export interface SetupPlan {
   readonly buildDetails?: {
     readonly python: string
     readonly pytorch: string
-    readonly cuda: string | null
+    readonly graphicsLibrary: { readonly name: string; readonly version: string } | null
     readonly dinkster: string
   } | null
   readonly detectedCards: readonly {
