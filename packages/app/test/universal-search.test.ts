@@ -218,6 +218,12 @@ describe('universal search model', () => {
     const row = query()[0]!
     expect(row.detail).toBe('Not installed')
     expect(row.preview?.fields?.[0]?.value).toContain('Image Tools')
+    const packQuery = (text: string) => app.searchRegistry.list().find((provider) => provider.id === 'core.nodes')!.query(text, { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(packQuery('Image Tools').map((item) => item.id)).toEqual([schema.type])
+    app.searchCatalog.set([{ schema, pack: { ...pack, displayName: 'Canvas Helpers' } }])
+    expect(packQuery('Canvas Helpers').map((item) => item.id)).toEqual([schema.type])
+    expect(packQuery('Image Tools')).toEqual([])
+    app.searchCatalog.set([{ schema, pack }])
     expect(backend.registry.get()!.resolve(schema.type)).toBeUndefined()
     expect(runSearchAction(app, row.action)).toBe(true)
     expect(app.nodeInstallRequest.get()?.pack.name).toBe('image-tools')
