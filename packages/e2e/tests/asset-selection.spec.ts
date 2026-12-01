@@ -218,7 +218,8 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await page.screenshot({ path: testInfo.outputPath(`storage-failed-${width}.png`) })
     storageFails = false
     await editor.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
+    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
     await expect(editor.getByRole('alert')).toHaveCount(0)
     mountsFail = true
@@ -242,7 +243,8 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     const beforeReconnect = mountRequests
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).connect())
     await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('No folders to browse')
-    await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
+    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     expect(mountRequests).toBeGreaterThan(beforeReconnect)
     listedMount = true
     entriesFail = true
