@@ -2055,7 +2055,8 @@ export class CanvasRenderer {
   sceneWithBodyRegions(scene: Scene, previews: PreviewMap = this.previews, outputTexts: OutputTextMap = this.outputTexts): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
-    const nodes = scene.nodes.map((node) => {
+    let nodes = scene.nodes.map((node) => {
+      if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
@@ -2114,25 +2115,43 @@ export class CanvasRenderer {
       }
       return baseLayout === node.layout ? node : { ...node, layout: baseLayout }
     })
+    for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
+      const children = nodes.filter((node) => node.source?.frameId === frame.id)
+      const padding = frame.frame!.padding!
+      const width = Math.max(frame.layout.width, ...children.map((child) => child.x + child.layout.width + padding.x - frame.x))
+      const height = Math.max(frame.layout.height, ...children.map((child) => child.y + child.layout.height + (padding.bottom ?? padding.y) - frame.y))
+      const dx = width - frame.layout.width
+      nodes = nodes.map((node) => node.id !== frame.id ? node : { ...node, layout: { ...node.layout, width, height,
+        pins: node.layout.pins.map((pin) => pin.repeatControl === 'round' || pin.direction !== 'out' && pin.repeatControl !== 'until' ? pin : { ...pin,
+          ...(pin.x === undefined ? {} : { x: pin.x + dx }),
+          ...(pin.innerX === undefined ? {} : { innerX: pin.innerX + dx }),
+        }),
+        rows: node.layout.rows.map((row) => row.kind === 'widget' && row.repeatPin?.side === 'out' ? { ...row, inset: row.inset + dx } : row),
+      } })
+    }
     const byId = new Map(nodes.map((node) => [node.id, node]))
     const anchor = (
       end: SceneLinkEnd,
       direction: 'in' | 'out',
       fallback: { x: number; y: number },
+      frameId?: string,
     ): { x: number; y: number } => {
       if (end.kind !== 'port' && end.kind !== 'widgetTap') return fallback
       const node = byId.get(end.node)
+      const pinDirection = node?.frame !== undefined && node.id === frameId ? direction === 'out' ? 'in' : 'out' : direction
       const pin = end.kind === 'widgetTap'
         ? node?.layout.pins.find((candidate) => candidate.widgetTap === true && candidate.address.port === end.input)
         : node?.layout.pins.find((candidate) =>
-            candidate.direction === direction && candidate.portId === end.port && candidate.widgetTap !== true,
+            (candidate.direction === pinDirection || candidate.repeatControl !== undefined && candidate.direction === direction) &&
+            candidate.portId === end.port && candidate.widgetTap !== true,
           )
       if (node === undefined || pin === undefined) return fallback
-      return { x: direction === 'out' ? node.x + node.layout.width : node.x, y: node.y + pin.y }
+      const x = node.id === frameId ? pin.innerX ?? pin.x : pin.x
+      return { x: node.x + (x ?? (direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
     }
     const links = scene.links.map((link) => {
-      const from = anchor(link.from, 'out', { x: link.x1, y: link.y1 })
-      const to = anchor(link.to, 'in', { x: link.x2, y: link.y2 })
+      const from = anchor(link.from, 'out', { x: link.x1, y: link.y1 }, link.source?.frameId)
+      const to = anchor(link.to, 'in', { x: link.x2, y: link.y2 }, link.source?.frameId)
       return { ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y }
     })
     const netStubs = scene.netStubs.map((stub) => {
