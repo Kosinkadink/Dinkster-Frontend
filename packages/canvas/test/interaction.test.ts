@@ -852,6 +852,44 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const outwardUndone = outward.doc
   expect(moveFanout('missing').ok).toBe(false)
   expect(outward.doc).toEqual(outwardUndone)
+  const routed = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
+    leaf: { ...document.graphs.leaf!, reroutes: { first: { id: 'first' }, last: { id: 'last' } }, links: {
+      feed: { id: 'feed', from: { node: 'inner', port: 'out' }, to: { reroute: 'first' } },
+      bend: { id: 'bend', from: { reroute: 'first' }, to: { reroute: 'last' } },
+    } },
+  }, view: { graphs: { ...document.view.graphs, leaf: { ...document.view.graphs.leaf!, reroutes: {
+    first: { position: { x: 250, y: 65 } }, last: { position: { x: 340, y: 115 } },
+  } } } } }).document!, coreCommandRegistry())
+  const routedBefore = routed.doc
+  const routedScene = () => buildScene({ document: routed.doc, graphId: 'root', resolve: documentResolver(routed.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const routedHarness = interactionHarness(routedScene(), {
+    dispatch: (invocation) => routed.dispatch(commandForScene(routedScene(), invocation, routed.doc)),
+  })
+  const last = routedScene().reroutes.find((dot) => dot.source?.id === 'last')!
+  const routedSink = routedScene().nodes.find((node) => node.id === 'sink')!
+  const routedInput = routedSink.layout.pins.find((pin) => pin.direction === 'in')!
+  routedHarness.fire('pointerdown', last.x, last.y, { altKey: true })
+  routedHarness.fire('pointermove', routedSink.x, routedSink.y + routedInput.y)
+  routedHarness.fire('pointerup', routedSink.x, routedSink.y + routedInput.y)
+  expect(boundaryItems(routed.doc.graphs.leaf!.boundary, 'outputs').map((item) => item.binds)).toEqual([
+    { kind: 'port', node: 'inner', port: 'out', viaReroute: 'last' },
+  ])
+  expect(Object.values(routed.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'frame', port: 'out' }, to: { node: 'sink', port: 'amount' } },
+  ])
+  expect(routed.doc.graphs.leaf!.links).toEqual(routedBefore.graphs.leaf!.links)
+  expect(routedScene().links.some((link) => link.boundary && link.from.kind === 'reroute' && link.from.reroute === last.id)).toBe(true)
+  const savedRoute = loadDocument(JSON.parse(JSON.stringify(routed.doc))).document!
+  expect(savedRoute).toEqual(routed.doc)
+  const enteredRoute = buildScene({ document: savedRoute, graphId: 'leaf', resolve: documentResolver(savedRoute, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  expect(enteredRoute.links.some((link) => link.boundary && link.from.kind === 'reroute' && link.from.reroute === 'last')).toBe(true)
+  expect(routed.undo()).toBe(true)
+  expect(routed.doc.graphs.leaf).toEqual(routedBefore.graphs.leaf)
+  expect(routed.doc.graphs.body).toEqual(routedBefore.graphs.body)
+  expect(routed.doc.graphs.root!.links).toEqual({})
+  routedHarness.controller.dispose()
   const searches: LinkDropContext[] = []
   const searchScene = scene()
   const searchHarness = interactionHarness(searchScene, { onLinkDropOnEmpty: (drop) => searches.push(drop) })
