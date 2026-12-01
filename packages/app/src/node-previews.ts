@@ -968,7 +968,7 @@ export function createPreviewLoader(deps: {
             signal?.throwIfAborted()
             const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
               if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
-              return response.arrayBuffer()
+              return response.blob()
             })
             signal?.throwIfAborted()
             const src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))

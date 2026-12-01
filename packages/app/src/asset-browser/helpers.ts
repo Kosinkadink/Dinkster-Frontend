@@ -8,6 +8,8 @@ import { formatByteSize } from '@dinkster/core'
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
 
+export const missingAssetText = (name: string, backend: string): string => `${name} is missing on ${backend}.`
+
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
   return item.kind === undefined || item.kind.startsWith('media/')

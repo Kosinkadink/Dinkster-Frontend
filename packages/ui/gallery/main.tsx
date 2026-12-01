@@ -53,6 +53,7 @@ import {
   ProductQrCode,
   ProductResourceUsage,
   ProductButton,
+  ProductAssetField,
   ProductByteSizeInput,
   ProductCheckbox,
   ProductColorInput,
@@ -937,6 +938,21 @@ function Gallery() {
                   {(attributes) => (
                     <ProductSelect {...attributes} disabled options={[{ value: 'read', label: 'Read only' }]} />
                   )}
+                </ProductField>
+                <ProductField label="Picture">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" name="Landscape.png" thumbnail="/templates/diner.jpg" />}
+                </ProductField>
+                <ProductField label="Empty picture">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" />}
+                </ProductField>
+                <ProductField label="Long picture name">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" name="A landscape overlooking the coast with mountains in the distance at sunrise.png" />}
+                </ProductField>
+                <ProductField label="Video">
+                  {(attributes) => <ProductAssetField {...attributes} kind="video" placeholder="Choose video" name="Coast.mp4" thumbnail="/templates/diner.jpg" />}
+                </ProductField>
+                <ProductField label="Sound">
+                  {(attributes) => <ProductAssetField {...attributes} kind="audio" placeholder="Choose audio" name="Waves.flac" />}
                 </ProductField>
                 <ProductLink href="#dropdowns">All dropdown states</ProductLink>
               </Section>

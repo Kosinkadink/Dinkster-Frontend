@@ -14,7 +14,7 @@ import {
 import { comboOptions } from '../app-view-rows.js'
 import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
-import { createComboImplementation } from './ComboEditorImplementation.js'
+import { createComboImplementation, createRemoteCombo } from './ComboEditorImplementation.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -40,18 +40,18 @@ export type RowListLookupFailure = 'failed' | 'timeout' | 'wrong-shape' | 'offli
 
 /** A few words on the status line; the author's details go to the doctor. */
 const FAILURE_TEXT: Readonly<Record<RowListLookupFailure, string>> = {
-  failed: 'Could not load options',
-  timeout: 'Timed out',
-  'wrong-shape': 'Could not load options',
-  offline: 'Backend not connected',
+  failed: 'choiceList.loadFailed',
+  timeout: 'choiceList.timedOut',
+  'wrong-shape': 'choiceList.loadFailed',
+  offline: 'choiceList.offline',
 }
 
 /** One sentence per failure for the side part's problem line. */
 const FAILURE_REASON: Readonly<Record<RowListLookupFailure, string>> = {
-  failed: 'The pack could not provide this list.',
-  timeout: 'The pack took too long to answer.',
-  'wrong-shape': 'The pack answered with something other than a list.',
-  offline: 'The backend is not connected.',
+  failed: 'choiceList.packFailed',
+  timeout: 'choiceList.packTimedOut',
+  'wrong-shape': 'choiceList.wrongShape',
+  offline: 'choiceList.backendOffline',
 }
 
 export interface RowListLookup {
@@ -116,7 +116,17 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   // A press's Pick brings its list's state with it; Try again asks the
   // press's lookup again, which opens the list anew with its answer.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
-  const lookup: RowListLookup | undefined = lookupProvider?.(props) ?? (pickList === undefined ? undefined : {
+  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props)
+  const lookup: RowListLookup | undefined = (remote === undefined ? undefined : {
+    state: (): RowListLookupState => {
+      const state = remote.remote()
+      if (state === undefined) return { kind: 'unavailable', reason: 'offline', refreshing: false }
+      if (state.state === 'loading') return { kind: 'loading' }
+      if (state.state === 'unavailable') return { kind: 'unavailable', reason: 'failed', refreshing: false }
+      return { kind: state.state, options: state.options, refreshing: state.refreshing }
+    },
+    refresh: () => remote.load(true),
+  }) ?? lookupProvider?.(props) ?? (pickList === undefined ? undefined : {
     state: () => pickList.state === 'failed'
       ? { kind: 'unavailable', reason: 'failed', refreshing: false }
       : pickList.state === 'paused' ? { kind: 'paused', options: declared } : { kind: 'stale', options: declared, refreshing: false },
@@ -197,7 +207,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
   const listed = createMemo<readonly CanvasListOption[]>(() => {
     const all: CanvasListOption[] = []
-    if (back()) all.push({ key: 'back', label: 'Back to parent folder', kind: 'back' })
+    if (back()) all.push({ key: 'back', label: message('choiceList.parent'), kind: 'back' })
     const searching = query().trim() !== ''
     entries().forEach((entry, index) => {
       if (entry.kind === 'folder') {
@@ -254,38 +264,39 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const actions = createMemo<CanvasListAction[]>(() => {
     const list: CanvasListAction[] = []
     if (query().trim() !== '' && entries().length === 0 && options().length > 0)
-      list.push({ id: 'clear', label: 'Clear filter', onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
+      list.push({ id: 'clear', label: message('choiceList.clearFilter'), onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
     const state = lookupState()
     // After a failure, Try again stands where Refresh stood.
     const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
-    if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain)
-      list.push({ id: 'refresh', label: 'Refresh', disabled: refreshing(), onClick: () => lookup.refresh() })
-    if (editable) list.push({ id: 'edit', label: 'Edit options', onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
+    if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
+      (remote === undefined || spec.remote?.refreshButton === true && !refreshing()))
+      list.push({ id: 'refresh', label: message('choiceList.refresh'), disabled: refreshing(), onClick: () => lookup.refresh() })
+    if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
     return list
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
-    if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: `Storing ${picked()}` }
+    if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: message('choiceList.storing', { value: picked()! }) }
     if (mount) return mountFailed()
       ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), onClick: loadMounts } }
       : mountSettings() === undefined ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
-    const tryAgain = { id: 'retry', label: 'Try again', disabled: refreshing(), onClick: () => lookup.refresh() }
+    const tryAgain = { id: 'retry', label: message('common.tryAgain'), disabled: refreshing(), onClick: () => lookup.refresh() }
     switch (state.kind) {
-      case 'waiting': return { tone: 'notice', text: state.check === true ? `Checking ${state.input}` : `Waiting for ${state.input}` }
-      case 'loading': return { tone: 'busy', text: 'Loading options' }
-      case 'off': return { tone: 'notice', text: 'Not loaded in preview' }
-      case 'paused': return { tone: 'notice', text: 'Paused' }
-      case 'unavailable': return state.refreshing ? { tone: 'busy', text: 'Loading options' } : { tone: 'error', text: FAILURE_TEXT[state.reason], action: tryAgain }
-      case 'stale': return state.refreshing ? { tone: 'busy', text: 'Refreshing options' } : { tone: 'warning', text: 'Could not refresh', action: tryAgain }
-      case 'ready': return state.refreshing ? { tone: 'busy', text: 'Refreshing options' } : undefined
+      case 'waiting': return { tone: 'notice', text: message(state.check === true ? 'choiceList.checking' : 'choiceList.waiting', { input: state.input }) }
+      case 'loading': return { tone: 'busy', text: message('choiceList.loading') }
+      case 'off': return { tone: 'notice', text: message('choiceList.preview') }
+      case 'paused': return { tone: 'notice', text: message('choiceList.paused') }
+      case 'unavailable': return state.refreshing ? { tone: 'busy', text: message('choiceList.loading') } : { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
+      case 'stale': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : { tone: 'warning', text: message('choiceList.refreshFailed'), action: tryAgain }
+      case 'ready': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : undefined
     }
   })
   const empty = (): string | undefined => {
     if (mount && mountSettings() === undefined) return undefined
     const state = lookupState()
     if (state !== undefined && state.kind !== 'ready' && state.kind !== 'stale' && state.kind !== 'paused') return undefined
-    return options().length === 0 ? 'No options available' : 'No matching options'
+    return message(options().length === 0 ? 'choiceList.empty' : 'choiceList.noMatch')
   }
 
   // The declared default, stored by its link even when the current options
@@ -404,11 +415,11 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
 
   const side = createMemo(() => {
     const facts = [
-      ...(cut() === undefined ? [] : [{ key: 'highlighted', value: cut()!.label }]),
-      ...(cut()?.detail === undefined ? [] : [{ key: 'detail', value: cut()!.detail! }]),
-      ...(missing() ? [{ key: 'saved', value: String(stored) }] : []),
+      ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label }]),
+      ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail! }]),
+      ...(missing() ? [{ key: message('choiceList.saved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
-        key: 'default',
+        key: message('choiceList.default'),
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
             {formatWidgetValue(defaultValue, spec)}
@@ -418,8 +429,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     ]
     const state = lookupState()
     const problem = props.commitError()
-      ?? (state?.kind === 'unavailable' && !state.refreshing ? FAILURE_REASON[state.reason] : undefined)
-      ?? (missing() ? 'Not in the current list. Kept until you choose another.' : undefined)
+      ?? (remote !== undefined && (state?.kind === 'loading' || state?.kind === 'unavailable') ? host.app.engineOffReason(ed.tab, message) : undefined)
+      ?? (state?.kind === 'unavailable' && !state.refreshing ? message(FAILURE_REASON[state.reason]) : undefined)
+      ?? (missing() ? message('choiceList.kept') : undefined)
     // A field with nothing to say beside it has no side part.
     if (facts.length === 0 && problem === undefined && inRow.help === undefined) return undefined
     return (
@@ -491,6 +503,11 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
             queueMicrotask(() => element.focus())
           }}
           inputLabel={ed.label}
+          listLabel={message('choiceList.options', { label: ed.label })}
+          savedLabel={message('choiceList.saved')}
+          earlierLabel={(count) => message('choiceList.earlier', { count })}
+          moreLabel={(count) => message('choiceList.more', { count })}
+          placeholder={message('choiceList.filter')}
           options={shown()}
           {...(highlight() === undefined || zone().kind !== 'list' ? {} : { highlight: highlight()! - window().start })}
           onHighlight={(index) => { setZone({ kind: 'list' }); setHighlight(index + window().start) }}

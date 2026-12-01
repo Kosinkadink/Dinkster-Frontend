@@ -130,7 +130,7 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
  */
 export async function inspectRun(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')
-  const fold = row.locator('details.runs-details')
+  const fold = row.locator('details[data-surface="runs"]')
   // A running or queued row shows its outputs once its name is pressed.
   if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
   // A chosen run whose menu sits on its title line can have no box of its own, so presence is the check.

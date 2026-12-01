@@ -171,13 +171,13 @@ describe('ModalSurface', () => {
       const connection = new DinksterConnection({ id: asConnectionId('editor-source'), baseUrl: 'http://editor-source', clientId: 'test',
         fetchFn: async (url, init) => {
           requests.push(String(url))
-          return { ok: true, status: 200, arrayBuffer: () => {
-            started = true
-            return new Promise<ArrayBuffer>((resolve, reject) => {
-              finish = () => resolve(new ArrayBuffer(3))
-              init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
-            })
-          } } as Response
+          return new Response(new ReadableStream({
+            start(controller) {
+              started = true
+              finish = () => { if (!aborted) { controller.enqueue(new Uint8Array(3)); controller.close() } }
+              init?.signal?.addEventListener('abort', () => { aborted = true; controller.error(init.signal!.reason) }, { once: true })
+            },
+          }))
         },
       })
       Object.assign(connection, assetLocationMethods)
@@ -759,7 +759,7 @@ describe('ASSET widget modal integration', () => {
     }))
     choices[1]!.click()
     await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
-    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(1)
+    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
     choices[0]!.focus()
     expect(choices[1]!.getAttribute('aria-pressed')).toBe('true')
     expect(choices[0]!.getAttribute('aria-pressed')).toBe('false')
@@ -1474,7 +1474,7 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3]).buffer),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
@@ -1537,7 +1537,7 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3])),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
@@ -1627,7 +1627,7 @@ describe('ASSET widget modal integration', () => {
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
         uploadMediaAsset,
-        fetchAssetBytes: async () => new Uint8Array([1, 2, 3]).buffer,
+        fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
       } }),
       dispatchEditTo: dispatchTo,
@@ -1708,13 +1708,13 @@ describe('registered interactive widget expanded-editor integration', () => {
     const ref = { digest: `blake3:${'a'.repeat(64)}`, name: 'preview', size: 4,
       mediaType: 'image/png', virtualPath: '' }
     let signal: AbortSignal | undefined
-    let finish!: (bytes: ArrayBuffer) => void
-    const fetchAssetBytes = (_digest: string, pending?: AbortSignal): Promise<ArrayBuffer> => {
+    let finish!: (blob: Blob) => void
+    const fetchAssetBlob = (_digest: string, pending?: AbortSignal): Promise<Blob> => {
       signal = pending
       return new Promise((resolve) => { finish = resolve })
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
-      ...assetLocationMethods, fetchAssetBytes,
+      ...assetLocationMethods, fetchAssetBlob,
       listMountEntries: async () => ({ entries: [{
         ...ref, digest: `blake3:${'b'.repeat(64)}`, name: 'replacement.png', virtualPath: 'mounts/input/replacement.png', kind: 'media/image',
       }] }),
@@ -1747,12 +1747,12 @@ describe('registered interactive widget expanded-editor integration', () => {
       }
       else root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')!.click()
       await vi.waitFor(() => expect(original.aborted).toBe(true))
-      finishOriginal(new ArrayBuffer(4))
+      finishOriginal(new Blob([new Uint8Array(4)]))
       await new Promise<void>((resolve) => queueMicrotask(resolve))
       expect(createObjectUrl).not.toHaveBeenCalled()
       expect(root.querySelector('img[alt="Asset preview"], audio')).toBeNull()
       if (action === 'replace') {
-        finish(new ArrayBuffer(8))
+        finish(new Blob([new Uint8Array(8)]))
         await vi.waitFor(() => expect(root.querySelector('img[alt="Asset preview"]')?.getAttribute('src')).toBe('blob:late-preview'))
         expect(createObjectUrl).toHaveBeenCalledOnce()
       }

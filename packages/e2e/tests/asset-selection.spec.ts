@@ -68,7 +68,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   fail = true
   await open()
   await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Try again')
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')
   expect(await value()).toBe('datasets/portraits')
@@ -131,7 +131,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
   await open()
   await expect.poll(() => closedStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   expect(await value()).toEqual(asset)
   mode = 'ready'
@@ -153,7 +153,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   mode = 'stale'
   await open()
   await expect.poll(() => staleStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   mode = 'new'
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -169,4 +169,70 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await page.locator('[data-entry="new-epoch.vae"]').click()
   await page.getByRole('button', { name: 'Use selection', exact: true }).click()
   expect(await value()).toBe('new-epoch.vae')
+})
+
+test('picker location failures leave retry and clear actions readable and usable', async ({ page }, testInfo) => {
+  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'selected.png', size: 42, mediaType: 'image/png', virtualPath: 'mounts/pictures/selected.png' }
+  let locationRequests = 0
+  await page.route(/\/api\//, (route) => {
+    if (route.request().url().includes('/locations')) locationRequests++
+    return route.fulfill({ status: 503 })
+  })
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'picker-error-actions', schemaWire: 2 },
+    nodes: { Picture: { schemaVersion: 2, displayName: 'Picture', body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'] } },
+    ] } },
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async (asset) => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'picker-error-actions', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { picture: { id: 'picture', type: 'Picture', values: { image: asset } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { picture: { position: { x: 100, y: 100 } } } } } },
+    }, 'Picture')
+    app.dock.setOpen('right', false)
+  }, asset)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    const point = await page.waitForFunction(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'picture')
+      const row = node?.layout.rows.find((item) => item.kind === 'widget')
+      const canvas = document.querySelector('[data-testid="graph-canvas"]')!
+      const bounds = canvas.getBoundingClientRect()
+      if (!node || !row || !bounds.width) return undefined
+      renderer.setViewport({ x: bounds.width / 2 - node.x - node.layout.width / 2, y: bounds.height / 2 - node.y - row.y - row.height / 2, scale: 1 })
+      const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2
+      return document.elementFromPoint(x, y) === canvas ? { x, y } : undefined
+    })
+    const coordinates = (await point.jsonValue())!
+    await page.mouse.click(coordinates.x, coordinates.y)
+    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Choose image', exact: true })
+    const clear = dialog.getByRole('button', { name: 'Clear selection', exact: true })
+    const retry = dialog.getByTestId('asset-file-location').getByRole('button', { name: 'Try again', exact: true })
+    await expect(retry).toBeVisible()
+    await expect(clear).toBeVisible()
+    await expect.poll(() => clear.evaluate((button) => {
+      const card = button.closest('.asset-selection-summary')!.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(button)
+      const text = range.getBoundingClientRect()
+      return text.left >= card.left && text.right <= card.right && text.width <= button.clientWidth + 1
+    })).toBe(true)
+    await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`picker-error-${width}.png`) })
+    const requests = locationRequests
+    if (width === 1440) await retry.click()
+    else { await retry.focus(); await page.keyboard.press('Enter') }
+    await expect.poll(() => locationRequests).toBe(requests + 1)
+    if (width === 1440) await clear.click()
+    else { await clear.focus(); await page.keyboard.press('Enter') }
+    await expect(clear).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.picture!.values.image)).toEqual(asset)
+  }
 })

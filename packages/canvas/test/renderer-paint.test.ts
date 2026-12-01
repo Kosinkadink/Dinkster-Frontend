@@ -343,6 +343,90 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('fades node, section and editor content during opening and finishes with the box', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const sectionScene = (kind: 'node' | 'section', closed: boolean) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'motion', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Motion', nextOrdinal: 2,
+        nodes: { n: { id: 'n', type: 'PSection', values: { steps: 20 } } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 0, y: 0 },
+        collapsed: kind === 'node' && closed,
+        sections: { sampling: { collapsed: kind === 'section' && closed } } } } } } },
+    } as never).document!
+    return buildScene({ document, graphId: 'g0', resolve: (type) => synthetic.get(type), tokens: defaultTokens, measure, widgetMeasure })
+  }
+  const editorScene = (closed: boolean) => createInNodeEditorScene(defaultTokens, measure,
+    (spec) => ({ viewId: spec.widgetType === 'CURVE' ? 'core.curve' : 'core.line', rows: 1 }),
+    { id: 'curve', card: 35, caption: '', type: 'Sample curve', view: { editors: { curve: { unfolded: !closed } } } }, { x: 0, y: 0 })
+  const emptyShare = (node: SceneNode): number => {
+    const top = node.layout.headerHeight
+    const bottom = node.layout.height
+    const spans = node.layout.rows.flatMap((row) => {
+      const { opacity, clip } = renderer.rowPresentationForPaint(node.id, row)
+      if (opacity === 0) return []
+      const start = Math.max(top, row.y, clip?.y ?? top)
+      const end = Math.min(bottom, row.y + row.height, clip === undefined ? bottom : clip.y + clip.height)
+      return end <= start ? [] : [{ start, end }]
+    }).sort((a, b) => a.start - b.start)
+    let edge = top
+    let painted = 0
+    for (const { start, end } of spans) {
+      painted += Math.max(0, end - Math.max(start, edge))
+      edge = Math.max(edge, end)
+    }
+    return 1 - painted / (bottom - top)
+  }
+  try {
+    for (const kind of ['node', 'section', 'editor'] as const) {
+      const scene = (closed: boolean) => kind === 'editor' ? editorScene(closed) : sectionScene(kind, closed)
+      const open = scene(false)
+      const closed = scene(true)
+      renderer.setScene(open)
+      renderer.renderNow()
+      const settledEmptyShare = emptyShare(renderer.nodeForPaint(open.nodes[0]!))
+      renderer.setScene(closed)
+      const started = now
+      renderer.setScene(open, true)
+      for (const elapsed of [40, 60, 90, 180]) {
+        now = started + elapsed
+        calls.length = 0
+        renderer.renderNow()
+        const node = renderer.nodeForPaint(open.nodes[0]!)
+        const row = node.layout.rows.find((row) => kind === 'editor' ? row.kind === 'editorSpace' : row.kind === 'widget')!
+        const opacity = renderer.rowPresentationForPaint(node.id, row).opacity
+        const opening = (node.layout.height - closed.nodes[0]!.layout.height) /
+          (open.nodes[0]!.layout.height - closed.nodes[0]!.layout.height)
+        expect.soft(opacity, `${kind} at ${elapsed} ms`).toBeCloseTo(opening)
+        expect(row.y, kind).toBe(open.nodes[0]!.layout.rows.find((candidate) => candidate.kind === row.kind)!.y)
+        if (elapsed === 40 || elapsed === 60) {
+          expect.soft(opacity, kind).toBeGreaterThanOrEqual(elapsed === 40 ? 0.60 : 0.75)
+          expect.soft(emptyShare(node), kind).toBeLessThanOrEqual(settledEmptyShare + 0.05)
+        } else if (elapsed === 90) {
+          expect(opacity, kind).toBeGreaterThan(0)
+          expect(opacity, kind).toBeLessThan(1)
+        } else expect.soft(opacity, kind).toBe(1)
+        if (kind !== 'editor') {
+          const label = calls.find((call) => call.method === 'fillText' && String(call.args[0]).toLowerCase() === 'steps')!
+          expect(label.globalAlpha, kind).toBeCloseTo(opacity)
+        }
+      }
+      renderer.setScene(closed)
+      renderer.setReducedMotion(true)
+      renderer.setScene(open, true)
+      renderer.renderNow()
+      expect(renderer.nodeForPaint(open.nodes[0]!).layout.height, kind).toBe(open.nodes[0]!.layout.height)
+      renderer.setReducedMotion(false)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('keeps a folding editor behind the moving row below it in both directions', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
@@ -371,6 +455,107 @@ it('keeps a folding editor behind the moving row below it in both directions', (
   } finally {
     renderer.dispose()
     clock.mockRestore()
+  }
+})
+
+it('keeps a dropped wire complete through pending placement and every arrival frame in either direction', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const offscreen = globalThis.OffscreenCanvas
+  try {
+    for (const arriving of ['lat', 'c2']) {
+      for (const [reduced, cached] of [[false, false], [false, true], [true, false], [true, true]] as const) {
+        const { ctx, calls } = recordingCtx()
+        if (cached) {
+          vi.stubGlobal('OffscreenCanvas', class {
+            private readonly paint = recordingCtx()
+            set width(_value: number) { this.paint.calls.length = 0 }
+            set height(_value: number) { this.paint.calls.length = 0 }
+            getContext() { return this.paint.ctx }
+            transferToImageBitmap() { return { paintCalls: [...this.paint.calls], close() {} } }
+          })
+          ctx.drawImage = (image) => {
+            if ('paintCalls' in image) calls.push(...image.paintCalls as PaintCall[])
+          }
+        } else vi.stubGlobal('OffscreenCanvas', undefined)
+        const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+        try {
+          const full = fixtureScene('clean')
+          const scene = { ...full,
+            nodes: full.nodes.filter((node) => node.id === 'lat' || node.id === 'c2')
+              .map((node) => node.id === 'c2' ? { ...node, y: node.y + 80 } : node),
+            links: full.links.map((link) => ({ ...link, y2: link.y2 + 80 })),
+          }
+          const source = { ...scene, nodes: scene.nodes.filter((node) => node.id !== arriving), links: [] }
+          const wire = scene.links[0]!
+          renderer.setReducedMotion(reduced)
+          renderer.setScene(source)
+          renderer.setOverlay({ ghostLink: wire })
+          const drawnLength = () => {
+            calls.length = 0
+            renderer.renderNow()
+            const curveIndex = calls.findIndex((call) => call.method === 'bezierCurveTo')
+            expect(curveIndex).toBeGreaterThanOrEqual(0)
+            const start = calls.slice(0, curveIndex).reverse().find((call) => call.method === 'moveTo')!
+            const curve = calls[curveIndex]!
+            const [x0, y0] = start.args.map(Number)
+            const [x1, y1, x2, y2, x3, y3] = curve.args.map(Number)
+            let length = 0
+            let previous = { x: x0!, y: y0! }
+            for (let step = 1; step <= 32; step++) {
+              const t = step / 32
+              const u = 1 - t
+              const point = {
+                x: u ** 3 * x0! + 3 * u ** 2 * t * x1! + 3 * u * t ** 2 * x2! + t ** 3 * x3!,
+                y: u ** 3 * y0! + 3 * u ** 2 * t * y1! + 3 * u * t ** 2 * y2! + t ** 3 * y3!,
+              }
+              length += Math.hypot(point.x - previous.x, point.y - previous.y)
+              previous = point
+            }
+            return length
+          }
+          let drawn = drawnLength()
+          renderer.setPlacementWire(arriving, wire)
+          renderer.setOverlay({})
+          now += 40
+          expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          renderer.setScene({ ...source }, true)
+          expect(drawnLength()).toBeGreaterThanOrEqual(drawn)
+          renderer.setScene(scene, true)
+          renderer.setPlacementWire(arriving, undefined)
+          const placed = now
+          for (const elapsed of [0, 16, 40, 80, 100, 140, 200, 300]) {
+            now = placed + elapsed
+            const next = drawnLength()
+            expect(next).toBeGreaterThanOrEqual(drawn)
+            drawn = next
+            const arrival = renderer.nodePresentationForPaint(arriving)
+            expect(arrival.scale).toBe(1)
+            if (elapsed === 40 && !reduced) {
+              expect(arrival.opacity).toBeGreaterThan(0)
+              expect(arrival.opacity).toBeLessThan(1)
+            } else if (reduced) expect(arrival.opacity).toBe(1)
+          }
+          renderer.setScene(source)
+          renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
+          renderer.setPlacementWire(arriving, undefined)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+          renderer.setOverlay({ selection: new Set([source.nodes[0]!.id]) })
+          renderer.setPlacementWire(arriving, wire)
+          expect(drawnLength()).toBeGreaterThan(0)
+          renderer.setScene(source)
+          calls.length = 0
+          renderer.renderNow()
+          expect(calls.some((call) => call.method === 'bezierCurveTo')).toBe(false)
+        } finally { renderer.dispose() }
+      }
+    }
+  } finally {
+    clock.mockRestore()
+    vi.stubGlobal('OffscreenCanvas', offscreen)
   }
 })
 

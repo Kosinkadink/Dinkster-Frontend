@@ -2907,7 +2907,8 @@ export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Rea
   if (limits === null) return null
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return undefined
   const entries = Object.entries(limits)
-  if (!['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind))
+  const partial = (header as { uploadLimitsPartial?: unknown }).uploadLimitsPartial === true
+  if ((!partial && !['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind)))
     || entries.some(([, value]) => typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) return undefined
   return Object.fromEntries(entries) as Readonly<Record<string, number>>
 }

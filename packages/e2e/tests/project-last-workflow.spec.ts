@@ -37,6 +37,8 @@ test('Projects Open restores only this person and project selection without losi
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {
     const path = new URL(route.request().url()).pathname
+    const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
+    if (project) return route.fulfill({ json: { root: '/installs/test', project } })
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: [{ root: '/installs/test', frontend: { wire: 2, selected: null, available: true } }] }
       : path.includes('/setup') ? { activeJob: null }
@@ -193,6 +195,8 @@ for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
     await page.routeWebSocket('**/api/events?*', () => {})
     await page.route('**/supervisor/**', route => {
       const path = new URL(route.request().url()).pathname
+      const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
+      if (project) return route.fulfill({ json: { root, project } })
       return route.fulfill({ json: path.endsWith('/installations')
         ? { installations: [{ root, frontend: { wire: 2, selected: null, available: true } }] }
         : path.includes('/setup') ? { activeJob: null }

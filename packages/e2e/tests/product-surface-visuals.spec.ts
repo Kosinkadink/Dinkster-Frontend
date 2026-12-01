@@ -1104,7 +1104,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
     .filter((node) => node.type === 'visual.Pick').map((node) => ({ id: node.id, values: node.values })))
   await expect.poll(placed).toEqual([{ id: expect.any(String), values: { model: 'kept.safetensors' } }])
   const pickId = (await placed())[0]!.id
-  // A field whose choices come from the engine says why it has none and still offers the stored value.
+  // A field whose choices come from the engine explains why it has none without offering a synthetic choice.
   const field = await (await page.waitForFunction((id) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === id && candidate.schemaPending !== true)
@@ -1115,10 +1115,11 @@ test('A reopened workflow draws from the kept node definitions until the real on
     return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x, y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
   }, pickId)).jsonValue() as { x: number; y: number }
   await page.mouse.click(field.x, field.y)
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'unavailable')
-  await expect(dropdown.locator('.combo-status')).toHaveText('The engine is still starting')
-  await expect(dropdown.getByRole('option', { name: 'kept.safetensors' })).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
+  await expect(dropdown.getByText('The engine is still starting', { exact: true })).toBeVisible()
+  await expect(dropdown.getByRole('option')).toHaveCount(0)
+  await expect(dropdown.locator('.dinkster-canvas-side-facts')).toContainText('kept.safetensors')
   await page.keyboard.press('Escape')
   release()
   await expect.poll(drawn).toEqual({

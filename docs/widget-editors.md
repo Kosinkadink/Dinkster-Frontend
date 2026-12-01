@@ -1345,9 +1345,11 @@ stay on generic `/api/assets` with a default 16 MiB limit. Browser File metadata
 not define stored metadata or a path. MIME constraints support exact media
 types and wildcard families such as `image/*` and `video/*`; browse rows use
 the same matching rules. Default upload caps are 256 MiB for images and 1 GiB
-for audio and video. Browser tabs follow the running engine's advertised caps
-even on its own computer; an operator can enable No upload size limit.
-Desktop's authorized native copy is uncapped. Only a missing native path or an
+for audio and video. Browser tabs follow the running engine's advertised caps;
+a top-level trusted editor that proves access to the engine's private loopback
+listener omits default caps and limit wording. Saved per-kind caps still apply,
+including to Desktop's authorized native copy. If proof fails, normal browser
+caps apply. An operator can also enable No upload size limit. Only a missing native path or an
 explicit unsupported-file/backend refusal permits byte fallback, which is
 checked against the cap before sending. A size refusal names the file's size,
 the kind's cap and the operator setting. `DinksterConnection`
