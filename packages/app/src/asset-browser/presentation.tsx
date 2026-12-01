@@ -1,7 +1,14 @@
 import { createSignal, For, Show } from 'solid-js'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
-import { AudioLines, Box, ChevronRight, File, Film, Folder, Image as ImageIcon } from 'lucide-solid'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Box from 'lucide-solid/icons/box'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import File from 'lucide-solid/icons/file'
+import Film from 'lucide-solid/icons/film'
+import Folder from 'lucide-solid/icons/folder'
+import ImageIcon from 'lucide-solid/icons/image'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
 import { FolderPath } from '../FolderPath.js'
 import { formatCollectionDate } from '../collections.js'
 import { Icon } from '../Icon.js'
@@ -21,7 +28,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
     return formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })
   }
   return <time class="asset-modified-time" dateTime={new Date(props.value * 1000).toISOString()}
-    title={formatCollectionDate(props.value * 1000)}>{label()}</time>
+    data-tooltip-label={formatCollectionDate(props.value * 1000)} data-tooltip-visible-label>{label()}</time>
 }
 
 export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
@@ -34,10 +41,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
       }} />
     <div class="collection-text">
       <div class="asset-entry-heading">
-        <span class="collection-title" title={props.entry.title}>{props.entry.title}</span>
-        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
-          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
-        </Show>
+        <FileName class="collection-title" value={props.entry.title} />
       </div>
       <div class="asset-entry-metadata">
         <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
@@ -47,6 +51,9 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
           </span>
         </Show>
         <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>
+        <Show when={assetItemOf(props.entry)?.modifiedAt !== undefined}>
+          <AssetModifiedTime value={assetItemOf(props.entry)!.modifiedAt!} />
+        </Show>
       </div>
     </div>
     <Show when={props.entry.folder !== undefined}><Icon icon={ChevronRight} /></Show>
@@ -61,7 +68,7 @@ export function DigestValue(props: { readonly digest: string }) {
   const message = useAppMessage()
   return (
     <span class="asset-digest-value">
-      <code title={props.digest}>{middleDigest(props.digest)}</code>
+      <code data-tooltip-label={props.digest} data-tooltip-visible-label>{middleDigest(props.digest)}</code>
       <button type="button" aria-label={message('assets.digest.copyLabel')} onClick={() => void navigator.clipboard?.writeText(props.digest)}>{message('assets.digest.copy')}</button>
     </span>
   )

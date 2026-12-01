@@ -21,7 +21,7 @@ class Server {
       documentId: this.document.lineage, documentKind: 'board', revision: this.revision, snapshotRevision: this.revision }
   }
 
-  connect() {
+  connect(actorId = 'actor') {
     const listeners = new Set<(event: CollabConnectionEvent) => void>()
     const client = { online: true, emit: (event: CollabConnectionEvent) => {
       if (client.online) for (const listener of listeners) listener(event)
@@ -55,7 +55,10 @@ class Server {
       fetchOps: async (after) => after < this.floor ? { kind: 'resync-required', snapshotRevision: this.revision }
         : { kind: 'ops', ops: this.operations.filter((operation) => operation.revision > after) },
       putSnapshot: async (revision) => revision === this.revision ? { kind: 'ok' } : { kind: 'conflict' },
-      sendPresence: () => {},
+      sendPresence: (payload) => {
+        if (!client.online) return
+        for (const other of this.clients) if (other !== client) other.emit({ kind: 'presence', actorId, payload })
+      },
       onEvent: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
       close: () => { client.online = false; listeners.clear() },
     }
@@ -79,8 +82,8 @@ const move = (session: BoardSession, id: string, x: number) =>
   session.dispatch({ command: 'board.item.move', params: { moves: [{ id, x, y: 30 }] } })
 
 async function pair(server: Server) {
-  const left = server.connect()
-  const right = server.connect()
+  const left = server.connect('a')
+  const right = server.connect('b')
   const conflicts: { origin: string; message: string }[] = []
   const options = { retryDelay: async () => {}, onConflict: (value: { origin: string; message: string }) => conflicts.push(value) }
   const a = await connectSharedBoardSession(left.connection, server.descriptor(), { ...options, actorId: 'a' })
@@ -93,6 +96,112 @@ async function pair(server: Server) {
 }
 
 describe('Board sessions', () => {
+  it('relays ephemeral peer locations without editing the Board or its history', async () => {
+    const server = new Server()
+    const { a, b, settle } = await pair(server)
+    const original = b.doc
+    const seen: { actorId: string; payload: Json | undefined }[] = []
+    const unsubscribe = b.onPresence((actorId, payload) => seen.push({ actorId, payload }))
+    const location = { graph: 'nested', view: { x: 40, y: -30, w: 800, h: 600 } }
+    try {
+      a.sendPresence(location)
+      await settle()
+      expect(seen).toEqual([{ actorId: 'a', payload: location }])
+      expect(b.doc).toBe(original)
+      expect(server.revision).toBe(0)
+      expect(b.canUndo).toBe(false)
+      expect(b.canRedo).toBe(false)
+      a.sendPresence({ gone: true })
+      expect(seen.at(-1)).toEqual({ actorId: 'a', payload: { gone: true } })
+      unsubscribe()
+      a.sendPresence(location)
+      expect(seen).toHaveLength(2)
+      b.onPresence((actorId, payload) => seen.push({ actorId, payload }))
+      b.close()
+      a.sendPresence(location)
+      expect(seen).toHaveLength(2)
+    } finally { a.close(); b.close() }
+  })
+
+  it('undoes fitted card placement once and retains input and manual sizing history locally and when shared', async () => {
+    for (const shared of [false, true]) for (const kind of ['workflow', 'blueprint'] as const) {
+      const server = new Server()
+      const { a, b, settle, conflicts } = await pair(server)
+      const session = shared ? a : createLocalBoardSession(emptyBoard())
+      const sync = async () => { if (shared) await settle() }
+      const fit = (height: number) => expect(session.dispatch({ command: 'board.card.fit', params: { id: 'card', height } }).ok).toBe(true)
+      try {
+        const original = session.doc
+        expect(session.dispatch({ command: 'board.item.add', params: { items: [{
+          id: 'card', kind, name: 'Continue', source: { kind: 'library', recordId: 'source' },
+          values: { '["g","n","image"]': 'original-file' }, autoSize: true,
+          continuedFrom: { itemId: 'result', inputKey: '["g","n","image"]' },
+          rect: { x: 344, y: 80, width: 340, height: 188 },
+        }] } }).ok).toBe(true)
+        fit(374)
+        fit(391)
+        const placed = session.doc
+        // Queue history before shared acknowledgement as the browser can do.
+        expect(session.undo()).toBe(true)
+        expect(session.doc).toEqual(original)
+        expect(session.redo()).toBe(true)
+        expect(session.doc).toEqual(placed)
+        await sync()
+        expect(session.doc).toEqual(placed)
+        if (shared) expect(b.doc).toEqual(placed)
+        expect(session.dispatch({ command: 'board.card.input', params: {
+          id: 'card', input: { graphId: 'g', nodeId: 'n', inputId: 'image' }, value: 'other-file',
+        } }).ok).toBe(true)
+        await sync()
+        fit(426)
+        await sync()
+        const edited = session.doc
+        expect(session.undo()).toBe(true)
+        await sync()
+        expect(session.doc).toEqual(placed)
+        expect(session.redo()).toBe(true)
+        await sync()
+        expect(session.doc).toEqual(edited)
+        const rect = { x: 344, y: 80, width: 380, height: 210 }
+        expect(session.dispatch({ command: 'board.item.resize', params: { id: 'card', rect } }).ok).toBe(true)
+        await sync()
+        const manual = session.doc
+        expect(session.dispatch({ command: 'board.card.fit', params: { id: 'card', height: 300 } }).ok).toBe(false)
+        expect(session.undo()).toBe(true)
+        await sync()
+        expect(session.doc).toEqual(edited)
+        expect(session.redo()).toBe(true)
+        await sync()
+        expect(session.doc).toEqual(manual)
+        expect(conflicts).toEqual([])
+        if (shared) {
+          expect(session.undo()).toBe(true)
+          await sync()
+          server.refuseNext = true
+          fit(440)
+          expect(session.undo()).toBe(true)
+          await sync()
+          expect(session.doc).toEqual(placed)
+          expect(session.redo()).toBe(true)
+          await sync()
+          expect(session.doc).toEqual(edited)
+          expect(conflicts.map((conflict) => conflict.origin)).toEqual(['board.card.fit'])
+          server.refuseNext = true
+          expect(session.dispatch({ command: 'board.card.input', params: {
+            id: 'card', input: { graphId: 'g', nodeId: 'n', inputId: 'image' }, value: 'rejected-file',
+          } }).ok).toBe(true)
+          fit(450)
+          expect(session.undo()).toBe(true)
+          await sync()
+          expect(session.doc).toEqual(edited)
+          expect(session.undo()).toBe(true)
+          await sync()
+          expect(session.doc).toEqual(placed)
+        }
+      } finally { a.close(); b.close() }
+    }
+  })
+
   it('delivers a run once across concurrent replay and remembers removal and undo after reopening', async () => {
     const server = new Server()
     const { a, b, left, right, settle, conflicts } = await pair(server)

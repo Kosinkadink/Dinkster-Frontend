@@ -32,7 +32,7 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, link: Effect
   return projected
 }
 
-function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver) {
+export function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver) {
   const resolveDocumentNode = documentNodeResolver(document, resolve)
   const types = new Map<EffectiveLinkIdentity, TypeExpr>()
   type ProjectionSolve = {

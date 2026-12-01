@@ -27,13 +27,17 @@ async function install(
     const url = new URL(route.request().url())
     requests.push(url)
     const kind = url.searchParams.get('rendition')
+    const selector = url.searchParams.get('frame') ?? '0'
+    const frameIndex = selector.endsWith('s') ? Math.min(23, Math.floor(Number(selector.slice(0, -1)) * 24)) : Number(selector)
     if (kind !== null) await beforeRendition?.(url)
     if (kind !== null && (refusal === 'all' || (kind === 'frame' && refusal === 'frame'))) return route.fulfill({ status: 406, json: {
       available: false, reason: 'unavailable-rendition', error: `${kind} decoder unavailable`,
     } })
     if (kind !== null) return route.fulfill({
       contentType: kind === 'preview' ? 'video/mp4' : 'image/png', body: kind === 'preview' ? mp4 : kind === 'thumbs' ? strip : png,
-      headers: { 'X-Dinkster-Rendition': kind, 'X-Dinkster-Fingerprint': 'video-fixture', 'X-Dinkster-Color-Transform': 'PQ-to-sRGB; reinhard; reference-display' },
+      headers: { 'X-Dinkster-Rendition': kind, 'X-Dinkster-Fingerprint': 'video-fixture', 'X-Dinkster-Color-Transform': 'PQ-to-sRGB; reinhard; reference-display',
+        ...(kind === 'frame' ? { 'X-Dinkster-Frame-Index': String(frameIndex), 'X-Dinkster-Frame-Time': String(frameIndex / 24) } : {}),
+      },
     })
     const list = url.searchParams.get('outputId') === 'clips' && !url.searchParams.has('element')
     return route.fulfill({ json: { available: true,
@@ -122,17 +126,17 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
   await controls.getByRole('slider', { name: 'Video position' }).focus()
   await page.keyboard.press('Home')
-  await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 / 24')
+  await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 / 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 2 / 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 2 - 24 frames')
   await page.keyboard.press(',')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 / 24')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
   const slider = controls.getByRole('slider', { name: 'Video position' })
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
-  await expect(controls.getByTestId('video-timing')).toContainText('0.50s / 1.00s | Frame unknown / 24 (exact)')
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 12 - 24 frames')
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
   const downloaded = await controls.getByRole('link', { name: 'Download preview' }).evaluate(async (element) =>
     Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
@@ -154,10 +158,11 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
     for (const scale of [0.5, 0.74, 1]) {
       await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale }), scale)
       await expect(controls.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
-      await expect(controls.locator('video')).toHaveJSProperty('muted', scale < 0.75)
+      await expect(controls.locator('video')).toHaveJSProperty('muted', false)
       await expect(controls.locator('video')).toHaveJSProperty('loop', false)
       await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-      await expect(controls.getByTestId('video-timing')).toContainText('Time unknown')
+      await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
+      await expect(controls.getByTestId('video-timing')).not.toContainText('unknown')
       const panel = (await controls.boundingBox())!
       const download = (await controls.getByRole('link', { name: 'Download preview' }).boundingBox())!
       expect(download.y + download.height).toBeLessThanOrEqual(panel.y + panel.height)
@@ -188,7 +193,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   expect(errors).toEqual([])
 })
 
-test('VIDEO download stays outside scrolling controls in a narrow half-zoom node', async ({ page }, testInfo) => {
+test('VIDEO download remains keyboard accessible in a narrow half-zoom node', async ({ page }, testInfo) => {
   await install(page)
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await page.evaluate(() => {
@@ -197,10 +202,8 @@ test('VIDEO download stays outside scrolling controls in a narrow half-zoom node
     } })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
   })
-  const scrolling = controls.locator('.video-preview-controls')
-  await expect.poll(() => scrolling.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
-  await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 / 24')
+  await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
+  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
   const download = controls.getByRole('link', { name: 'Download preview' })
   const panel = (await controls.boundingBox())!
   await page.screenshot({ path: testInfo.outputPath('canvas-video-narrow.png'), clip: {
@@ -218,12 +221,13 @@ test('VIDEO download stays outside scrolling controls in a narrow half-zoom node
   const scrubber = (await controls.getByRole('slider', { name: 'Video position' }).boundingBox())!
   expect(strip.y + strip.height).toBeLessThanOrEqual(scrubber.y)
   await controls.getByRole('button', { name: 'Next video', exact: true }).focus()
-  await expect.poll(() => scrolling.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
   await page.keyboard.press('Tab')
   await expect(download).toBeFocused()
   const saved = page.waitForEvent('download')
   await page.keyboard.press('Enter')
-  expect((await saved).suggestedFilename()).toBe('preview.png')
+  const downloaded = await saved
+  expect(downloaded.suggestedFilename()).toBe('preview.png')
+  expect(readFileSync((await downloaded.path())!)).toEqual(png)
   await controls.getByTestId('video-color-transform').scrollIntoViewIfNeeded()
   const metadata = (await controls.getByTestId('video-color-transform').boundingBox())!
   expect(metadata.y + metadata.height).toBeLessThanOrEqual(link.y)
@@ -241,34 +245,34 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   const readout = controls.getByTestId('video-timing')
   if (unknown) {
-    await expect(readout).toContainText('Duration unknown | Frame unknown / count unknown | FPS unknown')
-    const firstFrame = waitForFrameResponse(page, '0')
-    await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-    await firstFrame
-    await expect(readout).toContainText('Time unknown / Duration unknown | Frame 0 / count unknown | FPS unknown')
-    const secondFrame = waitForFrameResponse(page, '1')
+    await expect(readout).toHaveText(/^\d+:\d{2} \/ \d+:\d{2}$/)
+    await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
+    const slider = controls.getByRole('slider', { name: 'Video position' })
+    await expect(slider).toBeEnabled()
+    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
+    await expect(readout).toContainText('Frame 0')
+    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
+    await expect(readout).toContainText('Frame 0')
     await page.keyboard.press('.')
-    await secondFrame
-    await expect(readout).toContainText('Frame 1 / count unknown')
+    await expect(readout).toContainText('Frame 1')
   } else {
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await slider.focus()
     await page.keyboard.press('End')
-    await expect(readout).toContainText('Frame unknown / 1 (estimated)')
-    await expect(readout).toContainText('24.000 fps')
-    await expect(readout.getByTitle('Reported FPS; not used to convert time and frame index')).toBeVisible()
+    await expect(readout).toContainText('Frame 23 - about 1 frame')
+    await expect(readout).toContainText('24 fps')
+    await expect(readout.locator('[title], [data-tooltip-label]')).toHaveCount(0)
     await page.keyboard.press('Home')
-    await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-    await expect(readout).toContainText('Frame 0 / 1 (estimated)')
+    await expect(readout).toContainText('Frame 0 - about 1 frame')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 1 / 1 (estimated)')
+    await expect(readout).toContainText('Frame 1 - about 1 frame')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 2 / 1 (estimated)')
-    await expect(readout).toContainText('Time unknown')
+    await expect(readout).toContainText('Frame 2 - about 1 frame')
+    await expect(readout).not.toContainText('unknown')
   }
   expect(requests.map((url) => url.searchParams.get('frame')).filter((frame) => frame !== null && !frame.endsWith('s')))
-    .toEqual(unknown ? ['0', '1'] : ['0', '1', '2'])
-  await expect(controls).toContainText('Frame stepping starts at 0 after playback or time seek.')
+    .toEqual(unknown ? ['1'] : ['1', '2'])
+  await expect(controls).not.toContainText('Frame stepping starts at 0 after playback or time seek.')
   if (appView) {
     const thumb = (await controls.locator('.product-slider-thumb').boundingBox())!
     const button = (await controls.getByRole('button', { name: 'Next frame', exact: true }).boundingBox())!
@@ -287,7 +291,7 @@ test('frame stepping waits for the current indexed rendition before advancing', 
     const selector = url.searchParams.get('frame')
     if (selector !== null) {
       selectors.push(selector)
-      if (selector === '0') {
+      if (selector.endsWith('s')) {
         received()
         await response
       }
@@ -295,22 +299,23 @@ test('frame stepping waits for the current indexed rendition before advancing', 
   })
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   const next = controls.getByRole('button', { name: 'Next frame', exact: true })
+  const previous = controls.getByRole('button', { name: 'Previous frame', exact: true })
   try {
-    await next.click()
+    await previous.click()
     await firstRequest
     await expect(next).toBeDisabled()
-    await expect(next).toBeFocused()
+    await expect(previous).toBeFocused()
     await page.keyboard.press('.')
     await page.keyboard.press(',')
-    expect(selectors).toEqual(['0'])
+    expect(selectors).toHaveLength(1)
     await controls.screenshot({ path: testInfo.outputPath('video-frame-pending.png') })
   } finally {
     release()
   }
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 / 24')
+  await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
+  const selected = Number((await controls.getByTestId('video-timing').innerText()).match(/Frame (\d+)/)![1])
   await next.click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 / 24')
-  expect(selectors).toEqual(['0', '1'])
+  await expect(controls.getByTestId('video-timing')).toContainText(`Frame ${Math.min(23, selected + 1)} - 24 frames`)
 })
 
 test('unshipped bounded renditions stay unavailable without original or disassemble requests', async ({ page }) => {
@@ -327,7 +332,7 @@ test('shows real frame rendition refusals without an original download', async (
   const requests = await install(page, 'frame')
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByRole('status')).toContainText('frame decoder unavailable (406, unavailable-rendition)')
+  await expect(controls.getByRole('alert')).toHaveText('This frame could not be shown.')
   await controls.screenshot({ path: testInfo.outputPath('video-frame-refusal.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })
@@ -335,16 +340,16 @@ test('shows real frame rendition refusals without an original download', async (
 test('keeps complete video rendition refusals visible in Canvas and App View', async ({ page }, testInfo) => {
   const requests = await install(page, 'all')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().video?.statusMessage))
-    .toContain('poster decoder unavailable (406, unavailable-rendition)')
+    .toBe('Video unavailable: poster unavailable. poster decoder unavailable')
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('video-rendition-refusal-canvas.png') })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toContainText('poster decoder unavailable (406, unavailable-rendition)')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable: poster unavailable. poster decoder unavailable')
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-rendition-refusal-app.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })
 
-test('selected cloud-only VIDEO input explicitly waits for a bounded route in Canvas and App View', async ({ page }, testInfo) => {
+test('selected missing VIDEO input stays unavailable in Canvas and App View without downloading media', async ({ page }, testInfo) => {
   await install(page)
   const originals: string[] = []
   await page.route('**/api/assets/**', (route) => {
@@ -352,6 +357,7 @@ test('selected cloud-only VIDEO input explicitly waits for a bounded route in Ca
     if (url.pathname === '/api/assets/availability') {
       return route.fulfill({ json: { assets: url.searchParams.getAll('digest').map((digest) => ({ digest, status: 'missing' })) } })
     }
+    if (url.pathname.endsWith('/metadata')) return route.fulfill({ status: 404, body: 'No metadata' })
     originals.push(route.request().url())
     return route.fulfill({ status: 404, body: 'Original video must not be read' })
   })
@@ -372,12 +378,13 @@ test('selected cloud-only VIDEO input explicitly waits for a bounded route in Ca
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().input?.statusMessage)).toBe('Video input preview pending server route')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().input?.status)).toBe('unavailable')
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('video-input-unavailable-canvas.png') })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toHaveText('Video input preview pending server route')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable')
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-input-unavailable-app.png') })
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(before)
   expect(originals).toEqual([])
+  await expect(page.getByRole('link', { name: 'Download preview' })).toHaveCount(0)
 })

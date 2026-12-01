@@ -104,12 +104,6 @@
     },
     {
       "kind": "rawControl",
-      "path": "packages/app/src/ExecutionActivityCard.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
       "path": "packages/app/src/GlslEditor.tsx",
       "count": 4,
       "issue": 382
@@ -249,7 +243,7 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/VideoPreview.tsx",
-      "count": 7,
+      "count": 5,
       "issue": 382
     },
     {

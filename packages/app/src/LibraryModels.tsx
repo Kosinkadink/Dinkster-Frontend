@@ -1,17 +1,17 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { PageLoadError, ProductButton, ProductConfirmation, ProductErrorBanner, ProductIcon, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
-import Search from 'lucide-solid/icons/search'
-import { ProductTextInput } from './ProductControls.js'
+import { PageLoadError, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductModel, type ProductToastNotification } from '@dinkster/ui'
+import { RotateCw } from 'lucide-solid'
+import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { localMountScanAdapter } from './asset-browser/local-mount-logical-model.js'
 import { ingestLogicalModels } from './asset-browser/logical-model-merge.js'
-import { logicalModelVariantName } from './asset-browser/logical-model-collection-source.js'
-import { committableAssetRef, type CanonicalAssetRef } from './asset-browser/helpers.js'
+import { logicalModelVariantName, modelOtherNames, modelVersionName } from './asset-browser/logical-model-collection-source.js'
+import { committableAssetRef } from './asset-browser/helpers.js'
 import type { LogicalModel, LogicalModelVariant } from './asset-browser/logical-model.js'
 import type { AssetBrowserItem } from './asset-browser/types.js'
 import { FolderPath } from './FolderPath.js'
@@ -28,12 +28,14 @@ export function LibraryModels(props: {
 }) {
   const message = useAppMessage()
   const kindLabel = useModelKindLabel()
+  const rowKindLabel = useModelKindLabel('singular')
   const [settings, setSettings] = createSignal<ModelSettingsState>()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
   const [models, setModels] = createSignal<readonly LogicalModel[]>([])
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([])
   const [observed, setObserved] = createSignal<readonly AssetBrowserItem[]>([])
   const [query, setQuery] = createSignal('')
+  const resultsId = createUniqueId()
   const [kind, setKind] = createSignal('')
   const [folder, setFolder] = createSignal('')
   const [loading, setLoading] = createSignal(true)
@@ -41,19 +43,7 @@ export function LibraryModels(props: {
   const [partialError, setPartialError] = createSignal<PageLoadError>()
   const [loadFailed, setLoadFailed] = createSignal<PageLoadError>()
   const [busy, setBusy] = createSignal(false)
-  const [confirmation, setConfirmation] = createSignal<{
-    readonly modelId: string
-    readonly versionId: string
-    readonly name: string
-    readonly kind: string
-    readonly asset: CanonicalAssetRef
-  }>()
-  const [hideError, setHideError] = createSignal(false)
-  const cancelHide = () => {
-    setConfirmation(undefined)
-    setHideError(false)
-    setBusy(false)
-  }
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
   let generation = 0
   let request = 0
   let controller: AbortController | undefined
@@ -81,7 +71,7 @@ export function LibraryModels(props: {
       const allowed = new Set(nextSettings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
       const sources = discovered.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
         .map((mount) => mountAssetSource(connection, mount.id))
-      const errors: unknown[] = []
+      const failedSources = new Set<string>()
       const cached = await Promise.all(sources.map(async (source) => {
         const items: AssetBrowserItem[] = []
         let cursor: string | undefined
@@ -92,9 +82,9 @@ export function LibraryModels(props: {
             items.push(...page.items)
             cursor = page.cursor
           } while (cursor !== undefined)
-        } catch (cause) {
+        } catch {
           abort.signal.throwIfAborted()
-          errors.push(cause)
+          failedSources.add(source.id)
         }
         return { ...source, page: async () => ({ items }) }
       }))
@@ -104,7 +94,11 @@ export function LibraryModels(props: {
       if (!current()) return
       setObserved(items)
       setModels(adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models))
-      setPartialError(errors.length ? pageLoadFailure(errors[0], message('panel.modelsLoadFailed')) : undefined)
+      setPartialError(failedSources.size > 0 ? new PageLoadError(failedSources.size === sources.length
+        ? message('panel.modelsLoadFailed')
+        : message('assets.models.partialFailure', { folders: nextSettings.locations
+          .filter((location) => location.mounts.some((id) => failedSources.has(`mount:${id}`)))
+          .map((location) => location.id).join(', ') }), true) : undefined)
       setLoadFailed(undefined)
     } catch (cause) {
       if (current()) setLoadFailed(pageLoadFailure(cause, message('panel.modelsLoadFailed')))
@@ -128,7 +122,8 @@ export function LibraryModels(props: {
     setError('')
     setPartialError(undefined)
     setLoadFailed(undefined)
-    cancelHide()
+    setNotification(undefined)
+    setBusy(false)
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
     untrack(() => { void load(connection) })
@@ -216,25 +211,16 @@ export function LibraryModels(props: {
     return variants.length ? [{ ...model, variants }] : []
   }).sort((left, right) => left.displayName.localeCompare(right.displayName)))
   const versionKey = (variant: LogicalModelVariant) => JSON.stringify([variant.variantId, variant.digest ?? null])
-  const versionName = (model: LogicalModel, variant: LogicalModelVariant) => {
-    const distinct = (name: (candidate: LogicalModelVariant) => string | undefined) => {
-      const value = name(variant)
-      return value && model.variants.every((other) => other === variant || name(other) !== value) ? value : undefined
-    }
-    return distinct((candidate) => candidate.precision)
-      || distinct((candidate) => providersFor(candidate).map((location) => location.id).join(', '))
-      || localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '')
-      || jobFor(model, variant)?.file || logicalModelVariantName(variant)
-  }
+  const versionFile = (model: LogicalModel, variant: LogicalModelVariant) =>
+    localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
   const rows = createMemo<readonly ProductModel[]>(() => visible().map((model) => ({
-    id: JSON.stringify([model.kind, model.logicalId]), name: model.displayName, kind: kind() === '' ? kindLabel(model.kind) : '',
+    id: JSON.stringify([model.kind, model.logicalId]), name: model.displayName, kind: rowKindLabel(model.kind),
     versions: model.variants.map((variant) => {
       const job = jobFor(model, variant)
       const installed = localRef(model, variant) !== undefined
-      const name = versionName(model, variant)
-      const file = localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || job?.file || logicalModelVariantName(variant)
-      const aliases = [...new Set(model.aliases)].filter((alias) =>
-        !/^(?:mounts|model-files)\//.test(alias) && alias !== name && alias !== file && alias !== localRef(model, variant)?.name)
+      const file = versionFile(model, variant)
+      const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), file)
+      const aliases = modelOtherNames(model.aliases, variant, model.displayName, file)
       return {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),
@@ -246,7 +232,8 @@ export function LibraryModels(props: {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          { label: message('library.models.file'), value: <FolderPath value={file} /> },
+          ...(installed ? [{ label: message('library.models.file'), value: <FolderPath value={file} /> }]
+            : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), value: <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> }] : []),
         ],
@@ -258,33 +245,36 @@ export function LibraryModels(props: {
     const variant = model?.variants.find((candidate) => versionKey(candidate) === versionId)
     return model && variant ? { model, variant } : undefined
   }
-  createEffect(() => {
-    query(); kind(); folder()
-    cancelHide()
-  })
-  const askHide = (modelId: string, versionId: string) => {
+  const hide = async (modelId: string, versionId: string) => {
     const selected = resolve(modelId, versionId)
-    if (!selected) return
+    if (!selected || busy()) return
     const asset = localRef(selected.model, selected.variant)
     if (!asset) return
-    setHideError(false)
-    setConfirmation({ modelId, versionId, name: selected.model.displayName, kind: selected.model.kind, asset })
-  }
-  const hide = async () => {
-    const selected = confirmation()
-    if (!selected || busy()) return
     const owner = generation
     const connection = props.connection
-    const current = () => owner === generation && confirmation() === selected
+    const current = () => owner === generation
     setBusy(true)
-    setHideError(false)
+    setError('')
     try {
-      await connection.hideModel(selected.asset, selected.kind)
+      await connection.hideModel(asset, selected.model.kind)
       if (!current()) return
-      cancelHide()
+      const show = async () => {
+        if (!current() || busy()) return
+        setBusy(true)
+        setError('')
+        try {
+          await connection.unhideModel(asset.digest)
+          if (current()) await load(connection)
+        } catch {
+          if (current()) setError(message('modelVisibility.error'))
+        } finally { if (current()) setBusy(false) }
+      }
       await load(connection)
+      if (current()) setNotification({ message: message('modelVisibility.hidden', { name: selected.model.displayName }),
+        action: { label: message('modelVisibility.undo'), onSelect: () => { void show() } },
+      })
     } catch {
-      if (current()) setHideError(true)
+      if (current()) setError(message('modelVisibility.error'))
     } finally { if (current()) setBusy(false) }
   }
   const copyName = async (modelId: string, versionId: string) => {
@@ -308,11 +298,13 @@ export function LibraryModels(props: {
         <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
       } />}>
         <div class="library-model-filters">
-          <div class="library-model-search">
-            <ProductIcon icon={Search} />
-            <ProductTextInput type="search" aria-label={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
+          <div class="model-search-row">
+            <SearchInput ariaLabel={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
               placeholder={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
-              value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+              value={query()} controls={resultsId} describedBy="" busy={loading()} variant="toolbar"
+              onClear={() => setQuery('')} onInput={(event) => setQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+            <ProductTextButton icon={RotateCw} label={message('assets.models.refresh')} disabled={loading()}
+              onClick={() => { void load(props.connection) }} />
           </div>
           <ProductSelect ariaLabel={message('library.models.kind')} selectedId={kind()} options={[
             { id: '', label: message('library.models.allKinds'), value: '' },
@@ -336,7 +328,7 @@ export function LibraryModels(props: {
             </Show>
           </div>}
         </Show>
-        <div class="library-model-items">
+        <div class="library-model-items" id={resultsId}>
           <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
             action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
           <Show when={rows().length > 0} fallback={<Show when={!reading() && !partialError()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
@@ -346,34 +338,21 @@ export function LibraryModels(props: {
                 const job = selected && jobFor(selected.model, selected.variant)
                 if (job && (job.status === 'failed' || job.status === 'cancelled')) props.onDownload?.(job)
               }}
-              onSelect={(modelId, versionId) => {
-                const current = confirmation()
-                if (current && (current.modelId !== modelId || current.versionId !== versionId)) cancelHide()
-              }}
               onShowFolder={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)
                 if (selected) props.onOpenStorage(providersFor(selected.variant)[0]?.id)
               }}
               onCopyName={(modelId, versionId) => { void copyName(modelId, versionId) }}
-              onHide={askHide}
-              renderActions={(modelId, versionId) => {
-                const current = confirmation()
-                if (!current || current.modelId !== modelId || current.versionId !== versionId) return undefined
-                return <ProductConfirmation surface="inherit"
-                  title={message('modelVisibility.hideTitle', { name: current.name })}
-                  consequence={message('modelVisibility.confirm')}
-                  actionLabel={message('modelVisibility.hide')} intent="remove"
-                  pending={busy()} error={hideError() ? message('modelVisibility.error') : undefined}
-                  onCancel={cancelHide} onConfirm={() => { void hide() }} />
-              }} />
+              onHide={(modelId, versionId) => { void hide(modelId, versionId) }} />
           </Show>
         </div>
-        <Show when={!partialError()}><footer class="library-model-footer">{message('library.models.count', {
+        <Show when={!partialError() && visible().length > 0}><footer class="library-model-footer">{message('library.models.count', {
           models: message(visible().length === 1 ? 'library.models.oneModel' : 'library.models.manyModels', { count: visible().length }),
           folders: message(folderCount() === 1 ? 'library.models.oneFolder' : 'library.models.manyFolders', { count: folderCount() }),
         })}</footer></Show>
       </Show>
     </Show>
     </Show>
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </section>
 }

@@ -31,7 +31,9 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
+import { ProductResizeHandle } from '@dinkster/ui'
 import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -40,10 +42,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { HostUiProviderHost } from './host-ui.js'
 import type { RowRepresentation } from './editors/RowFocusOverlay.js'
 import { useAppMessage } from './locale.js'
-import {
-  dynamicSelectorCommitCommand,
-  withMaterializeFrames,
-} from './widget-editor-command.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 import {
   contrastingTextColor,
   editorScreenAnchor,
@@ -134,8 +133,8 @@ export interface WidgetEditorState {
   readonly spec: WidgetSpec | undefined
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
-  /** Declared row contract when an unavailable kind uses the raw editor. */
-  readonly anchorSpec?: WidgetSpec
+  /** Row contract for raw fallback, or the anticipated contract of an options edit. */
+  anchorSpec?: WidgetSpec
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -181,10 +180,12 @@ export interface WidgetEditorState {
      * automatic.
      */
     readonly automatic?: () => AutomaticState
+    /** Ask the current automatic lookup again without storing a value. */
+    readonly retryAutomatic?: () => void
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
-    /** The editor now shows a popover instead of the row, so the canvas draws the row again. */
-    readonly handOff?: () => void
+    /** Draw the row while its editor shows a popover; false restores the in-row editor. */
+    readonly handOff?: (popover?: boolean) => void
     /** The row's fields worked out by a declared lookup; absent when it declares none. */
     readonly lookups?: RowLookups
   }
@@ -229,6 +230,8 @@ export interface WidgetEditorProps {
   bindClickAway?: (handler: (() => unknown) | undefined) => void
   /** Lets the canvas activate an exposed ASSET row after this modal closes. */
   onAssetBackdropPointerDown?: (event: PointerEvent) => void
+  /** Transfers a chosen file to work owned by the host, independent of this chooser. */
+  onAssetFileImport?: (file: File) => void
   onClose: () => void
 }
 
@@ -245,6 +248,7 @@ export interface WidgetEditorImplementationProps {
 }
 
 export interface WidgetEditorModalConfiguration {
+  title?: string
   displayType?: string
   help: JSX.Element
   dismissBlocked?: () => boolean
@@ -301,12 +305,13 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       gap: 0,
     })
     el.style.position = useViewport ? 'fixed' : ''
-    el.style.maxWidth = `${placement.maxWidth}px`
-    el.style.maxHeight = `${placement.maxHeight}px`
+    el.style.maxWidth = `${Math.min(placement.maxWidth, ed.hostUi?.sizing?.max?.width ?? Infinity)}px`
+    el.style.maxHeight = `${Math.min(placement.maxHeight, ed.hostUi?.sizing?.max?.height ?? Infinity)}px`
     el.style.left = `${placement.left}px`
     el.style.top = `${placement.top}px`
   }
   const bindPopover = (el: HTMLDivElement): void => {
+    popoverResize?.disconnect()
     popoverEl = el
     window.addEventListener('resize', clampPopover)
     if (typeof ResizeObserver !== 'undefined') {
@@ -339,7 +344,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const [commitPending, setCommitPending] = createSignal(false)
   const [commitError, setCommitError] = createSignal<string>()
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
-    if (!live || commitPending() || ed.tab.execution) return false
+    if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
     setCommitPending(true)
     setCommitError(undefined)
@@ -378,21 +383,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       setCommitError(message('widgetEditor.writeWired', { row: wiredWrite }))
       return Promise.resolve(false)
     }
-    const selectorCommand = dynamicSelectorCommitCommand(ed, value)
-    if (selectorCommand !== undefined) {
-      return commitCommand(selectorCommand)
-    }
-    return commitCommand(
-      withMaterializeFrames(ed.target.familyOwner?.graphId ?? ed.graphId, ed.target.familyOwner?.nodeId ?? ed.target.nodeId, ed.target.materialize, {
-        command: 'node.setValue',
-        params: {
-          graphId: ed.target.familyOwner?.graphId ?? ed.graphId,
-          nodeId: ed.target.familyOwner?.nodeId ?? ed.target.nodeId,
-          inputId: ed.target.familyOwner?.valueKey ?? ed.target.valueKey,
-          value,
-        },
-      }),
-    )
+    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value))
   }
 
   const clickAway = (): void => {
@@ -446,7 +437,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       ...popoverStyle,
       width: `${width}px`,
       height: `${height}px`,
-      ...(sizing.resizable === true ? { resize: 'both' as const } : {}),
+      'min-width': `${sizing.min?.width ?? 0}px`,
+      'min-height': `${sizing.min?.height ?? 0}px`,
     }
   }
   const bindHostUiPopover = (el: HTMLDivElement): void => {
@@ -481,6 +473,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           errorText="Unable to render extension widget editor."
         />
       </div>
+      <Show when={ed.hostUi?.sizing?.resizable === true}>
+        <ProductResizeHandle target={() => popoverEl!} label={message('common.resize', { label: ed.label })} />
+      </Show>
     </div>
   )
   const EditorContent = () => props.implementation !== undefined ? (
@@ -513,12 +508,12 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           }
         >
           <ModalSurface
-                title={`${ed.label} ${modalDisplayType()}`}
-                ariaLabel={`Edit ${ed.label} ${modalDisplayType()}`}
-                describedBy="widget-editor-description"
+                title={props.modal?.title ?? `${ed.label} ${modalDisplayType()}`}
+                ariaLabel={props.modal?.title ?? `Edit ${ed.label} ${modalDisplayType()}`}
+                {...(props.modal?.help ? { describedBy: 'widget-editor-description' } : {})}
                 modalId={modalId}
                 testId="widget-modal-surface"
-                closeLabel={`Close ${ed.label} ${modalDisplayType()} editor`}
+                closeLabel={`Close ${props.modal?.title ?? `${ed.label} ${modalDisplayType()} editor`}`}
                 dismissBlocked={props.modal?.dismissBlocked?.() === true}
                 onRequestClose={() => {
                   if (props.modal?.onRequestClose !== undefined) {
@@ -531,9 +526,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
                   ? { onBackdropPointerDown: props.onAssetBackdropPointerDown }
                   : {})}
               >
-                <p id="widget-editor-description" class="widget-modal-help">
-                  {props.modal?.help}
-                </p>
+                <Show when={props.modal?.help}>
+                  <p id="widget-editor-description" class="widget-modal-help">{props.modal?.help}</p>
+                </Show>
                 <Show when={commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
                 <div class="widget-commit-content" inert={commitPending()} aria-busy={commitPending()}><EditorContent /></div>
           </ModalSurface>

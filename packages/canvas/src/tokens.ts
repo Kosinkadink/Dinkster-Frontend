@@ -3,12 +3,23 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { activeLocale, CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, recordTypeLabel, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
 /** Fixed paint geometry shared with layout and hit testing. */
 export const canvasPaintTokens = {
+  motion: {
+    fold: productMotion.fold,
+    foldRows: productMotion.foldRows,
+    foldRowsDelay: productMotion.foldRowsDelay,
+    nodePlace: productMotion.nodePlace,
+    nodeScale: productMotion.nodeScale,
+    wireDelay: productMotion.wireDelay,
+    wireDraw: productMotion.wireDraw,
+    easeOutCurve: productMotion.easeOutCurve,
+    sample: productMotionProgress,
+  },
   detailMinScale: 0.3,
   attachedMaxWidth: CANVAS_ATTACHED_MAX_WIDTH,
   imageOpacityScale: IMAGE_OPACITY_MAX,
@@ -138,7 +149,7 @@ export const canvasPaintTokens = {
       glyphScale: 1.6,
       glyphNudge: 0.5,
       textGap: canvasSemanticTokens.space[4] + 2,
-      hoverInset: 2,
+      retryUnderline: { offset: 7, stroke: 1, dash: [1, 2] },
     },
     widgetLabelPadding: canvasSemanticTokens.space[12],
     widgetValueMinWidth: 90,
@@ -530,6 +541,7 @@ export const canvasPaintTokens = {
     valueGap: canvasSemanticTokens.space[8],
   },
   opacity: {
+    hidden: 0,
     ghost: canvasSemanticTokens.interaction.disabledOpacity,
     scopeDim: 0.72,
   },
@@ -636,7 +648,6 @@ export const canvasPaintTokens = {
     problemHighlightOpacity: 0.18,
     /** Outline of the field a held wire would take. */
     dropStroke: 2,
-    connectedControllerOpacity: 0.5,
     connectedGlyphOpacity: 0.35,
     stepperStroke: 1.5,
     /** Moves a 1 px line onto a pixel row's center. */
@@ -1242,25 +1253,26 @@ export interface PresentedType {
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
-const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string): string => {
+const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, record: (type: Extract<TypeExpr, { kind: 'record' }>) => string = (type) => type.name, join: (items: string[]) => string = (items) => items.join(' | ')): string => {
+  const format = (item: TypeExpr): string => typeExprLabelWith(item, atom, record, join)
   switch (type.kind) {
     case 'concrete': {
       const parsed = typeExprFromTypeId(type.name)
-      return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom)
+      return parsed.kind === 'concrete' ? atom(type.name) : format(parsed)
     }
-    case 'record': return type.name
+    case 'record': return record(type)
     case 'record_field': return 'Record field'
-    case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom)).join(' | ')
+    case 'union': return join(type.names.map((name) => format(typeExprFromTypeId(name))))
     case 'wildcard': return 'Any'
-    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom)}`).join(', ')}>`
-    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, atom)}[${type.index}]`
+    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${format(element)}`).join(', ')}>`
+    case 'tuple_element': return `${type.element === undefined ? type.input : format(type.element)}[${type.index}]`
     case 'variable':
       return type.allowedTypes !== undefined && type.allowedTypes.length > 0
-        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, atom)).join(' | ')
+        ? join(type.allowedTypes.map(format))
         : type.templateId
-    case 'list': return `list<${typeExprLabelWith(type.element, atom)}>`
-    case 'asset': return `asset<${typeExprLabelWith(type.element, atom)}>`
-    case 'stream': return `stream<${typeExprLabelWith(type.element, atom)}>`
+    case 'list': return `list<${format(type.element)}>`
+    case 'asset': return `asset<${format(type.element)}>`
+    case 'stream': return `stream<${format(type.element)}>`
   }
 }
 
@@ -1285,29 +1297,30 @@ export function presentedType(
       ...(canonicalName !== undefined ? { canonicalName } : {}),
       label: 'COMBO',
       color: typeColor(tokens, 'COMBO'),
-      tooltip: 'COMBO (string with choices)',
+      tooltip: t('canvas.hover.type.combo'),
     }
   }
   if (type.kind === 'wildcard') {
     return {
       label: 'Any',
       color: tokens.colors.linkDefault,
-      tooltip: 'Any type; this port accepts values independently and does not determine other ports.',
+      tooltip: t('canvas.hover.type.any'),
     }
   }
   if (type.kind === 'variable' && (type.allowedTypes === undefined || type.allowedTypes.length === 0)) {
     return {
       label: type.templateId,
       color: tokens.colors.linkDefault,
-      tooltip: `Match type ${type.templateId}; every ${type.templateId} port on this node resolves together.`,
+      tooltip: `${t('canvas.hover.type.any')}\n${t('canvas.hover.type.match')}`,
     }
   }
-  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))
+  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel)
   return {
     ...(canonicalName !== undefined ? { canonicalName } : {}),
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
-    tooltip: label,
+    tooltip: typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel,
+      (items) => new Intl.ListFormat(activeLocale.get().tag.startsWith('zh') ? activeLocale.get().tag : 'en-GB', { type: 'disjunction' }).format(items)),
   }
 }
 

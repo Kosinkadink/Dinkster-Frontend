@@ -2,6 +2,95 @@ import { expect, focusByTab, nativeTest as test, test as seededTest, waitForWork
 
 test.beforeEach(async ({ page }) => { await page.goto('/') })
 
+test('canvas hover sentences follow Chinese and English while retaining workflow names', async ({ page }, testInfo) => {
+  await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'hover-locale-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'HoverExample', displayName: 'Example source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', default: 39, options: { min: 0, max: 100, step: 3 }, controller: 'after_generate' } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' }, maybeAbsent: true },
+      ],
+    }] as never)
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'hover-locales', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+          example: { id: 'example', type: 'HoverExample', title: 'Workflow name', values: { seed: 39 }, controllers: { seed: 'increment' } },
+          loop: { id: 'loop', type: '#body', values: { item: [2, 5] }, region: { kind: 'map', elementPorts: ['item'], maxIterations: 7 } },
+        } },
+        body: { id: 'body', name: 'Body', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+          nodes: { inner: { id: 'inner', type: 'HoverExample', values: {} } },
+          boundary: { body: [
+            { kind: 'input', id: 'item', binds: { kind: 'port', node: 'inner', port: 'seed' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'result' } },
+          ] } },
+      },
+      view: { graphs: { g0: { nodes: { example: { position: { x: 160, y: 140 } }, loop: { position: { x: 600, y: 140 } } } } } },
+    } as never, 'Hover translations')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toEqual(['example', 'loop'])
+  const tooltip = page.getByTestId('app-tooltip')
+  const english = [
+    'Value: 39', 'result', 'Renamed from Example source',
+    'Goes up by its step after each run.', 'Runs what is inside once for each item of item',
+  ]
+  const chinese = [
+    '\u503c\uff1a39', 'result', '\u539f\u540d\u4e3a Example source',
+    '\u6bcf\u6b21\u8fd0\u884c\u540e\u589e\u52a0\u4e00\u4e2a\u6b65\u957f\u3002', '\u4e3a item \u4e2d\u7684\u6bcf\u4e2a\u9879\u76ee\u8fd0\u884c\u4e00\u6b21\u5185\u90e8\u5185\u5bb9',
+  ]
+  for (const locale of ['en', 'zh', 'fr']) {
+    await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
+    const points = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const scene = renderer.getScene()
+      const node = scene.nodes.find((item) => item.id === 'example')!
+      const loop = scene.nodes.find((item) => item.id === 'loop')!
+      const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'seed')!
+      const pin = node.layout.pins.find((item) => item.direction === 'out' && item.portId === 'result')!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const vp = renderer.getViewport()
+      const point = (x: number, y: number) => ({ x: canvas.left + x * vp.scale + vp.x, y: canvas.top + y * vp.scale + vp.y })
+      const size = row.height - 8
+      const zone = renderer.getDesignTokens().rowGeometry.stepperZone
+      const inset = row.inset ?? 0
+      const chipX = Math.max(zone, node.layout.width - inset * 2 - zone - 6 - size)
+      return [
+        point(node.x + node.layout.width / 4, node.y + row.y + row.height / 2),
+        point(node.x + node.layout.width, node.y + pin.y),
+        point(node.x + node.layout.width / 2, node.y + 12),
+        point(node.x + inset + chipX + size / 2, node.y + row.y + row.height / 2),
+        point(loop.x + loop.layout.width / 2, loop.y + 12),
+      ]
+    })
+    for (const [index, point] of points.entries()) {
+      await page.evaluate((seedControl) => {
+        Object.assign(window.__dinksterTest!.renderer!.getDesignTokens(), { widgetEditing: seedControl ? 'card' : 'in-row' })
+      }, index === 3)
+      await page.mouse.move(1100, 650)
+      await expect(tooltip).toBeHidden()
+      await page.mouse.move(point.x, point.y)
+      await expect(tooltip).toContainText((locale === 'zh' ? chinese : english)[index]!)
+      if (locale === 'zh') {
+        for (const [sentenceIndex, sentence] of english.entries()) if (sentenceIndex !== 1) await expect(tooltip).not.toContainText(sentence)
+        await expect(tooltip).not.toContainText('Output: result')
+      }
+      if (locale !== 'fr') await page.screenshot({ path: testInfo.outputPath(`hover-${locale}-${['widget', 'pin', 'node', 'seed', 'region'][index]}.png`) })
+    }
+  }
+})
+
 test('opening Library dismisses its focused activity-bar tooltip', async ({ page }) => {
   const library = page.getByTestId('library-toggle')
   if (await library.getAttribute('aria-pressed') === 'true') await library.click()

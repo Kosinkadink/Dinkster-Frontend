@@ -18,7 +18,7 @@ import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -57,8 +57,6 @@ export function ActivityBarButton(props: {
   readonly panelId?: string | undefined
   readonly testId?: string | undefined
   readonly class?: string | undefined
-  /** Drawn unavailable: it keeps its tooltip, which says why, and does nothing when pressed. */
-  readonly unavailable?: boolean | undefined
   readonly onActivate: () => void
 }) {
   const tooltip = () => props.tooltip !== props.label
@@ -74,8 +72,7 @@ export function ActivityBarButton(props: {
       data-tooltip-immediate="true"
       aria-label={props.accessibleName === props.label ? props.label : `${props.label}: ${props.accessibleName}`}
       aria-pressed={props.pressed}
-      aria-disabled={props.unavailable ? 'true' : undefined}
-      onClick={() => { if (!props.unavailable) props.onActivate() }}
+      onClick={props.onActivate}
     >
       <span class="sidebar-button-icon" aria-hidden="true"><Icon icon={props.icon ?? PanelLeft} /></span>
     </button>
@@ -108,8 +105,6 @@ export function IconBar(props: {
   readonly children: JSX.Element
   readonly account: JSX.Element
   readonly onSettings: () => void
-  /** Why Settings cannot open here; draws it unavailable with this as its tooltip. */
-  readonly settingsUnavailable?: string | undefined
 }) {
   const message = useAppMessage()
   return (
@@ -123,9 +118,8 @@ export function IconBar(props: {
         icon={Settings}
         label={message('shell.panel.settings.title')}
         accessibleName={message('shell.panel.settings.title')}
-        tooltip={props.settingsUnavailable ?? message('shell.panel.settings.title')}
-        tooltipShortcut={props.settingsUnavailable === undefined ? 'Ctrl+,' : undefined}
-        unavailable={props.settingsUnavailable !== undefined}
+        tooltip={message('shell.panel.settings.title')}
+        tooltipShortcut="Ctrl+,"
         pressed={undefined}
         testId="settings-button"
         class="sidebar-settings-button"
@@ -686,6 +680,7 @@ export function DockZoneHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   const placementMenuGroups = (panel: PanelDescriptor): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = []
     if (props.onFloat !== undefined && panel.allowedPlacements.includes('floating')) {
@@ -774,9 +769,10 @@ export function DockZoneHost(props: {
           />
         </Show>
       )}</Index>
-      <Show when={placementMenu()} keyed>{(menu) => (
+      <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu
           menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups(menu.panel) } }}
+          closing={menuPresence.closing()}
           onInvoke={(item) => invokePlacementMenu(menu.panel, item)}
           onClose={(reason) => {
             setPlacementMenu(undefined)
@@ -795,6 +791,7 @@ export function FloatingPanelHost(props: {
   readonly onOpenWindow?: (() => void) | undefined
 }) {
   const message = useAppMessage()
+  let panelElement!: HTMLElement
   const [position, setPosition] = createSignal({
     x: Math.max(8, Math.min(window.innerWidth - 368, window.innerWidth - 720 + props.index * 28)),
     y: Math.max(8, Math.min(window.innerHeight - 448, 204 + props.index * 28)),
@@ -830,6 +827,7 @@ export function FloatingPanelHost(props: {
     readonly x: number
     readonly y: number
   }>()
+  const menuPresence = createProductMenuPresence(placementMenu)
   let dockButton: HTMLButtonElement | undefined
   const placementMenuGroups = (): readonly ResolvedMenuGroup[] => {
     const items: MenuItem[] = [
@@ -860,6 +858,7 @@ export function FloatingPanelHost(props: {
   }
   return (
     <section
+      ref={panelElement}
       class="floating-panel-window"
       classList={{ 'floating-panel-menu-open': placementMenu() !== undefined }}
       data-testid="floating-panel"
@@ -878,9 +877,11 @@ export function FloatingPanelHost(props: {
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
       </div>
-      <Show when={placementMenu()} keyed>{(menu) => (
+      <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
+      <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu
           menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}
+          closing={menuPresence.closing()}
           onInvoke={invokePlacementMenu}
           onClose={(reason) => {
             setPlacementMenu(undefined)

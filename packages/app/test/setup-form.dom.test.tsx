@@ -52,11 +52,12 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   document.body.append(toolbar)
   const root = '\\\\wsl.localhost\\private-dinkster\\home\\dinkster\\projects\\unique-installation'
   let status = { available: false, ready: false, distribution: 'private-dinkster', detail: 'Run wsl --install, then restart Windows.' }
+  let statusReadFailed = true
   let nativeJob: WslJob = { id: 'native-preparation', operation: 'prepare', state: 'running', progress: { stage: 'downloading-distribution', completed: 1024, total: 4096 } }
   let releaseRoot: ((value: string) => void) | undefined
   const native = {
     locale: async () => 'en', info: async () => ({}),
-    wslStatus: async () => status,
+    wslStatus: async () => { if (statusReadFailed) throw new Error('private native diagnostic'); return status },
     wslProjectRoot: () => new Promise<string>((resolve) => { releaseRoot = resolve }),
     prepareWsl: async () => nativeJob,
     wslJob: async () => nativeJob,
@@ -78,17 +79,27 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   const choose = (value: string) => document.querySelector<HTMLInputElement>(`[role="radiogroup"] input[value="${value}"]`)!.click()
   choose('wsl')
   await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read the WSL2 status')
+  expect(document.body.textContent).not.toContain('private native diagnostic')
+  expect(document.body.textContent).not.toContain('A WSL2 operation may have started.')
+  expect(button('Set up')).toBeUndefined()
+  statusReadFailed = false
+  button('Try again').click()
+  await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(status.detail)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   expect(document.querySelector('[aria-label="Install to"]')).toBeNull()
   status = { ...status, available: true }
   button('Check again').click()
   await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain("WSL2 is available. Dinkster's own private Linux environment there is not prepared yet.")
+  expect(document.body.textContent).not.toContain('WSL2 is ready.')
   button('Prepare Linux environment').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Downloading Linux environment')
-  expect(button('Set up').disabled).toBe(true)
-  expect(document.querySelector<HTMLInputElement>('input[value="windows"]')!.disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelled')
@@ -98,13 +109,14 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   status = { ...status, ready: true }
   nativeJob = { ...nativeJob, state: 'completed' }
   await vi.advanceTimersByTimeAsync(750)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   expect(roots).not.toContain(root)
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
-  const field = document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!
-  expect(field.value).toBe(root)
-  expect(field.readOnly).toBe(true)
+  expect(document.body.textContent).toContain('WSL2 is ready. Dinkster keeps its own private Linux environment there.')
+  expect(document.body.textContent).not.toContain('WSL2 is available.')
+  expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Choose another folder')).toBeUndefined()
   expect(button('Set up').disabled).toBe(false)
   choose('windows')
@@ -112,11 +124,12 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(plan.root)
   choose('wsl')
   await vi.advanceTimersByTimeAsync(0)
-  expect(button('Set up').disabled).toBe(true)
+  expect(button('Set up')).toBeUndefined()
   releaseRoot!(root)
   await vi.advanceTimersByTimeAsync(0)
-  button('Set up').click()
-  button('Set up').click()
+  const startButton = button('Set up')
+  startButton.click()
+  startButton.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(started).toEqual([{ planId: 'wsl-plan' }])
   expect(roots).toContain(plan.root)
@@ -125,8 +138,10 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   document.body.append(toolbar)
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
-  expect(document.querySelector<HTMLInputElement>('[aria-label="Install to"]')!.value).toBe(root)
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+  expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Cancel').disabled).toBe(false)
   expect(started).toEqual([{ planId: 'wsl-plan' }])
 })
@@ -145,6 +160,8 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   button('Copy Windows model folder').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('A WSL2 operation may have started. Its outcome is not known.')
+  expect(button('Copy Windows model folder').disabled).toBe(false)
   copy = { id: 'copy-job', operation: 'copy-models', state: 'running', progress: { stage: 'copying-models', completed: 3072, total: 8192 } }
   button('Copy Windows model folder').click()
   await vi.advanceTimersByTimeAsync(0)
@@ -159,7 +176,7 @@ it('keeps a cancelled model picker idle and observes copy progress, read recover
   await vi.advanceTimersByTimeAsync(750)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
-  expect(button('Cancel').disabled).toBe(true)
+  expect(button('Cancel')).toBeUndefined()
   copy = { ...copy, state: 'cancelled' }
   await vi.advanceTimersByTimeAsync(750)
   expect(document.body.textContent).toContain('Cancelled')
@@ -217,44 +234,44 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   }
   const action = operation === 'prepare' ? 'Prepare Linux environment' : 'Copy Windows model folder'
   button(action).click()
+  await vi.advanceTimersByTimeAsync(0)
+  if (operation === 'prepare') expect(document.body.textContent).not.toContain('WSL2 is ready.')
   remount()
   await vi.advanceTimersByTimeAsync(0)
   expect(button(action)).toBeUndefined()
+  expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   rejectStart(new Error('private native diagnostic'))
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(operation === 'prepare'
-    ? 'Could not read the WSL2 operation' : "Could not read the copy's progress")
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Check again')).toBeUndefined()
+  expect(button('Try again')).toBeUndefined()
   expect(document.body.textContent).not.toContain('private native diagnostic')
   if (operation === 'prepare') {
-    button('Check again').click()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(button('Set up').disabled).toBe(true)
-    expect(button(action)).toBeUndefined()
-  } else {
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(document.body.textContent).not.toContain('WSL2 is ready.')
+    expect(document.body.textContent).not.toContain('WSL2 is available.')
+    expect(button('Set up')).toBeUndefined()
   }
-  document.querySelector<HTMLButtonElement>('[role="alert"] button[aria-label="Dismiss error"]')!.click()
+  expect(button(action)).toBeUndefined()
   await vi.advanceTimersByTimeAsync(750)
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(operation === 'prepare' ? button('Set up').disabled : button(action).disabled).toBe(true)
+  expect(button(operation === 'prepare' ? 'Set up' : action)).toBeUndefined()
+  expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   if (operation === 'copy-models') {
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
     await vi.advanceTimersByTimeAsync(0)
     document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
     await vi.advanceTimersByTimeAsync(0)
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(button(action)).toBeUndefined()
   }
   remount()
   await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
-    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button(action)).toBeUndefined()
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
   } else {
-    expect(button(action).disabled).toBe(true)
-    button(action).click()
+    expect(button(action)).toBeUndefined()
   }
   expect(starts).toBe(1)
   if (operation === 'prepare') {
@@ -264,15 +281,16 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
       all: [{ root: '/wsl', name: 'WSL', engine: 'main' }], engine: 'stopped',
     }) }} />, document.body)
     await vi.advanceTimersByTimeAsync(0)
-    const copy = button('Copy Windows model folder')
-    expect(!copy || copy.disabled).toBe(true)
-    copy?.click()
+    expect(button('Copy Windows model folder')).toBeUndefined()
+    expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   } else {
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
-    expect(document.querySelector<HTMLInputElement>('input[value="wsl"]')!.checked).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
+    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button('Prepare Linux environment')).toBeUndefined()
-    expect(document.querySelector<HTMLButtonElement>('.setup-actions button')!.disabled).toBe(true)
+    expect(document.querySelector('.setup-actions button')).toBeNull()
+    expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
   }
   await vi.advanceTimersByTimeAsync(0)
   expect(starts).toBe(1)
@@ -306,15 +324,84 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(versions()).toEqual([
-    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['CUDA', 'Not used'], ['Dinkster', '0.0.19.dev125'],
+    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['Dinkster', '0.0.19.dev125'],
+  ])
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(versions()).toEqual([
+    ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
   missing = true
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('details')).toBeNull()
   expect(document.body.textContent).not.toContain('3.14.1')
   expect(button('Set up').disabled).toBe(false)
+})
+
+it.each([
+  { source: 'kernel', minimum: '6.12', installed: '6.11', requirement: 'Linux kernel 6.12 or newer', update: 'Update Linux' },
+  { source: 'kernel', minimum: undefined, installed: '6.11', requirement: 'a newer Linux kernel', update: 'Update Linux' },
+  { source: 'module', minimum: undefined, installed: '99.2', requirement: 'a newer AMD driver', update: 'Update or repair the graphics driver' },
+  { source: undefined, minimum: '32.0', installed: '31.2', requirement: 'AMD driver 32.0 or newer', update: 'Update or repair the graphics driver' },
+] as const)('names the compared version in AMD warnings for $source with minimum $minimum', async ({ source, minimum, installed, requirement, update }) => {
+  vi.useFakeTimers()
+  const card = { id: '0', name: 'Radeon test board', vendor: 'amd' as const, reason: 'driver-too-old' as const, driver: installed,
+    ...(source ? { driverSource: source } : {}), ...(minimum ? { minimumDriver: minimum } : {}) }
+  let selected: string | null = null
+  vi.stubGlobal('fetch', async (url: string) => {
+    selected = new URL(url, location.href).searchParams.get('variant')
+    return answer({ plan: { ...plan, variant: selected, graphicsVendor: selected === 'linux-nvidia' ? 'nvidia' : null,
+      buildLabel: selected === 'linux-nvidia' ? 'NVIDIA graphics' : selected ? 'CPU only' : null,
+      unusableCards: [card] }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${card.name}: needs ${requirement}`)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update}, then check again.`)
+  if (minimum) expect(document.body.textContent).toContain(`has ${installed}.`)
+  else expect(document.body.textContent).not.toContain(installed)
+  button('Use CPU only').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update} and check again to use the card.`)
+  button('Change build').click()
+  await vi.advanceTimersByTimeAsync(0)
+  button('NVIDIA graphicsNeeds NVIDIA driver 580 or newer.').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain(`Not used: ${card.name}. Needs ${requirement}.`)
+})
+
+it.each([
+  { reason: 'driver-too-old', driver: '1.18.40195', minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
+  { reason: 'driver-too-old', driver: null, minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
+  { reason: 'driver-too-old', driver: '1.18.40195', minimum: undefined, warning: 'Needs a newer Intel driver.' },
+  { reason: 'driver-too-old', driver: null, minimum: undefined, warning: 'Needs a newer Intel driver.' },
+  { reason: 'detection-tool-failed', driver: null, minimum: '26.40.40196', warning: 'Intel Arc B570: its driver could not be checked.' },
+] as const)('shows the Intel driver requirement for $reason with installed version $driver and minimum $minimum', async ({ reason, driver, minimum, warning }) => {
+  vi.useFakeTimers()
+  let otherGraphicsSelected = false
+  vi.stubGlobal('fetch', async () => answer({ plan: {
+    ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [],
+    choices: [plan.choices![1]!], system: 'linux',
+    unusableCards: [{ id: '0', name: 'Intel Arc B570', vendor: 'intel', reason, driver, ...(minimum ? { minimumDriver: minimum } : {}), tool: 'libze_intel_gpu' }],
+    ...(otherGraphicsSelected ? { variant: plan.variant, graphicsVendor: plan.graphicsVendor, buildLabel: plan.buildLabel, choices: plan.choices, gpus: plan.gpus } : {}),
+  }, activeJob: null }))
+  dispose = render(() => <SetupForm surface="editor" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(warning)
+  expect(document.querySelector('.setup-facts')?.textContent).toContain('Not chosen')
+  expect(button('Set up')).toBeUndefined()
+  expect(button('Use CPU only').disabled).toBe(false)
+  expect(document.body.textContent).not.toContain('1.18.')
+  if (!minimum) {
+    otherGraphicsSelected = true
+    button('Check again').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.setup-facts')?.textContent).toContain('Not used: Intel Arc B570. Needs a newer Intel driver.')
+    expect(document.body.textContent).not.toContain('1.18.')
+  }
 })
 
 it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for repairable graphics and redetects repaired cards on %s', async (surface) => {
@@ -325,6 +412,7 @@ it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for re
     { id: '0', name: 'Intel Arc A770', vendor: 'intel', reason: 'detection-tool-missing', tool: 'xpu-smi' },
     { id: '0', name: null, vendor: 'amd', reason: 'detection-tool-failed', tool: 'amd-smi' },
     { id: '3', name: 'NVIDIA Quadro P600', vendor: 'nvidia', reason: 'driver-too-old', minimumDriver: '580', driver: null },
+    { id: '4', name: 'NVIDIA RTX 5070', vendor: 'nvidia', reason: 'detection-tool-missing', tool: 'nvidia-smi' },
   ]
   const cpu = { variant: 'linux-cpu', vendor: null, gpus: [], label: 'CPU only', reason: 'Does not use the graphics card and is much slower.' }
   const repairable: SetupPlan = { ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [], choices: [cpu],
@@ -358,9 +446,10 @@ it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for re
   expect(notice.textContent).toBe([
     'Update or repair the graphics driver, then check again. Or use CPU only, which is much slower.',
     '2 x NVIDIA Quadro P400: needs NVIDIA driver 580 or newer, has 535.12.',
-    'Intel Arc A770: xpu-smi is missing, so its driver cannot be checked.',
-    'AMD graphics card: amd-smi failed, so its driver cannot be checked.',
+    'Intel Arc A770: its driver could not be checked.',
+    'AMD graphics card: its driver could not be checked.',
     'NVIDIA Quadro P600: needs NVIDIA driver 580 or newer.',
+    'NVIDIA RTX 5070: needs the NVIDIA driver.',
   ].join(''))
   expect(document.querySelectorAll('[role="note"]')).toHaveLength(1)
   expect(notice.previousElementSibling).toBe(document.querySelector('.setup-facts'))
@@ -411,6 +500,37 @@ it('keeps CPU selected for unfixable cards and explains grouped cards with unkno
   expect(button('Set up').disabled).toBe(false)
 })
 
+it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card names without driver legal marks in %s', async (state) => {
+  vi.useFakeTimers()
+  const cpu = plan.choices![1]!
+  for (const [reported, displayed] of [
+    ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
+    ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
+    ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
+    ['AMD Radeon RX 7600', 'AMD Radeon RX 7600'],
+    ['Card (revision C)  with spaces', 'Card (revision C)  with spaces'],
+  ] as const) {
+    const current: SetupPlan = { ...plan, variant: state === 'build' ? 'win-intel' : cpu.variant,
+      buildLabel: state === 'build' ? 'Intel graphics' : cpu.label, system: 'windows',
+      graphicsVendor: state === 'build' ? 'intel' : null,
+      choices: state === 'build' ? [{ variant: 'win-intel', vendor: 'intel', gpus: ['0'], label: 'Intel graphics', reason: '' }, cpu] : [cpu],
+      gpus: state === 'build' ? ['0'] : [],
+      detectedCards: [{ id: '0', vendor: 'intel', name: reported, driver: '32.0.101.6257', computeCapability: null, memoryMiB: 8192 }],
+      unusableCards: state === 'build' ? [] : [{ id: '0', vendor: 'intel', name: reported, reason: state, driver: '32.0.101.6257', minimumDriver: '32.0.101.8801' }],
+    }
+    vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
+      ? `${displayed}: no build for Intel graphics on Windows yet.`
+      : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)
+    expect(current.detectedCards![0]!.name).toBe(reported)
+    if (state !== 'build') expect(current.unusableCards![0]!.name).toBe(reported)
+    dispose!()
+  }
+})
+
 it.each(['projects', 'editor'] as const)('starts the same process-owned job from the %s form and waits for cancellation cleanup', async (surface) => {
   vi.useFakeTimers()
   let current = job
@@ -431,10 +551,12 @@ it.each(['projects', 'editor'] as const)('starts the same process-owned job from
   expect(fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{"planId":"plan-1"}')
   expect(document.body.textContent).toContain('Setting up Dinkster')
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Choose another folder')).toBe(false)
+  expect(document.querySelector('input[aria-label="Install to"]')).toBeNull()
+  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(job.root)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelling and cleaning up')
-  expect(button('Cancel').disabled).toBe(true)
+  expect(button('Cancel')).toBeUndefined()
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Set up')).toBe(false)
   current = { ...job, state: 'cancelled' }
   await vi.advanceTimersByTimeAsync(750)
@@ -457,6 +579,29 @@ it.each([false, true])('shows completed setup without changes or a note about se
   expect(button('Check again')).toBeUndefined()
   expect(button('Use CPU only')).toBeUndefined()
   expect(button('Set up')).toBeUndefined()
+})
+
+it.each(['amd', 'intel', 'nvidia'] as const)('shows only product names below the %s build', async (vendor) => {
+  vi.useFakeTimers()
+  const brand = { amd: 'AMD', intel: 'Intel', nvidia: 'NVIDIA' }[vendor]
+  let name = ''
+  vi.stubGlobal('fetch', async () => answer({ plan: {
+    ...plan, graphicsVendor: vendor, buildLabel: `${brand} graphics`,
+    detectedCards: [{ id: '0', vendor, name, driver: '31.2', computeCapability: null, memoryMiB: 8192 }],
+    choices: [{ ...plan.choices![0]!, vendor }],
+  }, activeJob: null }))
+  const mount = async () => {
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    return document.querySelector('.setup-facts')!
+  }
+  const unnamed = await mount()
+  expect(unnamed.textContent).toContain(`${brand} graphics`)
+  expect(unnamed.querySelectorAll('p')).toHaveLength(0)
+  dispose!()
+  name = 'Test product'
+  const named = await mount()
+  expect([...named.querySelectorAll('p')].map((node) => node.textContent)).toEqual([name])
 })
 
 it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %s job without exposing identifiers and groups matching cards', async (variant) => {
@@ -634,7 +779,8 @@ it.each(['running', 'cancelling'] as const)('rediscovers a %s job after its inst
   dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain(state === 'running' ? 'Setting up Dinkster' : 'Cancelling and cleaning up')
-  expect(button('Cancel').disabled).toBe(state === 'cancelling')
+  if (state === 'cancelling') expect(button('Cancel')).toBeUndefined()
+  else expect(button('Cancel').disabled).toBe(false)
   const installations = await processSource().installations()
   expect(installations.all.map((row) => row.root)).toEqual([job.root])
   expect(installations.settingUp).toBe(true)
@@ -696,10 +842,10 @@ it.each([true, false])('reviews a browser folder choice or a typed root when pla
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')!
     input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
     input.value = '/home/user/selected'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(button('Set up').disabled).toBe(true)
+    expect(button('Set up')).toBeUndefined()
     input.dispatchEvent(new Event('change', { bubbles: true }))
   }
   await vi.advanceTimersByTimeAsync(0)

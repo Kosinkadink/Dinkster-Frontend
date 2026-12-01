@@ -10,18 +10,87 @@ import {
   type JSX,
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { Check, ChevronDown } from 'lucide-solid'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import File from 'lucide-solid/icons/file'
+import Film from 'lucide-solid/icons/film'
+import Image from 'lucide-solid/icons/image'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
-import { ProductTextInput } from './controls.js'
+import { ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
+import { ProductMiddleText } from './log.js'
+import { createProductMenuPresence } from './motion.js'
 
 export interface ProductSelectOption {
   readonly value: string
   readonly label: string
   readonly detail?: string
   readonly disabled?: boolean
+}
+
+/** A file choice shares the choice field's frame; the host owns its picker. */
+export function ProductAssetField(
+  props: Omit<
+    JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+    'class' | 'style' | 'children' | 'value'
+  > & {
+    readonly name?: string | undefined
+    readonly placeholder: string
+    readonly kind: 'image' | 'video' | 'audio' | 'file'
+    readonly thumbnail?: string | undefined
+  },
+) {
+  useFieldFocus()
+  const [local, button] = splitProps(props, [
+    'name',
+    'placeholder',
+    'kind',
+    'thumbnail',
+  ])
+  const [failed, setFailed] = createSignal(false)
+  createEffect(() => {
+    local.thumbnail
+    setFailed(false)
+  })
+  const icon = () =>
+    local.kind === 'image'
+      ? Image
+      : local.kind === 'video'
+        ? Film
+        : local.kind === 'audio'
+          ? AudioLines
+          : File
+  return (
+    <button
+      {...button}
+      type="button"
+      class="dinkster-input dinkster-select-trigger dinkster-asset-field"
+      data-empty={local.name === undefined ? '' : undefined}
+    >
+      <span class="dinkster-asset-field-picture" aria-hidden="true">
+        <Show
+          when={
+            !failed() && local.kind !== 'audio' ? local.thumbnail : undefined
+          }
+          fallback={<ProductIcon icon={icon()} />}
+        >
+          {(src) => (
+            <img
+              src={src()}
+              alt=""
+              decoding="async"
+              onError={() => setFailed(true)}
+            />
+          )}
+        </Show>
+      </span>
+      <ProductMiddleText text={local.name ?? local.placeholder} />
+      <ProductIcon icon={ChevronDown} />
+    </button>
+  )
 }
 
 export function ProductSelect(
@@ -81,6 +150,7 @@ export function ProductSelect(
       ? ''
       : (local.options.find((option) => !option.disabled)?.value ?? ''))
   const [open, setOpen] = createSignal(false)
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [active, setActive] = createSignal(-1)
   const pointer = createListPointer(setActive)
   let trigger!: HTMLButtonElement | HTMLInputElement
@@ -364,13 +434,16 @@ export function ProductSelect(
           <ChevronDown class="dinkster-icon" aria-hidden="true" />
         </div>
       </Show>
-      <Show when={open()}>
+      <Show when={presence.value()}>
         <Portal mount={trigger.closest('dialog') ?? document.body}>
           <div
             ref={list}
             id={listId}
             role="listbox"
             class="floating-surface dinkster-select-list"
+            data-closing={presence.closing() ? '' : undefined}
+            inert={presence.closing()}
+            aria-hidden={presence.closing() || undefined}
             onWheel={pointer.wheel}
             onPointerLeave={pointer.leave}
             onPointerDown={pointer.wheel}

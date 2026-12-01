@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
@@ -204,6 +204,26 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     return tab === undefined ? [] : groupNodeProblems(listedDiagnostics(), tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
   })
+  const problemReveal = useSignal(props.app.problemReveal)
+  createEffect(() => {
+    const diagnostic = problemReveal()
+    if (diagnostic === undefined) return
+    setSelectionOnly(false)
+    const matches = (candidate: Diagnostic) => candidate.origin === diagnostic.origin &&
+      candidate.code === diagnostic.code && candidate.message === diagnostic.message
+    const group = groups().find((group) => group.lines.some((line) => matches(line.diagnostic)))
+    const line = group?.lines.find((line) => matches(line.diagnostic))
+    if (group === undefined || line === undefined) return
+    queueMicrotask(() => {
+      if (!panel.isConnected || props.app.problemReveal.get() !== diagnostic) return
+      const block = [...panel.querySelectorAll<HTMLElement>('.dinkster-problem-block')].find((block) => block.dataset['key'] === group.key)
+      const target = [...block?.querySelectorAll<HTMLElement>('.problem-box-line') ?? []].find((target) => target.dataset['key'] === problemBoxLineKey(line))
+      if (target === undefined) return
+      target.scrollIntoView({ block: 'nearest' })
+      target.focus({ preventScroll: true })
+      props.app.problemReveal.set(undefined)
+    })
+  })
   const blocks = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
@@ -307,6 +327,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (action === 'apply-problem-fix') {
             const fix = props.fixes?.forProblem(problem.diagnostic)
             if (fix !== undefined && !fix.disabled) void runFix(fix)
+            return
+          }
+          if (action === 'trust-machine') {
+            props.app.openMachineTrust(problem.diagnostic.data!['machine'] as string)
             return
           }
           const diagnostic = diagnosticFor(group, problem.diagnostic)!

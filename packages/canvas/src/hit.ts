@@ -7,7 +7,7 @@
 import type { TypeExpr } from '@dinkster/core'
 import type { LayoutLine, LayoutRow, MemberGrip, MemberRemoval, PinLayout } from './layout.js'
 import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './tokens.js'
-import { noteLookupRows } from './layout.js'
+import { noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   GROUP_HEADER_HEIGHT,
@@ -90,6 +90,7 @@ export type Hit =
       readonly kind: 'section'
       readonly node: SceneNode
       readonly row: Extract<LayoutRow, { kind: 'section' }>
+      readonly bnode?: SceneBoundaryNode
     }
   | {
       /** A declared button; a click presses it. The rect is the button in world space. */
@@ -374,7 +375,14 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
     if (wy <= bnode.y + l.headerHeight) return { kind: 'boundary-header', bnode }
     if (contentDetail) {
       const face = boundaryFieldNode(bnode)
+      const grip = face === undefined ? undefined : gripAt(face, wx, wy)
+      if (grip !== undefined) return { kind: 'grip', node: face!, grip }
       for (const row of l.rows) {
+        if (face !== undefined && wy >= bnode.y + row.y && wy <= bnode.y + row.y + row.height) {
+          if (row.kind === 'section' && wx >= bnode.x + row.inset && wx <= bnode.x + l.width - row.inset)
+            return { kind: 'section', node: face, row, bnode }
+          if (row.kind === 'growth') return { kind: 'growth', node: face, row }
+        }
         // A field wired outside the subgraph is not edited here: it is body.
         if (row.kind === 'widget' && face !== undefined && !Object.hasOwn(bnode.fields!.wired, row.valueKey)) {
           const ry = bnode.y + row.y
@@ -388,7 +396,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
         }
         if (row.kind !== 'ports') continue
         const slot = row.input ?? row.output
-        if (slot && slot.portId !== '__add__' && wy >= bnode.y + row.y && wy <= bnode.y + row.y + row.height) {
+        if (slot && row.editOwner === undefined && slot.portId !== '__add__' && wy >= bnode.y + row.y && wy <= bnode.y + row.y + row.height) {
           const direction = bnode.side === 'inputs' ? 'out' : 'in'
           return {
             kind: 'boundary-pin',
@@ -444,10 +452,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
-          // Try again is the note's last row.
-          const unit = row.height / noteLookupRows(row.lookup)
-          const ry = node.y + row.y + row.height - unit
-          if (wy >= ry && wy <= ry + unit && wx >= node.x + row.inset && wx <= node.x + row.inset + (row.width ?? l.width - row.inset * 2)) {
+          const retry = noteLookupRetryRect(row, l.width)!
+          if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {
             return { kind: 'lookupRetry', node, row }
           }
         }
@@ -461,7 +467,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
         }
         if (row.kind === 'growth') return { kind: 'growth', node, row }
         // An unfolded editor's own controls lie over its space; the rest of it is the node's body.
-        if (row.kind === 'editorSpace') continue
+        if (row.kind === 'editorSpace' || row.kind === 'fieldStatus') continue
         const width = row.width ?? l.width - row.inset * 2
         if (wx < node.x + row.inset || wx > node.x + row.inset + width) continue
         if (row.kind === 'button') {
@@ -487,10 +493,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
-          // Try again is the note's last row.
-          const unit = row.height / noteLookupRows(row.lookup)
-          const ry = node.y + row.y + row.height - unit
-          if (wy >= ry && wy <= ry + unit && wx >= node.x + row.inset && wx <= node.x + row.inset + (row.width ?? l.width - row.inset * 2)) {
+          const retry = noteLookupRetryRect(row, l.width)!
+          if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {
             return { kind: 'lookupRetry', node, row }
           }
         }
@@ -504,7 +508,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
         }
         if (row.kind === 'growth') return { kind: 'growth', node, row }
         // An unfolded editor's own controls lie over its space; the rest of it is the node's body.
-        if (row.kind === 'editorSpace') continue
+        if (row.kind === 'editorSpace' || row.kind === 'fieldStatus') continue
         const width = row.width ?? l.width - row.inset * 2
         if (wx < node.x + row.inset || wx > node.x + row.inset + width) continue
         if (row.kind === 'button') {

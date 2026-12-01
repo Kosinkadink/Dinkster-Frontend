@@ -20,7 +20,7 @@
 
 import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
-import { isNodeBoundaryBinding, PREVIEW_MODES, regionContractShapeProblems, type BoundaryItem, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
+import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
 import { inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -405,34 +405,8 @@ function deleteCascade(
       }
     }
   }
-  // Boundary items binding to removed nodes (subgraph defs only). A removed
-  // PRIMARY target drops the whole item; a removed FAN-OUT target drops just
-  // that entry (canonical form: 'alsoBinds' is omitted when it would empty).
-  if (def.boundary) {
-    const prune = (items: readonly BoundaryItem[]): { kept: BoundaryItem[]; changed: boolean } => {
-      let changed = false
-      const kept: BoundaryItem[] = []
-      for (const item of items) {
-        if (isNodeBoundaryBinding(item.binds) && removed.has(item.binds.node)) {
-          changed = true
-          continue
-        }
-        const also = item.alsoBinds?.filter((a) => !isNodeBoundaryBinding(a) || !removed.has(a.node))
-        if (item.alsoBinds !== undefined && also !== undefined && also.length !== item.alsoBinds.length) {
-          changed = true
-          const { alsoBinds: _drop, ...rest } = item
-          kept.push(also.length > 0 ? { ...rest, alsoBinds: also } : rest)
-          continue
-        }
-        kept.push(item)
-      }
-      return { kept, changed }
-    }
-    const inputs = prune(boundaryItems(def.boundary, 'inputs'))
-    const outputs = prune(boundaryItems(def.boundary, 'outputs'))
-    if (inputs.changed || outputs.changed) tx.set(['graphs', graphId, 'boundary'],
-      withBoundaryItems(withBoundaryItems(def.boundary, 'inputs', inputs.kept), 'outputs', outputs.kept) as unknown as Json)
-  }
+  // Boundary rows keep their identities and bindings so containing rows do
+  // not disappear or retarget. Derivation presents a removed target as inert.
   // The nodes themselves + their view state.
   for (const id of nodeIds) {
     tx.remove(['graphs', graphId, 'nodes', id])
@@ -776,8 +750,7 @@ export function wiresFromNode(def: GraphDef, nodeId: string): readonly WireFromN
 }
 
 /**
- * Remove wires on members that no longer elaborate. Count-grown members
- * with wired outputs remain as inactive rows and keep their connections.
+ * A count that shrank removes wires on its later members in the same step.
  */
 function removeWiresOfGoneMembers(
   doc: WorkflowDocument,
@@ -2067,7 +2040,7 @@ const viewSetSectionCollapsed: CommandDefinition = {
   run(doc, params, tx) {
     if (
       !isObj(params) ||
-      typeof params.nodeId !== 'string' ||
+      (typeof params.nodeId !== 'string' && params.inputsPanel !== true) ||
       typeof params.sectionId !== 'string' ||
       params.sectionId.length === 0 ||
       (typeof params.collapsed !== 'boolean' && params.collapsed !== null)
@@ -2081,6 +2054,9 @@ const viewSetSectionCollapsed: CommandDefinition = {
     }
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.setSectionCollapsed: unknown graph '${String(params.graphId)}'`)]
+    if (params.inputsPanel === true) return setEditorViewEntry(doc, tx, 'view.setSectionCollapsed',
+      { ...params, valueKey: params.sectionId }, 'sections', params.collapsed === null ? null : { collapsed: params.collapsed })
+    if (typeof params.nodeId !== 'string') return [err('params.invalid', 'view.setSectionCollapsed: nodeId must be a string')]
     if (!def.nodes[params.nodeId])
       return [err('node.missing', `view.setSectionCollapsed: unknown node '${params.nodeId}'`)]
     const graphId = params.graphId as string
@@ -2143,14 +2119,14 @@ function setEditorViewEntry(
   tx: Parameters<CommandDefinition['run']>[2],
   id: string,
   params: JsonObject,
-  record: 'editors' | 'pictureHeights' | 'histogramVisibility',
+  record: 'editors' | 'pictureHeights' | 'histogramVisibility' | 'sections',
   entry: Json | null,
 ): readonly Diagnostic[] {
   const def = graphOf(doc, params.graphId)
   if (!def) return [err('graph.missing', `${id}: unknown graph '${String(params.graphId)}'`)]
   const graphId = params.graphId as string
   const valueKey = params.valueKey as string
-  let owner: Readonly<Partial<Record<'editors' | 'pictureHeights' | 'histogramVisibility', Readonly<Record<string, Json>>>>> | undefined
+  let owner: Readonly<Partial<Record<typeof record, Readonly<Record<string, Json>>>>> | undefined
   let ownerPath: string[]
   if (params.inputsPanel === true) {
     if (!def.boundary) return [err('graph.notSubgraph', `${id}: graph '${graphId}' has no Inputs panel`)]

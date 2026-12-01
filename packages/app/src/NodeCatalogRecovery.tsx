@@ -1,5 +1,5 @@
 import { createResource, createSignal, onCleanup, Show } from 'solid-js'
-import { ProductLoading, ProductRecoveryNotice } from '@dinkster/ui'
+import { ProductFieldError, ProductLoading, ProductRecoveryNotice } from '@dinkster/ui'
 import { ProjectRevisionConflictError } from '@dinkster/client'
 import type { AppState, Backend } from './app-state.js'
 import { activeProjectId } from './projects.js'
@@ -50,7 +50,7 @@ export function NodeCatalogRecovery(props: {
     } finally { if (current()) setBusy(false) }
   }
   return <Show when={!facts.loading} fallback={<ProductLoading label={message('catalog.loading')} />}>
-    <Show when={facts.error === undefined} fallback={<p class="dinkster-field-error" role="alert">{failureMessage(facts.error, message('catalog.factsUnavailable'))}</p>}>
+    <Show when={facts.error === undefined} fallback={<ProductFieldError>{failureMessage(facts.error, message('catalog.factsUnavailable'))}</ProductFieldError>}>
       <Show when={facts()}>{(value) => <ProductRecoveryNotice
         message={message(value().hasInstalledNodes ? 'catalog.noneEnabled' : 'catalog.noneInstalled')}
         {...(value().canWrite !== true ? {} : { action: {

@@ -1,18 +1,19 @@
 import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type ComponentProps, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import {
-  Camera,
-  Circle,
-  Play,
-  RotateCcw,
-  Square,
-  Trash2,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Camera from 'lucide-solid/icons/camera'
+import Circle from 'lucide-solid/icons/circle'
+import Play from 'lucide-solid/icons/play'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
+import { ProductProgress } from './messages.js'
+import { useFieldFocus } from './field-focus.js'
+import { useProductStrings } from './strings.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -49,6 +50,7 @@ export function CanvasEditorPicture(props: {
   resizeLabel?: string
   children?: JSX.Element
 }) {
+  useFieldFocus()
   return (
     <div class="dinkster-canvas-editor-picture" ref={(element) => props.ref?.(element)}>
       {props.children}
@@ -94,6 +96,65 @@ export function CanvasEditorLine(props: { dimmed?: boolean; readOnly?: boolean |
   )
 }
 
+export type CanvasFileCopyState = {
+  readonly phase: 'copying'
+  readonly label: string
+  readonly mount?: string | undefined
+  readonly amount?: string | undefined
+  readonly description: string
+  readonly value?: number | undefined
+  readonly stopLabel: string
+  readonly onStop: () => void
+} | {
+  readonly phase: 'waiting'
+  readonly label: string
+  readonly shortLabel: string
+  readonly stopLabel: string
+  readonly onStop: () => void
+} | {
+  readonly phase: 'checking'
+  readonly label: string
+  readonly shortLabel: string
+}
+
+/** Copying and waiting can be stopped; checking waits for the engine's canonical answer. */
+export function CanvasFileCopy(props: { state: CanvasFileCopyState }) {
+  const stoppable = () => props.state.phase !== 'checking' ? props.state : undefined
+  const copying = () => props.state.phase === 'copying' ? props.state : undefined
+  const description = () => copying()?.description ?? props.state.label
+  const [hideDestination, setHideDestination] = createSignal(false)
+  const [useShortLabel, setUseShortLabel] = createSignal(false)
+  const shortLabel = () => props.state.phase !== 'copying' && useShortLabel() ? props.state.shortLabel : undefined
+  let heading!: HTMLDivElement
+  let prefix!: HTMLSpanElement
+  let amount!: HTMLSpanElement
+  onMount(() => {
+    const observer = new ResizeObserver(() => {
+      const gap = Number.parseFloat(getComputedStyle(heading).columnGap) || 0
+      const mount = heading.querySelector<HTMLElement>('.dinkster-canvas-file-copy-mount')
+      const mountSpace = mount === null ? 0 : Number.parseFloat(getComputedStyle(mount).minWidth) + Number.parseFloat(getComputedStyle(mount).marginLeft)
+      setHideDestination(amount.offsetWidth > 0 && prefix.offsetWidth + mountSpace + amount.offsetWidth + gap > heading.clientWidth)
+      setUseShortLabel(prefix.offsetWidth > heading.clientWidth)
+    })
+    for (const element of [heading, prefix, amount]) observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
+  return <div class="dinkster-canvas-file-copy" data-phase={props.state.phase} role="status">
+    <div class="dinkster-canvas-file-copy-heading" ref={heading} data-tooltip-label={description()} data-tooltip-visible-label>
+      <span class="dinkster-canvas-file-copy-label" data-hidden={hideDestination() ? 'true' : undefined}>
+        <span class="dinkster-canvas-file-copy-prefix" data-measuring={shortLabel() !== undefined ? 'true' : undefined} ref={prefix}>{props.state.label}</span>
+        <Show when={shortLabel()}>{(label) => <span>{label()}</span>}</Show>
+        <Show when={copying()?.mount}>{(mount) => <span class="dinkster-canvas-file-copy-mount">{mount()}</span>}</Show>
+      </span>
+      <span class="dinkster-canvas-file-copy-amount" ref={amount}>{copying()?.amount}</span>
+    </div>
+    <div class="dinkster-canvas-file-copy-controls">
+      <ProductProgress label={description()} value={copying()?.value} />
+      <Show when={stoppable()}>{(state) => <CanvasSideLink onClick={() => state().onStop()}>{state().stopLabel}</CanvasSideLink>}</Show>
+    </div>
+  </div>
+}
+
 /** A line naming what the editor stores, or a message about it; `tone` colors a problem. */
 export function CanvasEditorNote(props: {
   tone?: 'problem' | 'warning' | 'muted' | undefined
@@ -108,13 +169,27 @@ export function CanvasEditorNote(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const [keyboard, setKeyboard] = createSignal(false)
+  const [hideSummary, setHideSummary] = createSignal(false)
   const id = createUniqueId()
   let link!: HTMLButtonElement
+  let note!: HTMLDivElement
+  let summary!: HTMLSpanElement
+  onMount(() => {
+    if (props.details === undefined) return
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(note)
+      const icon = note.querySelector<SVGElement>('.dinkster-canvas-editor-note-icon')!
+      const available = note.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
+      setHideSummary(summary.scrollWidth + icon.clientWidth + link.offsetWidth + Number.parseFloat(style.columnGap) * 2 > available)
+    })
+    for (const element of [note, summary, link]) observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
   return (
-    <div class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
+    <div ref={note} class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
       <Show when={props.details} fallback={props.children}>{(details) => <>
         <TriangleAlert class="dinkster-canvas-editor-note-icon" aria-hidden="true" />
-        <span class="dinkster-canvas-editor-note-summary">{props.children}</span>
+        <span ref={summary} class="dinkster-canvas-editor-note-summary" data-hidden={hideSummary() ? 'true' : undefined}>{props.children}</span>
         <CanvasSideLink ref={(element) => { link = element }} expanded={open()} controls={open() ? id : undefined}
           onClick={(event) => { setKeyboard(event.detail === 0); setOpen(!open()) }}>{details().label}</CanvasSideLink>
         <Show when={open()}>
@@ -572,6 +647,7 @@ export function CanvasEditorNumbers(props: {
   count: number
   onChange?: (value: readonly number[]) => void
 }) {
+  const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [problem, setProblem] = createSignal<string>()
@@ -593,7 +669,7 @@ export function CanvasEditorNumbers(props: {
   const commit = () => {
     const numbers = parse(text())
     if (numbers === undefined) {
-      setProblem(`Type ${props.count} numbers separated by commas`)
+      setProblem(strings.fieldNumbers.replace('{count}', String(props.count)))
       return
     }
     props.onChange?.(numbers)
@@ -684,6 +760,7 @@ export function CanvasCurvePlot(props: {
   onAdd?: (point: CanvasCurvePoint) => void
   onDelete?: (index: number) => void
 }) {
+  useFieldFocus()
   const id = createUniqueId()
   const [pointerFocus, setPointerFocus] = createSignal(false)
   // The plot and its strips sit at one margin on every side; the border sits

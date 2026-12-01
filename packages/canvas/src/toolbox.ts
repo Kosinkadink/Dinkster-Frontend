@@ -9,6 +9,7 @@
 
 import { boundarySceneId, type Scene } from './scene.js'
 import { canvasPaintTokens } from './tokens.js'
+import { t } from '@dinkster/core'
 
 export type CanvasIconName =
   | 'volume-x' | 'ban' | 'play' | 'play-to' | 'play-from' | 'play-between'
@@ -55,12 +56,12 @@ export function partialExecutionButtons(
     id,
     icon,
     label,
-    ...(reason !== undefined ? { disabled: true, reason } : {}),
+    ...(reason !== undefined ? { reason } : {}),
   })
   return [
-    button('core.queueUpToHere', 'play-to', 'Execute up to', availability.upTo),
-    button('core.queueBetween', 'play-between', 'Execute between', availability.between),
-    button('core.queueFromHere', 'play-from', 'Execute from onwards', availability.fromOnwards),
+    button('core.queueUpToHere', 'play-to', t('canvas.hover.toolbox.upTo'), availability.upTo),
+    button('core.queueBetween', 'play-between', t('canvas.hover.toolbox.between'), availability.between),
+    button('core.queueFromHere', 'play-from', t('canvas.hover.toolbox.from'), availability.fromOnwards),
   ]
 }
 

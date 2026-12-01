@@ -27,6 +27,7 @@ import {
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
+import { useAppMessage } from '../locale.js'
 
 /** Where Alt+Down and Alt+Up move the keyboard, in order. */
 type Stop = CanvasColorControl | 'saved' | 'default' | 'text'
@@ -228,7 +229,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   createEffect(() => placeRow(frame, placement()))
 
   const problemId = createUniqueId()
-  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? 'Not a color.' : undefined)
+  const message = useAppMessage()
+  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? message('fieldSide.notColor') : undefined)
   const side = createMemo(() => {
     const result = draft()
     const shown = problem()
@@ -261,7 +263,10 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       >
-        {focused() === 'text' || focused() === 'saved' || focused() === 'default' ? undefined : <CanvasColorKeys control={focused() as CanvasColorControl} point={point()} />}
+        <CanvasColorKeys
+          {...(focused() === 'text' || focused() === 'saved' || focused() === 'default' ? {} : { control: focused() as CanvasColorControl })}
+          point={point()}
+        />
       </CanvasColorSide>
     )
   })

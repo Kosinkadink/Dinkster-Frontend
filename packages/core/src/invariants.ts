@@ -56,8 +56,8 @@ import {
   type OccurrenceRef,
   type PortRef,
 } from './ids.js'
-import { matchBoundaryItem } from './compile/crossing.js'
-import { boundaryItems } from './format/document.js'
+import { boundaryOutputCandidates, matchBoundaryItem } from './compile/crossing.js'
+import { boundaryButtons, boundaryItems } from './format/document.js'
 
 const SUBGRAPH_PREFIX = '#'
 
@@ -195,11 +195,11 @@ export function routeMatchesOwnerChain(
     const graph = doc.graphs[ownerHop.bodyGraphId]!
     const leg = route[offset]!
     if (leg.graph !== graph.id) return false
-    const items = side === 'from' ? boundaryItems(graph.boundary, 'outputs') : boundaryItems(graph.boundary, 'inputs')
+    const items = side === 'from' ? boundaryOutputCandidates(graph.boundary) : boundaryItems(graph.boundary, 'inputs')
     const match = matchBoundaryItem(items ?? [], address)
     if (!match.ok || match.item.id !== leg.boundaryId) return false
     const item = match.item
-    const bindings = [item.binds, ...(item.alsoBinds ?? [])]
+    const bindings = side === 'from' ? [item.binds] : [item.binds, ...(item.alsoBinds ?? [])]
     const bindingMatches = bindings.filter((binding) =>
       boundaryBindingKey(binding) === boundaryBindingKey(leg.binding))
     if (bindingMatches.length !== 1)
@@ -216,7 +216,7 @@ export function routeMatchesOwnerChain(
     if (offset + 1 < route.length) {
       const nextHop = chain[startIndex + offset + 1]!
       if (binding.kind === 'widgetTap' || binding.node !== nextHop.ref.node) return false
-      address = { port: binding.port }
+      address = { port: binding.kind === 'construct' ? `${binding.port}${address.port.slice(item.id.length)}` : binding.port }
     }
   }
   return true
@@ -614,6 +614,10 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
   if (def.boundary) {
     const boundaryIds = new Set<string>()
     const boundaryReroutes = new Set<string>()
+    for (const button of boundaryButtons(def.boundary)) {
+      if (boundaryIds.has(button.id)) diags.push(diag('error', 'invariant', 'doc.boundary.duplicateId', where(`duplicate boundary id '${button.id}'`)))
+      boundaryIds.add(button.id)
+    }
     for (const side of ['inputs', 'outputs'] as const) {
       for (const item of boundaryItems(def.boundary, side)) {
         if (boundaryIds.has(item.id)) {
@@ -621,7 +625,7 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         }
         boundaryIds.add(item.id)
         if (item.wireHidden !== undefined &&
-            !(side === 'inputs' && item.binds.kind === 'port' && item.promoted === true)) {
+            !(side === 'inputs' && (item.binds.kind === 'construct' || (item.binds.kind === 'port' && item.promoted === true)))) {
           diags.push(diag('error', 'invariant', 'doc.boundary.wireHidden', where(`boundary '${item.id}' hides its wire but is not shown as a field on the subgraph node`)))
         }
         if (item.limits !== undefined && !(side === 'inputs' && item.promoted === true)) {
@@ -644,7 +648,7 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
           }
           if (isNodeBoundaryBinding(b) && !nodeExists(b.node)) {
             diags.push(
-              diag('error', 'invariant', 'doc.boundary.dangling', where(`boundary ${side.slice(0, -1)} '${item.id}' binds missing node '${b.node}'`)),
+              diag('warning', 'invariant', 'doc.boundary.dangling', where(`boundary ${side.slice(0, -1)} '${item.id}' binds missing node '${b.node}'`), { refs: [{ graphId: def.id, portId: item.id }] }),
             )
           }
         }

@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RuntimeSettingsError, type RuntimeSettingSection, type RuntimeSettings } from '@dinkster/client'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import { createSignal, registerCatalog, setLocale } from '@dinkster/core'
 import { RuntimeSettingsPanel } from '../src/RuntimeSettingsPanel.js'
 
 const section = (value: unknown, overrides: Partial<RuntimeSettingSection> = {}): RuntimeSettingSection => ({
@@ -31,6 +31,69 @@ afterEach(() => {
 })
 
 describe('RuntimeSettingsPanel', () => {
+
+  it('waits for the deciding answer, retries failures, retains drafts on failed refresh and rejects old principal reads', async () => {
+    const initial: RuntimeSettings = { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: section({ maxRunningJobs: 3 }) } }
+    let resolve!: (value: RuntimeSettings) => void
+    let reject!: (cause: unknown) => void
+    const connection = {
+      principalGeneration: createSignal(0),
+      fetchRuntimeSettings: vi.fn(() => new Promise<RuntimeSettings>((yes, no) => { resolve = yes; reject = no })),
+      updateRuntimeSetting: vi.fn(), clearRuntimeSetting: vi.fn(),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen />, root)
+    expect(root.querySelector('[role="status"]')).toBeNull()
+    expect(root.querySelector('.runtime-settings-toolbar')).toBeNull()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.textContent).toContain('Could not load settings')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    expect(root.textContent).toContain('Could not load settings')
+    expect(root.querySelector('[role="status"]')).toBeNull()
+    resolve(initial)
+    await flush()
+    const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
+    input.value = '7'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    root.querySelector<HTMLButtonElement>('[aria-label="Refresh backend runtime settings"]')!.click()
+    reject(new RuntimeSettingsError(503, undefined))
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(input)
+    expect(input.value).toBe('7')
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    const oldResolve = resolve
+    connection.principalGeneration.set(1)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    reject(new RuntimeSettingsError(403, undefined))
+    await flush()
+    oldResolve(initial)
+    await flush()
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+    expect(root.textContent).toContain('You do not have access')
+    expect(root.textContent).not.toContain('Try again')
+    unmount()
+
+    vi.useFakeTimers()
+    const dispose = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen settingsPage />, root)
+    try {
+      reject(new RuntimeSettingsError(503, undefined))
+      await flush()
+      expect(root.textContent).toContain('Could not load engine settings')
+      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')?.textContent).toBe('Loading engine settings...')
+      resolve(initial)
+      await vi.advanceTimersByTimeAsync(299)
+      expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
+    } finally { dispose(); vi.useRealTimers() }
+  })
 
   it('resets only the changed engine row to its reported default and restores refused resets', async () => {
     const defaults = { diffusion: 'auto', textEncoder: 'auto', vae: 'auto' }
@@ -124,7 +187,7 @@ describe('RuntimeSettingsPanel', () => {
     const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
       'dtype-policy': section({ diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }, { mutability: 'on-worker-restart' }),
       jobs: section({ maxRunningJobs: 2 }),
-      'fp8-matmul': section(false, { writable: false }),
+      'fp8-matmul': section(false, { writable: false, default: true }),
       'engine-policy': section({ preview: 'latent2rgb' }, { writable: false }),
       logging: section({ level: 'info', overrides: {} }, { writable: false }),
     } }, update, true)
@@ -142,7 +205,9 @@ describe('RuntimeSettingsPanel', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
     expect(root.querySelector('[role="switch"]')).toBeNull()
     const locked = root.querySelector('output')!.closest('section')!
-    expect(locked.textContent).toContain('latent2rgb')
+    expect(root.textContent).not.toContain('engine-policy')
+    expect(root.textContent).not.toContain('latent2rgb')
+    expect(locked.querySelector('[aria-disabled="true"]')).toBeNull()
     expect(locked.querySelectorAll('.dinkster-settings-note')).toHaveLength(1)
     expect(locked.textContent).toContain('This engine does not allow changing these settings from here.')
     expect([...locked.querySelectorAll('output')].map((item) => item.textContent)).toContain('Info')

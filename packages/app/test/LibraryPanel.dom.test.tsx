@@ -194,10 +194,10 @@ describe('LibraryPanel', () => {
       expect(root.textContent).toContain('3 models in 2 folders')
       expect(root.querySelector('input[type="search"]')?.getAttribute('placeholder')).toBe('Search models')
       const row = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((button) => button.textContent?.includes(name))!
-      expect(row('alpha.safetensors').textContent).toContain('Checkpoints, 1 here, 1 to download')
-      expect(row('gamma.safetensors').textContent).toContain('Diffusion models')
+      expect(row('alpha.safetensors').textContent).toContain('Checkpoint - 1 of 2 installed')
+      expect(row('gamma.safetensors').textContent).toContain('Diffusion model')
       row('alpha.safetensors').click()
-      expect(root.textContent).toContain('1 here, 1 to download')
+      expect(root.textContent).toContain('1 of 2 installed')
       expect(root.querySelector('[role="progressbar"][aria-valuenow="0.375"]')).not.toBeNull()
       expect(root.textContent).toContain('38%, 3 of 8 KB')
       expect(root.textContent).not.toContain('Downloading')
@@ -215,7 +215,7 @@ describe('LibraryPanel', () => {
       checkpoints!.click()
       expect(root.textContent).toContain('2 models in 2 folders')
       expect(root.textContent).not.toContain('gamma.safetensors')
-      expect(row('alpha.safetensors').textContent).toContain('1 here, 1 to download')
+      expect(row('alpha.safetensors').textContent).toContain('Checkpoint - 1 of 2 installed')
       expect(row('alpha.safetensors').textContent).not.toContain('Checkpoints')
       expect(row('alpha.safetensors').textContent).not.toContain(', 1 here')
       const installed = [...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((button) => button.textContent === 'studio1 KB')!
@@ -224,10 +224,11 @@ describe('LibraryPanel', () => {
       expect(row('archive').textContent).toContain('38%, 3 of 8 KB')
       installed.click()
       const facts = installed.closest('li')!.querySelector('dl')!
-      expect(facts.querySelector('code')?.title).toBe('alpha.safetensors')
+      expect(facts.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('alpha.safetensors')
+      expect(facts.querySelector('code[title]')).toBeNull()
       expect([...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Model folder')?.querySelector('dd')?.textContent).toBe('studio')
       const aliases = [...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Other names')!
-      expect([...aliases.querySelectorAll('code')].map((code) => code.title)).toEqual(['zeta-alias.safetensors'])
+      expect([...aliases.querySelectorAll('code .dinkster-visually-hidden')].map((path) => path.textContent)).toEqual(['zeta-alias.safetensors'])
       expect(row('beta.safetensors').textContent).toContain('Not downloaded')
       root.querySelector<HTMLButtonElement>('[aria-label="Model kind"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All kinds')!.click()
@@ -259,21 +260,23 @@ describe('LibraryPanel', () => {
       expect(root.textContent).toContain('1 model in 1 folder')
       root.querySelector<HTMLButtonElement>('[aria-label="Model folder"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All model folders')!.click()
-      expect(row('alpha.safetensors').textContent).toContain('2 here')
+      expect(row('alpha.safetensors').textContent).toContain('2 versions')
+      expect(row('alpha.safetensors').textContent).not.toContain('installed')
       expect(row('alpha.safetensors').textContent).not.toContain('to download')
       archiveUnavailable = true
       jobs.set([{ ...downloading, status: 'completed' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
-      expect(failure.textContent).toBe('Could not load models Try again')
+      expect(failure.textContent).toBe('Could not load models from archive Try again')
       expect(root.textContent).not.toContain('Private folder diagnostic')
       expect(row('alpha.safetensors').textContent).toContain('1 KB')
-      expect(row('alpha.safetensors').textContent).not.toContain('2 here')
+      expect(row('alpha.safetensors').textContent).not.toContain('versions')
       archiveUnavailable = false
       failure.querySelector('button')!.click()
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[role="alert"]')).toBeNull()
-      expect(row('alpha.safetensors').textContent).toContain('2 here')
+      expect(row('alpha.safetensors').textContent).toContain('2 versions')
+      expect(row('alpha.safetensors').textContent).not.toContain('installed')
       settingsDenied = true
       jobs.set([{ ...downloading, status: 'completed', jobId: 'completed-after-access-change' }, checking])
       await vi.advanceTimersByTimeAsync(0)
@@ -283,7 +286,7 @@ describe('LibraryPanel', () => {
     } finally { dispose(); root.remove() }
   })
 
-  it('replaces account-owned models and cancels an unanswered hide when the principal changes', async () => {
+  it('replaces account-owned models when the principal changes', async () => {
     let principal = 'previous'
     let jobsUnavailable = false
     let currentReads = 0
@@ -326,20 +329,17 @@ describe('LibraryPanel', () => {
       holdPrevious = true
       const latePrevious = previousController.refresh()
       await vi.waitFor(() => expect(finishPrevious).toBeDefined())
-      ;[...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((row) => row.textContent?.includes('previous.safetensors'))!.click()
-      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Hide in this project')!.click()
-      expect(root.textContent).toContain('Hide "previous.safetensors" from this project?')
       principal = 'current'
       await connection.accountStatus()
       await vi.waitFor(() => expect(root.textContent).toContain('current.safetensors'))
       expect(root.textContent).not.toContain('previous')
-      expect(root.textContent).not.toContain('from this project?')
       expect(currentReads).toBeGreaterThan(0)
       finishPrevious!(Response.json({ instance: 'engine', jobs: [job('previous')] }))
       await latePrevious
       expect(root.textContent).not.toContain('previous')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-      expect(root.querySelector('code')?.title).toBe('folder/current.safetensors')
+      expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('folder/current.safetensors')
+      expect(root.querySelector('code[title]')).toBeNull()
       expect(root.textContent).toContain('Model foldercurrent')
       jobsUnavailable = false
       await app.modelDownloadsFor(backend).refresh()
@@ -349,7 +349,7 @@ describe('LibraryPanel', () => {
     } finally { dispose(); app.dispose(); root.remove(); vi.unstubAllGlobals() }
   })
 
-  it('cancels hide questions on selection and backend changes and ignores obsolete hide completions', async () => {
+  it('ignores obsolete hide completions after a backend change', async () => {
     vi.useFakeTimers()
     for (const failed of [false, true]) {
       const replies: ((response: Response) => void)[] = []
@@ -384,42 +384,22 @@ describe('LibraryPanel', () => {
         await vi.advanceTimersByTimeAsync(0)
         row('previous-first').click()
         action('Hide in this project').click()
-        row('previous-second').focus()
-        expect(root.textContent).not.toContain('from this project?')
-        expect(writes).toEqual([])
-        row('previous-first').focus()
-        action('Hide in this project').click()
-        action('Hide in this project').click()
-        expect(action('Cancel').disabled).toBe(true)
-        row('previous-first').click()
-        row('previous-second').click()
-        expect(root.textContent).not.toContain('from this project?')
-        action('Hide in this project').click()
-        action('Hide in this project').click()
-        replies[0]!(failed ? new Response('Obsolete selection failure', { status: 503 }) : Response.json(settings.get('previous')))
-        await vi.advanceTimersByTimeAsync(0)
-        expect(root.textContent).toContain('Hide "previous-second.safetensors" from this project?')
-        expect(action('Cancel').disabled).toBe(true)
-        expect(root.querySelector('[role="alert"]')).toBeNull()
+        expect(root.querySelector('.library-models')?.getAttribute('aria-busy')).toBe('true')
         setCurrent(connection('current'))
         await vi.advanceTimersByTimeAsync(0)
-        expect(root.textContent).not.toContain('from this project?')
         row('current-first').click()
         action('Hide in this project').click()
         action('Hide in this project').click()
-        expect(writes).toEqual(['/api/models/hidden/previous', '/api/models/hidden/previous', '/api/models/hidden/current'])
-        replies[1]!(failed ? new Response('Obsolete failure', { status: 503 }) : Response.json(settings.get('previous')))
+        expect(writes).toEqual(['/api/models/hidden/previous', '/api/models/hidden/current'])
+        replies[0]!(failed ? new Response('Obsolete failure', { status: 503 }) : Response.json(settings.get('previous')))
         await vi.advanceTimersByTimeAsync(0)
-        expect(root.textContent).toContain('Hide "current-first.safetensors" from this project?')
-        expect(action('Cancel').disabled).toBe(true)
+        expect(root.querySelector('.library-models')?.getAttribute('aria-busy')).toBe('true')
         expect(root.querySelector('[role="alert"]')).toBeNull()
-        replies[2]!(new Response('Current failure', { status: 503 }))
+        expect(root.querySelector('.dinkster-toast')?.textContent).not.toContain('previous')
+        replies[1]!(new Response('Current failure', { status: 503 }))
         await vi.advanceTimersByTimeAsync(0)
         expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model visibility could not be changed.')
-        expect(action('Cancel').disabled).toBe(false)
-        action('Cancel').click()
-        expect(root.querySelector('[role="alert"]')).toBeNull()
-        expect(root.textContent).not.toContain('from this project?')
+        expect(root.querySelector('.library-models')?.getAttribute('aria-busy')).toBe('false')
       } finally { dispose(); root.remove() }
     }
   })
@@ -460,7 +440,8 @@ describe('LibraryPanel', () => {
         expect(root.textContent).not.toContain('previous.safetensors')
         expect(root.querySelector('[role="alert"]')).toBeNull()
         root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-        expect(root.querySelector('code')?.title).toBe('current.safetensors')
+        expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('current.safetensors')
+        expect(root.querySelector('code[title]')).toBeNull()
         expect(root.textContent).not.toContain('/previous')
       } finally { dispose(); root.remove() }
     }
@@ -478,6 +459,10 @@ describe('LibraryPanel', () => {
       const url = new URL(String(input), 'http://example.test')
       if (url.pathname === '/api/models/hidden/commercial') {
         writes.push(JSON.parse(String(init?.body)))
+        if (init?.method === 'DELETE') {
+          hidden = false
+          return Response.json(state)
+        }
         if (rejectHide) return new Response('Unavailable', { status: 503 })
         hidden = true
         return Response.json(state)
@@ -532,28 +517,22 @@ describe('LibraryPanel', () => {
       action('Show folder').click()
       expect(folders).toEqual(['archive'])
       action('Hide in this project').click()
-      expect(writes).toEqual([])
-      expect(root.textContent).toContain('Hide "alpha.safetensors" from this project?')
-      await vi.waitFor(() => expect(document.activeElement).toBe(action('Cancel')))
-      expect(root.textContent).toContain('renamed/zeta.safetensors')
-      action('Cancel').click()
-      expect(root.textContent).not.toContain('from this project?')
-      expect(writes).toEqual([])
-      action('Hide in this project').click()
-      action('Cancel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      expect(root.textContent).not.toContain('from this project?')
-      expect(writes).toEqual([])
-      action('Hide in this project').click()
-      action('Hide in this project').click()
+      expect(writes).toHaveLength(1)
+      expect(root.querySelector('.dinkster-confirmation')).toBeNull()
       await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Model visibility could not be changed.'))
-      expect(root.textContent).toContain('from this project?')
       expect(root.textContent).toContain('renamed/zeta.safetensors')
-      expect(action('Cancel').disabled).toBe(false)
       rejectHide = false
       action('Hide in this project').click()
-      await vi.waitFor(() => expect(root.textContent).toContain('0 models in 0 folders'))
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-models')).toBeNull())
+      expect(root.querySelector('.library-model-footer')).toBeNull()
       expect(root.textContent).not.toContain('No matching models')
       expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-toast')?.textContent).toContain('Hidden from this project: alpha.safetensors'))
+      action('Show').click()
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-models')?.textContent).toContain('alpha.safetensors'))
+      root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
+      expect(root.textContent).toContain('renamed/zeta.safetensors')
+      expect(writes.at(-1)).toEqual({ identity: digest })
     } finally { dispose() }
   })
 

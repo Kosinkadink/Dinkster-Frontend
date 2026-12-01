@@ -51,6 +51,7 @@ import {
   ProductSection,
   canvasColorLayout,
   canvasSideLayout,
+  useProductStrings,
 } from '../src/index.js'
 import { MARGIN, NODE_WIDTH, SIDE_ROOM } from './row-editing.js'
 
@@ -67,6 +68,7 @@ function ColorEditingExampleCard(props: {
   theme: 'dark' | 'light'
   registry: WidgetRegistry
 }) {
+  const strings = useProductStrings()
   let canvas!: HTMLCanvasElement
   let stage!: HTMLDivElement
   let field: HTMLDivElement | undefined
@@ -281,7 +283,7 @@ function ColorEditingExampleCard(props: {
         facts={
           defaultColor() === undefined
             ? []
-            : [{ key: 'default', value: <CanvasColorCode color={defaultColor()!} /> }]
+            : [{ key: strings.fieldDefault, value: <CanvasColorCode color={defaultColor()!} /> }]
         }
         {...(help === undefined ? {} : { help })}
       />

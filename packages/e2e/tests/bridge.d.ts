@@ -500,6 +500,7 @@ interface DinksterTestBridge {
         baseUrl: string
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
+        lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
         connection: Pick<import('@dinkster/client').DinksterConnection,
           'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
           status: { get(): string }

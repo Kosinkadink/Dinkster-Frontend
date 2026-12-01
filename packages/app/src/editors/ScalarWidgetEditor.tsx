@@ -3,6 +3,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  onMount,
   Show,
   type Component,
 } from 'solid-js'
@@ -12,9 +13,11 @@ import {
   numericStepConstraints,
   type Json,
 } from '@dinkster/core'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
-import { Check, X } from 'lucide-solid'
-import { ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
+import { ProductFieldError, ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
 import { ProductSlider } from '../ProductSlider.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
@@ -26,7 +29,7 @@ import {
   type WidgetEditorProps,
   type WidgetEditorState,
 } from '../WidgetEditorController.js'
-import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
+import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
 import { canvasBaselineRow, devicePixelSnap, domFirstBaseline, editorScreenAnchor } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
@@ -233,6 +236,46 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       const range = field.scrollHeight - field.clientHeight
       setScroll({ top: range > 0 ? field.scrollTop / range * (track - height) : 0, height })
     }
+    const CommitError = (message: { text: string }) => {
+      let surface!: HTMLElement
+      const place = (): void => {
+        if (root === undefined || !surface.isConnected) return
+        const rect = root.getBoundingClientRect()
+        const bounds = host.boundary?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+        surface.style.maxWidth = `${Math.max(0, Math.min(rect.width, bounds.width - 16))}px`
+        surface.style.maxHeight = ''
+        const placed = placeFloatingSurface({
+          anchor: rect,
+          surface: surface.getBoundingClientRect(),
+          bounds,
+          direction: 'block',
+          margin: 8,
+          gap: 8,
+        })
+        surface.style.left = `${placed.left}px`
+        surface.style.top = `${placed.top}px`
+        surface.style.maxHeight = `${placed.maxHeight}px`
+      }
+      createEffect(on(() => host.viewport(), () => queueMicrotask(place)))
+      onMount(() => {
+        surface.showPopover()
+        const observer = new ResizeObserver(place)
+        observer.observe(surface)
+        observer.observe(root!)
+        if (host.boundary !== undefined) observer.observe(host.boundary)
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        place()
+        onCleanup(() => {
+          observer.disconnect()
+          window.removeEventListener('resize', place)
+          window.removeEventListener('scroll', place, true)
+        })
+      })
+      return <aside ref={surface} popover="manual" class="app-tooltip">
+        <ProductFieldError testId="widget-commit-error">{message.text}</ProductFieldError>
+      </aside>
+    }
     return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${(ed.rect.height - box.labelHeight) * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(ed.rect.width - edge.width) / 2 * scale()}px`, '--box-edge-top': `${(ed.rect.height + (ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
       <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight * scale()}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
         <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize * scale()}px`, 'line-height': `${box.lineHeight * scale()}px`, padding: `${box.padding * scale() - lift().text}px ${box.padding * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px`, width: `calc(100% - ${box.scrollbarInset * scale()}px)`, 'align-self': 'flex-start', 'scrollbar-gutter': 'stable', '--multiline-scrollbar-width': `${box.scrollbarWidth * scale()}px` }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
@@ -247,7 +290,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <Show when={ed.rowInsetY !== undefined}><span class="widget-editor-in-node-edge" /></Show>
         <Suggestions />
       </div>
-      <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
+      <Show when={props.commitError()}>{(error) => <CommitError text={error()} />}</Show>
     </div>
   }
 

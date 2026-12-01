@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import {
-  createPageLoad, ProductButton, ProductConfirmation, ProductDialog, ProductDisclosure, ProductErrorBanner,
-  ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPanel,
+  createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
+  ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextButton, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
@@ -23,14 +23,19 @@ interface Pack {
 
 interface Readiness {
   readonly sandboxPacks: boolean
+  readonly restartRequired: boolean
   readonly available: boolean
   readonly detail: string
+  readonly platform?: 'windows' | 'linux' | 'macos' | 'linux-wsl' | 'unknown'
+  readonly mechanism?: 'windows-process-container' | 'bubblewrap' | 'seatbelt' | 'unknown'
+  readonly status?: 'ok' | 'unknown' | 'failed'
 }
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
 export function InstallationSandbox(props: {
   readonly root: string; readonly engine: string
-  readonly onRestart?: (() => void) | undefined; readonly restartDisabled?: boolean
+  readonly onRestart?: (() => Promise<void>) | undefined; readonly restartDisabled?: boolean
+  readonly onSetupWsl?: (() => void) | undefined
 }) {
   const message = useAppMessage()
   const readiness = createPageLoad<Readiness>()
@@ -49,7 +54,15 @@ export function InstallationSandbox(props: {
     if (!response.ok) throw await requestFailure(response)
     return response.json()
   }
-  const readReadiness = () => request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
+  const readReadiness = async () => Promise.all([
+    request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
+    props.onRestart
+      ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+      : Promise.resolve({ engines: [] }),
+  ]).then(([status, facts]) => {
+    const running = facts.engines.find((engine) => engine.name === props.engine && (engine.state === 'ready' || engine.state === 'starting'))
+    return { ...status, restartRequired: running !== undefined && (running.sandboxPacks === true) !== status.sandboxPacks }
+  })
     .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
   const readPacks = async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
@@ -65,7 +78,7 @@ export function InstallationSandbox(props: {
   async function dismissAddresses(pack: string) {
     setOpened(undefined)
     await packs.load(readPacks)
-    // Refresh replaces the disabled trigger after native dialog focus restoration.
+    // Refresh replaces the unavailable trigger after native dialog focus restoration.
     // Do not steal focus if the person has already moved to another control.
     if (!retired && !opened() && document.activeElement === document.body) {
       addressButtons.get(pack)?.focus()
@@ -96,44 +109,79 @@ export function InstallationSandbox(props: {
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
         <ProductPageLoad page={readiness} read={readReadiness} loadingLabel={message('installations.sandbox.loading')}>
-          {(status) => <div class="dinkster-stack">
-            <div class="dinkster-actions">
-              <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
-                disabled={changing() || readiness.pending() || Boolean(readiness.error()) || !status.available && !status.sandboxPacks}
-                onChange={(next) => { void change(next) }} />
+          {(status) => {
+            const detail = status.detail.trim()
+            const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
+            const switchAvailable = !(windows && !status.available) && (status.available || status.sandboxPacks)
+            const optionalUnavailable = !windows && !status.available && !status.sandboxPacks
+            const cause = detail.startsWith('pack sandbox requires bubblewrap user and PID namespaces;') ? 'namespaces'
+              : detail.startsWith('AppArmor restricts') ? 'apparmor'
+              : detail.startsWith('user namespaces are disabled') ? 'namespaces'
+              : detail.startsWith('bwrap not found') ? 'bubblewrap'
+              : detail.startsWith('pack sandbox requires working --disable-userns') ? 'protection'
+              : detail.startsWith('/usr/bin/sandbox-exec is missing') ? 'seatbelt'
+              : detail.startsWith('Install an engine before') ? 'engineMissing'
+              : detail.startsWith('The selected engine could not report') ? 'engineReport'
+              : status.platform === 'macos' ? 'macos' : 'failed'
+            return <div class="dinkster-stack">
+            <div class={optionalUnavailable ? 'dinkster-project-section-header' : 'dinkster-actions'}>
+              <Show when={switchAvailable && !changing() && !readiness.pending() && !readiness.error()}>
+                <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
+                  onChange={(next) => { void change(next) }} />
+              </Show>
               <span>{message('installations.sandbox.switch')}</span>
+              <Show when={optionalUnavailable}><span class="dinkster-description">{message('installations.sandbox.unavailableComputer')}</span></Show>
             </div>
-            <Show when={!status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
-            <Show when={!status.available}>
-              <ProductNotice tone="warning">{message('installations.sandbox.unavailable')}</ProductNotice>
-              <ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{status.detail}</p></ProductDisclosure>
-              <ProductButton disabled={changing() || readiness.pending()} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton>
+            <Show when={windows && !status.available || switchAvailable && !status.sandboxPacks && !changing() && !readiness.pending() && !readiness.error()}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
+            <Show when={windows && status.available && status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.windowsLimits')}</p></Show>
+            <Show when={windows && !status.available}>
+              <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
+              <Show when={props.onSetupWsl && !changing() && !readiness.pending()}><div class="dinkster-actions">
+                <ProductButton onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
+              </div></Show>
             </Show>
-            <Show when={status.sandboxPacks}>
+            <Show when={optionalUnavailable}>
+              <ProductDisclosure title={message('installations.sandbox.makeAvailable')}>
+                <div class="dinkster-stack">
+                  <p class="dinkster-description">{message(`installations.sandbox.cause.${cause}`)}</p>
+                  <Show when={detail}><p class="dinkster-description">{detail}</p></Show>
+                  <Show when={!changing() && !readiness.pending()}><div class="dinkster-actions"><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></div></Show>
+                </div>
+              </ProductDisclosure>
+            </Show>
+            <Show when={!status.available && !windows && status.sandboxPacks}>
+              <ProductNotice tone="warning">{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
+              <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
+              <Show when={detail}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{detail}</p></ProductDisclosure></Show>
+              <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
+            </Show>
+            <Show when={status.sandboxPacks && !(windows && !status.available)}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
                 {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
-                  <ProductTable label={message('installations.sandbox.packs')} rows={rows} columns={[
+                  <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={rows} columns={[
                     { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
                     { label: message('installations.sandbox.graphics'), cell: (pack) => message(pack.graphicsCard.requested === null
                       ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
                     { label: message('installations.sandbox.internet'), cell: (pack) => <Show when={pack.internetAddresses !== null}
                       fallback={message('installations.sandbox.unknown')}>
-                      <ProductTextButton label={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}
-                        ref={(button) => { addressButtons.set(pack.pack, button) }}
-                        disabled={changing() || packs.pending() || Boolean(packs.error())} onClick={() => setOpened(pack.pack)} />
+                      <Show when={!changing() && !packs.pending() && !packs.error()}
+                        fallback={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}>
+                        <ProductTextButton label={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}
+                          ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)} />
+                      </Show>
                     </Show> },
                   ]} />
                 </Show>}
               </ProductPageLoad>
             </Show>
-            <Show when={props.onRestart}>
+            <Show when={status.restartRequired && props.onRestart && !(windows && !status.available)}>
               <div class="dinkster-installation-restart">
                 <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
-                <ProductButton disabled={changing() || readiness.pending() || props.restartDisabled}
-                  onClick={() => props.onRestart?.()}>{message('installations.restart.action')}</ProductButton>
+                <Show when={!changing() && !readiness.pending() && !props.restartDisabled}><ProductButton
+                  onClick={async () => { await props.onRestart?.(); await refresh() }}>{message('installations.restart.action')}</ProductButton></Show>
               </div>
             </Show>
-          </div>}
+          </div>}}
         </ProductPageLoad>
       </ProductPanel>
     </div>
@@ -154,7 +202,6 @@ function InternetAddresses(props: {
   const [changing, setChanging] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
-  const [removing, setRemoving] = createSignal<string>()
   let addressInput!: HTMLInputElement
   const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
   const read = async () => {
@@ -184,7 +231,6 @@ function InternetAddresses(props: {
         throw failure
       }
       if (method === 'POST') setAddress('')
-      setRemoving(undefined)
       props.onSaved()
     } catch (failure) {
       setError(failureMessage(failure))
@@ -196,29 +242,30 @@ function InternetAddresses(props: {
 
   return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} pending={changing()} onDismiss={props.onDismiss}>
     <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
-    <Show when={!removing()} fallback={<ProductConfirmation consequence={message('installations.sandbox.removeConsequence', { address: removing()! })}
-      actionLabel={message('installations.sandbox.remove')} intent="remove" pending={changing()}
-      onCancel={() => setRemoving(undefined)} onConfirm={() => { void change('DELETE', removing()!) }} />}>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.sandbox.addressLoading')}>
-      {(rows) => <ProductList label={message('installations.sandbox.internet')}>
-        <For each={rows}>{(row) => <ProductListRow title={row.address}
+      {(rows) => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
+        <For each={rows}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
-          action={<ProductTextButton intent="remove" label={message('installations.sandbox.remove')} disabled={changing() || page.pending() || Boolean(page.error())}
-            onClick={() => setRemoving(row.address)} />} />}</For>
+          action={<Show when={!changing() && !page.pending() && !page.error()}><ProductTextButton intent="remove" label={message('installations.sandbox.remove')}
+            onClick={() => { void change('DELETE', row.address) }} /></Show>} />}</For>
       </ProductList>}
     </ProductPageLoad>
     <form class="dinkster-stack" onSubmit={(event) => {
       event.preventDefault()
+      if (changing() || page.pending() || page.error()) return
       if (!address().trim()) { addressInput.focus(); return }
       void change('POST', address())
     }}>
       <ProductField label={message('installations.sandbox.newAddress')} {...(fieldError() ? { error: fieldError()! } : {})}>
-        {(attributes) => <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
-          onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />}
+        {(attributes) => <div class="dinkster-actions" data-layout="input">
+          <Show when={!changing()} fallback={<ProductMiddleText text={address()} />}>
+            <ProductTextInput {...attributes} ref={addressInput} value={address()}
+              placeholder={message('installations.sandbox.addressHint')}
+              onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
+          </Show>
+          <Show when={!changing() && !page.pending() && !page.error()}><ProductButton type="submit">{message('installations.sandbox.allow')}</ProductButton></Show>
+        </div>}
       </ProductField>
-      <div class="dinkster-actions"><ProductButton type="submit"
-        disabled={changing() || page.pending() || Boolean(page.error())}>{message('installations.sandbox.allow')}</ProductButton></div>
     </form>
-    </Show>
   </ProductDialog>
 }

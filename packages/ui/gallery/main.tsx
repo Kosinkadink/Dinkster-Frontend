@@ -53,6 +53,7 @@ import {
   ProductQrCode,
   ProductResourceUsage,
   ProductButton,
+  ProductAssetField,
   ProductByteSizeInput,
   ProductCheckbox,
   ProductColorInput,
@@ -75,9 +76,11 @@ import {
   ProductNotice,
   ProductPanelMessage,
   ProductProgress,
+  ProductProjectFacts,
   ProductProjectMenu,
   ProductPage,
   ProductPanel,
+  ProductPath,
   ProductPathInput,
   ProductRadio,
   ProductSection,
@@ -86,10 +89,13 @@ import {
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
+  ProductSwitch,
   ProductTable,
   ProductTextArea,
+  ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
+  ProductSearchInput,
   ProductToast,
   reportProductEvent,
   type ProductRole,
@@ -118,6 +124,8 @@ import { SearchGallery } from './search.js'
 import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
+import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardPresenceGallery } from './board-presence.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -130,6 +138,7 @@ import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
+import { ResizeGallery } from './resize.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -205,6 +214,7 @@ function Gallery() {
   const [activity, setActivity] = createSignal('No action yet')
   const [sizeLimit, setSizeLimit] = createSignal(10000000000)
   const [memoryBudget, setMemoryBudget] = createSignal<number | string>()
+  const [searchQuery, setSearchQuery] = createSignal('Portrait')
   const [loading, setLoading] = createSignal(false)
   const [quietType, setQuietType] = createSignal('Any type')
   const [formMount, setFormMount] = createSignal('input')
@@ -215,6 +225,7 @@ function Gallery() {
   const [storageOpen, setStorageOpen] = createSignal(false)
   const [versionSelected, setVersionSelected] = createSignal(false)
   let versionButton: HTMLButtonElement | undefined
+  let pathMenuContainer: HTMLDivElement | undefined
   let navigationTimer: number | undefined
   onCleanup(() => window.clearTimeout(navigationTimer))
   const navigate = (href: string) => {
@@ -247,7 +258,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -262,6 +273,12 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#board-presence'
+            ? 'Workflow presence'
+            : route() === '#form-actions'
+            ? 'Actions after editing'
+            : route() === '#board-continuation'
+            ? 'Continue with'
             : route() === '#choose-folder'
             ? 'Choose folder'
             : route() === '#dropdowns'
@@ -270,6 +287,10 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#resize'
+            ? 'Resize surfaces'
+            : route() === '#search-field'
+            ? 'Search field'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -284,7 +305,7 @@ function Gallery() {
             ? 'Fixed examples drawn by the canvas renderer the editor uses, without a backend.'
             : 'The live shared components. Use a pointer or keyboard to inspect hover, focus and pressed states.'
         }
-        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#node-search' || route() === '#settings'}
+        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
       >
         <Show
           when={!loading()}
@@ -340,7 +361,7 @@ function Gallery() {
             </Match>
             <Match when={route() === '#menu-alignment'}>
               <Section title="Trigger edges" components="ProductMenu">
-                <div class="dinkster-actions">
+                <div class="dinkster-actions" ref={pathMenuContainer}>
                   <ProductMenu label="End actions" align="end" fill="quiet" items={[
                     { label: 'Recommended build', description: 'Matches the detected graphics card.', checked: true, onSelect: () => complete('Recommended build selected') },
                     { label: 'Alternative build', description: 'Use an earlier runtime for this driver.', checked: false, onSelect: () => complete('Alternative build selected') },
@@ -349,10 +370,57 @@ function Gallery() {
                     { label: 'View package', onSelect: () => complete('Package viewed') },
                     { label: 'Unavailable action', disabled: true, onSelect: () => {} },
                   ]} />
+                  <ProductMenu label="Copy path" textAction fitTo={() => pathMenuContainer} items={[
+                    { label: 'imports', description: 'videos/project-with-a-long-name/scene.mp4', descriptionMono: true, onSelect: () => complete('Video location chosen') },
+                    { label: 'output', description: 'archive/scene.mp4', descriptionMono: true, onSelect: () => complete('Archive location chosen') },
+                  ]} />
                 </div>
               </Section>
             </Match>
             <Match when={route() === '#setup-components'}>
+              <Section title="Independent facts blocks" components="ProductProjectFacts, ProductProgress">
+                <div class="dinkster-projects-viewport">
+                <ProductProjectFacts label="Installation facts" columns={[
+                  [
+                    { label: 'Folder', value: <ProductPath value="/home/alex/Dinkster/nightly" /> },
+                    { label: 'Engine host', value: 'WSL2 - private Linux disk' },
+                    { label: 'Build', value: 'CPU only' },
+                    { label: 'Models', value: 'On the Linux disk', noteAlign: 'value', note: <div class="dinkster-stack">
+                      <span>Copying models</span><ProductProgress label="Copying models" value={0.3} />
+                      <span>18 MB / 60 MB</span>
+                    </div> },
+                  ],
+                  [
+                    { label: 'Version', value: '1.0' },
+                    { label: 'Size', value: '3 MB', note: 'Installed software only. Models, outputs and workflows are not counted.' },
+                  ],
+                ]} />
+                </div>
+              </Section>
+              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
+                <ProductPanel fill="quiet">
+                  <ProductTable variant="quiet" label="Installed packs" columns={[
+                    { label: 'Pack', cell: (row: { name: string; graphics: string; count: string }) => row.name },
+                    { label: 'Graphics card', cell: (row) => row.graphics },
+                    { label: 'Internet', cell: (row) => <ProductTextButton label={row.count} onClick={() => complete('Addresses opened')} /> },
+                  ]} rows={[
+                    { name: 'requesting-pack', graphics: 'Uses it', count: '3 addresses' },
+                    { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
+                  ]} />
+                </ProductPanel>
+              </Section>
+              <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
+                <ProductList variant="plain" label="Allowed internet addresses">
+                  <ProductListRow title={<span class="dinkster-mono">https://models.example.com</span>} description="Asked by the pack"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                  <ProductListRow title={<span class="dinkster-mono">https://mirror.example.com</span>} description="Added by you"
+                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                </ProductList>
+                <ProductField label="Allow another address">{(attributes) => <div class="dinkster-actions" data-layout="input">
+                  <ProductTextInput {...attributes} placeholder="https://" />
+                  <ProductButton onClick={() => complete('Address allowed')}>Allow</ProductButton>
+                </div>}</ProductField>
+              </Section>
               <Section title="Filled setup blocks" components="ProductPanel, ProductFacts, ProductDisclosure">
                 <ProductPanel fill="quiet">
                   <ProductFacts label="Installation location" items={[
@@ -381,6 +449,8 @@ function Gallery() {
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
                   <ProductField label="Folder" layout="responsive"
+                    description={<ProductTextButton label="Choose another folder" onClick={() => setFormFolder('input/chosen')} />}
+                    controls={<div class="dinkster-actions"><ProductSwitch label="Run from this folder" checked={formRemember()} onChange={setFormRemember} /><span>Run from this folder</span></div>}
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
                     {(attributes) => <ProductPathInput {...attributes} value={formFolder()}
@@ -390,6 +460,14 @@ function Gallery() {
                     {(attributes) => <ProductCheckbox {...attributes} label="Remember for this project" checked={formRemember()}
                       onChange={(event) => setFormRemember(event.currentTarget.checked)} />}
                   </ProductField>
+                </ProductPanel>
+              </Section>
+              <Section title="Plain filled block" components="ProductPanel, ProductField, ProductPath">
+                <ProductPanel fill="quiet">
+                  <ProductField label="Engine host" layout="responsive">{() => <span>WSL2</span>}</ProductField>
+                  <ProductField label="Install to" layout="responsive" description="Models and packs stay on the Linux disk.">{(attributes) =>
+                    <div id={attributes.id}><ProductPath value="/home/alex/Dinkster/nightly" /></div>
+                  }</ProductField>
                 </ProductPanel>
               </Section>
               <Section title="Divided source rows" components="ProductField, ProductPathInput">
@@ -420,6 +498,9 @@ function Gallery() {
               <Section title="Standing notices" components="ProductNotice">
                 <ProductNotice>Choose a folder for the installation.</ProductNotice>
                 <ProductNotice tone="warning">Another Dinkster installation is running. Stop it, then check again.</ProductNotice>
+                <ProductPanel fill="quiet">
+                  <ProductNotice tone="warning">Not available: bubblewrap is missing.</ProductNotice>
+                </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
                 <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
@@ -601,6 +682,12 @@ function Gallery() {
             <Match when={route() === '#board-results'}>
               <BoardResultsGallery />
             </Match>
+            <Match when={route() === '#board-continuation'}>
+              <BoardContinuationGallery />
+            </Match>
+            <Match when={route() === '#board-presence'}>
+              <BoardPresenceGallery />
+            </Match>
             <Match when={route() === '#result-pictures'}>
               <ResultPicturesGallery />
             </Match>
@@ -631,6 +718,16 @@ function Gallery() {
             </Match>
             <Match when={route() === '#dropdowns'}>
               <SelectGallery />
+            </Match>
+            <Match when={route() === '#resize'}>
+              <ResizeGallery />
+            </Match>
+            <Match when={route() === '#search-field'}>
+              <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
+                <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+              </Section>
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />
@@ -874,6 +971,21 @@ function Gallery() {
                     <ProductSelect {...attributes} disabled options={[{ value: 'read', label: 'Read only' }]} />
                   )}
                 </ProductField>
+                <ProductField label="Picture">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" name="Landscape.png" thumbnail="/templates/diner.jpg" />}
+                </ProductField>
+                <ProductField label="Empty picture">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" />}
+                </ProductField>
+                <ProductField label="Long picture name">
+                  {(attributes) => <ProductAssetField {...attributes} kind="image" placeholder="Choose image" name="A landscape overlooking the coast with mountains in the distance at sunrise.png" />}
+                </ProductField>
+                <ProductField label="Video">
+                  {(attributes) => <ProductAssetField {...attributes} kind="video" placeholder="Choose video" name="Coast.mp4" thumbnail="/templates/diner.jpg" />}
+                </ProductField>
+                <ProductField label="Sound">
+                  {(attributes) => <ProductAssetField {...attributes} kind="audio" placeholder="Choose audio" name="Waves.flac" />}
+                </ProductField>
                 <ProductLink href="#dropdowns">All dropdown states</ProductLink>
               </Section>
               <Section
@@ -1009,6 +1121,29 @@ function Gallery() {
                 )}
               </ProductForm>
             </Match>
+            <Match when={route() === '#form-actions'}>
+              <ProductSection title="Actions after editing">
+                <ProductForm
+                  actions="when-dirty"
+                  initialValues={{ name: 'Alex Morgan' }}
+                  onSave={async () => complete('Changes saved')}
+                >
+                  {(form) => (
+                    <ProductPanel fill="quiet">
+                      <ProductField label="Account name">
+                        {(attributes) => (
+                          <ProductTextInput
+                            {...attributes}
+                            value={form.values().name}
+                            onInput={(event) => form.setValue('name', event.currentTarget.value)}
+                          />
+                        )}
+                      </ProductField>
+                    </ProductPanel>
+                  )}
+                </ProductForm>
+              </ProductSection>
+            </Match>
             <Match when={route() === '#count-strips'}>
               <Section title="Count strips" components="ProductCountStrip">
                 <For each={['dark', 'light'] as const}>{(theme) => {
@@ -1041,6 +1176,9 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#lists'}>
+              <Section title="Editable text rows" components="ProductTextListEditor">
+                <ProductTextListEditor initialValues={['Landscape', 'Portrait', 'Line art']} label="Options" addLabel="Add option" fieldLabel={(index) => `Option ${index + 1}`} moveLabel={(label) => `Move ${label}`} removeLabel={(label) => `Remove ${label}`} onChange={() => {}} />
+              </Section>
               <Section title="Grouped expandable rows" components="ProductList, ProductListRow, ProductFacts, ProductMenu">
                 <ProductList label="Backend servers" variant="grouped">
                   <ProductListRow

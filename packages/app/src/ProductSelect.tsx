@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { Check, ChevronDown } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { createListPointer } from '@dinkster/ui'
+import { createListPointer, createProductMenuPresence } from '@dinkster/ui'
+import { ProductChoiceField } from './ProductControls.js'
 
 export interface ProductSelectOption<T> {
   readonly id: string
@@ -36,6 +37,7 @@ export function ProductSelect<T>(props: {
   const listboxId = `product-select-listbox-${instanceId}`
   const optionId = (index: number): string => `${listboxId}-option-${index}`
   const [open, setOpen] = createSignal(false)
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [pending, setPending] = createSignal(false)
   const [activeIndex, setActiveIndex] = createSignal(-1)
   const pointer = createListPointer((index) => { if (!pending() && props.disabled !== true) setActiveIndex(index) })
@@ -264,12 +266,12 @@ export function ProductSelect<T>(props: {
 
   return (
     <>
-      <button
+      <ProductChoiceField
         {...props.dataAttributes}
         ref={trigger}
         id={props.id}
         type="button"
-        class={`dinkster-input dinkster-select-trigger product-select${props.class ? ` ${props.class}` : ''}`}
+        class={`product-select${props.class ? ` ${props.class}` : ''}`}
         data-testid={props.testId}
         data-selected-id={props.selectedId}
         role="combobox"
@@ -289,15 +291,17 @@ export function ProductSelect<T>(props: {
         onClick={() => { if (!pending()) open() ? close(true) : show() }}
         onKeyDown={keydown}
       >
-        <span class="dinkster-canvas-list-label">{props.selectedLabel ?? selectedOption()?.label ?? props.selectedId}</span>
-        <ChevronDown class="dinkster-icon" aria-hidden="true" />
-      </button>
-      <Show when={open()}>
+        {props.selectedLabel ?? selectedOption()?.label ?? props.selectedId}
+      </ProductChoiceField>
+      <Show when={presence.value()}>
         <Portal mount={trigger?.closest('dialog') ?? document.body}>
           <div
             ref={listbox}
             id={listboxId}
             class="product-select-listbox floating-surface dinkster-select-list"
+            data-closing={presence.closing() ? '' : undefined}
+            inert={presence.closing()}
+            aria-hidden={presence.closing() || undefined}
             data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
             onWheel={pointer.wheel}

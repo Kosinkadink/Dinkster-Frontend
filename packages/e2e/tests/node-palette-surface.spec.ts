@@ -110,10 +110,10 @@ async function installPaletteFixture(page: Page): Promise<void> {
 async function openPalette(page: Page, edge = false): Promise<void> {
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
-  const point = edge
-    ? { x: box.x + Math.max(1, box.width - 12), y: box.y + Math.max(1, box.height - 12) }
-    : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await page.mouse.dblclick(point.x, point.y)
+  // Locator actionability waits for closing panels to stop covering the canvas.
+  await canvas.dblclick(edge
+    ? { position: { x: Math.max(1, box.width - 12), y: Math.max(1, box.height - 12) } }
+    : {})
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
@@ -299,10 +299,10 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await imageCategory.click()
   await expect(palette.getByRole('button', { name: 'All categories' })).toBeVisible()
   await input.fill('Palette transform')
-  const inputFilter = palette.getByRole('button', { name: 'Takes', exact: true })
+  const inputFilter = palette.getByRole('button', { name: 'Inputs', exact: true })
   await inputFilter.click()
   const filterMenu = palette.getByRole('menu')
-  await expect(filterMenu.getByRole('menuitemcheckbox', { name: 'Takes IMAGE', exact: true })).toBeVisible()
+  await expect(filterMenu.getByRole('menuitemcheckbox', { name: 'Input: IMAGE', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await capture(page, '04-after-category-type-filter-1600x950')
   await page.keyboard.press('Escape')
@@ -315,29 +315,31 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await inputFilter.click()
   const takesField = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
   await expect(takesField).toHaveAttribute('placeholder', 'Find a type')
+  // Alignment describes the settled menu, not its arrival scale and offset.
+  await palette.locator('.dinkster-menu-popover').evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
   const takesBox = (await palette.locator('.dinkster-menu-popover').boundingBox())!
   const takesAnchor = (await inputFilter.boundingBox())!
   expect(takesBox.x + takesBox.width).toBeCloseTo(takesAnchor.x + takesAnchor.width, 1)
   await capture(page, 'app-takes-menu')
   await takesField.fill('image')
-  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Takes IMAGE')
+  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Input: IMAGE')
   await capture(page, 'app-typed-takes')
   await takesField.press('Enter')
   await expect(input).toBeFocused()
   await expect(listbox.locator('[data-key="entry:PaletteImageConsumer"]')).toBeVisible()
   await expect(listbox.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
-  await palette.getByRole('button', { name: 'Gives', exact: true }).click()
+  await palette.getByRole('button', { name: 'Outputs', exact: true }).click()
   const givesField = palette.getByRole('textbox', { name: 'Filter output types', exact: true })
   await capture(page, 'app-gives-menu')
   await givesField.fill('latent')
-  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Gives LATENT')
+  await expect(filterMenu.locator('[data-active]')).toHaveAccessibleName('Output: LATENT')
   await capture(page, 'app-typed-gives')
   await givesField.press('Enter')
   await expect(input).toBeFocused()
   await expect(palette.locator('.dinkster-search-chip')).toHaveText(['IMAGE', 'LATENT'])
   await expect(listbox.getByRole('option')).toHaveCount(1)
   await capture(page, 'app-menu-picked-requirements')
-  await palette.getByRole('button', { name: 'Remove Gives LATENT', exact: true }).click()
+  await palette.getByRole('button', { name: 'Remove Output: LATENT', exact: true }).click()
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('Palette image')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
@@ -418,10 +420,11 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     expect(activeBox.y).toBeGreaterThanOrEqual(resultBox.y)
     expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(resultBox.y + resultBox.height)
 
-    const outputFilter = palette.getByRole('button', { name: 'Gives', exact: true })
+    const outputFilter = palette.getByRole('button', { name: 'Outputs', exact: true })
     await outputFilter.click()
     const filterMenu = palette.locator('.dinkster-menu-popover')
     await expect(filterMenu).toBeVisible()
+    await filterMenu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
     const paletteBox = (await palette.boundingBox())!
     const filterBox = (await filterMenu.boundingBox())!
     expect(filterBox.x).toBeGreaterThanOrEqual(paletteBox.x)
@@ -518,7 +521,7 @@ test('a dropped wire keeps compatible results and atomic insertion while its chi
   await input.fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: IMAGE', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink !== undefined)).toBe(true)
   await capture(page, 'app-wire-compatible')
   await palette.getByRole('button', { name: 'Remove connection constraint' }).click()
@@ -562,34 +565,34 @@ test('type-menu selections require every input and output type and agree with ty
   await field.fill('Palette')
   const choose = async (direction: string, type: string) => {
     await palette.getByRole('button', { name: direction, exact: true }).click()
-    const filter = palette.getByRole('textbox', { name: direction === 'Takes' ? 'Filter input types' : 'Filter output types', exact: true })
+    const filter = palette.getByRole('textbox', { name: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', exact: true })
     await expect(filter).toBeFocused()
     await expect(filter).toHaveValue('')
     await expect(filter).toHaveAttribute('placeholder', 'Find a type')
     await filter.fill(type.toLowerCase())
-    await expect(palette.getByRole('menuitemcheckbox', { name: `${direction} ${type}`, exact: true })).toBeVisible()
+    await expect(palette.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} ${type}`, exact: true })).toBeVisible()
     await filter.press('Enter')
     await expect(palette.getByRole('menu')).toHaveCount(0)
     await expect(field).toHaveValue('Palette')
     await expect(field).toBeFocused()
   }
-  await choose('Takes', 'IMAGE')
-  await choose('Takes', 'MODEL')
+  await choose('Inputs', 'IMAGE')
+  await choose('Inputs', 'MODEL')
   await expect(palette.getByRole('option')).toHaveCount(2)
   await expect(palette.locator('[data-key="entry:PaletteRichPreview"]')).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteBothDirections"]')).toBeVisible()
-  await choose('Gives', 'IMAGE')
-  await choose('Gives', 'LATENT')
+  await choose('Outputs', 'IMAGE')
+  await choose('Outputs', 'LATENT')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteBothDirections')
   await capture(page, 'app-all-type-filters')
-  for (const name of ['Takes IMAGE', 'Takes MODEL', 'Gives IMAGE', 'Gives LATENT']) {
+  for (const name of ['Input: IMAGE', 'Input: MODEL', 'Output: IMAGE', 'Output: LATENT']) {
     await palette.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
   }
   await field.fill('Palette in:IMAGE in:MODEL out:IMAGE out:LATENT')
   await expect(palette.getByRole('option')).toHaveCount(1)
   await expect(palette.getByRole('option')).toHaveAttribute('data-key', 'entry:PaletteBothDirections')
-  for (const name of ['Takes IMAGE', 'Takes MODEL', 'Gives IMAGE']) {
+  for (const name of ['Input: IMAGE', 'Input: MODEL', 'Output: IMAGE']) {
     await palette.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
   }
   await field.fill('Palette image consumer in:asset<image>')
@@ -637,7 +640,7 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await expect(either).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteWrongListConsumer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
+  await expect(palette.getByRole('group', { name: 'Input: IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
   await expect(palette.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
   await capture(page, 'app-list-wire')
   await either.click()
@@ -656,10 +659,10 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   expect(Object.keys((await graph()).links)).toEqual([])
   await openPalette(page)
   await page.getByTestId('palette-search').fill('Palette')
-  await palette.getByRole('button', { name: 'Takes', exact: true }).click()
-  const listType = palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE list', exact: true })
+  await palette.getByRole('button', { name: 'Inputs', exact: true }).click()
+  const listType = palette.getByRole('menuitemcheckbox', { name: 'Input: IMAGE list', exact: true })
   await expect(listType).toBeVisible()
-  await expect(palette.getByRole('menuitemcheckbox', { name: 'Takes IMAGE', exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
+  await expect(palette.getByRole('menuitemcheckbox', { name: 'Input: IMAGE', exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
   const filter = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
   await filter.fill('image list')
   await expect(listType.locator('.dinkster-search-chip-dot')).toHaveCSS('width', '13.75px')
@@ -695,8 +698,8 @@ test('Insert node opens both port constraints and splices a compatible choice in
   await page.mouse.dblclick(midpoint.x, midpoint.y)
   await page.getByTestId('link-double-click-menu').getByRole('button', { name: 'Insert node...' }).click()
   const palette = page.getByTestId('node-palette')
-  await expect(palette.getByRole('group', { name: 'Takes IMAGE', exact: true })).toBeVisible()
-  await expect(palette.getByRole('group', { name: 'Gives IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Output: IMAGE', exact: true })).toBeVisible()
   await page.getByTestId('palette-search').fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
@@ -732,7 +735,7 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
     const palette = page.getByTestId('node-palette')
     const search = page.getByTestId('palette-search')
     await search.fill('Palette transform')
-    const trigger = palette.getByRole('button', { name: 'Gives', exact: true })
+    const trigger = palette.getByRole('button', { name: 'Outputs', exact: true })
     const menu = palette.locator('.dinkster-menu-popover')
     const filter = palette.getByRole('textbox', { name: 'Filter output types', exact: true })
     const scroll = () => palette.evaluate((element) => {
@@ -747,8 +750,8 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
       const items = menu.getByRole('menuitemcheckbox')
       await expect(filter).toBeFocused()
       await expect(items.first()).toHaveAttribute('data-active', '')
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await expect(menu).toBeVisible()
+      await menu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
       await expect(items.first()).toBeInViewport()
       expect(await scroll()).toEqual(before)
       const bounds = (await menu.boundingBox())!

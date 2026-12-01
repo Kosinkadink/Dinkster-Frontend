@@ -1,6 +1,6 @@
 import { createSignal, For, Show, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuSubmenuItem, PreviewMode, ResolvedMenuGroup } from '@dinkster/core'
-import { ProductMenu, ProductRunIcon, type ProductMenuItem } from '@dinkster/ui'
+import { createProductMenuPresence, ProductMenu, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left'
@@ -92,6 +92,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
   const message = useAppMessage()
   const newItems = () => props.newItems?.filter((item) => item.visible) ?? []
   const [menu, setMenu] = createSignal<{ readonly tab: T; readonly x: number; readonly y: number }>()
+  const menuPresence = createProductMenuPresence(menu)
   const [renaming, setRenaming] = createSignal<string>()
   const [renameValue, setRenameValue] = createSignal('')
   const documentTab = (tab: T): boolean => tab.editorKind === undefined || tab.editorKind === 'graph' || tab.editorKind === 'app'
@@ -265,7 +266,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
       {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
       <div class="visually-hidden" role="tablist" aria-label={props.label ?? message('shell.workflowTabs.openWorkflows')}
         aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(' ')} />
-      <div class="workflow-tablist">
+      <div class="workflow-tablist" on:wheel={scrollTabRow}>
         <For each={props.tabs}>{(tab, index) => (<>
           <Show when={props.dropIndex === index()}>
             <div class="tab-drop-slot" aria-hidden="true" />
@@ -389,9 +390,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
           </Show>
         </Show>
       </div>
-      <Show when={menu()} keyed>{(current) => (
+      <Show when={menuPresence.value()} keyed>{(current) => (
         <ContextMenu
           menu={{ x: current.x, y: current.y, worldX: 0, worldY: 0, get groups() { return menuGroups(current.tab) } }}
+          closing={menuPresence.closing()}
           onInvoke={(item) => invokeMenu(current.tab, item)}
           onClose={(reason) => {
             setMenu(undefined)

@@ -1,17 +1,21 @@
-import { documentResolver, exposedKey, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
+import { documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { CanvasSeedModeIcon, ProductBoardCard, ProductButton } from '@dinkster/ui'
+import { CanvasSeedModeIcon, ProductBoardCard, ProductBoardPresence, ProductButton } from '@dinkster/ui'
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
+import { ExposedAssetField } from './ExposedAssetField.js'
+import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
-import { buildParamRows, comboOptions, fetchRemoteComboOptions, type ParamRow } from './app-view-rows.js'
+import { buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { applyCardInputs, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
+import { useAppMessage } from './locale.js'
+import { actorLabel, type RemotePresence } from './collab-presence.js'
 import { widgetCommitError } from './widget-commit.js'
 import type { ExecutionState, HistoryRunRecord } from '@dinkster/client'
 
@@ -108,6 +112,18 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
+    multiCombo={<ExposedMultiChoiceField app={props.app} row={props.row} backend={props.backend} labelId={labelId}
+      captureCurrent={() => {
+        const backend = props.backend
+        const row = props.row
+        return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
+      }} onCommit={commit} />}
+    asset={<ExposedAssetField row={props.row} backend={props.backend} labelId={labelId}
+      captureCurrent={() => {
+        const backend = props.backend
+        const row = props.row
+        return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
+      }} onCommit={commit} />}
     combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : String(selected())}
       options={[
         ...(selected() < 0 ? [{ id: 'stored', label: String(props.row.value ?? ''), value: props.row.value ?? null, disabled: true }] : []),
@@ -131,7 +147,7 @@ function BoardCardInput(props: {
         </div></Portal></Show>
       </Show>
     </>}>
-    <Show when={!isBooleanParameter(props.row)}>{input()}</Show>
+    <Show when={!isBooleanParameter(props.row)}><div data-board-input-key={exposedKey(props.row.entry)}>{input()}</div></Show>
     <Show when={error()}>{(message) => <ProductNotice tone="error">{message()}</ProductNotice>}</Show>
   </ExposedParameterRow>
 }
@@ -142,14 +158,32 @@ export function BoardCard(props: {
   readonly card: BoardCardItem
   readonly onOpen?: (() => void) | undefined
   readonly onChooseInputs?: (() => void) | undefined
+  readonly onInputPosition?: ((key: string, offset: number | undefined, value: () => unknown) => void) | undefined
   readonly onRemove: () => void
 }) {
+  const message = useAppMessage()
   const backends = useSignal(props.app.backends)
   const tick = useSignal(props.app.backendsTick)
   const backend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
   const registry = createMemo(() => { tick(); return backend()?.registry.get() })
+  const remotes = props.entry.shared ? useSignal(props.entry.shared.presence.remotes) : () => new Map<string, RemotePresence>()
+  const people = createMemo(() => [...remotes().values()]
+    .filter((peer) => peer.actorId !== props.app.collabActorId && peer.identity?.kind === 'human' &&
+      jsonSameValue(peer.workflow?.source as unknown as Json, props.card.source as unknown as Json))
+    .sort((a, b) => a.enteredAt - b.enteredAt || a.actorId.localeCompare(b.actorId))
+    .map((peer) => ({ id: peer.actorId, name: actorLabel(peer.actorId, peer.identity, message),
+      initial: peer.identity?.displayName?.trim() ? peer.identity.displayName.slice(0, 1).toUpperCase() : 'G',
+    })))
+  const presenceSummary = () => {
+    const peers = people()
+    return peers.length === 1 ? message('board.presence.one', { name: peers[0]!.name })
+      : peers.length === 2 ? message('board.presence.two', { name: peers[0]!.name, other: peers[1]!.name })
+      : message('board.presence.many', { name: peers[0]?.name ?? '', count: peers.length - 1 })
+  }
   const identity = createMemo(() => JSON.stringify([props.entry.id, props.card.id, props.card.kind, props.card.source]))
-  const [source, setSource] = createSignal<WorkflowDocument>()
+  const [source, setSource] = createSignal<WorkflowDocument | undefined>(undefined, {
+    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+  })
   const [error, setError] = createSignal<string>()
   const executions = useSignal(props.app.store.executions)
   const submissions = useSignal(props.app.boardCardSubmissions)
@@ -214,8 +248,9 @@ export function BoardCard(props: {
     try { await props.app.queueBoardCard(props.entry, props.card.id) }
     catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)) }
   }
-  createEffect(on([identity, registry, backend, tick], ([, schemas]) => {
-    setSource(undefined)
+  createEffect(on([identity, registry, backend, tick], ([key, schemas, owner], previous) => {
+    // Health notifications refresh the source without disposing unchanged controls.
+    if (!previous || key !== previous[0] || schemas !== previous[1] || owner !== previous[2]) setSource(undefined)
     setError(undefined)
     if (!schemas) return
     let live = true
@@ -226,7 +261,9 @@ export function BoardCard(props: {
         props.app.boards.resolveCardInputs(props.entry.id, props.card.id, document, schemas.resolve)
         setSource(document)
       })
-      .catch((reason) => { if (live) setError(reason instanceof Error ? reason.message : String(reason)) })
+      .catch((reason) => {
+        if (live) { setSource(undefined); setError(reason instanceof Error ? reason.message : String(reason)) }
+      })
   }))
   const projection = createMemo(() => {
     const document = source()
@@ -240,8 +277,9 @@ export function BoardCard(props: {
     }
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
-  const editable = (row: LiveRow) => !row.linked && !row.derived && row.spec !== undefined &&
-    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO'].includes(row.spec.widgetType)
+  const supported = (row: LiveRow) => row.spec !== undefined &&
+    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType)
+  const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||
@@ -264,7 +302,10 @@ export function BoardCard(props: {
     if (!result.ok) setError(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.ok
   }
-  return <ProductBoardCard name={props.card.name} kind={props.card.kind}
+  return <>
+  <ProductBoardPresence people={people()} summary={presenceSummary()} followLabel={message('board.presence.follow')}
+    onFollow={source() && backend() ? (id) => { void props.app.followBoardWorkflow(props.entry, props.card.id, id) } : undefined} />
+  <ProductBoardCard name={props.card.name} kind={props.card.kind}
     lastRun={status()}
     running={running()} disabled={!source() || !registry() || !!projection().error}
     error={error() ?? projection().error}
@@ -274,18 +315,32 @@ export function BoardCard(props: {
       if (source() && !projection().error && props.card.autoSize === true)
         props.entry.session.dispatch({ command: 'board.card.fit', params: { id: props.card.id, height } })
     }}
-    onOpen={props.onOpen} onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}>
+    onOpen={props.onOpen} openBlueprint={props.card.source.kind === 'pack'}
+    onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}
+    onInputPosition={(key, offset) => {
+      props.onInputPosition?.(key, offset, () => {
+        const row = rows().get(key)
+        return row?.kind === 'live' ? row.value : undefined
+      })
+    }}>
     <For each={[...rows().keys()]}>{(key) => {
       const row = () => rows().get(key)!
+      const readable = () => typeof (row() as LiveRow).value === 'string' || typeof (row() as LiveRow).value === 'number'
+      const missing = () => (row() as LiveRow).value === undefined && supported(row() as LiveRow)
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
-          <p class="app-view-readonly" title={t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported')}>
-            {typeof (row() as LiveRow).value === 'string' ? (row() as LiveRow).value as string : JSON.stringify((row() as LiveRow).value) ?? t('appView.value.unset')}
+          <Show when={isAssetWidgetInput((row() as LiveRow).item.spec)}>
+            <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
+              captureCurrent={() => () => false} onCommit={async () => false} />
+          </Show>
+          <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
+            {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
+              : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
         </ExposedParameterRow>}>
           <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} onMode={chooseMode} />
         </Show>
       </Show>
     }}</For>
-  </ProductBoardCard>
+  </ProductBoardCard></>
 }

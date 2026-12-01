@@ -1,5 +1,5 @@
 import { For, Show, createSignal, type JSX } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductButton, ProductIcon } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -85,12 +85,17 @@ export function ProductCopyValue(props: {
 
 export function ProductDisclosure(props: {
   title: string
+  ariaLabel?: string
+  surface?: string
   open?: boolean
+  onClick?: JSX.EventHandler<HTMLDetailsElement, MouseEvent>
+  onToggle?: (open: boolean) => void
   children: JSX.Element
 }) {
   return (
-    <details class="dinkster-disclosure" open={props.open}>
-      <summary>
+    <details class="dinkster-disclosure" data-surface={props.surface} open={props.open}
+      onClick={props.onClick} onToggle={(event) => props.onToggle?.(event.currentTarget.open)}>
+      <summary aria-label={props.ariaLabel}>
         <ProductIcon icon={ChevronRight} />
         {props.title}
       </summary>

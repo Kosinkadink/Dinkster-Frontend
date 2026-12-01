@@ -1,4 +1,5 @@
-import { children, createRenderEffect, createSignal, createUniqueId, For, Show, type JSX } from 'solid-js'
+import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { useFieldFocus } from '@dinkster/ui'
 
 export interface ProductTab {
   readonly id: string
@@ -61,6 +62,7 @@ const assertUniqueIds = (tabs: readonly ProductTab[]): void => {
 }
 
 export function ProductTabs(props: ProductTabsProps) {
+  useFieldFocus()
   assertUniqueIds(props.tabs)
   const generatedId = createUniqueId()
   const baseId = () => props.id ?? `product-tabs-${generatedId}`
@@ -73,6 +75,33 @@ export function ProductTabs(props: ProductTabsProps) {
   )
   let root!: HTMLDivElement
   let tablist!: HTMLDivElement
+  let marker!: HTMLSpanElement
+  const [direction, setDirection] = createSignal<'forward' | 'backward'>('forward')
+  let motionSelected = resolvedSelected()
+  const measureMark = () => {
+    const selected = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
+    marker.hidden = !selected || selected.hidden
+    if (!selected || selected.hidden) return
+    marker.style.left = `${selected.offsetLeft}px`
+    marker.style.top = `${selected.offsetTop}px`
+    marker.style.width = `${selected.offsetWidth}px`
+    marker.style.height = `${selected.offsetHeight}px`
+  }
+  onMount(() => {
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measureMark)
+    observer.observe(tablist)
+    onCleanup(() => observer.disconnect())
+  })
+  createRenderEffect(() => {
+    const selected = resolvedSelected()
+    const ids = props.tabs.map((tab) => tab.id)
+    if (selected !== motionSelected) {
+      setDirection(ids.indexOf(selected!) >= ids.indexOf(motionSelected!) ? 'forward' : 'backward')
+      motionSelected = selected
+    }
+    queueMicrotask(measureMark)
+  })
   let previousTabs = props.tabs
   let previousSelected = resolvedSelected()
   let focusedId: string | undefined
@@ -207,12 +236,13 @@ export function ProductTabs(props: ProductTabsProps) {
         <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === undefined}>
           <div class="panel-tab-drop-slot" aria-hidden="true" />
         </Show>
+        <span ref={marker} class="product-tab-mark" aria-hidden="true" hidden />
       </div>
   )
   // JSX getters can create another tree on each read, overwriting action refs.
   const trailing = children(() => props.trailing)
   return (
-    <div ref={root} id={props.id} class={`product-tabs${props.class ? ` ${props.class}` : ''}`}>
+    <div ref={root} id={props.id} data-tab-direction={direction()} class={`product-tabs${props.class ? ` ${props.class}` : ''}`}>
       {trailing() !== undefined
         ? <div class="product-tabs-header">{tablistRow}{trailing()}</div>
         : tablistRow}

@@ -1,13 +1,325 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { emptyBoard, exposedKey, type BoardCardItem, type NodeSchema } from '@dinkster/core'
+import { emptyBoard, exposedKey, SharedBoardSession, type BoardCardItem, type CollabConnection, type CollabConnectionEvent, type CollabSessionDescriptor, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { BoardCard } from '../src/BoardCard.js'
+import { AppView } from '../src/AppView.js'
+import { applyCardInputs } from '../src/board-workspace.js'
 import { WORKFLOW_MEDIA_TYPE } from '../src/app-state.js'
 import { activeProjectId } from '../src/projects.js'
 import { useSignal } from '../src/solid-adapter.js'
+import { PresenceChannel, PRESENCE_VERSION } from '../src/collab-presence.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('shows only other humans in this source, keeps arrival order and follows the selected visitor without editing the Board', async () => {
+  const app = createWorkflowApp()
+  const backend = app.backends.get()[0]!
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'visited-workflow', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Scene', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } }, view: { graphs: {} } }
+  const record = vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'scene', scope: 'local', name: 'Scene',
+    digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+  const local = app.boards.open(emptyBoard(), 'Visitors', backend.baseUrl)
+  const id = await app.boards.placeCard(local.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'scene' }, name: 'Scene' }, { x: 0, y: 0 })
+  const descriptor: CollabSessionDescriptor = { protocolVersion: 1, sessionId: 'visitors', scope: 'local',
+    documentKind: 'board', documentId: local.id, revision: 0, snapshotRevision: 0 }
+  let receive: (event: CollabConnectionEvent) => void = () => undefined
+  const connection: CollabConnection = {
+    sessionId: descriptor.sessionId, postOp: async () => { throw new Error('Presence must not edit the Board') },
+    fetchSnapshot: async () => ({ document: local.session.doc, revision: 0 }),
+    fetchOps: async () => ({ kind: 'ops', ops: [] }), putSnapshot: async () => ({ kind: 'ok' }),
+    sendPresence: () => undefined, onEvent: (listener) => { receive = listener; return () => { receive = () => undefined } }, close: () => undefined,
+  }
+  const session = new SharedBoardSession(connection, local.session.doc, 0, descriptor, { actorId: app.collabActorId })
+  let now = 0
+  const presence = new PresenceChannel(session, app.collabActorId, { now: () => ++now })
+  const entry = { ...local, session, shared: { descriptor, session, presence } }
+  app.boards.entries.set([entry])
+  const before = JSON.stringify(session.doc)
+  const announce = (actorId: string, name: string, overrides: Record<string, Json> = {}) => receive({ kind: 'presence', actorId,
+    payload: { v: PRESENCE_VERSION, graph: 'g0', selection: [], identity: { kind: 'human', displayName: name },
+      workflow: { source: { kind: 'library', recordId: 'scene' }, documentId: source.lineage, graphStack: ['g0'], instancePath: [] },
+      view: { x: 37, y: -21, w: 640, h: 380 }, ...overrides } })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <BoardCard app={app} entry={entry} card={session.doc.items[id] as BoardCardItem} onRemove={() => undefined} />, root)
+  const summary = () => root.querySelector('.dinkster-board-presence-summary')?.textContent
+  const follow = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Follow')
+  try {
+    announce(app.collabActorId, 'Me')
+    announce('agent', 'Agent', { identity: { kind: 'agent', displayName: 'Agent' } })
+    announce('other', 'Elsewhere', { workflow: { source: { kind: 'library', recordId: 'other' }, documentId: 'other', graphStack: ['g0'], instancePath: [] } })
+    expect(summary()).toBeUndefined()
+    announce('z-first', 'Sam')
+    await vi.waitFor(() => expect(follow()).toBeDefined())
+    expect(summary()).toBe('Sam is inside')
+    follow()!.click()
+    await vi.waitFor(() => expect(app.activeTab()?.store.doc.lineage).toBe(source.lineage))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    const tab = app.activeTab()!
+    announce('a-second', 'Ana')
+    await vi.waitFor(() => expect(summary()).toBe('Sam and Ana are inside'))
+    announce('m-third', 'Lee')
+    announce('z-first', 'Sam', { view: { x: 99, y: 12, w: 420, h: 300 } })
+    await vi.waitFor(() => expect(summary()).toBe('Sam and 2 others are inside'))
+    follow()!.click()
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3))
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(items.map((item) => item.textContent)).toEqual(['Sam', 'Ana', 'Lee'])
+    items[1]!.click()
+    await vi.waitFor(() => expect(app.boardWorkflowJump.get()?.view.view).toEqual({ x: 37, y: -21, width: 640, height: 380 }))
+    expect(app.activeTab()).toBe(tab)
+    expect(app.tabs.get().filter((candidate) => candidate.store.doc.lineage === source.lineage)).toHaveLength(1)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    receive({ kind: 'presence', actorId: 'z-first', payload: { v: PRESENCE_VERSION, gone: true } })
+    await vi.waitFor(() => expect(summary()).toBe('Ana and Lee are inside'))
+    record.mockRejectedValue(new Error('Not allowed to open this source'))
+    app.backendsTick.update((value) => value + 1)
+    await vi.waitFor(() => expect(follow()).toBeUndefined())
+    expect(summary()).toBe('Ana and Lee are inside')
+    expect(JSON.stringify(session.doc)).toBe(before)
+    expect(session.revision).toBe(0)
+    expect(session.canUndo).toBe(false)
+  } finally { dispose(); presence.dispose(); app.dispose() }
+})
+
+it('edits a node choice and follows its branch on cards and in App View without changing the saved source', async () => {
+  const amount = (id: string) => ({ kind: 'input' as const, id, optional: false,
+    type: { kind: 'concrete' as const, name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 5 } })
+  const schema: NodeSchema = { type: 'ChoiceCard', displayName: 'Choice', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'mode', displayName: 'Shape', required: true, default: 'wide', shared: [],
+      options: [{ key: 'wide', label: 'Wide', rows: [amount('width')] },
+        { key: 'tall', label: 'Tall', rows: [amount('height')] }] }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  const backend = app.backends.get()[0]!
+  const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'choice-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Choice', nodes: { n0: { id: 'n0', type: schema.type, values: {}, dynamic: { mode: { selected: 'wide' } } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': [input('mode.height'), input('mode'), input('mode.width')] },
+  }
+  const before = JSON.stringify(source)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'choice', scope: 'local', name: 'Choice',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const board = app.boards.open(emptyBoard(), 'Choices', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'choice' }, name: 'Choice' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const choose = async (label: string) => {
+    root.querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull())
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((element) => element.textContent === label)!
+    expect(option).toBeDefined()
+    option.click()
+  }
+  try {
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
+    expect(root.textContent).not.toContain('height')
+    await choose('Tall')
+    await vi.waitFor(() => expect(root.textContent).toContain('height'))
+    expect(root.textContent).not.toContain('width')
+    const field = root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
+    field.value = '37'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input('mode.height'))]).toBe(37))
+    await choose('Wide')
+    await vi.waitFor(() => expect(root.textContent).toContain('width'))
+    await choose('Tall')
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('37'))
+    const card = board.session.doc.items[id] as BoardCardItem
+    // Deliberately put a branch override before the selector in stored order.
+    const snapshot = applyCardInputs(source as unknown as WorkflowDocument, { [exposedKey(input('mode.height'))]: 37, ...card.values }, () => schema)
+    expect(snapshot.graphs['g0']!.nodes['n0']!.dynamic?.['mode']?.selected).toBe('tall')
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values['mode']).toBeUndefined()
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values['mode.height']).toBe(37)
+    expect(JSON.stringify(source)).toBe(before)
+    dispose()
+    await app.openDocument(snapshot, 'Choice')
+    dispose = render(() => <AppView app={app} />, root)
+    await choose('Wide')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.dynamic?.['mode']?.selected).toBe('wide'))
+    expect(root.textContent).not.toContain('height')
+    await app.dispatchTo(app.activeTab()!, { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'n0', construct: 'mode', option: 'tall' } })
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Tall'))
+    expect(root.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('37')
+    app.activeTab()!.store.undo()
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
+  } finally { dispose(); app.dispose() }
+})
+
+it('edits ordered duplicate choices on cards and App View without changing the saved source', async () => {
+  const schema: NodeSchema = { type: 'Materials', displayName: 'Materials', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'materials', optional: false, type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
+      widget: { widgetType: 'MULTI_COMBO', options: { options: ['Wood', 'Glass', 'Metal'], chip: true } } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  const backend = app.backends.get()[0]!
+  const input = { graphId: 'g0', nodeId: 'n0', inputId: 'materials' }
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'materials-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Materials', nodes: { n0: { id: 'n0', type: schema.type, values: { materials: ['Wood', 'Glass', 'Wood'] } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input] },
+  }
+  const before = JSON.stringify(source)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'materials', scope: 'local', name: 'Materials',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const board = app.boards.open(emptyBoard(), 'Materials', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'materials' }, name: 'Materials' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const open = async () => {
+    root.querySelector<HTMLButtonElement>('[data-testid="exposed-multi-choice"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="multi-combo-dropdown"]')).not.toBeNull())
+  }
+  const choose = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-option"]')]
+    .find((element) => element.textContent === name)!.click()
+  const action = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="multi-combo-${name}"]`)!.click()
+  try {
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Wood'))
+    await open()
+    choose('Metal')
+    action('cancel')
+    expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toBeUndefined()
+    await open()
+    document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-value"]')[2]!.click()
+    choose('Glass')
+    action('apply')
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Wood', 'Glass', 'Glass']))
+    expect(JSON.stringify(source)).toBe(before)
+    const card = board.session.doc.items[id] as BoardCardItem
+    const snapshot = applyCardInputs(source as unknown as WorkflowDocument, card.values, () => schema)
+    dispose()
+    await app.openDocument(snapshot, 'Materials')
+    dispose = render(() => <AppView app={app} />, root)
+    await open()
+    choose('Metal')
+    action('apply')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Wood', 'Glass', 'Glass', 'Metal']))
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'materials', value: ['Metal', 'Wood'] } })
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Metal, Wood'))
+    app.activeTab()!.store.undo()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Glass, Metal'))
+    await open()
+    action('clear')
+    action('apply')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual([]))
+  } finally { dispose(); app.dispose() }
+})
+
+it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
+  const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
+  const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
+    body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PAINTER' },
+      widget: { widgetType: 'PAINTER', options: {} } })),
+  }
+  const app = createWorkflowApp([schema])
+  const backend = app.backends.get()[0]!
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'canvas-controls', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Controls', nodes: { n0: { id: 'n0', type: schema.type, values } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': Object.keys(values).map((inputId) => ({ graphId: 'g0', nodeId: 'n0', inputId })) },
+  }
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'controls', scope: 'local', name: 'Controls',
+    digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+  const board = app.boards.open(emptyBoard(), 'Controls', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'controls' }, name: 'Controls' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <BoardCard app={app} entry={board} card={board.session.doc.items[id] as BoardCardItem} onRemove={() => undefined} />, root)
+  try {
+    await vi.waitFor(() => expect(root.querySelectorAll('.app-view-readonly')).toHaveLength(6))
+    const rows = [...root.querySelectorAll('.app-view-readonly')]
+    expect(rows.map((row) => row.textContent)).toEqual(['Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Landscape', '0'])
+    expect(rows.slice(0, 4).every((row) => !row.hasAttribute('data-tooltip-label'))).toBe(true)
+    expect(rows.slice(4).map((row) => row.getAttribute('data-tooltip-label'))).toEqual(['Edit on the canvas', 'Edit on the canvas'])
+  } finally { dispose(); app.dispose() }
+})
+
+it('chooses an exposed picture through the canvas quick list without changing the saved workflow', async () => {
+  const schema: NodeSchema = { type: 'PictureCard', displayName: 'Picture card', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'picture', optional: false, type: { kind: 'concrete', name: 'ASSET' },
+      widget: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/*'] } } }],
+  }
+  const app = createWorkflowApp([schema])
+  const backend = app.backends.get()[0]!
+  const input = { graphId: 'g0', nodeId: 'n0', inputId: 'picture' }
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
+  const original = { digest: `blake3:${'a'.repeat(64)}`, name: 'original.png', size: 37,
+    mediaType: 'image/png', virtualPath: 'mounts/pictures/original.png' }
+  const selected = { ...original, digest: `blake3:${'b'.repeat(64)}`, name: 'selected.png', virtualPath: 'mounts/pictures/selected.png' }
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Picture', nodes: { n0: { id: 'n0', type: schema.type, values: { picture: original } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input] },
+  }
+  const before = JSON.stringify(source)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'picture', scope: 'local', name: 'Picture',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: original.digest, status: 'missing' }])
+  vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([{ id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' }])
+  vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [selected] })
+  vi.spyOn(backend.connection, 'fetchMountSettings').mockImplementation(async () => {
+    app.backendsTick.update((value) => value + 1)
+    throw new Error('Mount settings unavailable')
+  })
+  const board = app.boards.open(emptyBoard(), 'Pictures', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'picture' }, name: 'Picture' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  try {
+    const field = () => root.querySelector<HTMLButtonElement>('.dinkster-asset-field')!
+    await vi.waitFor(() => expect(field()?.textContent).toContain('original.png'))
+    await vi.waitFor(() => expect(root.textContent).toContain(`original.png is missing on ${backend.label}.`))
+    expect(root.textContent).not.toContain(original.digest)
+    field().click()
+    await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')?.textContent).toContain('selected.png'))
+    expect(document.querySelector('.dinkster-canvas-field-label')?.textContent).toBe('')
+    expect(document.querySelector('.dinkster-canvas-field-input')?.getAttribute('aria-label')).toBe('picture')
+    expect(document.querySelector('.dinkster-canvas-field-input')?.getAttribute('placeholder')).toBe('Type a name')
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((element) => element.textContent?.includes('selected.png'))!
+    entry.click()
+    await vi.waitFor(() => expect(field().textContent).toContain('selected.png'))
+    expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).toBeNull()
+    expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(selected)
+    expect(JSON.stringify(source)).toBe(before)
+    field().click()
+    await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
+    document.querySelector<HTMLInputElement>('[data-editor-surface="asset-quick-list"] input')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()))
+    field().click()
+    await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
+    const browse = [...document.querySelectorAll<HTMLButtonElement>('[data-editor-surface="asset-quick-list"] button')]
+      .find((button) => button.textContent?.includes('Browse folders'))!
+    browse.click()
+    await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
+    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The backend is not connected.'))
+  } finally { dispose(); app.dispose() }
+})
 
 it('refreshes saved-source controls, drops hidden values made fixed, and ignores superseded source replies', async () => {
   const schema: NodeSchema = { type: 'CardControls', displayName: 'Controls', category: 'test', source: 'v3', isOutputNode: true,

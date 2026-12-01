@@ -62,12 +62,14 @@ import {
 } from '@dinkster/core'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 
-/** The line under a lookup note's text: a spinner or an info mark, and its words. */
+/** The line under a lookup note's text: a state mark and its words. */
 export interface NoteLookupLine {
-  readonly tone: 'busy' | 'info'
+  readonly tone: 'busy' | 'info' | 'warning'
   readonly text: string
-  /** The call Try again asks for again, on its own row under the line. */
+  /** The call Try again asks for again. */
   readonly retry?: LookupCallSpec
+  /** Measured warning and action spans, for painting and hit testing alike. */
+  readonly retryInline?: { readonly offset: number; readonly width: number }
 }
 
 /**
@@ -87,7 +89,7 @@ export function noteLookupLine(state: LookedState, label: (port: string) => stri
     case 'off':
       return { tone: 'info', text: translate('canvas.lookup.off') }
     case 'stale':
-      return { tone: 'info', text: translate('canvas.lookup.couldNotRefresh'), retry: state.call }
+      return { tone: 'warning', text: translate('canvas.lookup.couldNotRefresh'), retry: state.call }
     case 'unavailable':
       // A file the host has not checked yet is waited for, with no Try again.
       if (state.reason === 'file-unchecked') return { tone: 'info', text: translate('canvas.lookup.fileUnchecked') }
@@ -102,6 +104,24 @@ export function noteLookupLine(state: LookedState, label: (port: string) => stri
 /** Rows a lookup note takes: its text, the state line, and Try again under that. */
 export const noteLookupRows = (line: NoteLookupLine): number =>
   line.retry === undefined ? canvasPaintTokens.node.lookupNote.stateRows : canvasPaintTokens.node.lookupNote.retryRows
+
+/** The retry's local box; a warning's action follows its words when it fits. */
+export function noteLookupRetryRect(row: Extract<LayoutRow, { kind: 'note' }>, nodeWidth: number): {
+  readonly x: number; readonly y: number; readonly width: number; readonly height: number
+} | undefined {
+  const line = row.lookup
+  if (line?.retry === undefined) return undefined
+  const inset = canvasPaintTokens.widget.labelInset
+  const room = (row.width ?? nodeWidth - row.inset * 2) - inset * 2
+  const inline = line.retryInline !== undefined && line.retryInline.offset + line.retryInline.width <= room
+  const unit = row.height / noteLookupRows(line)
+  return {
+    x: row.inset + inset + (inline ? line.retryInline!.offset : 0),
+    y: row.y + unit * (inline ? 1 : noteLookupRows(line) - 1),
+    width: inline ? line.retryInline!.width : room,
+    height: unit,
+  }
+}
 
 /** Injected text measurement (canvas measureText in the app; approximate in tests). */
 export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'label' | 'value') => number
@@ -183,18 +203,20 @@ export interface MemberGrip {
   readonly member: string
   /** Node-local x of the grip's center. */
   readonly gripX: number
-  /** The group's only member: the grip is dimmed and does nothing. */
+  /** This member cannot be moved: the grip is dimmed and does nothing. */
   readonly alone?: true
+  readonly owner?: DynamicEditOwner
+  readonly ownerMember?: string
+  readonly ownerOffset?: number
 }
 
 /** Direct removal of a stored member; absent on offered and count-driven members. */
 export interface MemberRemoval {
   readonly construct: string
   readonly member: string
-  readonly disabledReason?: string
 }
 
-export type LayoutRow =
+export type LayoutRow = (
   | {
       readonly kind: 'ports'
       readonly y: number
@@ -254,6 +276,8 @@ export type LayoutRow =
       readonly unsent?: true
       /** Limits direct user value edits, not wires or action writes. */
       readonly readOnly?: true
+      /** The entered subgraph shows a value owned by its boundary construct. */
+      readonly boundaryOwned?: true
       readonly disabled?: true
       readonly inert?: true
       readonly disabledReason?: string
@@ -363,6 +387,14 @@ export type LayoutRow =
       readonly frames: readonly MaterializeFrame[]
     }
   | {
+      /** Host-owned status under a field; its contents are drawn by the host. */
+      readonly kind: 'fieldStatus'
+      readonly y: number
+      readonly height: number
+      readonly inset: number
+      readonly valueKey: string
+    }
+  | {
       /** A note (ElaboratedNote): read-only text, inert to hit-testing. */
       readonly kind: 'note'
       readonly y: number
@@ -427,6 +459,7 @@ export type LayoutRow =
       readonly sectionId: string
       readonly box: 'section' | 'group'
       readonly label: string
+      readonly subgraphMark?: { readonly item: string; readonly label: string }
       /** Effective state: view override if present, else collapsedByDefault. */
       readonly collapsed: boolean
       /** An open box that shows no name: the row is the tab strip above its rows. */
@@ -470,6 +503,20 @@ export type LayoutRow =
       /** The member can be moved: its grip in the header. */
       readonly reorder?: MemberGrip
     }
+  ) & { readonly editOwner?: DynamicEditOwner }
+
+/** The group mark occupies the space before its count, without shifting the name or count. */
+export function sectionSubgraphMarkRect(row: Extract<LayoutRow, { kind: 'section' }>, width: number, tokens: DesignTokens, measure: (text: string) => number): {
+  readonly x: number; readonly y: number; readonly size: number
+} {
+  const box = canvasPaintTokens.node.box
+  const mark = canvasPaintTokens.widget.subgraphMark
+  const count = row.maxCount === undefined ? String(row.count) : translate('canvas.box.countOfMax', { count: row.count, max: row.maxCount })
+  const countWidth = row.collapsed || row.box === 'group' ? measure(count) + box.dotGap : 0
+  const changedWidth = row.collapsed && row.hiddenModified !== undefined ? box.dotRadius * 2 + box.dotGap : 0
+  return { x: width - row.inset - box.textInset - countWidth - changedWidth - mark.size,
+    y: row.top + (tokens.rowHeight - tokens.rowGeometry.fieldInsetY * 2 - mark.size) / 2, size: mark.size }
+}
 
 /** The input a curve's widget names as its histogram, drawn as a pin and no row of its own. */
 export interface CurveHistogramPin extends DynamicAnnotations {
@@ -1159,6 +1206,8 @@ export interface LayoutOptions {
   readonly buttonNoticeHeights?: Readonly<Record<string, number>>
   /** Measured controls height, excluding the shared editor's padding, by value key. */
   readonly editorControls?: Readonly<Record<string, number>>
+  /** Host-owned status height under each field's line, by value key. */
+  readonly fieldStatus?: Readonly<Record<string, number>>
   /**
    * Ports with a link/net attached, keyed by connectedPortKey over ELAB
    * KEYS. A CONNECTED port inside a collapsed section keeps a pin (anchored
@@ -1242,7 +1291,7 @@ export function layoutNode(
   /** A whole member's grip before its place is known. */
   type PendingGrip = Omit<MemberGrip, 'gripX'>
   interface PendingRow {
-    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace'
+    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus'
     /** Keys of the declared boxes around the row, outermost first. */
     boxes: readonly string[]
     input?: PortSlot
@@ -1260,6 +1309,7 @@ export function layoutNode(
     note?: { noteId: string; text: string; unknown?: true; lookup?: NoteLookupLine }
     button?: { buttonId: string; label: string; enabled?: false; icon?: string; tooltip?: string }
     editorSpace?: Omit<Extract<LayoutRow, { kind: 'editorSpace' }>, 'kind' | 'y' | 'inset' | 'width' | 'rowAbove'>
+    fieldStatus?: { readonly valueKey: string; readonly height: number }
   }
   /** A `Row` cell's text, which sets its share of the line's width. */
   const cellLabel = (row: PendingRow): string =>
@@ -1356,7 +1406,8 @@ export function layoutNode(
     const spec = constructs.get(construct)
     const members = node.dynamic?.[construct]?.members ?? []
     if (spec?.kind !== 'group' || typeof spec.grows !== 'string' || !members.includes(member)) return undefined
-    return { construct, member, ...(members.length <= spec.minMembers ? { disabledReason: 'The group already has its fewest members.' } : {}) }
+    if (members.length <= spec.minMembers) return undefined
+    return { construct, member }
   }
   const rowRemoval = (item: ElaboratedInput | ElaboratedOutput, chain: readonly string[]): { remove?: MemberRemoval } => {
     if (item.kept !== undefined || item.origin.kind !== 'member' || item.origin.ghost === true || chain.at(-1) !== groupBoxKey(item.origin.construct)) return {}
@@ -1424,7 +1475,7 @@ export function layoutNode(
       ...(item.origin.kind === 'member' || (item.ancestry?.length ?? 0) > 0 ? { familyMember: true } : {}),
       ...(frames !== undefined ? { materialize: frames } : {}),
       ...(dynamicSlot !== undefined ? { dynamicSlot } : {}),
-      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.kept !== undefined ? { inactive: true } : {}),
+      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
       ...(item.kept !== undefined ? { kept: item.kept } : {}),
       ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
     }
@@ -1561,7 +1612,15 @@ export function layoutNode(
                   const input = items.find((other): other is ElaboratedInput => other.kind === 'input' && other.spec.id === port)
                   return input?.spec.displayName ?? port
                 })
-                return line === undefined ? {} : { lookup: line }
+                if (line === undefined) return {}
+                const paint = canvasPaintTokens.node.lookupNote
+                return { lookup: {
+                  ...line,
+                  ...(line.tone !== 'warning' || line.retry === undefined ? {} : { retryInline: {
+                    offset: Math.max(paint.markMinRadius, tokens.fontSize * paint.markRadiusScale) * 2 + paint.textGap * 2 + measure(line.text, 'label'),
+                    width: measure(translate('canvas.lookup.tryAgain'), 'label'),
+                  } }),
+                } }
               })()),
             } }
           : { button: {
@@ -1709,7 +1768,7 @@ export function layoutNode(
         ...(spec.sent === false ? { unsent: true as const } : {}),
         ...(spec.sourceFilename !== undefined ? { sourceFilename: spec.sourceFilename } : {}),
         ...(representation.id !== undefined ? { representationId: representation.id } : {}),
-        ...(options.seedControllerEnabled !== false && representation.spec.controller !== undefined
+        ...(options.seedControllerEnabled !== false && !isConnected('in', spec.id) && representation.spec.controller !== undefined
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }
           : {}),
         ...(spec.optional ? { optional: true } : {}),
@@ -1853,6 +1912,14 @@ export function layoutNode(
     const line = lines.get(row)!
     if (line.at(-1) !== row) continue
     for (const cell of line) {
+      const key = cell.widget?.valueKey
+      const height = key === undefined ? undefined : options.fieldStatus?.[key]
+      if (key === undefined || height === undefined || !Number.isFinite(height) || height <= 0) continue
+      const status: PendingRow = { kind: 'fieldStatus', boxes: cell.boxes, fieldStatus: { valueKey: key, height } }
+      lines.set(status, [status])
+      withSpaces.push(status)
+    }
+    for (const cell of line) {
       const w = cell.widget
       const editor = w === undefined ? undefined : IN_NODE_EDITORS[w.viewId]
       if (w === undefined || editor === undefined) continue
@@ -1898,6 +1965,8 @@ export function layoutNode(
 
   const rowBaseHeight = (row: PendingRow): number => row.kind === 'ports'
     ? tokens.rowGeometry.portRowHeight
+    : row.fieldStatus !== undefined
+    ? row.fieldStatus.height
     : row.note?.lookup !== undefined
     ? tokens.rowHeight * noteLookupRows(row.note.lookup)
     : row.kind !== 'widget' || row.widget === undefined
@@ -2069,7 +2138,11 @@ export function layoutNode(
       const depth = open.length
       // A field or pin row after a box has its face `boxGap` under the outline.
       if (afterOutline && row.kind !== 'growth' && row.kind !== 'editorSpace') y += box.boxGap - verticalInset
-      if (row.kind === 'editorSpace') {
+      if (row.kind === 'fieldStatus') {
+        const status = row.fieldStatus!
+        push({ kind: 'fieldStatus', y, inset: fieldInset(depth), ...status }, depth)
+        y += status.height
+      } else if (row.kind === 'editorSpace') {
         const editorSpace = row.editorSpace!
         push({ kind: 'editorSpace', y, inset: fieldInset(depth), rowAbove: 0, ...editorSpace }, depth)
         const histogram = spaceHistograms.get(row)
@@ -2273,6 +2346,8 @@ export function layoutNode(
       content = Math.max(measure(row.text, 'label'), line) + row.inset * 2
     } else if (row.kind === 'button') {
       content = measure(row.label, 'label') + canvasPaintTokens.node.growthWidthPadding + extra
+    } else if (row.kind === 'fieldStatus') {
+      continue
     } else if (row.kind === 'editorSpace') {
       // The space is as wide as its row, which a member's grip and cross shorten.
       const editorRow = rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === row.valueKey)
@@ -2519,7 +2594,9 @@ export function insetRowStack(
 ): { readonly top: number; readonly bottom: number } {
   const insets = rowStackInsets(rows[0]?.kind, rows.at(-1)?.kind, tokens)
   if (insets.top !== 0) {
-    rows.splice(0, rows.length, ...rows.map((row) => ({ ...row, y: row.y + insets.top })))
+    rows.splice(0, rows.length, ...rows.map((row) => ({ ...row, y: row.y + insets.top,
+      ...('top' in row ? { top: row.top + insets.top } : {}),
+    })))
     pins.splice(0, pins.length, ...pins.map((pin) => ({ ...pin, y: pin.y + insets.top })))
   }
   return insets
@@ -2558,6 +2635,10 @@ export interface BoundarySlotInfo {
   readonly fields?: readonly Omit<Extract<LayoutRow, { kind: 'widget' }>, 'kind' | 'y' | 'height' | 'inset' | 'width'>[]
   /** Inputs panel only: the space of each unfolded editor among the fields, by its row's value key. */
   readonly editorSpaces?: Readonly<Record<string, Omit<Extract<LayoutRow, { kind: 'editorSpace' }>, 'kind' | 'y' | 'inset' | 'width' | 'rowAbove'>>>
+  /** The ordinary node layout of a whole exposed construct, without its node header. */
+  readonly tree?: NodeLayout
+  /** Inputs panel only: host-owned status heights under its fields, by value key. */
+  readonly fieldStatus?: Readonly<Record<string, number>>
   /** Fields drawn without their wire: no pin. */
   readonly pinless?: true
   /** Inputs panel only: the input takes one value or a whole list. */
@@ -2595,19 +2676,39 @@ export function layoutBoundaryNode(
   const title = side === 'inputs' ? 'Inputs' : 'Outputs'
   const rows: LayoutRow[] = []
   const pins: PinLayout[] = []
+  const boxes: LayoutBox[] = []
+  const trees: { first: number; last: number; width: number }[] = []
   let y = tokens.headerHeight
   for (const slot of slots) {
     const type: TypeExpr = slot.type ?? { kind: 'wildcard' }
+    if (slot.tree !== undefined && direction === 'out') {
+      const tree = slot.tree
+      const first = rows.length
+      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
+        ...('top' in row ? { top: row.top + y } : {}),
+      })))
+      trees.push({ first, last: rows.length, width: tree.width })
+      boxes.push(...(tree.boxes ?? []).map((box) => ({ ...box, y: box.y + y, first: box.first + first, last: box.last + first })))
+      y += tree.height
+      continue
+    }
     if (slot.fields !== undefined && slot.fields.length > 0 && direction === 'out') {
       if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: true } : {}) })
       for (const [index, field] of slot.fields.entries()) {
         const height = field.viewId === 'core.text' ? multilineWidgetHeight(field.rows, tokens) : field.rows * tokens.rowHeight
+        const fieldY = y
         rows.push({ ...field, ...(index === 0 ? { label: slot.label } : {}), kind: 'widget', y, height, inset: tokens.rowGeometry.fieldInsetX })
         y += height
+        const statusHeight = slot.fieldStatus?.[field.valueKey]
+        if (statusHeight !== undefined && Number.isFinite(statusHeight) && statusHeight > 0) {
+          rows.push({ kind: 'fieldStatus', valueKey: field.valueKey, y, height: statusHeight, inset: tokens.rowGeometry.fieldInsetX })
+          y += statusHeight
+        }
         // An unfolded editor hangs under its field, and the panel grows downward.
         const space = slot.editorSpaces?.[field.valueKey]
         if (space !== undefined) {
-          rows.push({ ...space, kind: 'editorSpace', y, inset: tokens.rowGeometry.fieldInsetX, rowAbove: height })
+          rows.push({ ...space, kind: 'editorSpace', y, inset: tokens.rowGeometry.fieldInsetX, rowAbove: y - fieldY })
           y += space.height
         }
       }
@@ -2673,18 +2774,41 @@ export function layoutBoundaryNode(
     width = Math.max(width, measure(slot.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
+  // Shared-line cells already have their ordinary node widths. Keep that
+  // floor so the panel's hit bounds contain every copied field.
+  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree?.width ?? 0))
+  width = Math.max(width, minWidth)
 
+  // As on an ordinary node, the first cell takes extra room and any
+  // remaining cells keep their widths against the right edge.
+  for (const tree of trees) {
+    const extra = width - tree.width
+    const cells = rows.slice(tree.first, tree.last).filter((row) =>
+      row.kind === 'widget' || row.kind === 'note' || row.kind === 'button')
+    for (let index = tree.first; index < tree.last; index++) {
+      const row = rows[index]!
+      if (!('width' in row) || row.width === undefined) continue
+      const above = row.kind === 'editorSpace'
+        ? cells.find((cell) => cell.kind === 'widget' && cell.valueKey === row.valueKey) : row
+      if (above === undefined) continue
+      const trailing = cells.some((cell) => cell.y === above.y && cell.inset < above.inset)
+      rows[index] = { ...row, inset: row.inset + (trailing ? extra : 0), width: row.width + (trailing ? 0 : extra) }
+    }
+  }
   const stackInsets = insetRowStack(rows, pins, tokens)
   const height = y + stackInsets.top + stackInsets.bottom
   return {
     width,
     height,
-    minWidth: tokens.nodeMinWidth,
+    minWidth,
     minHeight: height,
     headerHeight: tokens.headerHeight,
     title,
     ...(subtitle !== undefined ? { subtitle } : {}),
     rows,
     pins,
+    ...(boxes.length > 0 ? { boxes: boxes.map((box) => ({ ...box, y: box.y + stackInsets.top,
+      width: width - box.x * 2,
+    })) } : {}),
   }
 }

@@ -179,8 +179,6 @@ export interface PreviewLoader {
   resolveFrame?(key: string, payload: Blob | ArrayBuffer): CanvasImageSource | undefined
   /** True after a content-addressed asset decode failed definitively. */
   unavailable?(source: PreviewSource): boolean
-  /** Record a definitive host media-element failure for this exact source URL. */
-  markUnavailable?(source: PreviewSource): void
   dispose?(): void
 }
 
@@ -542,6 +540,8 @@ export function createPreviewLoader(deps: {
   assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string
   /** Current editable tab's native asset URL; undefined on non-native tabs. */
   assetUrlForInput: (digest: string) => string | undefined
+  /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
+  inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: () => void
@@ -966,9 +966,13 @@ export function createPreviewLoader(deps: {
         load: (signal) => {
           const decode = async (): Promise<NodePreview> => {
             signal?.throwIfAborted()
+            if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
+              return { kind: 'video', status: 'unavailable' }
+            }
+            signal?.throwIfAborted()
             const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
               if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
-              return response.arrayBuffer()
+              return response.blob()
             })
             signal?.throwIfAborted()
             const src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
@@ -1171,13 +1175,6 @@ export function createPreviewLoader(deps: {
     },
     unavailable(source) {
       return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
-    },
-    markUnavailable(source) {
-      if (!isUrlBackedSourceKey(source.key)) return
-      evict(source.key)
-      if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
-      imageMisses.add(source.failureKey ?? source.key)
-      deps.onDecoded()
     },
     dispose() {
       disposed = true

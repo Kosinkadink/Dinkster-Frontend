@@ -11,7 +11,11 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import { CircleAlert, Clock, LoaderCircle, X, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Clock from 'lucide-solid/icons/clock'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
@@ -98,6 +102,7 @@ function Button(
     iconOnly?: boolean
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, [
     'intent',
     'fill',
@@ -317,6 +322,7 @@ export function ProductTextButton(
     intent?: ProductRole
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent'])
   return (
     <button
@@ -344,6 +350,7 @@ export function ProductSegmented(props: {
   options: readonly { value: string; label: string; disabled?: string | undefined }[]
   onChange: (value: string) => void
 }) {
+  useFieldFocus()
   const name = createUniqueId()
   const [collapsed, setCollapsed] = createSignal(false)
   let container: HTMLDivElement | undefined
@@ -416,6 +423,7 @@ export function ProductTile(props: {
   tooltip?: string | undefined
   onClick: () => void
 }) {
+  useFieldFocus()
   return (
     <button
       type="button"
@@ -448,6 +456,7 @@ export function ProductTile(props: {
 export function ProductLink(
   props: Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, 'style' | 'class'>,
 ) {
+  useFieldFocus()
   return <a {...props} class="dinkster-link" />
 }
 
@@ -477,6 +486,32 @@ export function ProductTextInput(
   const [local, input] = splitProps(props, ['density'])
   return (
     <input {...input} spellcheck={false} data-density={local.density} class="dinkster-input" />
+  )
+}
+
+export function ProductSearchInput(
+  props: Omit<Parameters<typeof ProductTextInput>[0], 'type'> & {
+    clearLabel: string
+  },
+) {
+  const [local, input] = splitProps(props, ['clearLabel'])
+  return (
+    <span class="dinkster-search-entry">
+      <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
+      <ProductIconButton
+        label={local.clearLabel}
+        icon={X}
+        onPointerDown={(event) => { if (event.button === 0) event.preventDefault() }}
+        onClick={(event) => {
+          const field = event.currentTarget.parentElement!.querySelector('input')!
+          if (field.matches(':disabled') || field.readOnly) return
+          field.focus()
+          field.value = ''
+          field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+          field.dispatchEvent(new Event('search', { bubbles: true }))
+        }}
+      />
+    </span>
   )
 }
 
@@ -510,6 +545,7 @@ export function ProductCheckbox(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -527,18 +563,21 @@ export function ProductCheckbox(
 /** An on/off setting that changes the moment it is pressed. */
 export function ProductSwitch(props: {
   id?: string
+  testId?: string
   checked: boolean
   label: string
   'aria-describedby'?: string | undefined
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
+  useFieldFocus()
   return (
     <button
       id={props.id}
       type="button"
       role="switch"
       class="dinkster-switch"
+      data-testid={props.testId}
       aria-checked={props.checked}
       aria-label={props.label}
       aria-describedby={props['aria-describedby']}
@@ -560,6 +599,7 @@ export function ProductRadio(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -570,12 +610,19 @@ export function ProductRadio(
   )
 }
 
+export function ProductFieldError(props: { id?: string | undefined; testId?: string; children: JSX.Element }) {
+  return <p id={props.id} data-testid={props.testId} class="dinkster-field-error" role="alert">
+    <ProductIcon icon={CircleAlert} />{props.children}
+  </p>
+}
+
 export function ProductField(props: (
   | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
 ) & {
-  description?: string
+  description?: JSX.Element
   error?: string
+  controls?: JSX.Element
   children: (attributes: {
     id: string
     'aria-describedby': string | undefined
@@ -597,17 +644,13 @@ export function ProductField(props: (
           return props.error ? 'true' : undefined
         },
       })}
-      <Show when={props.error || props.description}>
-        <p
-          id={`${id}-message`}
-          class={props.error ? 'dinkster-field-error' : 'dinkster-description'}
-          role={props.error ? 'alert' : undefined}
-        >
-          <Show when={props.error}>
-            <ProductIcon icon={CircleAlert} />
-          </Show>
-          {props.error || props.description}
-        </p>
+      <Show when={props.error} fallback={<Show when={props.description}>
+        <p id={`${id}-message`} class="dinkster-description">{props.description}</p>
+      </Show>}>
+        <ProductFieldError id={`${id}-message`}>{props.error}</ProductFieldError>
+      </Show>
+      <Show when={props.controls}>
+        <div class="dinkster-field-controls">{props.controls}</div>
       </Show>
     </div>
   )

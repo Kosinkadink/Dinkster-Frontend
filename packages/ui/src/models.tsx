@@ -7,7 +7,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js'
-import { Download } from 'lucide-solid'
+import Download from 'lucide-solid/icons/download'
 import { ProductFacts } from './account.js'
 import { ProductTextButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
@@ -225,7 +225,7 @@ export function ProductModelList(props: ProductModelListProps) {
     const summary = () =>
       [
         propsRow.grouped ? undefined : model().kind,
-        version().precision,
+        version().precision !== title() ? version().precision : undefined,
         progressing() ? undefined : (version().message ?? stateLabel()),
       ]
         .filter(Boolean)
@@ -336,11 +336,6 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
-    const missing = () =>
-      model().versions.filter(
-        (version) =>
-          version.state !== 'installed' && version.state !== 'unavailable',
-      ).length
     return (
       <Show
         when={model().versions.length > 1}
@@ -358,11 +353,12 @@ export function ProductModelList(props: ProductModelListProps) {
           title={<span class="dinkster-model-name">{model().name}</span>}
           description={[
             model().kind,
-            installed() > 0 ? strings.modelHere.replace('{count}', String(installed())) : '',
-            missing() > 0 ? strings.modelToDownload.replace('{count}', String(missing())) : '',
+            installed() < model().versions.length ? strings.modelInstalled
+              .replace('{installed}', String(installed()))
+              .replace('{total}', String(model().versions.length)) : '',
           ]
             .filter(Boolean)
-            .join(', ')}
+            .join(' - ')}
           trailing={
             <span class="dinkster-model-size">
               {strings.modelVersions.replace(

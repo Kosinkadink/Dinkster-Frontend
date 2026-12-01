@@ -25,12 +25,10 @@
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
-// Barrel import, NOT lucide-solid/icons/* deep imports: this module is
-// transitively imported by unit-tested code (WidgetEditor), and the deep
-// icon paths resolve to lucide's client-compiled ESM under vitest's node
-// resolution, which crashes on solid-js/web server stubs at module scope.
-import { Grid2X2, List, X } from 'lucide-solid'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
+import List from 'lucide-solid/icons/list'
+import X from 'lucide-solid/icons/x'
 import { initialsOf, readCollectionViewMode, safeLocalStorage, writeCollectionViewMode, type CollectionViewMode } from './collections.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
@@ -55,6 +53,12 @@ export interface CollectionPanelState {
 
 export function CollectionPanel(props: {
   readonly sources: readonly CollectionSource[]
+  readonly initialSourceId?: string
+  /** A canvas row can own the filter input while this panel owns its results. */
+  readonly search?: {
+    readonly query: () => string
+    readonly input: () => HTMLInputElement | undefined
+  }
   /** Optional host-owned source rail. The default flat tabs remain unchanged. */
   readonly sourceRail?: (controls: {
     readonly selectedId: () => string
@@ -69,6 +73,7 @@ export function CollectionPanel(props: {
     readonly query: () => string
     readonly mode: () => CollectionViewMode
     readonly setMode: (mode: CollectionViewMode) => void
+    readonly firstLoadFailed: () => boolean
   }) => JSX.Element
   readonly recursive?: boolean
   readonly sort?: CollectionPageRequest['sort']
@@ -107,6 +112,8 @@ export function CollectionPanel(props: {
   readonly defaultMode?: CollectionViewMode
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
+  /** A list heading and its controls appear only after entries arrive or a search is active. */
+  readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
     scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
@@ -173,13 +180,14 @@ export function CollectionPanel(props: {
 }) {
   const message = useAppMessage()
   const storage = safeLocalStorage()
-  const [sourceId, setSourceId] = createSolidSignal(props.sources[0]?.id ?? '')
+  const [sourceId, setSourceId] = createSolidSignal(props.initialSourceId ?? props.sources[0]?.id ?? '')
   const [mode, setModeSignal] = createSolidSignal<CollectionViewMode>(
     props.listOnly === true ? 'list' : props.modeKey !== undefined
       ? readCollectionViewMode(storage, props.modeKey, props.defaultMode ?? 'list')
       : props.defaultMode ?? 'list',
   )
-  const [query, setQuery] = createSolidSignal('')
+  const [localQuery, setQuery] = createSolidSignal('')
+  const query = () => props.search?.query() ?? localQuery()
   const [folder, setFolder] = createSolidSignal('')
   const [filters, setFilters] = createSolidSignal<Readonly<Record<string, string>>>(props.initialFilters ?? {})
   const [items, setItems] = createSolidSignal<readonly CollectionEntry[]>([])
@@ -202,9 +210,10 @@ export function CollectionPanel(props: {
   let rootEl: HTMLDivElement | undefined
   let searchEl: HTMLInputElement | undefined
   const clearSearch = (): void => {
-    if (searchEl === undefined || searchEl.value === '') return
-    searchEl.value = ''
-    searchEl.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    const input = props.search?.input() ?? searchEl
+    if (input === undefined || input.value === '') return
+    input.value = ''
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
   }
 
   const source = (): CollectionSource | undefined => props.sources.find((s) => s.id === sourceId())
@@ -466,13 +475,16 @@ export function CollectionPanel(props: {
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
     if (entry == null) return
-    if (focus) entry.focus({ preventScroll: true })
-    const viewport = entry.closest<HTMLElement>('.collection-items')
-    if (viewport === null) return
+    let viewport = entry.parentElement
+    while (viewport && rootEl?.contains(viewport) && !/^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY))
+      viewport = viewport.parentElement
+    const scrolls = viewport !== null && rootEl?.contains(viewport) === true
+    if (focus) entry.focus({ preventScroll: scrolls })
+    if (viewport === null || !scrolls) return
     const entryRect = entry.getBoundingClientRect()
     const viewportRect = viewport.getBoundingClientRect()
-    if (entryRect.bottom > viewportRect.bottom) viewport.scrollTop += entryRect.bottom - viewportRect.bottom
-    else if (entryRect.top < viewportRect.top) viewport.scrollTop -= viewportRect.top - entryRect.top
+    if (entryRect.bottom > viewportRect.bottom) viewport.scrollTop = Math.ceil(viewport.scrollTop + entryRect.bottom - viewportRect.bottom)
+    else if (entryRect.top < viewportRect.top) viewport.scrollTop = Math.floor(viewport.scrollTop + entryRect.top - viewportRect.top)
   }
 
   createEffect(() => {
@@ -505,6 +517,7 @@ export function CollectionPanel(props: {
    * pickable entry to onPick immediately; panel mode toggles selection +
    * onActivate. Confirming pickers wait for Enter or double-click. */
   const activate = (entry: CollectionEntry, commit = false): void => {
+    if (props.search !== undefined && loading()) return
     if (entry.folder !== undefined) {
       navigateFolder(entry.folder.path)
       return
@@ -572,8 +585,8 @@ export function CollectionPanel(props: {
       <For each={p.entry.details ?? []}>
         {(d) => (
           <>
-            <dt title={d.title}>{d.label}</dt>
-            <dd title={d.title}>{d.text}</dd>
+            <dt data-tooltip-label={d.title} data-tooltip-visible-label>{d.label}</dt>
+            <dd data-tooltip-label={d.title} data-tooltip-visible-label>{d.text}</dd>
           </>
         )}
       </For>
@@ -789,6 +802,7 @@ export function CollectionPanel(props: {
   )
 
   const searchKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing) return
     if (event.key === 'Escape' && event.currentTarget instanceof HTMLInputElement && event.currentTarget.value !== '') {
       event.preventDefault()
       event.stopPropagation()
@@ -799,9 +813,26 @@ export function CollectionPanel(props: {
       event.preventDefault()
       focusEntry(rovingId())
     }
+    if (event.key === 'Enter' && props.search !== undefined && navigableItems().length > 0) {
+      event.preventDefault()
+      const entry = navigableItems().find((item) => item.id === rovingId())
+      if (entry !== undefined) activate(entry)
+    }
   }
 
-  const SearchControl = () => (
+  createEffect(() => {
+    const input = props.search?.input()
+    if (input === undefined) return
+    input.setAttribute('role', 'combobox')
+    input.setAttribute('aria-expanded', 'true')
+    input.setAttribute('aria-controls', resultsId)
+    input.setAttribute('aria-autocomplete', 'list')
+    input.setAttribute('aria-busy', String(loading()))
+    input.addEventListener('keydown', searchKeyDown)
+    onCleanup(() => input.removeEventListener('keydown', searchKeyDown))
+  })
+
+  const SearchControl = () => <Show when={props.search === undefined}>
     <span class="collection-search-field">
       <SearchInput
         value={query()}
@@ -821,7 +852,7 @@ export function CollectionPanel(props: {
       />
       <span id={descriptionId} class="collection-search-description">{searchDescription()}</span>
     </span>
-  )
+  </Show>
 
   const Controls = () => props.searchPriority === 'primary'
     ? <>
@@ -838,13 +869,17 @@ export function CollectionPanel(props: {
         </Show>
         <Show when={props.navigation === undefined}><SourceControl /></Show>
         <Show when={(source()?.filters ?? []).length > 0}>
-          <details class="collection-filter-disclosure">
-            <summary>{message('collection.filter.title')}</summary>
+          <ProductDisclosure surface="collection-filters" title={message('collection.filter.title')}>
             <div class="collection-filter-controls"><FilterControls /></div>
-          </details>
+          </ProductDisclosure>
         </Show>
       </>
     : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>
+
+  const loadNearEnd = (viewport: HTMLElement): void => {
+    if (props.pagination === 'scroll' && !loading() && cursor() !== undefined
+      && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= viewport.clientHeight / 2) runPage(true)
+  }
 
   return (
     <div
@@ -855,9 +890,12 @@ export function CollectionPanel(props: {
       data-detail-placement={props.detailPlacement ?? 'rail'}
       ref={rootEl}
       onKeyDown={keydown}
+      onScroll={(event) => loadNearEnd(event.currentTarget)}
     >
+      <Show when={props.populatedTitle === undefined || items().length > 0 || query() !== ''}>
+      <Show when={!firstLoadFailed() && props.populatedTitle}>{(title) => <h3 class="run-section-title">{title()}</h3>}</Show>
       <div class="collection-toolbar">
-        <Show when={!firstLoadFailed() || props.navigation !== undefined} fallback={<SourceControl />}>
+        <Show when={!firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
@@ -886,8 +924,9 @@ export function CollectionPanel(props: {
         {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
+      </Show>
 
-      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode })}
+      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
           <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>
@@ -929,11 +968,7 @@ export function CollectionPanel(props: {
             data-testid="collection-items"
             data-mode={mode()}
             role="listbox"
-            onScroll={(event) => {
-              const viewport = event.currentTarget
-              if (props.pagination === 'scroll' && !loading() && cursor() !== undefined
-                && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= viewport.clientHeight / 2) runPage(true)
-            }}
+            onScroll={(event) => loadNearEnd(event.currentTarget)}
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
@@ -965,7 +1000,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
 
-      <Show when={showCount() || cursor() !== undefined}>
+      <Show when={showCount() || (props.pagination !== 'scroll' && cursor() !== undefined)}>
       <div class="collection-footer" data-count={showCount() ? '' : undefined}>
         <Show when={showCount()}>
           <span class="collection-total" data-testid="collection-total">

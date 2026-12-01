@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
+import { loadDocument } from '../src/format/migrate.js'
 import type { Boundary, BoundaryItem, GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLineageId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { documentResolver } from '../src/compile/compile.js'
@@ -162,7 +163,7 @@ describe('boundary item lifecycle commands', () => {
     expect(replay.dispatch(fanout).ok).toBe(true)
     expect(replay.doc).toEqual(store.doc)
     const withFanout = store.doc
-    for (const invalid of [{ port: 'other' }, { construct: false }, { viaReroute: 'junction' }, { construct: 'construct' }]) {
+    for (const invalid of [{ port: 'other' }, { viaReroute: 'junction' }]) {
       expect(store.dispatch({ ...fanout, params: { ...fanout.params, ...invalid } }).ok).toBe(false)
       expect(store.doc).toBe(withFanout)
     }
@@ -257,7 +258,7 @@ describe('boundary item lifecycle commands', () => {
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.id)).toEqual(['widget'])
   })
 
-  it('removes and restores a widget-tap boundary item with its node', () => {
+  it('retains an inert widget-tap boundary item when its node is removed', () => {
     const tapItem = {
       id: 'widget',
       binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('value') },
@@ -270,12 +271,12 @@ describe('boundary item lifecycle commands', () => {
     })
     expect(outcome.ok).toBe(true)
     expect(store.doc.graphs.sub!.nodes.n1).toBeUndefined()
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs')).toEqual([])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs')).toEqual([{ kind: 'output', ...tapItem }])
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.sub!.nodes.n1).toBeDefined()
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs')).toEqual([{ kind: 'output', ...tapItem }])
     expect(store.redo()).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs')).toEqual([])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs')).toEqual([{ kind: 'output', ...tapItem }])
   })
 
   it('rejects widget taps on inputs and mixed tap/port parameter shapes without mutation', () => {
@@ -485,6 +486,67 @@ describe('showing a field on the subgraph node', () => {
   const derivedInput = (store: DocumentStore, id: string) =>
     deriveBoundarySchema(store.doc.graphs.sub!, documentResolver(store.doc, resolve)).schema?.body.find((row) => row.kind === 'input' && row.id === id)
 
+  it('promotes along only the chosen ancestor path, reuses hops and undoes all additions together', () => {
+    const original = fieldDoc()
+    const nested = doc({ ...original.graphs,
+      middle: graph({ id: 'middle', nodes: {
+        first: node('first', { type: '#sub' }), second: node('second', { type: '#sub' }),
+        collision: node('collision', { type: 'Blur' }),
+      }, boundary: boundaryOf([{ id: 'radius', binds: { kind: 'port', node: asNodeId('collision'), port: asPortId('radius') }, promoted: true }], []) }),
+      outer: graph({ id: 'outer', nodes: { detail: node('detail', { type: '#middle' }) }, boundary: boundaryOf([], []) }),
+    })
+    const store = schemaStore(nested)
+    const invocation = { command: 'boundary.showOnAncestor', params: {
+      graphId: 'sub', node: 'blur', port: 'radius', ancestors: [{ graphId: 'middle', node: 'first' }, { graphId: 'outer', node: 'detail' }],
+    } }
+    expect(store.dispatch(invocation).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.middle!.boundary, 'inputs')).toMatchObject([
+      { id: 'radius', binds: { node: 'collision', port: 'radius' } },
+      { id: 'radius_2', binds: { node: 'first', port: 'radius' }, promoted: true },
+    ])
+    expect(boundaryItems(store.doc.graphs.outer!.boundary, 'inputs')).toMatchObject([
+      { id: 'radius_2', binds: { node: 'detail', port: 'radius_2' } },
+    ])
+    const promoted = store.doc
+    expect(store.dispatch(invocation).ok).toBe(true)
+    store.undo()
+    expect(store.doc.graphs).toEqual(nested.graphs)
+    store.redo()
+    expect(store.doc.graphs).toEqual(promoted.graphs)
+
+    // An intermediate whole-construct owner must reject the entire operation.
+    const groupInvocation = { ...invocation, params: { ...invocation.params, node: 'weigh', port: 'weights' } }
+    const conflict = schemaStore(doc({ ...nested.graphs, middle: {
+      ...nested.graphs.middle!, boundary: boundaryOf([{ id: 'one', binds: { kind: 'port', node: asNodeId('first'), port: asPortId('weights.w0') } }], []),
+    } }))
+    const before = conflict.doc
+    expect(conflict.dispatch(groupInvocation).ok).toBe(false)
+    expect(conflict.doc).toBe(before)
+    expect(store.dispatch(groupInvocation).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.outer!.boundary, 'inputs').at(-1)).toMatchObject({ binds: { kind: 'construct', node: 'detail', port: 'weights' } })
+
+    const command = coreCommandRegistry().get('boundary.showOnAncestor')!
+    const prepared = command.prepareForSharedReplay!(nested, groupInvocation.params, { kind: 'initial', schemaResolverFor: () => resolve }, undefined)!
+    expect(prepared.ok).toBe(true)
+    const replay = new DocumentStore(nested, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(replay.dispatch({ ...groupInvocation, params: prepared.ok ? prepared.params : null }).ok).toBe(true)
+    expect(boundaryItems(replay.doc.graphs.outer!.boundary, 'inputs')).toMatchObject([{ binds: { kind: 'construct', node: 'detail', port: 'weights' } }])
+    expect(replay.dispatch({ ...invocation, params: { ...invocation.params, ancestors: [{ graphId: 'middle', node: 'collision' }] } }).ok).toBe(false)
+
+    for (const construct of [false, true]) for (const matchedPrimary of [false, true]) {
+      const selected = { kind: construct ? 'construct' as const : 'port' as const, node: asNodeId('first'), port: asPortId(construct ? 'weights' : 'radius') }
+      const sibling = { ...selected, node: asNodeId('second') }
+      const shared = schemaStore(doc({ ...nested.graphs, middle: { ...nested.graphs.middle!, boundary: boundaryOf([{
+        id: 'combined', binds: matchedPrimary ? selected : sibling, alsoBinds: [matchedPrimary ? sibling : selected],
+        ...(construct ? {} : { promoted: true }),
+      }], []) } }))
+      const beforeShared = shared.doc
+      const result = shared.dispatch(construct ? groupInvocation : invocation)
+      expect(result.ok, `fan-out construct=${construct} primary=${matchedPrimary}`).toBe(false)
+      expect(shared.doc).toBe(beforeShared)
+    }
+  })
+
   it('adds the field as a promoted input drawn without a wire, in one undo step', () => {
     const store = schemaStore(fieldDoc())
     const before = store.doc
@@ -517,7 +579,7 @@ describe('showing a field on the subgraph node', () => {
     expect(store.doc).toBe(before)
   })
 
-  it('shows a group or a choice whole, with its wire drawn and no setting to hide it yet', () => {
+  it('shows a group or a choice whole and hides its wire without releasing its children', () => {
     const store = schemaStore(fieldDoc())
     expect(show(store, { node: 'weigh', port: 'weights' }).ok).toBe(true)
     expect(show(store, { node: 'modal', port: 'mode' }).ok).toBe(true)
@@ -525,13 +587,17 @@ describe('showing a field on the subgraph node', () => {
       { kind: 'input', id: 'weights', binds: { kind: 'construct', node: 'weigh', port: 'weights' } },
       { kind: 'input', id: 'mode', binds: { kind: 'construct', node: 'modal', port: 'mode' } },
     ])
-    const shown = store.doc
     const hide = store.dispatch({ command: 'boundary.setWireHidden', params: { graphId: 'sub', itemId: 'mode', hidden: true } })
-    expect(!hide.ok && hide.diagnostics[0]!.code).toBe('boundary.notField')
+    expect(hide.ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[1]?.wireHidden).toBe(true)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).diagnostics).toEqual([])
+    const shown = store.doc
     // A field inside a construct shown whole is the construct's.
     const member = show(store, { node: 'weigh', port: 'weights.w0' })
     expect(!member.ok && member.diagnostics[0]!.code).toBe('boundary.constructOwned')
     expect(store.doc).toBe(shown)
+    expect(store.undo()).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[1]?.wireHidden).toBeUndefined()
   })
 
   it('makes a field, not a pin, from an Inputs panel wire, and draws the wire of a field shown without one', () => {

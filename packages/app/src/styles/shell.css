@@ -19,7 +19,7 @@
   border-radius: var(--dinkster-radius-small);
   color: var(--dinkster-text-primary);
   background: var(--dinkster-surface-panel);
-  font-size: 12px;
+  font-size: var(--dinkster-type-canvas-size);
   white-space: nowrap;
 }
 
@@ -32,8 +32,6 @@
 }
 
 .sidebar-button:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.sidebar-button[aria-disabled='true'] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
-.sidebar-button[aria-disabled='true']:hover { color: var(--dinkster-text-secondary); background: transparent; }
 
 .sidebar-button[aria-pressed='true'] {
   color: var(--dinkster-text-primary);
@@ -168,6 +166,16 @@
   border-radius: 8px;
 }
 
+.body > :is(.dock-panel, .rail) { clip-path: inset(0 -6px); }
+.body > :is(.dock-panel, .rail) > .dock-zone {
+  flex: none;
+  width: var(--panel-content-width);
+  height: 100%;
+  opacity: var(--panel-content-opacity);
+  transform: translateX(var(--panel-content-offset));
+}
+.body > .rail > .dock-zone { align-self: flex-end; }
+
 .dock-header {
   display: flex;
   align-items: center;
@@ -258,11 +266,16 @@
   padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown video {
+.dinkster-markdown-video:has(.video-preview[data-unavailable='true']) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.dinkster-markdown-video .video-preview-picture {
   aspect-ratio: 16 / 9;
   border-radius: var(--dinkster-radius-control);
   min-height: 12rem;
-  object-fit: contain;
   width: 100%;
 }
 
@@ -384,7 +397,8 @@
 }
 .dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
 .dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
-.dock-zone-tabs .product-tab[aria-selected='true']::after { content: ''; position: absolute; right: 10px; bottom: -2px; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
+.dock-zone-tabs .product-tab-mark { border: 0; }
+.dock-zone-tabs .product-tab-mark::after { content: ''; position: absolute; right: 10px; bottom: 0; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
 .dock-zone-tabs .product-tab:disabled,
 .dock-zone-tabs .product-tab[hidden] { display: none; }
 .dock-zone-tabs .product-tab[data-dragged='true'] { display: none; }
@@ -559,12 +573,12 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
     bottom: 0;
     z-index: 20;
     min-width: 0;
-    width: calc(100vw - 54px) !important;
     max-width: calc(100vw - 54px);
     box-shadow: var(--dinkster-elevation-high);
   }
   .dock-panel { left: 54px; }
   .rail { right: 0; }
+  .body > :is(.dock-panel, .rail) > .dock-zone { width: 100%; }
   /* Overlaid dock/rail surfaces cover the editors, but each group's tab
      strip must stay visible and reachable. Hide only the stages and
      dividers underneath. */

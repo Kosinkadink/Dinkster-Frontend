@@ -18,6 +18,9 @@
 
 import {
   buildGraphConnectivity,
+  documentNodeResolver,
+  documentPrimitiveResolver,
+  documentResolver,
   elabInputsOf,
   elaborateInterface,
   effectiveWidgetDefault,
@@ -32,6 +35,7 @@ import {
   normalizedComboOptions,
   type Connectivity,
   type CommandInvocation,
+  type DocumentNodeResolver,
   type ElaborateOptions,
   type ElaboratedInput,
   type ExecutionScope,
@@ -50,6 +54,7 @@ import {
 } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { selectedPreviewAssetForRows, type SelectedPreviewAsset } from './node-previews.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 
 /** One exposed entry resolved against the live document + schemas. */
 export type ParamRow =
@@ -66,7 +71,7 @@ export type ParamRow =
       readonly value: Json | undefined
       /** Connection-driven inputs (link OR net sink) are not form-editable. */
       readonly linked: boolean
-      /** Selector-derived value (never in node.values): read-only here. */
+      /** Value held outside node.values, including a choice's own selector. */
       readonly derived: boolean
     }
   | { readonly kind: 'stale'; readonly entry: ExposedParameter; readonly reason: string }
@@ -87,29 +92,39 @@ export type PreviewRow =
 function resolveRow(
   doc: WorkflowDocument,
   entry: ExposedParameter,
-  resolve: ((type: string) => NodeSchema | undefined) | undefined,
+  resolve: DocumentNodeResolver | undefined,
   connectivityFor: (graphId: string) => (node: NodeId) => Connectivity,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
   fileFacts: ElaborateOptions['fileFacts'],
-): ParamRow {
+): ParamRow | undefined {
   const def = doc.graphs[entry.graphId]
   if (!def) return { kind: 'stale', entry, reason: 'graph no longer exists' }
   const node = def.nodes[entry.nodeId]
   if (!node) return { kind: 'stale', entry, reason: 'node no longer exists' }
-  const schema = resolve?.(node.type)
+  const schema = resolve?.(entry.graphId, node, entry.graphId === doc.root ? [] : undefined)
   if (!schema) return { kind: 'stale', entry, reason: `no schema for '${node.type}'` }
   const connectivity = connectivityFor(entry.graphId)(node.id)
   const elaborated = elaborateInterface(schema, node, connectivity, {
     ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
   })
   const item = elabInputsOf(elaborated).find((i) => i.spec.id === entry.inputId)
-  if (!item) return { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
+  if (!item) {
+    // An exposed option keeps its place and stored value while another is chosen.
+    const census = elabInputsOf(elaborateInterface(schema, node, connectivity, {
+      includeDormant: true,
+      ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
+    }))
+    const dormant = census.some((input) => input.spec.id === entry.inputId) && census.some((input) =>
+      input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
+    return dormant ? undefined : { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
+  }
   const valueKey = valueKeyOf(item)
   const linked = connectivity.isInputConnected(item.address.port as string)
   const spec = item.spec.widget
   const stored = node.values[valueKey]
+  const derived = item.origin.kind === 'selector' || item.derivedValue !== undefined
   // An automatic field with nothing stored shows the value it has in use.
-  const value = item.derivedValue ?? stored ?? item.automatic?.value ?? (spec ? effectiveWidgetDefault(spec) : undefined)
+  const value = derived ? item.derivedValue : stored ?? item.automatic?.value ?? (spec ? effectiveWidgetDefault(spec) : undefined)
   return {
     kind: 'live',
     entry,
@@ -121,20 +136,37 @@ function resolveRow(
     spec,
     value,
     linked,
-    derived: item.derivedValue !== undefined,
+    derived,
   }
+}
+
+export function parameterValueEditable(row: Extract<ParamRow, { kind: 'live' }>): boolean {
+  return !row.linked && row.item.kept === undefined && !row.item.readOnly && !row.item.disabled && !row.item.inert &&
+    (!row.derived || row.item.origin.kind === 'selector')
+}
+
+/** Exposed fields write the same node state as their canvas row. */
+export function parameterValueCommand(row: Extract<ParamRow, { kind: 'live' }>, value: Json): CommandInvocation {
+  return widgetInputValueCommand(row.entry.graphId, {
+    kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey,
+    ...(row.item.origin.kind === 'selector' ? { selector: { construct: row.item.origin.construct } } : {}),
+    ...(row.item.materialize !== undefined ? { materialize: row.item.materialize } : {}),
+  }, value)
 }
 
 /**
  * All exposed entries resolved to rows, in declared order. Connectivity is
  * built once per touched graph (one pass over links and nets), not per row.
+ * Include hidden rows when collecting the lookup demand that can reveal them.
  */
 export function buildParamRows(
   doc: WorkflowDocument,
   resolve: ((type: string) => NodeSchema | undefined) | undefined,
   lookupAnswers?: ElaborateOptions['lookupAnswers'],
   fileFacts?: ElaborateOptions['fileFacts'],
+  includeHidden = false,
 ): readonly ParamRow[] {
+  const resolveSchema = resolve === undefined ? undefined : documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
   const cache = new Map<string, (node: NodeId) => Connectivity>()
   const connectivityFor = (graphId: string): ((node: NodeId) => Connectivity) => {
     let c = cache.get(graphId)
@@ -142,8 +174,8 @@ export function buildParamRows(
     return c
   }
   return exposedParameters(doc).flatMap((entry) => {
-    const row = resolveRow(doc, entry, resolve, connectivityFor, lookupAnswers, fileFacts)
-    return row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
+    const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers, fileFacts)
+    return row === undefined || !includeHidden && row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
   })
 }
 
@@ -153,13 +185,14 @@ export function buildPreviewRows(
   resolve: ((type: string) => NodeSchema | undefined) | undefined,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
 ): readonly PreviewRow[] {
+  const resolveSchema = resolve === undefined ? undefined : documentResolver(doc, resolve)
   const connectivity = new Map<string, (node: NodeId) => Connectivity>()
   return exposedPreviews(doc).map((entry): PreviewRow => {
     const graph = doc.graphs[entry.graphId]
     if (graph === undefined) return { kind: 'stale', entry, reason: 'graph no longer exists' }
     const node = graph.nodes[entry.nodeId]
     if (node === undefined) return { kind: 'stale', entry, reason: 'node no longer exists' }
-    const schema = resolve?.(node.type)
+    const schema = resolveSchema?.(node.type)
     let selectedAsset: SelectedPreviewAsset | undefined
     if (schema !== undefined) {
       let forGraph = connectivity.get(entry.graphId)

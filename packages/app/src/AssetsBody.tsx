@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
 import { PageLoadError, ProductIconButton, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
-import { Grid2X2, List } from 'lucide-solid'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
+import List from 'lucide-solid/icons/list'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
 import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
@@ -60,7 +61,7 @@ function AssetBreadcrumbs(props: { readonly folder: string; readonly navigate: (
           onSelect: () => props.navigate(parts().slice(0, index + 1).join('/')) })).reverse()} />
     </span></Show>
     <span ref={separator} aria-hidden="true">{parts().length > 0 ? '/' : ''}</span>
-    <span ref={current} class="asset-path-current" aria-current="page" title={parts().at(-1)}>{parts().at(-1)}</span>
+    <span ref={current} class="asset-path-current" aria-current="page" data-tooltip-label={parts().at(-1)} data-tooltip-visible-label>{parts().at(-1)}</span>
   </div>
 }
 
