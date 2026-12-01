@@ -7,6 +7,8 @@ if (!nativeFrontend) throw new Error('Native frontend is required')
 test.use({ baseURL: nativeFrontend })
 
 async function openPicker(page: Page): Promise<void> {
+  await expect(page.getByTestId('widget-modal-surface')).toHaveCount(0)
+  await page.getByTestId('graph-canvas').focus()
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.id === 'local-catalog-proof' && 'status' in tab.store
@@ -16,10 +18,15 @@ async function openPicker(page: Page): Promise<void> {
   const point = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === 'asset')!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'file')!
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
     const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: bounds.left + node.x + node.layout.width / 2, y: bounds.top + node.y + row.y + row.height / 2 }
+    return {
+      x: bounds.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: bounds.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+    }
   })
   await page.mouse.click(point.x, point.y)
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 
@@ -237,7 +244,7 @@ for (const fixture of [
       app.registerSchemas([{
         type: 'LocalCatalogProof', displayName: 'Local catalog proof', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-          widget: { widgetType: 'ASSET', kind, options: { accept: [mime] }, default: null } }],
+          widget: { widgetType: 'ASSET', ...(kind === 'asset/file' ? {} : { kind }), options: { accept: [mime] }, default: null } }],
       }])
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'local-catalog-proof', root: 'g0',
         graphs: { g0: { id: 'g0', name: 'root', nodes: { asset: { id: 'asset', type: 'LocalCatalogProof', values: {} } },
@@ -248,7 +255,8 @@ for (const fixture of [
     }, fixture)
     await openPicker(page)
     const editor = page.getByTestId('asset-editor')
-    const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().includes('/api/assets'))
+    const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === (fixture.kind === 'asset/file' ? '/api/assets' : '/api/assets/media'))
     await editor.locator('input[type=file]').setInputFiles({ name, mimeType: fixture.mime, buffer: bytes })
     const response = await uploaded
     expect(response.status(), await response.text()).toBe(201)
@@ -269,7 +277,9 @@ for (const fixture of [
     await page.getByTestId('assets-toggle').click()
     await openPicker(page)
     await editor.getByTestId('collection-search').fill(name)
-    await expect(editor.getByTestId('collection-entry').filter({ hasText: name })).toHaveCount(1)
+    await expect(editor.getByTestId('collection-entry').filter({
+      has: page.getByText(name, { exact: true }).or(page.locator(`[data-tooltip-label="${name}"]`)),
+    })).toHaveCount(1)
     await page.screenshot({ path: info.outputPath(`${fixture.kind.replace('/', '-')}-catalog.png`) })
     if (fixture.kind === 'asset/file') {
       for (const width of [1440, 600]) {
