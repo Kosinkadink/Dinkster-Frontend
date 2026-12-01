@@ -46,6 +46,7 @@ import {
   type ElaboratedOutput,
   type InputSpec,
   type Json,
+  type ListCountFact,
   type LookedState,
   type LookupCallSpec,
   type MaterializeFrame,
@@ -548,6 +549,8 @@ export interface PinLayout extends DynamicAnnotations {
   /** Center y, node-local. */
   readonly y: number
   readonly type: TypeExpr
+  /** Held count for wire-opened search, never a matching constraint. */
+  readonly listCountFact?: ListCountFact
   /** Declared match identity retained after the displayed type resolves. */
   readonly matchVariable?: string
   /** Declared finite match constraint, including list/asset wrappers, retained after inference. */

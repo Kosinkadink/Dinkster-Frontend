@@ -1107,8 +1107,18 @@ export class CanvasRenderer {
 
   setScene(scene: Scene, animate = false): void {
     const previous = this.scene
+    const withoutCounts = (value: Scene): Scene => ({ ...value,
+      nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
+        pins: node.layout.pins.map(({ listCountFact: _count, ...pin }) => pin),
+      } })),
+      links: value.links.map(({ listCountFact: _fact, listCount: _count, ...link }) => link),
+    })
+    const countsOnly = !structuralEqual(this.baseScene, scene) &&
+      structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
     this.baseScene = scene
     this.replacePaintScene(this.sceneWithBodyRegions(scene))
+    // Captured pin geometry remains valid when only value-count metadata changes.
+    if (countsOnly) return
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()

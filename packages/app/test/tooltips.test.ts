@@ -329,6 +329,21 @@ describe('canvas tooltip provider', () => {
       .toEqual(['INT, FLOAT or STRING'])
   })
 
+  it('list wire help distinguishes known, estimated and unknown counts without reading values', () => {
+    const read = (facts: object) => resolveCanvasTooltip({ kind: 'link', hit: { link: {
+      fromType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }, ...facts,
+      get value() { throw new Error('Value access is forbidden') },
+    } } }, { detailed: false })?.lines
+    expect(read({ listCount: 0 })).toEqual(['list of 0 images'])
+    expect(read({ listCount: 1 })).toEqual(['list of 1 image'])
+    expect(read({ listCount: 4 })).toEqual(['list of 4 images'])
+    expect(read({})).toEqual(['list of images, count unknown'])
+    expect(read({ listCountFact: { kind: 'estimate', count: 3, sources: ['asset'] } }))
+      .toEqual(['list of 3 images (estimate from asset facts)'])
+    expect(read({ listCountFact: { kind: 'estimate', count: 7, sources: ['last-run'] } }))
+      .toEqual(['list of 7 images (estimate from last run)'])
+  })
+
   it('record wire hover lists declared field names and types without reading values', () => {
     const record = { kind: 'record', name: 'pack.settings', displayName: 'Settings', fields: [
       { id: 'stable-seed', name: 'noise', type: { kind: 'concrete', name: 'INT' }, optional: false },
@@ -352,9 +367,9 @@ describe('canvas tooltip provider', () => {
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link: {
       fromType: record, mismatch: true, diagnostics: [{ severity: 'warning', message: 'Field noise must be STRING, got INT' }],
     } } }, { detailed: false })).toEqual({
-      title: 'Type mismatch', lines: ['Field noise must be STRING, got INT'],
+      title: 'Type mismatch', lines: ['Field noise must be STRING, got INT', 'Settings record'],
     })
-    expect(resolveCanvasTooltip({ kind: 'link', hit: { link: { fromType: { kind: 'concrete', name: 'INT' } } } }, { detailed: false })).toBeUndefined()
+    expect(resolveCanvasTooltip({ kind: 'link', hit: { link: { fromType: { kind: 'concrete', name: 'INT' } } } }, { detailed: false })?.lines).toEqual(['whole number'])
   })
 
   it('mismatch link hover shows every retained solver diagnostic', () => {
@@ -363,6 +378,8 @@ describe('canvas tooltip provider', () => {
       hit: {
         link: {
           mismatch: true,
+          fromType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } },
+          listCountFact: { kind: 'known', count: 4 },
           diagnostics: [
             { severity: 'warning', message: 'IMAGE cannot feed LATENT' },
             { severity: 'error', message: 'type variable has no solution' },
@@ -372,7 +389,7 @@ describe('canvas tooltip provider', () => {
     }
     expect(resolveCanvasTooltip(target, { detailed: false })).toEqual({
       title: 'Type mismatch',
-      lines: ['IMAGE cannot feed LATENT', 'type variable has no solution'],
+      lines: ['IMAGE cannot feed LATENT', 'type variable has no solution', 'list of 4 images'],
     })
   })
 
@@ -392,14 +409,14 @@ describe('canvas tooltip provider', () => {
     const { diagnostics } = solveGraphTypes(graph, resolve)
     expect(diagnostics).toHaveLength(1)
     const warning = { severity: 'warning', message: 'Earlier warning' }
-    const wire = resolveCanvasTooltip({ kind: 'link', hit: { link: { mismatch: true, diagnostics: [warning, ...diagnostics] } } },
+    const wire = resolveCanvasTooltip({ kind: 'link', hit: { link: { mismatch: true, fromType: { kind: 'concrete', name: 'seg-pack.SEGS' }, diagnostics: [warning, ...diagnostics] } } },
       { detailed: false }, { typeDisplayNames })
-    expect(wire).toEqual({ title: 'Type mismatch', lines: ['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.'] })
+    expect(wire).toEqual({ title: 'Type mismatch', lines: ['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.', 'SEGS'] })
     expect(diagnostics[0]?.accessibleDescription).toBe('other-pack.SEGS, seg-pack.SEGS')
     const pin = resolveCanvasTooltip({ kind: 'pin', hit: { node: { node: graph.nodes['c'] }, direction: 'in', portId: 'in',
       pin: { label: 'in' }, type: { kind: 'concrete', name: 'other-pack.SEGS' } }, diagnostics: [warning, ...diagnostics] },
       { detailed: false }, { typeDisplayNames, resolveSchema: resolve })
-    expect(pin?.lines?.slice(-2)).toEqual(wire?.lines)
+    expect(pin?.lines?.slice(-2)).toEqual(['Earlier warning', 'Consumer: Expected SEGS from other-pack; got SEGS from seg-pack.'])
     expect(pin?.lineDetails).toEqual({ 0: 'From other-pack' })
   })
 

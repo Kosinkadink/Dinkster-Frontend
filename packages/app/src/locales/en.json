@@ -3065,6 +3065,12 @@
   "videoPreview.next": "Next",
   "videoPreview.loading": "Loading video...",
   "videoPreview.download": "Download preview",
+  "canvas.wire.count": "list of {count} {type}",
+  "canvas.wire.countUnknown": "{type}, count unknown",
+  "canvas.wire.estimate": "{description} (estimate from {sources})",
+  "canvas.wire.sources.asset": "asset facts",
+  "canvas.wire.sources.run": "last run",
+  "canvas.wire.sources.both": "asset facts and last run",
   "typeProblem.group.value": "a group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.name": "group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}"

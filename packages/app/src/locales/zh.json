@@ -3061,6 +3061,12 @@
   "videoPreview.next": "下一个",
   "videoPreview.loading": "正在加载视频...",
   "videoPreview.download": "下载预览",
+  "canvas.wire.count": "包含 {count} 个{type}的列表",
+  "canvas.wire.countUnknown": "{type}，数量未知",
+  "canvas.wire.estimate": "{description}（根据{sources}估计）",
+  "canvas.wire.sources.asset": "文件信息",
+  "canvas.wire.sources.run": "上次运行",
+  "canvas.wire.sources.both": "文件信息和上次运行",
   "typeProblem.group.value": "{count, plural, other {# 个值组成的一组}}",
   "typeProblem.group.name": "{count, plural, other {# 个值组成的组}}",
   "typeProblem.group.plural": "{count, plural, other {每组 # 个值的多个组}}"

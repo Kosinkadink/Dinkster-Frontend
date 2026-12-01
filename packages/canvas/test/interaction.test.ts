@@ -914,7 +914,7 @@ describe('canvas hover targets', () => {
     expect(harness.overlays.at(-1)).not.toMatchObject({ hoveredNode: 'n1' })
   })
 
-  it('emits mismatch and record wire hover without hovering ordinary healthy noodles', () => {
+  it('emits mismatch, record and ordinary healthy wire hover', () => {
     const hover = vi.fn()
     const scene = interactionScene() as any
     scene.links = [
@@ -948,7 +948,9 @@ describe('canvas hover targets', () => {
     }))
 
     harness.fire('pointermove', 155, 90)
-    expect(hover).toHaveBeenLastCalledWith(undefined)
+    expect(hover).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: 'link', hit: expect.objectContaining({ link: expect.objectContaining({ id: 'good' }) }),
+    }))
 
     for (const x of [125, 155]) {
       harness.fire('pointermove', x, 110)
@@ -4072,12 +4074,14 @@ describe('link double-click interaction', () => {
     }), 150, 100)
   })
 
-  it('a non-midpoint link click only selects the link', () => {
+  it('a non-midpoint link click selects and describes the link', () => {
     const onLinkDoubleClick = vi.fn()
-    const harness = interactionHarness(linkScene(), { onLinkDoubleClick })
+    const onLinkClick = vi.fn()
+    const harness = interactionHarness(linkScene(), { onLinkDoubleClick, onLinkClick })
     harness.fire('pointerdown', 120, 100)
     harness.fire('pointerup', 120, 100)
     expect(harness.controller.getLinkSelection()).toEqual(new Set(['l1']))
+    expect(onLinkClick).toHaveBeenCalledWith(expect.objectContaining({ id: 'l1' }), 120, 100)
     expect(onLinkDoubleClick).not.toHaveBeenCalled()
   })
 

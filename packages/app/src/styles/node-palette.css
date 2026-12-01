@@ -48,6 +48,7 @@
   box-shadow: var(--dinkster-elevation-high);
 }
 .link-menu-layer { position: fixed; inset: 0; z-index: 29; outline: none; }
+.link-menu-heading { padding: var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .link-double-click-menu button { display: block; width: 100%; padding: 7px 9px; border: 0; background: transparent; color: var(--dinkster-text-primary); text-align: left; }
 .link-double-click-menu button:hover, .link-double-click-menu button:focus { background: var(--dinkster-interaction-hover); outline: none; }
 

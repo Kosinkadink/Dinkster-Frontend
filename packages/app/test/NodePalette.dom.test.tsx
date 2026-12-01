@@ -303,7 +303,7 @@ describe('NodePalette shared search', () => {
     try {
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:blueprint:p/b'])
       expect(rows(view.root)[0]!.textContent).toContain('into picture')
-      expect(view.root.querySelector('[aria-label="Input: IMAGE"]')).toBeTruthy()
+      expect(view.root.querySelector('[aria-label="Input: image (IMAGE)"]')).toBeTruthy()
       button(view.root, 'Remove connection constraint').click()
       expect(remove).toHaveBeenCalledOnce()
       expect(commit).not.toHaveBeenCalled()

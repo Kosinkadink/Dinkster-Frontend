@@ -1305,6 +1305,8 @@ export function buildScene(input: BuildSceneInput): Scene {
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
             ) ?? pin.type
+            const listCountFact = solvedTypes.listCountFactOf(asNodeId(node.id),
+              pin.direction === 'in' || pin.widgetTap === true ? 'input' : 'output', pin.portId)
             const matchVariable = pin.type.kind === 'variable'
               ? pin.type.templateId
               : pin.type.kind === 'list' || pin.type.kind === 'asset' || pin.type.kind === 'stream'
@@ -1315,11 +1317,13 @@ export function buildScene(input: BuildSceneInput): Scene {
               return {
                 ...pin,
                 type,
+                ...(listCountFact === undefined ? {} : { listCountFact }),
               }
             }
             return {
               ...pin,
               type,
+              ...(listCountFact === undefined ? {} : { listCountFact }),
               matchVariable,
               ...(matchConstraint !== undefined
                 ? { matchConstraint }

@@ -17,6 +17,7 @@ import {
   type SceneNode,
 } from '@dinkster/canvas'
 import { useAppMessage } from './locale.js'
+import { wireDescription } from './wire-description.js'
 
 export const CANVAS_SEMANTIC_WINDOW_SIZE = 5
 
@@ -353,7 +354,9 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
     const from = endpointName(link.from, 'out', nodes, reroutes, pinNames)
     const to = endpointName(link.to, 'in', nodes, reroutes, pinNames)
     const traits = [
-      ...(link.typeName === undefined ? [] : [typeDescription(typeExprFromTypeId(link.typeName))]),
+      wireDescription(link, source.typeDisplayNames),
+      ...(link.typeName === undefined || wireDescription(link, source.typeDisplayNames) === wireDescription(link)
+        ? [] : [`(${link.typeName})`]),
       ...(link.maybeAbsent === true ? ['may be absent'] : []),
       ...(link.mismatch === true ? ['type mismatch'] : []),
     ]

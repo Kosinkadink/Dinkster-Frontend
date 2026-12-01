@@ -11,7 +11,7 @@ import {
 } from '@dinkster/canvas'
 import {
   autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
-  hintsMatchPortFilters, isDeprecated, parseSearchFilters,
+  hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   rankSearch, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
   type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
@@ -26,6 +26,7 @@ import { useAppMessage } from './locale.js'
 import { SchemaPreview } from './SchemaPreview.js'
 import { searchPlace } from './universal-search.js'
 import { palettePreviewSchema } from './palette-node-preview.js'
+import { wireDescription } from './wire-description.js'
 
 /** Canvas-pane anchor plus the world position where an immediate pick lands. */
 export interface PaletteAnchor {
@@ -394,15 +395,20 @@ export function NodePalette(props: {
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[
           ...(props.anchor.linkDrop === undefined ? [] : [{
-          label: typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames),
-          name: message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) || typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}` }),
+          label: wireDescription({ fromType: props.anchor.linkDrop.anchorType, ...props.anchor.linkDrop }, props.typeDisplayNames),
+          name: message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${wireDescription({ fromType: props.anchor.linkDrop.anchorType, ...props.anchor.linkDrop }, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}` }),
           direction: props.anchor.linkDrop.seeking === 'in' ? 'takes' as const : 'gives' as const,
           color: presentedType(defaultTokens, props.anchor.linkDrop.anchorType).color,
           shape: cardinalityOf(props.anchor.linkDrop.anchorType) === 'list' ? 'diamond' as const : 'circle' as const,
           removeLabel: message('palette.filter.removeConnection'), onRemove: props.onRemoveLinkDrop,
           }]),
           ...requirements().map((item) => {
-            const label = productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
+            const label = item.direction === 'takes' && props.anchor.splice !== undefined &&
+              typeExprCanonicalLabel(props.anchor.splice.fromType) === item.type
+              ? wireDescription(props.anchor.splice, props.typeDisplayNames)
+              : props.anchor.splice !== undefined
+                ? typeProblemWords(typeExprFromTypeId(item.type), 'name', props.typeDisplayNames)
+                : productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
             const name = message(item.direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}` })
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
               removeLabel: message('palette.filter.removeType', { type: name }),
