@@ -76,7 +76,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -1461,7 +1461,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic?.code !== 'Frozen') {
-      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+      props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -3478,6 +3478,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scopes = menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
       const resolvedGroups = [
         // The node's own buttons come first: the menu scrolls past its height.
         ...nodeMenuButtonGroups(tab, target, targetSchema),
@@ -3499,15 +3500,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            // As on the toolbox, Flatten is offered only for one selected
-            // subgraph node, disabled when that node cannot be flattened.
+            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || flattenRefusalOfSelection(tab) !== undefined,
+              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
+                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -5282,6 +5283,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           resolve,
           schemasPending: reg === undefined,
+          ...(shown?.unreadableNodes === undefined ? {} : {
+            missingNodeTitles: new Map([...shown.unreadableNodes].map(([type, node]) => [type, node.displayName ?? message('executionLog.field.node')])),
+          }),
           // A hidden row shows while its stored value has a problem, as Problems lists it.
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey) &&
             storedValueProblems(valueRegistry, graphId, row, value).some((d) => d.severity !== 'info'),
@@ -5774,7 +5778,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation')),
+          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.code === 'schema.unreadableNode')),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -6242,7 +6246,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           id: 'core.flattenSubgraph',
           icon: 'ungroup',
           label: message('canvas.hover.toolbox.flatten'),
-          ...(flattenRefusal !== undefined ? { disabled: true, reason: flattenRefusal.message } : {}),
+          ...(flattenRefusal !== undefined ? {
+            disabled: flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported',
+            reason: flattenRefusal.message,
+          } : {}),
         }))
       }
       rows.push([
@@ -6672,11 +6679,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         storedValue !== undefined && storedValue !== null &&
         (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
         !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
+      const unknown = companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+      const unbounded = row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType)
       const arriving = !driven ? undefined
-        : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+        : unknown
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })} />
-            <CanvasSidePart result={message('fieldSide.fieldStored', { value: stored })} /></>
+          : <><p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) }))}</p>
+            <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.fieldStored', { value: stored }))}</p></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
@@ -6699,6 +6708,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
+        sideFullWidth: driven && unknown && unbounded,
+        unboundedValue: unbounded,
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),
       }
     }

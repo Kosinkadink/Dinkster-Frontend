@@ -953,10 +953,12 @@ export interface DesignTokens {
     readonly boxCount: string
     /** The dot on a closed box that holds a value that is not its default. */
     readonly boxChanged: string
-    /** A button's face at rest, under the pointer and held down. */
+    /** Enabled buttons use the shared neutral fill on their node surface. */
+    readonly buttonFill: string
+    readonly buttonFillHover: string
+    readonly buttonFillPressed: string
+    /** The existing disabled button face. */
     readonly buttonFace: string
-    readonly buttonHover: string
-    readonly buttonPressed: string
     /** The lit top edge of a button that is not pressed. */
     readonly buttonLitEdge: string
     /** The dark line under a button that is not pressed. */
@@ -1196,9 +1198,10 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     boxHover: theme === 'dark' ? '#22262B' : tokens.surface.raised,
     boxCount: tokens.text.muted,
     boxChanged: tokens.meaning.accent.border,
+    buttonFill: tokens.action.neutralBg,
+    buttonFillHover: tokens.action.neutralHover,
+    buttonFillPressed: tokens.action.neutralPressed,
     buttonFace: tokens.button.face,
-    buttonHover: tokens.button.faceHover,
-    buttonPressed: tokens.button.facePressed,
     buttonLitEdge: tokens.button.litEdge,
     buttonShade: tokens.button.shade,
   }
