@@ -125,8 +125,9 @@ for (const file of files) {
         }
       }
       if (
-        /\bsummary\b/.test(rule.selector) &&
-        (declarations.get('display') === 'list-item' ||
+        /(?:^|[\s>+~,(])summary(?![\w-])/.test(rule.selector) &&
+        (declarations.has('all') ||
+          declarations.get('display') === 'list-item' ||
           (declarations.has('list-style-type') &&
             declarations.get('list-style-type') !== 'none'))
       ) {
@@ -219,6 +220,32 @@ for (const file of sources) {
         node,
         'Do not embed browser controls or hover titles in markup strings',
       )
+    if (
+      ts.isBindingElement(node) &&
+      ts.isObjectBindingPattern(node.parent) &&
+      ts.isVariableDeclaration(node.parent.parent) &&
+      node.parent.parent.initializer
+    ) {
+      const name = node.propertyName
+        ? ts.isIdentifier(node.propertyName)
+          ? node.propertyName.text
+          : text(node.propertyName)
+        : ts.isIdentifier(node.name)
+          ? node.name.text
+          : undefined
+      if (
+        dialogs.has(name) &&
+        browserDeclaration(
+          checker
+            .getTypeAtLocation(node.parent.parent.initializer)
+            .getProperty(name),
+        )
+      )
+        report(
+          node,
+          'Use product messages or dialogs instead of browser dialogs',
+        )
+    }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = text(node.tagName) ?? node.tagName.getText(source)
       const attributes = new Map(
