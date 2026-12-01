@@ -58,6 +58,8 @@ test('adds existing mixed media at the Board Add point as one undo step without 
     expect(items[0]!.rect.x).toBeCloseTo(insertion.x)
     expect(items[0]!.rect.y).toBeCloseTo(insertion.y)
     await page.getByTestId('canvas-fit-view').click()
+    await expect.poll(() => board.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true)
+    await expect.poll(() => board.locator('audio').evaluate((audio: HTMLAudioElement) => audio.readyState >= 1)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath(`board-${width}.png`) })
     await page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.undo())
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc)).toEqual(before)
