@@ -330,7 +330,7 @@ describe('canvas tooltip provider', () => {
   })
 
   it('record wire hover lists declared field names and types without reading values', () => {
-    const record = { kind: 'record', name: 'Settings', fields: [
+    const record = { kind: 'record', name: 'pack.settings', displayName: 'Settings', fields: [
       { id: 'stable-seed', name: 'noise', type: { kind: 'concrete', name: 'INT' }, optional: false },
       { id: 'stable-images', name: 'images', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }, optional: true },
       { id: 'stable-inner', name: 'details', type: { kind: 'record', name: 'Details', fields: [] }, optional: false },
@@ -339,14 +339,14 @@ describe('canvas tooltip provider', () => {
     ] }
     const link = { fromType: record, toType: { kind: 'wildcard' }, get value() { throw new Error('Value access is forbidden') } }
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link } }, { detailed: false })).toEqual({
-      title: 'Settings', lines: ['noise: INT', 'images: list<IMAGE>', 'details: Details', 'segments: seg-pack.SEGS', 'others: list<other-pack.SEGS>'],
+      title: 'Settings record', lines: ['noise: INT', 'images: list<IMAGE>', 'details: record', 'segments: seg-pack.SEGS', 'others: list<other-pack.SEGS>'],
     })
     const typeDisplayNames = typeDisplayNamesForCatalog(new Map([
       ['seg-pack.SEGS', 'seg-pack'], ['other-pack.SEGS', 'other-pack'],
     ]), new Set(['seg-pack', 'other-pack']))
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link } }, { detailed: false }, { typeDisplayNames })).toEqual({
-      title: 'Settings',
-      lines: ['noise: INT', 'images: list<IMAGE>', 'details: Details', 'segments: SEGS', 'others: list<SEGS>'],
+      title: 'Settings record',
+      lines: ['noise: INT', 'images: list<IMAGE>', 'details: record', 'segments: SEGS', 'others: list<SEGS>'],
       lineEnds: { 3: 'seg-pack', 4: 'other-pack' },
     })
     expect(resolveCanvasTooltip({ kind: 'link', hit: { link: {

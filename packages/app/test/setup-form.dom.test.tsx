@@ -336,6 +336,38 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
 })
 
 it.each([
+  { source: 'kernel', minimum: '6.12', installed: '6.11', requirement: 'Linux kernel 6.12 or newer', update: 'Update Linux' },
+  { source: 'kernel', minimum: undefined, installed: '6.11', requirement: 'a newer Linux kernel', update: 'Update Linux' },
+  { source: 'module', minimum: undefined, installed: '99.2', requirement: 'a newer AMD driver', update: 'Update or repair the graphics driver' },
+  { source: undefined, minimum: '32.0', installed: '31.2', requirement: 'AMD driver 32.0 or newer', update: 'Update or repair the graphics driver' },
+] as const)('names the compared version in AMD warnings for $source with minimum $minimum', async ({ source, minimum, installed, requirement, update }) => {
+  vi.useFakeTimers()
+  const card = { id: '0', name: 'Radeon test board', vendor: 'amd' as const, reason: 'driver-too-old' as const, driver: installed,
+    ...(source ? { driverSource: source } : {}), ...(minimum ? { minimumDriver: minimum } : {}) }
+  let selected: string | null = null
+  vi.stubGlobal('fetch', async (url: string) => {
+    selected = new URL(url, location.href).searchParams.get('variant')
+    return answer({ plan: { ...plan, variant: selected, graphicsVendor: selected === 'linux-nvidia' ? 'nvidia' : null,
+      buildLabel: selected === 'linux-nvidia' ? 'NVIDIA graphics' : selected ? 'CPU only' : null,
+      unusableCards: [card] }, activeJob: null })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${card.name}: needs ${requirement}`)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update}, then check again.`)
+  if (minimum) expect(document.body.textContent).toContain(`has ${installed}.`)
+  else expect(document.body.textContent).not.toContain(installed)
+  button('Use CPU only').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.querySelector('[role="note"]')?.textContent).toContain(`${update} and check again to use the card.`)
+  button('Change build').click()
+  await vi.advanceTimersByTimeAsync(0)
+  button('NVIDIA graphicsNeeds NVIDIA driver 580 or newer.').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain(`Not used: ${card.name}. Needs ${requirement}.`)
+})
+
+it.each([
   { reason: 'driver-too-old', driver: '1.18.40195', minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
   { reason: 'driver-too-old', driver: null, minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
   { reason: 'driver-too-old', driver: '1.18.40195', minimum: undefined, warning: 'Needs a newer Intel driver.' },
@@ -460,6 +492,37 @@ it('keeps CPU selected for unfixable cards and explains grouped cards with unkno
   expect(button('Set up').disabled).toBe(false)
 })
 
+it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card names without driver legal marks in %s', async (state) => {
+  vi.useFakeTimers()
+  const cpu = plan.choices![1]!
+  for (const [reported, displayed] of [
+    ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
+    ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
+    ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
+    ['AMD Radeon RX 7600', 'AMD Radeon RX 7600'],
+    ['Card (revision C)  with spaces', 'Card (revision C)  with spaces'],
+  ] as const) {
+    const current: SetupPlan = { ...plan, variant: state === 'build' ? 'win-intel' : cpu.variant,
+      buildLabel: state === 'build' ? 'Intel graphics' : cpu.label, system: 'windows',
+      graphicsVendor: state === 'build' ? 'intel' : null,
+      choices: state === 'build' ? [{ variant: 'win-intel', vendor: 'intel', gpus: ['0'], label: 'Intel graphics', reason: '' }, cpu] : [cpu],
+      gpus: state === 'build' ? ['0'] : [],
+      detectedCards: [{ id: '0', vendor: 'intel', name: reported, driver: '32.0.101.6257', computeCapability: null, memoryMiB: 8192 }],
+      unusableCards: state === 'build' ? [] : [{ id: '0', vendor: 'intel', name: reported, reason: state, driver: '32.0.101.6257', minimumDriver: '32.0.101.8801' }],
+    }
+    vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
+      ? `${displayed}: no build for Intel graphics on Windows yet.`
+      : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)
+    expect(current.detectedCards![0]!.name).toBe(reported)
+    if (state !== 'build') expect(current.unusableCards![0]!.name).toBe(reported)
+    dispose!()
+  }
+})
+
 it.each(['projects', 'editor'] as const)('starts the same process-owned job from the %s form and waits for cancellation cleanup', async (surface) => {
   vi.useFakeTimers()
   let current = job
@@ -508,6 +571,29 @@ it.each([false, true])('shows completed setup without changes or a note about se
   expect(button('Check again')).toBeUndefined()
   expect(button('Use CPU only')).toBeUndefined()
   expect(button('Set up')).toBeUndefined()
+})
+
+it.each(['amd', 'intel', 'nvidia'] as const)('shows only product names below the %s build', async (vendor) => {
+  vi.useFakeTimers()
+  const brand = { amd: 'AMD', intel: 'Intel', nvidia: 'NVIDIA' }[vendor]
+  let name = ''
+  vi.stubGlobal('fetch', async () => answer({ plan: {
+    ...plan, graphicsVendor: vendor, buildLabel: `${brand} graphics`,
+    detectedCards: [{ id: '0', vendor, name, driver: '31.2', computeCapability: null, memoryMiB: 8192 }],
+    choices: [{ ...plan.choices![0]!, vendor }],
+  }, activeJob: null }))
+  const mount = async () => {
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    return document.querySelector('.setup-facts')!
+  }
+  const unnamed = await mount()
+  expect(unnamed.textContent).toContain(`${brand} graphics`)
+  expect(unnamed.querySelectorAll('p')).toHaveLength(0)
+  dispose!()
+  name = 'Test product'
+  const named = await mount()
+  expect([...named.querySelectorAll('p')].map((node) => node.textContent)).toEqual([name])
 })
 
 it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %s job without exposing identifiers and groups matching cards', async (variant) => {

@@ -3,9 +3,11 @@ import { onCleanup, onMount } from 'solid-js'
 let users = 0
 
 const pointer = () => {
+  document.documentElement.dataset['controlFocus'] = 'pointer'
   document.documentElement.dataset['fieldFocus'] = 'pointer'
 }
 const keyboard = (event: KeyboardEvent) => {
+  delete document.documentElement.dataset['controlFocus']
   const target = event.target
   if (event.metaKey || event.ctrlKey || event.altKey) return
   if (
@@ -18,8 +20,8 @@ const keyboard = (event: KeyboardEvent) => {
     delete document.documentElement.dataset['fieldFocus']
 }
 
-// Text inputs match :focus-visible even when clicked. Keep their pointer
-// focus quiet without changing the browser's focus rules for other controls.
+// A pointer press need not blur a keyboard-focused control. Track modality
+// separately from focus, retaining the text fields' Tab-only keyboard rule.
 export function useFieldFocus(): void {
   onMount(() => {
     if (users++ === 0) {
@@ -30,6 +32,7 @@ export function useFieldFocus(): void {
       if (--users !== 0) return
       document.removeEventListener('pointerdown', pointer, true)
       document.removeEventListener('keydown', keyboard, true)
+      delete document.documentElement.dataset['controlFocus']
       delete document.documentElement.dataset['fieldFocus']
     })
   })

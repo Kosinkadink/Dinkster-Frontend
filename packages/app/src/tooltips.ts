@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
@@ -168,7 +168,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       return owner === undefined ? [] : [[index, owner]]
     }))
     return {
-      title: record.name,
+      title: recordTypeLabel(record),
       lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.tooltip}`),
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }

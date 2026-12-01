@@ -8,6 +8,7 @@
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { failureMessage } from './request-failure.js'
+import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
@@ -4727,7 +4728,7 @@ export class AppState {
               occurrence: { instancePath: occurrence.instancePath.map(asNodeId), node: asNodeId(node) },
             } }),
             data: { name: asset.name, backend: backend.label, graph, node, input,
-              nodeMessage: `${asset.name} is missing on ${backend.label}.`,
+              nodeMessage: missingAssetText(asset.name, backend.label),
               digest: asset.digest, virtualPath: asset.virtualPath, index,
               ...(model === undefined ? {} : { kind: model.kind }),
               ...(hint ? { lastKnownMachine: hint.machine, lastKnownPaths: [...hint.paths] } : {}) },
@@ -5478,6 +5479,10 @@ export class AppState {
           this.workflowModelChecks.delete(tab.store)
         }
       })
+      const disposeUploadPolicy = connection.uploadPolicyGeneration.subscribe(() => {
+        staleGen += 1
+        startRefresh('upload policy proof expired')
+      })
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
@@ -5539,6 +5544,7 @@ export class AppState {
           disposeTerminalHydration()
           disposeLibraryChanges()
           disposePrincipal()
+          disposeUploadPolicy()
           disposeMountHealth()
           disposeLookupChanges()
           disposeLookupFiles()

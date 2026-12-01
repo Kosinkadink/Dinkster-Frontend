@@ -20,6 +20,10 @@ export function RenameDialog(props: {
       setError(message('projects.rename.empty'))
       return
     }
+    if (name().trim() === props.name.trim()) {
+      props.onDismiss()
+      return
+    }
     setError(undefined)
     setPending(true)
     try {
@@ -32,7 +36,7 @@ export function RenameDialog(props: {
     }
   }
   return <ProductDialog title={props.title} onDismiss={props.onDismiss} pending={pending()}
-    action={<ProductButton type="submit" form={form} fill="solid" disabled={pending() || name() === props.name}>{message('projects.rename.save')}</ProductButton>}>
+    action={<ProductButton type="submit" form={form} fill="solid" disabled={pending()}>{message('projects.rename.save')}</ProductButton>}>
     <form id={form} class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <ProductField label={message('projects.new.name')} {...(error() === undefined ? {} : { error: error()! })}>
         {(attributes) => <ProductTextInput {...attributes} value={name()} autofocus

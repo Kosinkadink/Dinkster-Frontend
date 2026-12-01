@@ -214,6 +214,10 @@ export function CanvasRowList(
     onKeyDown?: (event: KeyboardEvent) => void
     inputRef?: (element: HTMLInputElement) => void
     inputLabel: string
+    listLabel?: string
+    savedLabel?: string
+    earlierLabel?: (count: number) => string
+    moreLabel?: (count: number) => string
     placeholder?: string
     options: readonly CanvasListOption[]
     /** Index of the candidate in `options`, when there is one. */
@@ -339,7 +343,7 @@ export function CanvasRowList(
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => props.onPage?.(direction)}
     >
-      {direction < 0 ? `${count} earlier options` : `${count} more options`}
+      {direction < 0 ? props.earlierLabel?.(count) ?? `${count} earlier options` : props.moreLabel?.(count) ?? `${count} more options`}
     </button>
   )
   const statusLine = (current: CanvasListStatus, onTop: boolean) => (
@@ -377,7 +381,7 @@ export function CanvasRowList(
         class="dinkster-canvas-list-entries"
         onScroll={() => pointer.scroll(entries)}
         role="listbox"
-        aria-label={`${props.inputLabel} options`}
+        aria-label={props.listLabel ?? `${props.inputLabel} options`}
       >
         <Show when={(props.hiddenBefore ?? 0) > 0}>{page(-1, props.hiddenBefore!)}</Show>
         <For each={props.options}>
@@ -409,7 +413,7 @@ export function CanvasRowList(
                 <ChevronRight class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <Show when={option.saved === true}>
-                <Check class="dinkster-canvas-list-check" aria-label="saved" role="img" />
+                <Check class="dinkster-canvas-list-check" aria-label={props.savedLabel ?? 'saved'} role="img" />
               </Show>
             </div>
           )}

@@ -74,6 +74,7 @@ import type {
 import { canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
+import { recordTypeLabel } from './type-presentation.js'
 import { isAssetRefValue, primitiveWidgetFor, readWhenUnset, sentSpecOf, sentWhenUnset } from './widget-defaults.js'
 import { normalizeComboOption, normalizedComboOptions } from './combo-options.js'
 import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from './numeric-step.js'
@@ -2783,7 +2784,7 @@ function elaboratePass(
           })
           const rows: NonNullable<ElaboratedInput['recordSelectionRows']>[number][] = []
           let record: TypeExpr = source
-          let recordName = source.name
+          let recordName = recordTypeLabel(source)
           let parent: Json = stored
           for (let depth = 0; record.kind === 'record'; depth++) {
             const prefix = path.slice(0, depth)

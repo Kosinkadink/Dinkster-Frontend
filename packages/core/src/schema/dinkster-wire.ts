@@ -1500,6 +1500,9 @@ function wireType(value: unknown, where: string): TypeExpr {
       return { kind: 'tuple', elements: type['elements'].map((element, index) => wireType(element, `${where}.elements[${index}]`)) }
     }
     case 'record': {
+      if (type['displayName'] !== undefined && typeof type['displayName'] !== 'string') {
+        throw new Error(`${where}.displayName must be a string`)
+      }
       if (type['templateId'] !== undefined && (typeof type['templateId'] !== 'string' || type['templateId'] === '')) {
         throw new Error(`${where}.templateId must be a non-empty string`)
       }
@@ -1524,6 +1527,7 @@ function wireType(value: unknown, where: string): TypeExpr {
           ...(field['default'] !== undefined && field['default'] !== null ? { default: field['default'] as Json } : {}) }
       })
       return { kind: 'record', name: types[0]!, fields,
+        ...(type['displayName'] !== undefined ? { displayName: type['displayName'] as string } : {}),
         ...(type['templateId'] !== undefined ? { templateId: type['templateId'] as string } : {}) }
     }
     case 'record_field':
@@ -2907,7 +2911,8 @@ export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Rea
   if (limits === null) return null
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return undefined
   const entries = Object.entries(limits)
-  if (!['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind))
+  const partial = (header as { uploadLimitsPartial?: unknown }).uploadLimitsPartial === true
+  if ((!partial && !['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind)))
     || entries.some(([, value]) => typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) return undefined
   return Object.fromEntries(entries) as Readonly<Record<string, number>>
 }

@@ -3,7 +3,7 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { activeLocale, CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { activeLocale, CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, recordTypeLabel, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
@@ -1254,14 +1254,14 @@ export interface PresentedType {
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
-const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, join: (items: string[]) => string = (items) => items.join(' | ')): string => {
-  const format = (item: TypeExpr): string => typeExprLabelWith(item, atom, join)
+const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, record: (type: Extract<TypeExpr, { kind: 'record' }>) => string = (type) => type.name, join: (items: string[]) => string = (items) => items.join(' | ')): string => {
+  const format = (item: TypeExpr): string => typeExprLabelWith(item, atom, record, join)
   switch (type.kind) {
     case 'concrete': {
       const parsed = typeExprFromTypeId(type.name)
       return parsed.kind === 'concrete' ? atom(type.name) : format(parsed)
     }
-    case 'record': return type.name
+    case 'record': return record(type)
     case 'record_field': return 'Record field'
     case 'union': return join(type.names.map((name) => format(typeExprFromTypeId(name))))
     case 'wildcard': return 'Any'
@@ -1315,12 +1315,12 @@ export function presentedType(
       tooltip: `${t('canvas.hover.type.any')}\n${t('canvas.hover.type.match')}`,
     }
   }
-  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))
+  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel)
   return {
     ...(canonicalName !== undefined ? { canonicalName } : {}),
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
-    tooltip: typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames),
+    tooltip: typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel,
       (items) => new Intl.ListFormat(activeLocale.get().tag.startsWith('zh') ? activeLocale.get().tag : 'en-GB', { type: 'disjunction' }).format(items)),
   }
 }

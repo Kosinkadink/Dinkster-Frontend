@@ -98,6 +98,7 @@ function Button(
     iconOnly?: boolean
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, [
     'intent',
     'fill',
@@ -317,6 +318,7 @@ export function ProductTextButton(
     intent?: ProductRole
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent'])
   return (
     <button
@@ -344,6 +346,7 @@ export function ProductSegmented(props: {
   options: readonly { value: string; label: string; disabled?: string | undefined }[]
   onChange: (value: string) => void
 }) {
+  useFieldFocus()
   const name = createUniqueId()
   const [collapsed, setCollapsed] = createSignal(false)
   let container: HTMLDivElement | undefined
@@ -416,6 +419,7 @@ export function ProductTile(props: {
   tooltip?: string | undefined
   onClick: () => void
 }) {
+  useFieldFocus()
   return (
     <button
       type="button"
@@ -448,6 +452,7 @@ export function ProductTile(props: {
 export function ProductLink(
   props: Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, 'style' | 'class'>,
 ) {
+  useFieldFocus()
   return <a {...props} class="dinkster-link" />
 }
 
@@ -510,6 +515,7 @@ export function ProductCheckbox(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -533,6 +539,7 @@ export function ProductSwitch(props: {
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
+  useFieldFocus()
   return (
     <button
       id={props.id}
@@ -560,6 +567,7 @@ export function ProductRadio(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">

@@ -482,7 +482,7 @@ describe('buildScene', () => {
     const start = rows()
     expect(start).toHaveLength(2)
     expect(start.map((row) => row.label)).toEqual(['field', ''])
-    expect(start.map((row) => row.name)).toEqual(['Field of pack.bundle', 'Field of settings'])
+    expect(start.map((row) => row.name)).toEqual(['Field of record', 'Field of settings'])
     expect(new Set(start.map((row) => row.valueKey)).size).toBe(2)
     expect(start.map((row) => row.familyOwner?.valueKey)).toEqual(['field', 'field'])
     expect(normalizedComboOptions(start[0]!.spec).map((option) => option.label)).toEqual(['settings', 'number'])
