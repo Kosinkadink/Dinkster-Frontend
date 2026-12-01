@@ -2408,6 +2408,7 @@ export class DinksterConnection {
         const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+          expectedStatuses: [400, 403],
         })
         if (!response.ok) return
         const challenge = await response.json() as { challenge?: unknown; port?: unknown }
@@ -3118,7 +3119,7 @@ export class DinksterConnection {
    * history eviction or a restart).
    */
   async fetchJob(jobId: string, operation = 'inspect'): Promise<DinksterJobRecord | undefined> {
-    const res = await this.fetchFn(this.jobUrl(jobId))
+    const res = await this.fetchFn(this.jobUrl(jobId), { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, operation)
     return this.decodeJobRecord(await res.json(), jobId)
@@ -3127,7 +3128,7 @@ export class DinksterConnection {
   /** Inspect a stored run without changing this connection's submission identity. */
   async fetchHistoryJob(run: HistoryRunRecord): Promise<DinksterJobRecord | undefined> {
     const jobRef = run.jobRef ?? run.runId
-    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`)
+    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`, { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, 'inspect')
     const job = this.decodeJobRecord(await res.json(), run.jobId, run.clientId)
