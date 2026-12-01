@@ -117,7 +117,7 @@ export function ExposedAssetField(props: {
               return false
             } finally { if (live) setPending(false) }
           }}
-          quickList={{ current: unchanged, bounds, look: 'original', focusRow: () => button.focus(),
+          quickList={{ current: unchanged, bounds, look: 'original', labelAbove: true, focusRow: () => button.focus(),
             placement: () => {
               position()
               const box = button.getBoundingClientRect()

@@ -33,6 +33,7 @@ export interface AssetQuickListProps extends Pick<WidgetEditorImplementationProp
   readonly placement: () => RowPlacement
   readonly bounds: () => CanvasBox
   readonly look: 'original' | 'flat-title'
+  readonly labelAbove?: boolean
   readonly focusRow?: () => void
   readonly moveRow?: (direction: 1 | -1) => void
   readonly handOff?: () => void
@@ -109,7 +110,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
       }
     }}>
     <CanvasRowField look={props.look} rowWidth={props.placement().rowWidth} place={props.placement().place} zoomed={props.placement().scale > 1}
-      label={ed.label} value={query()} onInput={setQuery} inputLabel={ed.label} placeholder={message('assets.quickList.placeholder')}
+      label={props.labelAbove ? '' : ed.label} value={query()} onInput={setQuery} inputLabel={ed.label} placeholder={message('assets.quickList.placeholder')}
       inputRef={(element) => { setInput(element); queueMicrotask(() => element.focus()) }} />
     <CanvasRowPopup row={props.placement().screen} bounds={props.bounds()} scale={props.placement().scale}>
       <div class="asset-quick-list">
