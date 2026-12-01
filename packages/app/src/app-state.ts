@@ -8268,8 +8268,15 @@ export class AppState {
           ...errorNames, ...enable, ...changes.map(({ pack }) => pack)].join('\n'))])
       const cause = canonicalJson({ enable, changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)),
         unknown: needs.unknown.map(({ scope, id }) => `${scope}/${id}`).sort(), errors: errorNames })
+      const storageKey = `${scopedStorageKey('dinkster.projectNeedsShown')}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`
+      try {
+        const saved: unknown = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? '[]')
+        if (Array.isArray(saved)) for (const item of saved) if (typeof item === 'string') notice.shown.add(item)
+      } catch { /* Storage refusal leaves this editor's in-memory suppression intact. */ }
       if (automatic && notice.shown.has(cause) && this.projectNeedsReview.get()?.backend !== backend) return
       notice.shown.add(cause)
+      try { globalThis.localStorage?.setItem(storageKey, JSON.stringify([...notice.shown])) }
+      catch { /* Storage refusal leaves this editor's in-memory suppression intact. */ }
       this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), current, owned,
         ...(requested === undefined ? {} : { requested }) })
     } catch (error) {

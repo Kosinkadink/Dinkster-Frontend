@@ -228,17 +228,21 @@ describe('workflow-open requirements', () => {
 
   it('keeps a dismissed project cause in Problems without interrupting new empty workflows', async () => {
     app = prepareWorkflowApp(new AppState())
-    loadDinksterSchemas()
-    const backend = app.backends.get()[0]!
-    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
-    vi.spyOn(backend.connection, 'planWorkflowRequirements').mockResolvedValue({ packs: [], assets: [], errors: [] })
-    vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
-    const needs = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
-      packs: [], extra: [], unknown: [{ scope: 'local', id: 'saved-id' }, { scope: 'local', id: 'unavailable-id' }], installed: [],
-    })
-    vi.spyOn(backend.connection, 'getLibraryRecord').mockImplementation(async (id) => id === 'saved-id'
-      ? { id, scope: 'local', name: 'Mountain study', digest: 'saved-digest', mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1 }
-      : undefined)
+    const configure = () => {
+      loadDinksterSchemas()
+      const backend = app.backends.get()[0]!
+      vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+      vi.spyOn(backend.connection, 'planWorkflowRequirements').mockResolvedValue({ packs: [], assets: [], errors: [] })
+      vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
+      const needs = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+        packs: [], extra: [], unknown: [{ scope: 'local', id: 'saved-id' }, { scope: 'local', id: 'unavailable-id' }], installed: [],
+      })
+      vi.spyOn(backend.connection, 'getLibraryRecord').mockImplementation(async (id) => id === 'saved-id'
+        ? { id, scope: 'local', name: 'Mountain study', digest: 'saved-digest', mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1 }
+        : undefined)
+      return { backend, needs }
+    }
+    let { backend, needs } = configure()
     await app.checkProjectNeeds(backend)
     expect(app.projectNeedsReview.get()?.errors).toEqual(['Mountain study'])
     app.projectNeedsReview.set(undefined)
@@ -254,6 +258,12 @@ describe('workflow-open requirements', () => {
     expect(problems[0]!.message).not.toContain('unavailable-id')
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
+    app.dispose()
+    app = prepareWorkflowApp(new AppState())
+    ;({ backend, needs } = configure())
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    expect(app.problems.get().find((entry) => entry.code === 'project.needs')?.message).toContain('Mountain study')
     needs.mockResolvedValue({ packs: [{ pack: 'new-pack', version: '2.0' }], extra: [], unknown: [], installed: [] })
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
