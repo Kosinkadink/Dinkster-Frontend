@@ -2626,6 +2626,8 @@
   "projects.time.opened": "Opened {when}",
   "projects.time.justNow": "just now",
   "projects.time.neverOpened": "Never opened",
+  "projects.unsaved.one": "1 unsaved workflow",
+  "projects.unsaved.many": "{count} unsaved workflows",
   "projects.failed.banner": "{failed}, so {project} could not open.",
   "projects.facts.label": "About this project",
   "projects.facts.packs": "Packs",
