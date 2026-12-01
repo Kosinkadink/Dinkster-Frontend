@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
 import { VideoPreview } from '../src/VideoPreview.js'
 import { VideoEditEditor } from '../src/VideoEditEditor.js'
+import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
+import { createPreviewLoader } from '../src/node-previews.js'
 import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
@@ -230,6 +232,25 @@ it('keeps failures scoped to the unusable video or frame and reports editor play
   setMedia({ kind: 'video', src: 'blob:poster', mime: 'image/png', videoInspection: inspection })
   expect(root.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
   expect(root.querySelector('.video-preview-controls')).toBeNull()
+
+  const appView = document.createElement('div')
+  document.body.append(appView)
+  const [revision, setRevision] = createSignal(0)
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => undefined,
+    onDecoded: () => setRevision((value) => value + 1),
+  })
+  const source = { key: 'asset:video', load: async (): Promise<VideoNodePreview> => ({ kind: 'video', src: 'blob:app-video', mime: 'video/mp4' }) }
+  disposers.push(loader.dispose)
+  disposers.push(render(() => <AppPreviewSurface ariaLabelledBy="video-title" loader={loader} surface={(() => {
+    revision()
+    const preview = loader.resolve(source)
+    return { source, ...(preview === undefined ? {} : { preview }) }
+  })()} />, appView))
+  await vi.waitFor(() => expect(appView.querySelector('video')).not.toBeNull())
+  appView.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect(appView.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(appView.querySelector('.video-preview-controls')).toBeNull()
 
   const editor = document.createElement('div')
   document.body.append(editor)
