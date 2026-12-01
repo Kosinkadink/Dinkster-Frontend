@@ -266,11 +266,10 @@
   padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown video {
+.dinkster-markdown-video .video-preview-picture {
   aspect-ratio: 16 / 9;
   border-radius: var(--dinkster-radius-control);
   min-height: 12rem;
-  object-fit: contain;
   width: 100%;
 }
 
@@ -568,12 +567,12 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
     bottom: 0;
     z-index: 20;
     min-width: 0;
-    width: calc(100vw - 54px) !important;
     max-width: calc(100vw - 54px);
     box-shadow: var(--dinkster-elevation-high);
   }
   .dock-panel { left: 54px; }
   .rail { right: 0; }
+  .body > :is(.dock-panel, .rail) > .dock-zone { width: 100%; }
   /* Overlaid dock/rail surfaces cover the editors, but each group's tab
      strip must stay visible and reachable. Hide only the stages and
      dividers underneath. */

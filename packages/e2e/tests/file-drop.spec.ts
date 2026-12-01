@@ -350,7 +350,7 @@ test('canvas video admission follows the reported policy, including saved lower 
       await expect(page.getByTestId('canvas-import-dialog')).toBeVisible()
       await expect(page.getByTestId('canvas-import-limit')).toHaveCount(limit === null ? 0 : 1)
       await page.screenshot({ path: testInfo.outputPath(limit === null ? 'video-import-uncapped.png' : 'video-import-limited.png') })
-      await page.getByTestId('canvas-import-dialog').locator('footer').getByRole('button', { name: 'Cancel import', exact: true }).click()
+      await page.getByTestId('canvas-import-dialog').locator('footer').getByRole('button', { name: 'Cancel', exact: true }).click()
     }
     expect(await page.evaluate(() => {
       const doc = window.__dinksterTest!.app.activeTab()!.store.doc
@@ -414,7 +414,7 @@ test('native image resolution preserves mounted identity without upload and only
     } else {
       const dialog = page.getByTestId('canvas-import-dialog')
       await expect(page.getByTestId('canvas-import-confirm')).toBeVisible()
-      await dialog.locator('footer').getByRole('button', { name: 'Cancel import', exact: true }).click()
+      await dialog.locator('footer').getByRole('button', { name: 'Cancel', exact: true }).click()
     }
     expect(await page.evaluate(() => (window as unknown as { __imageDropUploads: unknown[] }).__imageDropUploads)).toEqual([])
   }
@@ -519,8 +519,6 @@ test('canvas import confirms each destination and remembers only successful expl
   const drop = () => dropBytes(page, pngBytes(), 'original.png', 'image/png')
   await drop()
   await expect(dialog).toContainText('Nothing is uploaded until you confirm')
-  await expect(dialog).toContainText('Destination root: /studio/incoming')
-  await expect(dialog).not.toContainText('Destination root: /studio/plates')
   expect(await uploads()).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('canvas-import-default.png') })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -528,7 +526,7 @@ test('canvas import confirms each destination and remembers only successful expl
   await page.setViewportSize({ width: 1440, height: 900 })
   await folder.fill('cancelled-draft')
   await remember.click()
-  await dialog.locator('footer').getByRole('button', { name: 'Cancel import', exact: true }).click()
+  await dialog.locator('footer').getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(await uploads()).toEqual([])
 
   await drop()
@@ -591,7 +589,6 @@ test('canvas import confirms each destination and remembers only successful expl
   await page.setViewportSize({ width: 390, height: 844 })
   await drop()
   await expect(dialog).toContainText('standard import destination is unavailable or not advertised')
-  await expect(dialog).not.toContainText('Destination root:')
   expect(await uploads()).toHaveLength(3)
   await page.screenshot({ path: testInfo.outputPath('canvas-import-default-unavailable-narrow.png') })
   await page.keyboard.press('Escape')
@@ -624,7 +621,6 @@ test('canvas destination wraps long paths and cancels an in-flight import withou
   await dialog.getByTestId('upload-destination-mount').click()
   await page.getByRole('option').filter({ hasText: 'plates - /studio/' }).click()
   await dialog.getByTestId('upload-destination-remember').click()
-  await expect(dialog).toContainText('Destination root: /studio/long-project-name/')
   await expect(dialog).toContainText('Only active writable project folders')
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('canvas-import-narrow-long-path.png') })

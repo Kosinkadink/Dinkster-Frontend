@@ -2433,6 +2433,7 @@ export function App(props: {
   const bottomOpen = () => zoneOpen('bottom') && bottomZonePanels().length > 0
   let bodyElement!: HTMLDivElement
   const [sideSpace, setSideSpace] = createSolidSignal<{ single: number; both: number }>()
+  const [mobileSideWidth, setMobileSideWidth] = createSolidSignal<number>()
   const [bottomSpace, setBottomSpace] = createSolidSignal(REGION_SIZE_BOUNDS.bottom.fallback)
   const [preferredSide, setPreferredSide] = createSolidSignal<'left' | 'right'>('right')
   const sideRequests = createMemo(() => {
@@ -2454,7 +2455,10 @@ export function App(props: {
     const first = preferredSide()
     const input = { requestedLeft: requested.left, requestedRight: requested.right, dock: dockWidth(), rail: railWidth(), space, preferred: first }
     const sizes = { left: requested.left ? input.dock : 0, right: requested.right ? input.rail : 0 }
-    if (space === undefined) return { ...input, ...sizes }
+    // Mobile sheets fill the overlay; content and motion use that width without changing preferences.
+    if (space === undefined) return { ...input,
+      left: requested.left ? mobileSideWidth() ?? input.dock : 0,
+      right: requested.right ? mobileSideWidth() ?? input.rail : 0 }
     if (requested.left && requested.right) {
       const other = first === 'left' ? 'right' : 'left'
       if (space.both < REGION_SIZE_BOUNDS.left.min + REGION_SIZE_BOUNDS.right.min) {
@@ -2499,6 +2503,7 @@ export function App(props: {
       const sidebarShare = sidebarWidth > 0 ? sidebarWidth + gap + Number.parseFloat(getComputedStyle(sidebar).marginRight) : 0
       const available = bodyElement.clientWidth - Number.parseFloat(style.paddingLeft)
         - Number.parseFloat(style.paddingRight) - sidebarShare - 200
+      setMobileSideWidth(bodyElement.clientWidth > 0 && bodyElement.clientWidth <= 520 ? Math.max(0, bodyElement.clientWidth - 54) : undefined)
       setSideSpace(bodyElement.clientWidth <= 520
         ? undefined
         : { single: Math.max(0, Math.floor(available - gap)), both: Math.max(0, Math.floor(available - 2 * gap)) })
@@ -4021,27 +4026,22 @@ function Outputs(props: { app: AppState; execution: ExecutionState; details?: JS
   }
   const availability = (key: string): 'Checking' | 'Available' | 'Unavailable' =>
     failed().has(key) ? 'Unavailable' : loaded().has(key) ? 'Available' : 'Checking'
-  const emptyState = (): { readonly state: string; readonly title: string; readonly detail: string } => {
+  const emptyState = (): { readonly state: string; readonly title: string } => {
+    if (props.execution.status === 'queued' || props.execution.status === 'running') return {
+      state: 'waiting', title: '',
+    }
     if (props.execution.status === 'error') return {
-      state: 'error', title: 'Execution failed without image outputs',
-      detail: props.execution.errors.map((error) => error.message).join(' ') || 'The execution reported an error before producing inspectable images.',
+      state: 'error', title: message('runs.outputs.failed', { error: props.execution.errors.map((error) => error.message).join(' ') }),
     }
     if (!provenance().backendAvailable) return {
-      state: 'owner-unavailable', title: 'Output backend unavailable',
-      detail: 'The execution backend was removed or disconnected. Output media may no longer be available.',
-    }
-    if (props.execution.status === 'queued' || props.execution.status === 'running') return {
-      state: 'waiting', title: 'Waiting for image outputs',
-      detail: props.execution.status === 'queued' ? 'The execution is queued.' : 'The execution is running.',
+      state: 'owner-unavailable', title: message('runs.outputs.backendDisconnected'),
     }
     if (props.app.backendFor(props.execution.ref.connection)?.protocol === 'dinkster' &&
       !props.execution.artifactsHydrated && Object.keys(props.execution.outputs).length === 0) return {
-      state: 'loading', title: 'Loading retained outputs',
-      detail: 'The completed execution is still resolving its retained output inventory.',
+      state: 'loading', title: message('runs.outputs.loading'),
     }
     return {
-      state: 'empty', title: 'No image outputs',
-      detail: 'This execution completed without inspectable image descriptors or assets.',
+      state: 'empty', title: message('runs.outputs.empty'),
     }
   }
   const Inspection = () => <>
@@ -4090,8 +4090,8 @@ function Outputs(props: { app: AppState; execution: ExecutionState; details?: JS
       </ProductDisclosure>
       </Show>
       <div class="outputs runs-output-thumbnails" data-chosen={props.chosen !== undefined} aria-label={`${images().length} execution images`}>
-        <For each={imageGroups()} fallback={<Show when={props.chosen === undefined || (emptyState().state !== 'empty' && emptyState().state !== 'error')}>
-          <span data-state={emptyState().state} role="status" data-tooltip-label={emptyState().detail}>{emptyState().title}</span>
+        <For each={imageGroups()} fallback={<Show when={emptyState().state !== 'waiting' && (props.chosen === undefined || (emptyState().state !== 'empty' && emptyState().state !== 'error'))}>
+          <span classList={{ 'run-row-note': emptyState().state === 'error' }} data-state={emptyState().state} role="status" data-tooltip-label={emptyState().state === 'error' ? emptyState().title : undefined} data-tooltip-visible-label>{emptyState().title}</span>
         </Show>}>
           {(group) => (
             <section class="output-iteration-group" aria-label={group.label}>

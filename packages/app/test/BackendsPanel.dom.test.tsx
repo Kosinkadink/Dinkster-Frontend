@@ -6,6 +6,10 @@ import type { ConnectionStatus } from '@dinkster/client'
 import { registerCatalog, setLocale, type Signal } from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { BackendsPanel } from '../src/BackendsPanel.js'
+import { ProblemsPanel } from '../src/ProblemsPanel.js'
+import { createConnectionProfile } from '../src/connection-profiles.js'
+import { useSignal } from '../src/solid-adapter.js'
+import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
 const disposers: (() => void)[] = []
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
@@ -28,6 +32,70 @@ afterEach(() => {
 })
 
 describe('BackendsPanel', () => {
+  it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
+    createConnectionProfile('Studio', 'http://saved.test')
+    const { app, root } = mount(prepareWorkflowApp(new AppState()))
+    app.createWorkflow()
+    const problemRoot = document.createElement('div')
+    document.body.append(problemRoot)
+    disposers.push(render(() => {
+      const diagnostics = useSignal(app.problems)
+      return <ProblemsPanel app={app} diagnostics={diagnostics} compatSkips={() => []} />
+    }, problemRoot))
+    const saved = root.querySelector('[data-connection="http://saved.test"]')!
+    saved.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
+    const originalFetch = globalThis.fetch
+    try {
+      for (const [index, [status, suffix, details]] of ([
+        [undefined, 'unanswered', false],
+        [200, 'unrecognized', true],
+        [401, 'access', false],
+        [403, 'access', false],
+        [404, 'unrecognized', true],
+        [429, 'server', true],
+        [500, 'server', true],
+      ] as const).entries()) {
+        globalThis.fetch = async (url) => {
+          if (status === undefined) throw new TypeError('Failed to fetch')
+          if (String(url).endsWith('/supervisor/status')) return Response.json({}, { status: 404 })
+          return new Response(status === 200 ? '<html>Not an engine</html>' : '{}', {
+            status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'application/json' },
+          })
+        }
+        const addSentence = suffix === 'unanswered' ? 'Nothing answered at this address.'
+          : suffix === 'access' ? 'This address refused access.'
+          : suffix === 'server' ? 'The server at this address reported an error.'
+          : 'This address did not answer as a Dinkster engine.'
+        const savedSentence = suffix === 'unanswered' ? 'Nothing answered at Studio.'
+          : suffix === 'access' ? 'Studio refused access.'
+          : suffix === 'server' ? 'The server at Studio reported an error.'
+          : 'Studio did not answer as a Dinkster engine.'
+        button(root, 'Add backend').click()
+        const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
+        const address = `http://added-${index}.test`
+        input.value = address
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        input.closest('form')!.requestSubmit()
+        await vi.waitFor(() => expect(root.querySelector('#backend-add-error')?.textContent).toContain(addSentence))
+        const action = root.querySelector<HTMLButtonElement>('#backend-add-error button')
+        expect(action !== null).toBe(details)
+        if (action) {
+          action.click()
+          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain(address))
+        }
+        button(root, 'Cancel').click()
+        saved.querySelector<HTMLButtonElement>('[data-testid="profile-connect"]')!.click()
+        await vi.waitFor(() => expect(saved.querySelector('[role="alert"]')?.textContent).toContain(savedSentence))
+        const savedAction = [...saved.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find((action) => action.textContent === 'Show in Problems')
+        expect(savedAction !== undefined).toBe(details)
+        if (savedAction) {
+          savedAction.click()
+          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('http://saved.test'))
+        }
+      }
+    } finally { globalThis.fetch = originalFetch }
+  })
+
   it('confirms running or queued engine work, cancels safely and restarts an idle engine immediately', async () => {
     const { app, root } = mount()
     const backend = app.backends.get()[0]!
@@ -84,7 +152,7 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', message: '502 Bad Gateway' })
+    backend.schemaState.set({ status: 'error', reason: 'server', message: '502 Bad Gateway' })
     vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async () => {
       backend.schemaState.set({ status: 'ready' })
     })
@@ -95,18 +163,18 @@ describe('BackendsPanel', () => {
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     const toggle = row.querySelector<HTMLButtonElement>('button[aria-controls]')!
     expect(toggle.textContent).toContain('Studio')
-    expect(toggle.textContent).toContain('node types not read')
+    expect(toggle.textContent).toContain('nodes not loaded')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     toggle.click()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(row.textContent).toContain('http://studio.test:8188')
-    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Could not load the backend')
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain('The server at Studio reported an error.')
     expect(row.textContent).not.toContain('502 Bad Gateway')
     expect(button(row, 'Connect')).toBeUndefined()
     button(row, 'Try again').click()
     await flush()
     expect(row.textContent).not.toContain('502 Bad Gateway')
-    expect(toggle.textContent).not.toContain('node types not read')
+    expect(toggle.textContent).not.toContain('nodes not loaded')
     expect(root.querySelector('[data-connection="local"]')?.textContent).toContain('This computer')
   })
 
@@ -302,7 +370,7 @@ describe('BackendsPanel', () => {
     const enter = (value: string) => { input.value = value; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
     enter('/')
     input.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as Local.')
     expect(discover).not.toHaveBeenCalled()
     enter('http://new.test:9000')
     input.closest('form')!.requestSubmit()
@@ -323,7 +391,7 @@ describe('BackendsPanel', () => {
     next.value = 'http://new.test:9000/'
     next.dispatchEvent(new InputEvent('input', { bubbles: true }))
     next.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as New.')
     expect(discover).toHaveBeenCalledTimes(2)
   })
 })

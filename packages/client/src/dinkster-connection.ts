@@ -602,6 +602,22 @@ function decodeRuntimeSettingsError(status: number, value: unknown): RuntimeSett
   return undefined
 }
 
+export class SchemaVersionMismatchError extends Error {
+  readonly clientWire = DINKSTER_SCHEMA_WIRE_VERSION
+
+  constructor(readonly serverWire: unknown, readonly serverVersion?: string, readonly hasVersionHeader = true) {
+    super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? 'unknown'}`)
+    this.name = 'SchemaVersionMismatchError'
+  }
+}
+
+export class PackSnapshotError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'Pack snapshot could not be loaded', { cause })
+    this.name = 'PackSnapshotError'
+  }
+}
+
 export class RuntimeSettingsError extends Error {
   readonly offendingFlag?: string
   readonly owner?: string
@@ -2175,6 +2191,7 @@ export class DinksterConnection {
   private localUploadSession: string | undefined
   private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
   private localUploadAttempt: Promise<void> | undefined
+  private localUploadRequests = new AbortController()
   private localUploadTimer: ReturnType<typeof setTimeout> | undefined
   private readonly uploadPolicyChanges = createSignal(0)
   readonly uploadPolicyGeneration: ReadonlySignal<number> = this.uploadPolicyChanges
@@ -2363,11 +2380,20 @@ export class DinksterConnection {
       : {}
   }
 
+  private cancelLocalUpload(): void {
+    this.localUploadRequests.abort()
+    this.localUploadRequests = new AbortController()
+    this.localUploadAttempt = undefined
+    clearTimeout(this.localUploadTimer)
+    this.localUploadCapability = undefined
+  }
+
   private async proveLocalUpload(): Promise<void> {
     if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
         (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
     if (this.localUploadAttempt) return this.localUploadAttempt
     const principal = this.principalRequests.signal
+    const lifetime = this.localUploadRequests.signal
     this.localUploadCapability = undefined
     this.localUploadAttempt = (async () => {
       try {
@@ -2375,7 +2401,7 @@ export class DinksterConnection {
           (byte) => byte.toString(16).padStart(2, '0')).join('')
         const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession,
           'X-Dinkster-Upload-Origin': window.location.origin }
-        const signal = AbortSignal.any([principal, AbortSignal.timeout(3000)])
+        const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
         })
@@ -2399,7 +2425,7 @@ export class DinksterConnection {
         const lease = await redemption.json() as { capability?: unknown; expiresIn?: unknown }
         if (typeof lease.capability !== 'string' || typeof lease.expiresIn !== 'number' ||
             !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
-        principal.throwIfAborted()
+        signal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
         clearTimeout(this.localUploadTimer)
         this.localUploadTimer = setTimeout(() => {
@@ -2408,9 +2434,9 @@ export class DinksterConnection {
         }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
-        this.localUploadCapability = undefined
+        if (!lifetime.aborted) this.localUploadCapability = undefined
       }
-    })().finally(() => { this.localUploadAttempt = undefined })
+    })().finally(() => { if (!lifetime.aborted) this.localUploadAttempt = undefined })
     return this.localUploadAttempt
   }
 
@@ -2463,7 +2489,7 @@ export class DinksterConnection {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
     const payload = raw as DinksterNodesPayload
-    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown } | undefined
+    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown; schemaWire?: unknown; version?: unknown } | undefined
     this.localUploadSupported = header?.localUploadProof === true
     if (header?.uploadLimitsPartial !== true) this.localUploadCapability = undefined
     if (!localityAttempted && this.localUploadSupported) {
@@ -2475,40 +2501,43 @@ export class DinksterConnection {
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
     const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(wireVersion)}`,
-      )
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? wireVersion,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
-      if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
-        throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
-      }
-      const extensionSnapshotDigest = payload.extensionSnapshotDigest
-      const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
-      if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse)
-      const snapshotBuffer = await snapshotResponse.arrayBuffer()
-      const snapshotBytes = new Uint8Array(snapshotBuffer)
-      const actualDigest = await sha256Digest(snapshotBuffer)
-      if (actualDigest !== extensionSnapshotDigest) {
-        if (pairingAttempts > 1) {
-          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
-        }
-        throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
-      }
-      let snapshotValue: unknown
       try {
-        const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
-        snapshotValue = JSON.parse(snapshotText)
-      } catch {
-        throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
+          throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
+        }
+        const extensionSnapshotDigest = payload.extensionSnapshotDigest
+        const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
+        if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse)
+        const snapshotBuffer = await snapshotResponse.arrayBuffer()
+        const snapshotBytes = new Uint8Array(snapshotBuffer)
+        const actualDigest = await sha256Digest(snapshotBuffer)
+        if (actualDigest !== extensionSnapshotDigest) {
+          if (pairingAttempts > 1) {
+            return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
+          }
+          throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
+        }
+        let snapshotValue: unknown
+        try {
+          const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
+          snapshotValue = JSON.parse(snapshotText)
+        } catch {
+          throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        }
+        const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
+        if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
+        extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
+      } catch (error) {
+        throw new PackSnapshotError(error)
       }
-      const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
-      if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
-      extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
     }
     const registry = buildDinksterRegistry(
       this.id,
@@ -2517,9 +2546,8 @@ export class DinksterConnection {
     )
     if (registry.diagnostics.some((entry) => entry.code === 'schema.dinkster.wireVersion')) {
       const selected = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(selected)}`,
-      )
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? selected,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {
@@ -4785,7 +4813,7 @@ export class DinksterConnection {
       const previousRequests = this.principalRequests
       this.principalRequests = new AbortController()
       previousRequests.abort(new DOMException('Account changed', 'AbortError'))
-      this.localUploadCapability = undefined
+      this.cancelLocalUpload()
       this.localUploadSession = undefined
       this.valuesClient = undefined
       this.mountErrors.set(undefined)
@@ -5131,8 +5159,7 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
-    clearTimeout(this.localUploadTimer)
-    this.localUploadCapability = undefined
+    this.cancelLocalUpload()
     this.socket.disconnect()
   }
 
@@ -5338,7 +5365,7 @@ export function buildDinksterRegistry(
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
   const uploadLimits = uploadLimitsFromDinksterWire(raw)
   const packs = packsFromDinksterWire(raw)
-  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()), schemas.values())
   const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.

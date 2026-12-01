@@ -377,6 +377,13 @@ export async function localMountScanAdapter(...args) {
         const graphs = await page.evaluate(
           () => window.__dinksterTest.app.activeTab().store.doc.graphs,
         );
+        await page.waitForFunction(
+          ({ x, y }) =>
+            document
+              .elementFromPoint(x, y)
+              ?.closest('[data-testid="graph-canvas"]'),
+          { x, y },
+        );
         await page.mouse.click(x, y);
         const editor = page.getByTestId("asset-editor");
         if (missingOnly) {
@@ -577,7 +584,7 @@ export async function localMountScanAdapter(...args) {
         refuseEntries = true;
         await editor.getByTestId("logical-model-refresh").click();
         await expect(editor.getByRole("alert")).toHaveText(
-          "Could not load models Try again",
+          "Could not load files Try again",
         );
         await expect(editor).not.toContainText("No models yet");
         await capture("model-all-failed");
