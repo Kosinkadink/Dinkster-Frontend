@@ -284,6 +284,7 @@ test('edits a nested frame group through its menu without changing the parent gr
     } },
   }, 'Nested group menus'))
   expect(diagnostics).toEqual([])
+  await waitForWorkspaceReady(page)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
   const openGroupMenu = async () => {
     const point = await page.evaluate(() => {
@@ -308,15 +309,17 @@ test('edits a nested frame group through its menu without changing the parent gr
   await openGroupMenu()
   await page.locator('[data-item-id="core.group.color"]').hover()
   await page.locator('[data-item-id="core.group.color.blue"]').click()
+  await expect(page.getByTestId('context-menu')).toBeHidden()
   expect((await documentState()).view.graphs.leaf!.groups!.work!.color).toBe('#355c7d')
   await openGroupMenu()
   await page.locator('[data-item-id="core.group.delete"]').click()
+  await expect(page.getByTestId('context-menu')).toBeHidden()
   const deleted = await documentState()
   expect(deleted.view.graphs.leaf!.groups!.work).toBeUndefined()
   expect(deleted.view.graphs.root!.groups).toEqual(before.view.graphs.root!.groups)
   expect(deleted.graphs).toEqual(before.graphs)
   await page.keyboard.press('Control+z')
-  expect((await documentState()).view.graphs.leaf!.groups!.work).toMatchObject({ title: 'Loaders', color: '#355c7d' })
+  await expect.poll(async () => (await documentState()).view.graphs.leaf!.groups!.work).toMatchObject({ title: 'Loaders', color: '#355c7d' })
 })
 
 test('color preset and delete via the group menu; undo restores the colored group', async ({ page }) => {
