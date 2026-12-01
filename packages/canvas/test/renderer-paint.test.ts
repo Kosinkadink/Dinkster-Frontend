@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -15,6 +15,7 @@ import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
 import { BYPASSED_BADGE, ERROR_BADGE, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
 import { hitTest } from '../src/hit.js'
+import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
 import { projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import type { NodePreview } from '../src/previews.js'
@@ -163,12 +164,13 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 
-it('keeps held body wires attached to the live inside faces of their frame rings', () => {
+it.each([false, true])('keeps held pins, fields and whole wires at their release positions (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-frame-wire', root: 'root', graphs: {
-    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: repeat ? { $times: 3 } : {},
+      ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) } }, links: {}, nets: {}, reroutes: {} },
     body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
       boundary: { body: [
         { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'in' } },
@@ -179,7 +181,7 @@ it('keeps held body wires attached to the live inside faces of their frame rings
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'frame')!
   const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
-  for (const [dx, dy] of [[-260, -120], [400, 200]] as const) {
+  for (const [dx, dy] of [[-260, -120], [400, 200], [-10, 15]] as const) {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     try {
@@ -188,10 +190,23 @@ it('keeps held body wires attached to the live inside faces of their frame rings
       renderer.setOverlay({ dragOffsets: new Map([[inner.id, { dx, dy }]]) })
       renderer.renderNow()
       const held = renderer.nodeForPaint(frame)
+      const store = new DocumentStore(document, coreCommandRegistry())
+      store.dispatch(commandForScene(scene, { command: 'node.move', params: { graphId: 'root',
+        positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }, document))
+      const released = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+        tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
+      expect(held.layout.pins).toEqual(released.layout.pins)
+      expect(held.layout.rows).toEqual(released.layout.rows)
+      expect({ x: held.x, y: held.y, width: held.layout.width, height: held.layout.height }).toEqual({
+        x: released.x, y: released.y, width: released.layout.width, height: released.layout.height,
+      })
       for (const link of scene.links.filter((link) => link.boundary)) {
         const entering = link.from.kind === 'port' && link.from.node === frame.id
-        const ringX = held.x + (entering ? 0 : held.layout.width)
-        const ringY = entering ? link.y1 : link.y2
+        const edge = entering ? link.from : link.to
+        const pin = released.layout.pins.find((pin) => pin.direction === (entering ? 'in' : 'out') &&
+          edge.kind === 'port' && pin.portId === edge.port)!
+        const ringX = released.x + (pin.x ?? (entering ? 0 : released.layout.width))
+        const ringY = released.y + pin.y
         const nodeX = (entering ? link.x2 : link.x1) + dx
         const nodeY = (entering ? link.y2 : link.y1) + dy
         const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])

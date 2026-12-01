@@ -3903,16 +3903,38 @@ export class CanvasRenderer {
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
+      const pins = node.layout.pins.map((pin) => {
+        const control = pin.repeatControl !== undefined || pin.direction === 'in' && pin.portId === node.node.region?.countPort
+        let y = control ? pin.y : pin.y + dy
+        if (!control) {
+          // Match scene projection: the last visible body binding places the edge pin.
+          for (const link of this.scene.links) {
+            if (link.hidden || link.source?.frameId !== node.id) continue
+            const entering = pin.direction === 'in'
+            const edge = entering ? link.from : link.to
+            if (edge.kind !== 'port' || edge.node !== node.id || edge.port !== pin.portId) continue
+            const end = entering ? link.to : link.from
+            const point = this.linkEndForPaint(end, entering ? 'in' : 'out',
+              entering ? link.x2 : link.x1, entering ? link.y2 : link.y1, link.source.frameId)
+            y = point.y + (this.overlay.dragOffsets?.get(sceneEndId(end))?.dy ?? 0) - frameBounds.y
+          }
+        }
+        return { ...pin, y,
+          ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
+            ? pin.direction === 'in' || pin.repeatControl === 'round' ? canvasPaintTokens.region.inset / 2
+              : frameBounds.width - canvasPaintTokens.region.inset / 2
+            : pin.x + dx }),
+        }
+      })
       node = { ...node, x: frameBounds.x, y: frameBounds.y,
         layout: { ...node.layout, width: frameBounds.width, height: frameBounds.height,
-          pins: node.layout.pins.map((pin) => ({ ...pin,
-            y: node.regionKind === 'repeat' && (pin.repeatControl !== undefined || pin.portId === node.node.region?.countPort)
-              ? pin.y : pin.y + dy,
-            ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
-              ? pin.direction === 'in' || pin.repeatControl === 'round' ? canvasPaintTokens.region.inset / 2
-                : frameBounds.width - canvasPaintTokens.region.inset / 2
-              : pin.x + dx }),
-          })),
+          pins,
+          rows: node.layout.rows.map((row) => {
+            if (row.kind !== 'widget' || row.repeatPin === undefined) return row
+            const index = pins.findIndex((pin) => pin.direction === row.repeatPin!.side && pin.portId === row.repeatPin!.port)
+            return index < 0 ? row : { ...row, y: row.y + pins[index]!.y - node.layout.pins[index]!.y,
+              inset: row.inset + (row.repeatPin.side === 'out' ? frameBounds.width - node.layout.width : 0) }
+          }),
         },
       }
     }
