@@ -719,63 +719,73 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
 
-  it.each(['tuple', 'record'] as const)('refuses incompatible projected %s inputs without leaving dangling caller wires', (kind) => {
-    const image = { kind: 'concrete', name: 'IMAGE' } as const
-    const mask = { kind: 'concrete', name: 'MASK' } as const
-    const incoming =
-      kind === 'tuple'
-        ? ({ kind: 'tuple', elements: [image] } as const)
-        : ({ kind: 'record', name: 'Value', fields: [{ id: 'image', name: 'image', type: image, optional: false }] } as const)
-    const required =
-      kind === 'tuple'
-        ? ({ kind: 'tuple', elements: [image, mask] } as const)
-        : ({ kind: 'record', name: 'Value', fields: [{ id: 'image', name: 'image', type: mask, optional: false }] } as const)
-    const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }])
-    const target = schema('target', [
-      {
-        kind: 'choice',
-        id: 'mode',
-        required: true,
-        shared: [],
-        leader: '"active"',
-        options: [{ key: 'active', rows: [{ ...input('in', 'IMAGE'), type: required }] }],
-      },
-    ])
-    const source = schema('source', [{ ...output('value', 'IMAGE'), type: incoming }])
-    const test = fixture(
-      [old, target, source],
-      { old: 'old' },
-      [],
-      { boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in' } }] } },
-      {
-        root: 'parent',
-        graphs: {
-          parent: {
-            id: 'parent',
-            name: 'Parent',
-            nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
-            links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
-            nets: {},
-            reroutes: {},
+  it.each(['tuple', 'record', 'concrete'] as const)(
+    'refuses incompatible projected %s inputs without leaving dangling caller wires',
+    (kind) => {
+      const image = { kind: 'concrete', name: 'IMAGE' } as const
+      const mask = { kind: 'concrete', name: 'MASK' } as const
+      const incoming =
+        kind === 'tuple'
+          ? ({ kind: 'tuple', elements: [image] } as const)
+          : kind === 'record'
+            ? ({ kind: 'record', name: 'Value', fields: [{ id: 'image', name: 'image', type: image, optional: false }] } as const)
+            : mask
+      const required =
+        kind === 'tuple'
+          ? ({ kind: 'tuple', elements: [image, mask] } as const)
+          : ({ kind: 'record', name: 'Value', fields: [{ id: 'image', name: 'image', type: mask, optional: false }] } as const)
+      const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }])
+      const target = schema(
+        'target',
+        kind === 'concrete'
+          ? [input('in', 'IMAGE')]
+          : [
+              {
+                kind: 'choice',
+                id: 'mode',
+                required: true,
+                shared: [],
+                leader: '"active"',
+                options: [{ key: 'active', rows: [{ ...input('in', 'IMAGE'), type: required }] }],
+              },
+            ],
+      )
+      const source = schema('source', [{ ...output('value', 'IMAGE'), type: incoming }])
+      const test = fixture(
+        [old, target, source],
+        { old: 'old' },
+        [],
+        { boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in' } }] } },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Parent',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
+              links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
+              nets: {},
+              reroutes: {},
+            },
           },
         },
-      },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
-    )
-    const selection = new Set(['old'])
-    const plan = replacementSlotMappings(
-      test.scene(test.document),
-      selection,
-      target,
-      test.document.graphs.g0!,
-      (type) => [old, target, source].find((item) => item.type === type),
-      test.document,
-    )
-    expect(plan.losses).toHaveLength(1)
-    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-    expect(test.store.doc).toEqual(test.document)
-  })
+        kind === 'concrete' ? undefined : { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const selection = new Set(['old'])
+      const plan = replacementSlotMappings(
+        test.scene(test.document),
+        selection,
+        target,
+        test.document.graphs.g0!,
+        (type) => [old, target, source].find((item) => item.type === type),
+        test.document,
+      )
+      expect(plan.losses).toHaveLength(1)
+      expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
+      expect(test.store.doc).toEqual(test.document)
+    },
+  )
 
   it('refuses projected parent reroutes until their constraints can be preserved', () => {
     const variable = { kind: 'variable', templateId: 'T' } as const

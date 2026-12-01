@@ -420,16 +420,18 @@ export function replacementSlotMappings(
       .filter((node) => affected.has(node.id) && !selection.has(node.id))
       .map((node) => resolve(node.type)),
   ]
-  const needsSolving = affectedSchemas.some(
-    (item) =>
-      item !== undefined &&
-      allRowsOf(item.body).some(
-        (row) =>
-          row.kind === 'choice' ||
-          row.kind === 'typeChoice' ||
-          ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
-      ),
-  )
+  const needsSolving =
+    occurrenceInputTargets.length > 0 ||
+    affectedSchemas.some(
+      (item) =>
+        item !== undefined &&
+        allRowsOf(item.body).some(
+          (row) =>
+            row.kind === 'choice' ||
+            row.kind === 'typeChoice' ||
+            ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
+        ),
+    )
   const trialGraph = (proposed: readonly ReplacementSlotMapping[], trialDynamic = dynamic, source = graph): GraphDef => {
     const nodeId = asNodeId([...selection][0]!)
     const endpoint = (end: PortRef, direction: 'input' | 'output'): PortRef | undefined => {
