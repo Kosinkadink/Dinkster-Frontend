@@ -30,6 +30,70 @@ async function home(page: Page) {
   await expect(page.getByTestId('projects-page')).toBeVisible()
 }
 
+test('Projects counts only this browser and person recoverable unsaved workflows', async ({ page }, testInfo) => {
+  const entries = [...projects, { ...projects[0]!, id: 'empty', name: 'Saved work' }]
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/supervisor/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const project = entries.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
+    return route.fulfill({ json: project ? { root: '/installs/test', project }
+      : path.endsWith('/installations') ? { installations: [{ root: '/installs/test', name: 'Stable', frontend: { wire: 2, selected: null, available: true } }] }
+        : path.includes('/setup') ? { activeJob: null }
+          : { protocol: 1, role: 'home', state: 'ready', installations: 1, open: { root: '/installs/test', engine: 'main' } } })
+  })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/principals') return route.fulfill({ json: [{ principalId: 'alice', kind: 'person', categories: {}, self: true }] })
+    if (path === '/api/projects') return route.fulfill({ json: { items: entries, cursor: null } })
+    if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
+    if (path.endsWith('/outputs')) return route.fulfill({ json: { assets: [], cursor: null } })
+    if (path.endsWith('/needs')) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
+    const project = entries.find(candidate => path === `/api/projects/${candidate.id}`)
+    if (project) return route.fulfill({ json: { project } })
+    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'unsaved-count-test', schemaWire: 2 }, nodes: {} } })
+    return route.fulfill({ status: 404, json: { error: 'not-found' } })
+  })
+  await page.goto('/')
+  await expect(page.getByTestId('projects-page')).toBeVisible()
+  await page.evaluate(({ dirty, clean }) => {
+    const write = (person: string, project: string, tabs: unknown[], suffix = '') => localStorage.setItem(
+      `dinkster.person.${person}.p.${project}.openTabs${suffix}`, JSON.stringify({ v: 1, active: '', tabs }),
+    )
+    write('alice', 'bookshop', [...dirty, dirty[0], clean, { title: 'Broken document', doc: {}, unsaved: true }])
+    write('alice', 'mountains', [dirty[0]])
+    write('alice', 'empty', [clean])
+    write('bob', 'empty', dirty)
+    write('alice', 'empty', dirty, 'Candidate.stale')
+    localStorage.setItem('dinkster.person.alice.p.empty.openTabs', JSON.stringify({ v: 1, workspaceRevision: 2, active: '', tabs: [clean] }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dinkster.person.alice.p.bookshop.openTabs' }))
+  }, {
+    dirty: Array.from({ length: 5 }, (_, index) => ({ title: `Draft ${index + 1}`, doc: document(`draft-${index}`, `Draft ${index + 1}`), unsaved: true })),
+    clean: { title: 'Saved workflow', doc: document('clean', 'Saved workflow'), unsaved: false },
+  })
+  const row = (name: string) => page.getByRole('option').filter({ has: page.locator('.dinkster-project-row-name', { hasText: name }) })
+  await expect(row('Bookshop diorama')).toContainText('5 unsaved workflows')
+  await expect(row('Mountain lanterns')).toContainText('1 unsaved workflow')
+  await expect(row('Saved work')).not.toContainText('unsaved')
+  for (const [name, count] of [['Bookshop diorama', 5], ['Mountain lanterns', 1], ['Saved work', 0]] as const) {
+    await row(name).click()
+    const header = page.locator('.dinkster-project-header')
+    await expect(header).toContainText(name)
+    if (count) await expect(header).toContainText(`${count} unsaved workflow${count === 1 ? '' : 's'}`)
+    else await expect(header).not.toContainText('unsaved')
+    await expect(page.getByText(count ? 'No saved workflows yet' : 'No workflows yet', { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`unsaved-${count}.png`) })
+  }
+  await openProject(page, 'Bookshop diorama')
+  await expect(page.locator('.tab')).toHaveCount(5)
+  await home(page)
+  await expect(row('Bookshop diorama')).toContainText('5 unsaved workflows')
+  await page.evaluate(() => {
+    localStorage.removeItem('dinkster.person.alice.p.mountains.openTabs')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dinkster.person.alice.p.mountains.openTabs' }))
+  })
+  await expect(row('Mountain lanterns')).not.toContainText('unsaved')
+})
+
 test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true

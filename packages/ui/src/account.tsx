@@ -1,5 +1,6 @@
 import { For, Show, createSignal, type JSX } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Copy from 'lucide-solid/icons/copy'
 import { ProductButton, ProductIcon } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -60,6 +61,7 @@ export function ProductCopyValue(props: {
         value={props.value}
         action={
           <ProductButton
+            icon={Copy}
             pending={pending()}
             onClick={async () => {
               if (pending()) return
