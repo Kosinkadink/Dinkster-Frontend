@@ -488,6 +488,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           const clipBottom = Math.min(multiline ? multilineBottom - multilinePadding : y + row.height, rectBottom)
           if (clipBottom <= clipTop) return
           if (style['role'] !== 'curveSample') {
+            // An empty or invalid color keeps a visible neutral square.
+            ctx.fillStyle = tokens.colors.label
             ctx.fillStyle = String(style['fill'] ?? tokens.colors.widgetBackground)
           }
           const rectHeight = rh * unitHeight - (multiline ? 0 : geometry.fieldInsetY * 2)
@@ -561,6 +563,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               && fitted.slice(0, -'...'.length).replace(/\s/g, '').length < 3 ? '' : fitted
             // A folded curve's count sits beside its square, in the middle of the row.
             const centered = sketch !== undefined && style['role'] === 'widgetValue'
+            const sketchGap = centered && text.length === 0 ? 0 : paint.curve.gap
+            const drawnReserve = iconReserve - (centered ? paint.curve.gap - sketchGap : 0)
             const lineTop = centered ? chrome.y : y + ty * rowHeight + geometry.fieldInsetY
             const lineBottom = centered ? chrome.y + chrome.height : y + (ty + 1) * rowHeight - geometry.fieldInsetY
             const clipTop = Math.max(y, lineTop)
@@ -590,12 +594,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               const partsLeft = parts === undefined && alignRight
                 ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens) : undefined
               if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
-                labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - iconReserve : textX - before) - paint.labelValueGap)
+                labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - drawnReserve : textX - before) - paint.labelValueGap)
               }
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
               else if (partsLeft === undefined) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
-                sketchLeft = textX - measureWidth(ctx, text) - paint.curve.gap - sketch.size
+                sketchLeft = textX - measureWidth(ctx, text) - sketchGap - sketch.size
                 paintCurveSketch(ctx, { ...sketch, x: sketchLeft }, sketchStyle, tokens)
               }
               if (modeIcon !== undefined && role === 'widgetValue' && alignRight) {
