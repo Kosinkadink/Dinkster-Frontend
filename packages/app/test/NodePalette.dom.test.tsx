@@ -73,6 +73,8 @@ describe('NodePalette shared search', () => {
       expect(rows(view.root)[1]!.textContent).toContain(summary)
       key(view.input, 'ArrowDown')
       expect(document.body.querySelector('[data-testid="search-preview"]')!.textContent).toContain(wires > 0 ? 'detail from Load Detail' : 'images on Blur stack')
+      if (wires === 2) expect([...document.body.querySelectorAll('.dinkster-search-node-losses > p')].map((line) => line.textContent))
+        .toEqual(['Loses', 'detail from Load Detail, 2 wires', 'images on Blur stack'])
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledWith(lossy)
     } finally { view.dispose() }

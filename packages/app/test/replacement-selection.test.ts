@@ -106,6 +106,221 @@ function fixture(
 }
 
 describe('replace a node or selection', () => {
+  it.each([false, true])('keeps a fan-out row and removes only caller taps it no longer supports, widget=%s', (widget) => {
+    const field = { ...input('flag', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
+    const old = schema('old', [field])
+    const keeper = schema('keeper', [widget ? field : input('flag', 'BOOLEAN')])
+    const target = schema('target', [])
+    const remote = schema('remote', [input('flag', 'BOOLEAN'), output('flag', 'BOOLEAN')])
+    const incoming = link('incoming', 'source', 'flag', 'instance', 'mode')
+    const tapped = { id: 'tapped', from: { node: 'instance', tap: 'mode' }, to: { node: 'source', port: 'flag' } }
+    const test = fixture(
+      [old, keeper, target, remote],
+      { old: 'old', keeper: 'keeper' },
+      [],
+      {
+        boundary: {
+          body: [
+            {
+              kind: 'input',
+              id: 'mode',
+              promoted: true,
+              binds: { kind: 'port', node: 'old', port: 'flag' },
+              alsoBinds: [{ kind: 'port', node: 'keeper', port: 'flag' }],
+            },
+          ],
+        },
+      },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: { mode: true } },
+              source: { id: 'source', type: 'remote', values: {} },
+            },
+            links: { incoming, tapped },
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.rowLosses).toEqual([])
+    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(widget ? [] : ['tapped'])
+    expect(test.store.doc.graphs.parent!.links).toEqual(widget ? { incoming, tapped } : { incoming })
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'input', id: 'mode', promoted: true, binds: { kind: 'port', node: 'keeper', port: 'flag' } },
+    ])
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
+  it.each([false, true])('keeps a remapped widget-tap output and its caller delivery, net=%s', (net) => {
+    const old = schema('old', [{ ...input('flag', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }])
+    const target = schema('target', [output('flag', 'BOOLEAN')])
+    const sink = schema('sink', [input('flag', 'BOOLEAN')])
+    const wire = link('keep', 'instance', 'published', 'sink', 'flag')
+    const test = fixture(
+      [old, target, sink],
+      { old: 'old' },
+      [],
+      { boundary: { body: [{ kind: 'output', id: 'published', binds: { kind: 'widgetTap', node: 'old', tap: 'flag' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, sink: { id: 'sink', type: 'sink', values: {} } },
+            links: net ? {} : { keep: wire },
+            nets: net ? { keep: { id: 'keep', name: 'Kept', source: wire.from, sinks: [wire.to] } } : {},
+            reroutes: {},
+          },
+        },
+      },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.rowLosses).toEqual([])
+    expect(plan.callerLosses).toEqual([])
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'output', id: 'published', binds: { kind: 'port', node: 'n100', port: 'flag' } },
+    ])
+    test.undo()
+  })
+
+  it.each([false, true])('keeps separate dotted ordinary rows and their caller deliveries, net=%s', (net) => {
+    const old = schema('old', [output('value', 'BOOLEAN')])
+    const target = schema('target', [])
+    const sink = schema('sink', [input('value', 'BOOLEAN')])
+    const drop = link('drop', 'instance', 'result', 'sink1', 'value')
+    const keep = link('keep', 'instance', 'result.extra', 'sink2', 'value')
+    const test = fixture(
+      [old, target, sink],
+      { old: 'old', keeper: 'old' },
+      [],
+      {
+        boundary: {
+          body: [
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'old', port: 'value' } },
+            { kind: 'output', id: 'result.extra', binds: { kind: 'port', node: 'keeper', port: 'value' } },
+          ],
+        },
+      },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 3,
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {} },
+              sink1: { id: 'sink1', type: 'sink', values: {} },
+              sink2: { id: 'sink2', type: 'sink', values: {} },
+            },
+            links: net ? {} : { drop, keep },
+            nets: net
+              ? {
+                  drop: { id: 'drop', name: 'Drop', source: drop.from, sinks: [drop.to] },
+                  keep: { id: 'keep', name: 'Keep', source: keep.from, sinks: [keep.to] },
+                }
+              : {},
+            reroutes: {},
+          },
+        },
+      },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.callerLosses).toHaveLength(1)
+    expect(test.store.doc.graphs.parent!.links).toEqual(net ? {} : { keep })
+    expect(test.store.doc.graphs.parent!.nets).toEqual(net ? { keep: test.document.graphs.parent!.nets.keep } : {})
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
+  it.each(
+    (['input', 'output'] as const).flatMap((direction) =>
+      (['value', 'direct', 'net', ...(direction === 'input' ? ['tap' as const] : [])] as const).map((delivery) => ({
+        direction,
+        delivery,
+      })),
+    ),
+  )('counts a removed ordinary $direction row once and removes its $delivery caller delivery with Undo', ({ direction, delivery }) => {
+    const old = schema('old', [
+      direction === 'input'
+        ? { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
+        : output('mode', 'BOOLEAN'),
+    ])
+    const target = schema(
+      'target',
+      direction === 'input'
+        ? [
+            {
+              kind: 'choice',
+              id: 'variant',
+              required: true,
+              shared: [],
+              leader: '"active"',
+              options: [{ key: 'active', rows: [input('image', 'IMAGE')] }],
+            },
+          ]
+        : [],
+    )
+    const remote = schema('remote', [input('flag', 'BOOLEAN'), output('flag', 'BOOLEAN')])
+    const from =
+      delivery === 'tap'
+        ? { node: 'instance', tap: 'mode' }
+        : { node: direction === 'input' ? 'source' : 'instance', port: direction === 'input' ? 'flag' : 'mode' }
+    const to = {
+      node: direction === 'input' && delivery !== 'tap' ? 'instance' : 'source',
+      port: direction === 'input' && delivery !== 'tap' ? 'mode' : 'flag',
+    }
+    const test = fixture(
+      [old, target, remote],
+      { old: 'old' },
+      [],
+      { boundary: { body: [{ kind: direction, id: 'mode', displayName: 'Mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: { mode: true } },
+              source: { id: 'source', type: 'remote', values: {} },
+            },
+            links: delivery === 'direct' || delivery === 'tap' ? { wire: { id: 'wire', from, to } } : {},
+            nets: delivery === 'net' ? { wire: { id: 'wire', name: 'Flag', source: from, sinks: [to] } } : {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toEqual([])
+    expect(plan.rowLosses).toEqual([{ side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'mode', label: 'Mode' }])
+    expect(plan.callerLosses).toHaveLength(delivery === 'value' ? 0 : 1)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+    expect(test.store.doc.graphs.parent!.nodes.instance!.values).toEqual({ mode: true })
+    expect(test.store.doc.graphs.parent!.links).toEqual({})
+    expect(test.store.doc.graphs.parent!.nets).toEqual(
+      delivery === 'net' && direction === 'input' ? { wire: { id: 'wire', name: 'Flag', source: from, sinks: [] } } : {},
+    )
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
   it.each(['input', 'output'] as const)('removes incompatible exposed %s rows and every caller wire in one undo', (direction) => {
     const group: BodyRow = {
       kind: 'group',
@@ -720,7 +935,7 @@ describe('replace a node or selection', () => {
   })
 
   it.each(['tuple', 'record', 'concrete'] as const)(
-    'refuses incompatible projected %s inputs without leaving dangling caller wires',
+    'removes incompatible projected %s inputs and their caller wires with one Undo',
     (kind) => {
       const image = { kind: 'concrete', name: 'IMAGE' } as const
       const mask = { kind: 'concrete', name: 'MASK' } as const
@@ -781,9 +996,16 @@ describe('replace a node or selection', () => {
         (type) => [old, target, source].find((item) => item.type === type),
         test.document,
       )
-      expect(plan.losses).toHaveLength(1)
-      expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-      expect(test.store.doc).toEqual(test.document)
+      expect(plan.losses).toHaveLength(0)
+      expect(plan.rowLosses).toEqual([{ side: 'inputs', itemId: 'incoming', label: 'incoming' }])
+      expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(['incoming'])
+      const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)
+      expect(invocation).toBeDefined()
+      expect(test.store.dispatch(invocation!).ok).toBe(true)
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+      expect(test.store.doc.graphs.parent!.links).toEqual({})
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
     },
   )
 
@@ -1000,7 +1222,8 @@ describe('replace a node or selection', () => {
         occurrence ? { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true } : undefined,
       )
       const plan = test.replace(['old'], target)
-      expect(plan.losses).toHaveLength(incompatible ? 1 : 0)
+      expect(plan.losses).toHaveLength(0)
+      expect(plan.rowLosses).toEqual(incompatible ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
       expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
         { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'mode' } },
         ...(incompatible ? [] : [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'variant.value' } }]),

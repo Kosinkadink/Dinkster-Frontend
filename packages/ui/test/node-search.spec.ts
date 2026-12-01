@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('replacement search names lost wires and shortens long loss lists', async ({ page }) => {
+test('replacement search names lost wires and shortens long loss lists', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-replace')
@@ -28,8 +28,10 @@ test('replacement search names lost wires and shortens long loss lists', async (
   await input.fill('Mask Image Rows')
   await expect(search.getByRole('option')).toHaveText('Mask Image Rowsloses 2 wires and 1 subgraph rowdev / image')
   await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
-    'Loses', 'image from Load Image', 'image to Save Image', 'images on Blur stack',
+    'Loses', 'image 1 from Load Image, 2 wires', 'images on Blur stack',
   ])
+  await search.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('merged-loss-gallery-dark.png') })
   await input.press('Enter')
   await expect(page.getByRole('status').filter({ hasText: '2 wires and 1 subgraph row removed' })).toBeVisible()
   await page.getByRole('button', { name: 'Undo', exact: true }).click()

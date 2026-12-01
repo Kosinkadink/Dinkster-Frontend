@@ -1482,6 +1482,7 @@
   "palette.replace.rowLossCount": "loses {rows, plural, one {# subgraph row} other {# subgraph rows}}",
   "palette.replace.mixedLossCount": "loses {count, plural, one {# wire} other {# wires}} and {rows, plural, one {# subgraph row} other {# subgraph rows}}",
   "palette.replace.more": "and {count} more",
+  "palette.replace.wireCount": "{count, plural, one {# wire} other {# wires}}",
   "palette.replace.incoming": "{slot} from {node}",
   "palette.replace.outgoing": "{slot} to {node}",
   "palette.replace.removed": "{count, plural, one {# wire removed} other {# wires removed}}",

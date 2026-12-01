@@ -126,7 +126,7 @@ export function productSearchTypeOptions(types: Iterable<string>, nameOf: (type:
 
 /** Inputs put the wire pin before the type word; outputs put it after. */
 export function ProductSearchTypeLabel(props: {
-  label: string
+  label: string | JSX.Element
   direction: 'takes' | 'gives'
   color?: string | undefined
   shape?: 'circle' | 'diamond' | undefined
@@ -741,12 +741,22 @@ export function ProductSearchNodePreview(props: {
     }[]
     readonly rows?: readonly string[]
     readonly moreLabel: (count: number) => string
+    readonly wireCountLabel: (count: number) => string
   }
 }) {
-  const lines = () => [
-    ...(props.losses?.wires ?? []).map((wire) => ({ kind: 'wire' as const, wire })),
-    ...(props.losses?.rows ?? []).map((label) => ({ kind: 'row' as const, label })),
-  ]
+  const lines = () => {
+    const wires = new Map<string, { wire: NonNullable<typeof props.losses>['wires'][number]; count: number }>()
+    for (const wire of props.losses?.wires ?? []) {
+      const key = JSON.stringify([wire.label, wire.color, wire.shape ?? 'circle'])
+      const line = wires.get(key)
+      if (line === undefined) wires.set(key, { wire, count: 1 })
+      else line.count++
+    }
+    return [
+      ...[...wires.values()].map(({ wire, count }) => ({ kind: 'wire' as const, wire, count })),
+      ...(props.losses?.rows ?? []).map((label) => ({ kind: 'row' as const, label })),
+    ]
+  }
   return (
     <div class="dinkster-search-node">
       <Show when={props.drawing}>
@@ -769,7 +779,8 @@ export function ProductSearchNodePreview(props: {
           <p class="dinkster-search-node-loss-heading">{losses().label}</p>
           <For each={lines().length > 4 ? lines().slice(0, 3) : lines()}>
             {(line) => <p class="dinkster-search-node-loss-wire" data-kind={line.kind}>{line.kind === 'row' ? line.label : <ProductSearchTypeLabel
-              label={line.wire.label} direction="takes" color={line.wire.color} shape={line.wire.shape} />}</p>}
+              label={<>{line.wire.label}<Show when={line.count > 1}><span class="dinkster-search-node-loss-count">{', '}{losses().wireCountLabel(line.count)}</span></Show></>}
+              direction="takes" color={line.wire.color} shape={line.wire.shape} />}</p>}
           </For>
           <Show when={lines().length > 4}>
             <p class="dinkster-search-node-loss-more">{losses().moreLabel(lines().length - 3)}</p>

@@ -191,7 +191,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
     { schema: node('Mask Image', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask to one picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }] },
     { schema: node('Invert Image', [['image', 'IMAGE']], [['image', 'IMAGE']], 'Flips every colour of the picture.'), rows: [], losses: [{ label: 'detail from Load Detail', type: 'IMAGE' }, { label: 'mask from Load Image', type: 'MASK' }] },
     { schema: node('Blend Image Rows', [['image', 'IMAGE'], ['detail', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Mixes pictures without an exposed image group.'), rows: ['images on Blur stack'], losses: [] },
-    { schema: node('Mask Image Rows', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask without an exposed image group.'), rows: ['images on Blur stack'], losses: [{ label: 'image from Load Image', type: 'IMAGE' }, { label: 'image to Save Image', type: 'IMAGE' }] },
+    { schema: node('Mask Image Rows', [['image', 'IMAGE'], ['mask', 'MASK']], [['image', 'IMAGE']], 'Applies a mask without an exposed image group.'), rows: ['images on Blur stack'], losses: [{ label: 'image 1 from Load Image', type: 'IMAGE' }, { label: 'image 1 from Load Image', type: 'IMAGE' }] },
     { schema: node('Latent Passthrough', [['latent', 'LATENT']], [['latent', 'LATENT']], 'Passes a latent without decoding it.'), losses: [
       { label: 'image from Load Image', type: 'IMAGE' }, { label: 'detail from Load Detail', type: 'IMAGE' },
       { label: 'mask from Load Image', type: 'MASK' }, { label: 'image to Save Image', type: 'IMAGE' }, { label: 'image to Preview Image', type: 'IMAGE' },
@@ -270,7 +270,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         hints={[{ keys: ['Up', 'Down'], label: 'move' }, { keys: ['Enter'], label: 'replace' }, { keys: ['Esc'], label: 'close' }]}
         preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
           title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
-          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), rows: item().rows, moreLabel: (count) => `and ${count} more` }}
+          losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), rows: item().rows, moreLabel: (count) => `and ${count} more`, wireCountLabel: (count) => `${count} wires` }}
           drawing={<NodeDrawing schema={item().schema} registry={props.registry} />} />}</Show>}
         previewPlace="floating" />
     </Show>

@@ -439,6 +439,7 @@ export function NodePalette(props: {
             {...(props.replacement === undefined ? {} : { losses: {
               label: message('palette.replace.loses'), ...props.replacement.losses(entry()),
               moreLabel: (count: number) => message('palette.replace.more', { count }),
+              wireCountLabel: (count: number) => message('palette.replace.wireCount', { count }),
             } })}
             {...(entry().description === undefined ? {} : { description: entry().description! })}
             place={[searchPlace(entry().category), entry().pack].filter(Boolean).join(' - ')}

@@ -1500,6 +1500,7 @@
   "palette.replace.rowLossCount": "丢失 {rows} 个子图行",
   "palette.replace.mixedLossCount": "丢失 {count} 条连线和 {rows} 个子图行",
   "palette.replace.more": "还有 {count} 条",
+  "palette.replace.wireCount": "{count} 条连线",
   "palette.replace.incoming": "{slot} 来自 {node}",
   "palette.replace.outgoing": "{slot} 连接到 {node}",
   "palette.replace.removed": "已移除 {count} 条连线",
