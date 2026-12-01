@@ -25,16 +25,14 @@ describe('shared audio transport lifecycle', () => {
   it.each([false, true].flatMap((appView) => [false, true].map((bounded) => ({ appView, bounded }))))(
     'keeps decode failures inside the preview (App: $appView, bounded: $bounded)', async ({ appView, bounded }) => {
       dispose()
-      const failure = vi.fn()
       const media = { kind: 'audio' as const, src: 'blob:legacy', ...(bounded ? { audio: { identity: 'audio', meta: {}, load } } : {}) }
       const source = { key: 'audio', load: async () => media }
       dispose = render(() => appView
-        ? <AppPreviewSurface ariaLabelledBy="audio-title" surface={{ source, preview: media }} loader={{ markUnavailable: failure } as unknown as PreviewLoader} />
+        ? <AppPreviewSurface ariaLabelledBy="audio-title" surface={{ source, preview: media }} loader={{} as PreviewLoader} />
         : <NodeMediaOverlay media={media} rect={{ x: 0, y: 0, width: 500, height: 300 }} scale={1}
-          canvas={document.createElement('canvas')} onMediaError={failure} />, root)
+          canvas={document.createElement('canvas')} />, root)
       await next()
       root.querySelector('audio')!.dispatchEvent(new Event('error'))
-      expect(failure).not.toHaveBeenCalled()
       expect(root.querySelector('.audio-waveform')?.textContent).toContain('This browser cannot play this sound')
       expect(root.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')!.disabled).toBe(true)
     },

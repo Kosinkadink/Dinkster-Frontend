@@ -112,10 +112,6 @@ export function AppPreviewSurface(props: {
     props.surface.source?.key
     setVideoDims(undefined)
   })
-  const mediaError = (): void => {
-    const source = props.surface.source
-    if (source !== undefined) props.loader.markUnavailable?.(source)
-  }
 
   return (
     <div
@@ -135,7 +131,7 @@ export function AppPreviewSurface(props: {
           <>
             <Show when={preview().src !== undefined && preview().kind === 'video'}>
               <VideoPreview media={preview()} appView preferences={props.videoPreferences}
-                onPreferences={props.onVideoPreferences} onMediaError={mediaError} onDimensions={setVideoDims} />
+                onPreferences={props.onVideoPreferences} onDimensions={setVideoDims} />
             </Show>
             <Show when={preview().src !== undefined && preview().kind === 'audio'}>
               <AudioTransport media={preview()} />
