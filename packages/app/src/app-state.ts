@@ -4835,6 +4835,7 @@ export class AppState {
         this.markTabDirty(id)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
+        if (this.registryForTab(tab)?.unreadableNodes?.size) this.reportUnresolvedTypes(tab)
       })
       this.persistWatchers.set(id, { tab, unsubscribe: () => { stopDocument(); stopNoticeEdits() } })
       this.refreshWorkflowAssets(tab)
@@ -5215,7 +5216,13 @@ export class AppState {
         registry.subscribe(() => {
           const beforeRegistry = previousRegistry
           previousRegistry = registry.get()
-          this.replaceProblems(schemaProblemsOwner, (registry.get()?.diagnostics ?? []).map((problem) => ({
+          for (const problem of registry.get()?.diagnostics ?? []) {
+            if (problem.data?.['nodeType'] !== undefined) console.warn(problem.message)
+          }
+          // A catalog entry is not a workflow problem. Unavailable nodes used
+          // by a document are reported by reportUnresolvedTypes instead.
+          this.replaceProblems(schemaProblemsOwner, (registry.get()?.diagnostics ?? []).filter((problem) =>
+            problem.data?.['nodeType'] === undefined).map((problem) => ({
             ...problem, message: `[${label}] ${problem.message}`,
           })))
           for (const tab of this.tabs.get()) {
@@ -6643,7 +6650,15 @@ export class AppState {
     const registry = this.registryForTab(tab)
     if (!registry) return
     const missing = new Map<string, number>()
+    const unreadable: Diagnostic[] = []
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
+      const message = this.unreadableNodeMessage(registry, node.type)
+      if (message !== undefined) {
+        unreadable.push(diag('error', 'schema', 'schema.unreadableNode', message, {
+          refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeType: node.type },
+        }))
+        continue
+      }
       if (
         node.type.startsWith('#') ||
         (node.virtual === true && this.virtualNodeSchema(node.type)?.virtual === true) ||
@@ -6657,8 +6672,11 @@ export class AppState {
     }
     const backend = this.backendForTab(tab)
     batch(() => {
-      this.problems.update((problems) => problems.filter((entry) =>
-        entry.owner !== tab.id || entry.origin !== 'schema' || entry.code !== 'schema.unresolvedType'))
+      this.problems.update((problems) => [
+        ...problems.filter((entry) => entry.owner !== tab.id || entry.origin !== 'schema' ||
+          !['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code)),
+        ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
+      ])
       this.reportProblems(tab.id,
         [...missing].map(([type, count]) =>
           diag(
@@ -6670,6 +6688,13 @@ export class AppState {
         ),
       )
     })
+  }
+
+  private unreadableNodeMessage(registry: SchemaRegistry, type: string): string | undefined {
+    const node = registry.unreadableNodes?.get(type)
+    if (node === undefined) return undefined
+    const pack = node.pack === undefined ? undefined : registry.packs?.get(node.pack)?.displayName
+    return t('problems.unreadableNode') + (pack && pack !== node.pack ? ` ${t('problems.unreadableNodePack', { pack })}` : '')
   }
 
   /**
@@ -7140,13 +7165,18 @@ export class AppState {
 
   /**
    * Replace ALL of one owner's Problems entries with its current snapshot;
-   * every other owner's entries are untouched.
+   * every other owner's entries are untouched. Unreadable declarations remain
+   * document problems even when a partial run omits those nodes.
    */
   replaceProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
+    const tab = this.tabs.get().find((tab) => tab.id === owner)
+    const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
-      ...diags.map((d): OwnedDiagnostic => ({ ...d, owner })),
+      ...diags.filter((d) => d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType'])))
+        .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
+    if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
   }
 
   /** Drop an owner's Problems entries (tab close/replace). */
@@ -9406,7 +9436,7 @@ export class AppState {
     const drift = environmentDrift(stamp, {
       resolve: reg.resolve,
       ...(reg.packs !== undefined ? { packs: reg.packs } : {}),
-    })
+    }).filter((entry) => entry.code !== 'env.node-missing' || !reg.unreadableNodes?.has(String(entry.data?.['nodeType'])))
     batch(() => {
       this.problems.update((problems) => problems.filter((entry) =>
         entry.owner !== tab.id || entry.origin !== 'environment' ||

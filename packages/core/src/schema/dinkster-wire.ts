@@ -1658,7 +1658,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
@@ -1713,6 +1713,10 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     diags,
     wireType(entry['type'], `${where}.type`),
   )
+  const seed = wireBoolean(entry['seed'], `${where}.seed`, false)
+  if (seed && (decoded.type.kind !== 'concrete' || decoded.type.name !== 'INT')) {
+    throw new Error(`${where}.seed requires a concrete INT input`)
+  }
   const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
   if (secret) {
     if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
@@ -1753,6 +1757,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(!sent ? { sent: false as const } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(lazy ? { lazy: true } : {}),
+    ...(seed ? { seed: true as const } : {}),
     ...(onEdit.length > 0 ? { onEdit } : {}),
     ...(entry['readOnly'] !== undefined ? { readOnly: wireFormulated<boolean>(entry['readOnly'], `${where}.readOnly`, 'boolean') } : {}),
     ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
@@ -2658,6 +2663,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: unsupported schema wire version ${String(wire.schemaVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
@@ -2669,15 +2675,18 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: schema wire version ${String(wire.schemaVersion)} does not match payload version ${String(wireVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
       }
       const { schema, diagnostics: d } = parseDinksterSchema(type, wire)
-      diagnostics.push(...d)
+      diagnostics.push(...d.map((diagnostic) => ({ ...diagnostic, data: { ...diagnostic.data, nodeType: type } })))
       if (schema) schemas.set(type, schema)
     } catch (e) {
-      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`))
+      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`, {
+        data: { nodeType: type },
+      }))
     }
   }
   return { schemas, diagnostics }
