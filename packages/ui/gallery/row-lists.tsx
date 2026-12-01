@@ -410,8 +410,9 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         },
         side: {
           facts: [
-            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
             defaultLink,
+            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
+            { key: 'detail', value: 'drawing / painterly' },
           ],
           help: PRESET_HELP,
         },
@@ -695,7 +696,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const listBottom = current.listPlace === 'below' ? fieldHeight + (current.listMaxHeight ?? listSize()) : fieldHeight
     // The side part's top is measured from the top of the row and list together.
     const columnTop = current.listPlace === 'above' ? -(current.listMaxHeight ?? listSize()) : 0
-    const sideBottom = columnTop + current.sideTop + (current.sideMaxHeight ?? sideSize().height)
+    const sideBottom = columnTop + current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height)
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + Math.max(listBottom, sideBottom) + MARGIN)}px`
   })
   const list = () => example().list

@@ -558,7 +558,7 @@ export function RowEditingExample(props: {
   const side = createMemo(() => {
     const target = openRow()
     if (!target) return undefined
-    const { row, help, facts } = target
+    const { node, row, help, numeric, facts } = target
     const looks =
       props.example.representation === undefined
         ? undefined
@@ -606,7 +606,8 @@ export function RowEditingExample(props: {
     return (
       <CanvasSidePart
         {...representation}
-        {...(props.example.textLines ? { result: '3 lines' } : {})}
+        {...(props.example.textLines ? { result: '3 lines' }
+          : numeric ? { result: `= ${formatWidgetValue(node.node.values[row.valueKey], row.spec)}` } : {})}
         {...(row.controllerMode !== undefined
           ? {
               children: (
@@ -677,7 +678,7 @@ export function RowEditingExample(props: {
     const zoom = Math.max(1, props.example.scale)
     const sideBottom = Math.max(
       current.screen.height,
-      (current.sideTop + (current.sideMaxHeight ?? sideSize().height)) * zoom,
+      (current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height)) * zoom,
     )
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + sideBottom + MARGIN) + (props.example.listRoom ?? 0)}px`
   })
