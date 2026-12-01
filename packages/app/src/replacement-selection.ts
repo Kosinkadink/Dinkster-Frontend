@@ -564,7 +564,7 @@ export function replacementSlotMappings(
         const pin = targetPins.get(`${item.direction}:${item.target}`)?.target
         for (const wire of item.wires.filter((wire) => wire.boundary === true)) {
           const original = boundaryTypes?.find((candidate) => candidate.id === wire.id)
-          const previousType = item.direction === 'input' ? original?.fromType : original?.toType
+          const previousType = original?.fromType
           if (previousType === undefined) continue
           const from = item.direction === 'input' ? previousType : type
           const to =

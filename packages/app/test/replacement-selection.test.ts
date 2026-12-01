@@ -728,60 +728,78 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
-  it.each([false, true])('keeps caller-dependent exposed outputs in their own type context, occurrence=%s', (occurrence) => {
-    const body: BodyRow[] = [
-      { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
-      {
-        kind: 'choice',
-        id: 'variant',
-        required: true,
-        shared: [],
-        leader: '"mask" if mode else "image"',
-        options: [
-          { key: 'image', rows: [output('value', 'IMAGE')] },
-          { key: 'mask', rows: [output('value', 'MASK')] },
-        ],
-      },
-    ]
-    const old = schema('old', body)
-    const target = schema('target', body)
-    const test = fixture(
-      [old, target],
-      { old: 'old' },
-      [],
-      {
-        boundary: {
-          body: [
-            { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } },
-            { kind: 'output', id: 'value', binds: { kind: 'port', node: 'old', port: 'variant.value' } },
+  it.each([false, true].flatMap((occurrence) => [false, true].map((incompatible) => ({ occurrence, incompatible }))))(
+    'checks caller-dependent exposed outputs in their own type context, occurrence=$occurrence, incompatible=$incompatible',
+    ({ occurrence, incompatible }) => {
+      const body: BodyRow[] = [
+        { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+        {
+          kind: 'choice',
+          id: 'variant',
+          required: true,
+          shared: [],
+          leader: '"mask" if mode else "image"',
+          options: [
+            { key: 'image', rows: [output('value', 'IMAGE')] },
+            { key: 'mask', rows: [output('value', 'MASK')] },
           ],
         },
-      },
-      {
-        root: 'parent',
-        graphs: {
-          parent: {
-            id: 'parent',
-            name: 'Caller',
-            nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
-            links: {},
-            nets: {},
-            reroutes: {},
+      ]
+      const old = schema('old', body)
+      const target = schema(
+        'target',
+        incompatible
+          ? [
+              body[0]!,
+              {
+                kind: 'choice',
+                id: 'variant',
+                required: true,
+                shared: [],
+                leader: '"mask"',
+                options: [{ key: 'mask', rows: [output('value', 'IMAGE')] }],
+              },
+            ]
+          : body,
+      )
+      const test = fixture(
+        [old, target],
+        { old: 'old' },
+        [],
+        {
+          boundary: {
+            body: [
+              { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } },
+              { kind: 'output', id: 'value', binds: { kind: 'port', node: 'old', port: 'variant.value' } },
+            ],
           },
         },
-      },
-      occurrence ? { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true } : undefined,
-    )
-    const plan = test.replace(['old'], target)
-    expect(plan.losses).toEqual([])
-    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
-      { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'mode' } },
-      { kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'variant.value' } },
-    ])
-    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
-    test.undo()
-  })
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
+              links: {},
+              nets: {},
+              reroutes: {},
+            },
+          },
+        },
+        occurrence ? { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true } : undefined,
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.losses).toHaveLength(incompatible ? 1 : 0)
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+        { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'mode' } },
+        ...(incompatible ? [] : [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'variant.value' } }]),
+      ])
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      test.undo()
+    },
+  )
 
   it.each(['local', 'definition', 'nested'].flatMap((delivery) => [false, true].map((callerMode) => ({ delivery, callerMode }))))(
     'uses prospective caller values rather than replacement defaults, $delivery, mode=$callerMode',
