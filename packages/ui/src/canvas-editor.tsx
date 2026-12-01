@@ -12,6 +12,7 @@ import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from 
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
+import { useFieldFocus } from './field-focus.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -48,6 +49,7 @@ export function CanvasEditorPicture(props: {
   resizeLabel?: string
   children?: JSX.Element
 }) {
+  useFieldFocus()
   return (
     <div class="dinkster-canvas-editor-picture" ref={(element) => props.ref?.(element)}>
       {props.children}
@@ -742,6 +744,7 @@ export function CanvasCurvePlot(props: {
   onAdd?: (point: CanvasCurvePoint) => void
   onDelete?: (index: number) => void
 }) {
+  useFieldFocus()
   const id = createUniqueId()
   const [pointerFocus, setPointerFocus] = createSignal(false)
   // The plot and its strips sit at one margin on every side; the border sits

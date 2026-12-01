@@ -18,6 +18,7 @@ import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?
 import lightWordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-light.svg?url'
 import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { useFieldFocus } from './field-focus.js'
 
 export function ProductBrandMark() {
   return <img class="dinkster-brand-mark" src={symbolUrl} alt="" />
@@ -358,6 +359,7 @@ export function ProductShell(props: {
   contentDensity?: 'app' | 'site' | undefined
   children: JSX.Element
 }) {
+  useFieldFocus()
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
   const navigationId = createUniqueId()
@@ -574,6 +576,7 @@ export function ProductListRow(props: {
   testId?: string
   dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
 }) {
+  useFieldFocus()
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>

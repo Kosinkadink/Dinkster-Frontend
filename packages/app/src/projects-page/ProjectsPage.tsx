@@ -34,7 +34,6 @@ import {
   ProductBrandMark,
   ProductButton,
   ProductConfirmationDialog,
-  ProductDialog,
   ProductErrorBanner,
   ProductField,
   ProductIcon,
@@ -76,6 +75,7 @@ import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
 import { InstallationsView } from './InstallationsPage.js'
+import { RenameDialog } from './RenameDialog.js'
 import { failureMessage } from '../request-failure.js'
 import { templateCollectionSource, type TemplateCollectionRef } from '../collections.js'
 import { RemoteTemplateCatalog } from '../template-catalog.js'
@@ -522,7 +522,6 @@ export function ProjectsView(props: {
   }
   const painted = () => page.value() !== undefined
   const projectHeading = createUniqueId()
-  const renameForm = createUniqueId()
   const folderChooser = createFolderChooser()
   void rereadPage()
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
@@ -627,7 +626,6 @@ export function ProjectsView(props: {
   const [dialog, setDialog] = createSignal<'rename' | 'delete'>()
   const [dialogError, setDialogError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
-  const [newName, setNewName] = createSignal('')
   const [logProject, setLogProject] = createSignal<string>()
   const closeDialog = () => {
     setDialog(undefined)
@@ -646,11 +644,6 @@ export function ProjectsView(props: {
       setBusy(false)
     }
   }
-  const rename = (project: LibraryProject) =>
-    act(async () => {
-      const renamed = await props.source.renameProject(project, newName().trim())
-      await setProjects((list) => list?.map((entry) => (entry.id === renamed.id ? renamed : entry)))
-    })
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
   const selectInstallation = async (project: LibraryProject, root: string) => {
@@ -787,7 +780,6 @@ export function ProjectsView(props: {
                       {
                         label: message('projects.menu.rename'),
                         onSelect: () => {
-                          setNewName(project().name)
                           setDialog('rename')
                         },
                       },
@@ -981,31 +973,11 @@ export function ProjectsView(props: {
         </div>
       </ProductPageLoad>
         <Show when={dialog() === 'rename'}>
-          <ProductDialog title={message('projects.rename.title')} onDismiss={closeDialog} pending={busy()}
-            action={<ProductButton type="submit" form={renameForm} fill="solid" disabled={newName().trim() === '' || busy()}>{message('projects.rename.save')}</ProductButton>}>
-            <form
-              id={renameForm}
-              class="dinkster-stack"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (newName().trim() !== '') void rename(project())
-              }}
-            >
-              <ProductField
-                label={message('projects.new.name')}
-                {...(dialogError() === undefined ? {} : { error: dialogError()! })}
-              >
-                {(attributes) => (
-                  <ProductTextInput
-                    {...attributes}
-                    value={newName()}
-                    autofocus
-                    onInput={(event) => setNewName(event.currentTarget.value)}
-                  />
-                )}
-              </ProductField>
-            </form>
-          </ProductDialog>
+          <RenameDialog title={message('projects.rename.title')} name={project().name} onDismiss={closeDialog}
+            onSave={async (name) => {
+              const renamed = await props.source.renameProject(project(), name)
+              await setProjects((list) => list?.map((entry) => (entry.id === renamed.id ? renamed : entry)))
+            }} />
         </Show>
         <Show when={dialog() === 'delete'}>
           <ProductConfirmationDialog

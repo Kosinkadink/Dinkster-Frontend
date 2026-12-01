@@ -89,7 +89,7 @@ export function CanvasViewControls(props: {
   const lensNamed = () => props.activeLens.id !== 'standard'
   return (
     <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
-      <div class="canvas-view-control">
+      <Show when={!props.disabled}><div class="canvas-view-control">
         <ProductButton variant="ghost"
           ref={viewTrigger}
           type="button"
@@ -99,7 +99,6 @@ export function CanvasViewControls(props: {
           aria-label={message('canvas.viewControls.view.label', { view: viewLabel() })}
           aria-haspopup="menu"
           aria-expanded={props.viewMenuOpen}
-          disabled={props.disabled}
           onClick={props.onToggleViewMenu}
         ><Icon icon={appActive() ? AppWindow : Workflow} /></ProductButton>
         <Show when={props.viewMenuOpen}>
@@ -132,7 +131,7 @@ export function CanvasViewControls(props: {
           </div>
         </Show>
       </div>
-      <span class="canvas-chrome-divider" aria-hidden="true" />
+      <span class="canvas-chrome-divider" aria-hidden="true" /></Show>
       <div class="canvas-view-control">
         <ProductButton variant="ghost"
           type="button"

@@ -1,4 +1,4 @@
-import type { CommandInvocation, WidgetSpec } from '@dinkster/core'
+import type { CommandInvocation } from '@dinkster/core'
 import { isComboValue } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -11,7 +11,7 @@ import { clampComboHighlight, comboMenuEntries, comboRenderWindow, scrollComboHi
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
-import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
+import { ProductActionFooter, ProductField } from '../ProductForm.js'
 import { ProductButton, ProductTextArea, ProductTextInput } from '../ProductControls.js'
 import { withMaterializeFrames, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 
@@ -22,21 +22,12 @@ interface RemoteSource {
 }
 type RemoteState =
   | { readonly state: 'loading'; readonly source: RemoteSource }
-  | { readonly state: 'ready' | 'stale'; readonly source: RemoteSource; readonly options: readonly ComboOption[]; readonly message?: string }
+  | { readonly state: 'ready' | 'stale'; readonly source: RemoteSource; readonly options: readonly ComboOption[]; readonly refreshing: boolean; readonly message?: string }
   | { readonly state: 'unavailable'; readonly source: RemoteSource; readonly message: string }
 
-export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
+export function createRemoteCombo(props: WidgetEditorImplementationProps, multi = false, draftGeneration = () => 0) {
   const ed = props.editor.ed
   const spec = ed.spec!
-  const message = useAppMessage()
-  const [query, setQuery] = createSignal('')
-  const [index, setIndex] = createSignal(0)
-  const [folder, setFolder] = createSignal<readonly string[]>([])
-  const [values, setValues] = createSignal<string[]>(multi && Array.isArray(ed.initial) && ed.initial.every((value) => typeof value === 'string') ? [...ed.initial] : [])
-  let draftGeneration = 0
-  const mutateValues = (update: (current: string[]) => string[]) => { draftGeneration += 1; setValues(update) }
-  let highlightSource: ComboHighlightSource = 'programmatic'
-  let root: HTMLDivElement | undefined
   let live = true
   let requestToken = 0
   let requestAbort: AbortController | undefined
@@ -44,7 +35,7 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
   const tick = spec.remote === undefined ? undefined : props.editor.app.backendsTick
   const [backendTick, setBackendTick] = createSignal(tick?.get() ?? 0)
   const unsubscribe = tick?.subscribe(setBackendTick)
-  onCleanup(() => { live = false; requestAbort?.abort(); unsubscribe?.(); props.editor.bindClickAway?.(undefined) })
+  onCleanup(() => { live = false; requestAbort?.abort(); unsubscribe?.() })
 
   const remote = (): RemoteState | undefined => {
     backendTick()
@@ -52,13 +43,6 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
     if (!state || !spec.remote) return undefined
     const client = props.editor.app.backendForTab(ed.tab).scopedClient
     return state.source.client === client && state.source.route === spec.remote.route && state.source.authority === client.remoteChoiceAuthority() ? state : undefined
-  }
-  // Before the engine's real table arrives, the engine's state is the reason no choices came back.
-  const remoteStatus = (): string | undefined => {
-    const state = remote()?.state
-    if (state === 'stale') return 'remote options stale'
-    if (state !== 'loading' && state !== 'unavailable') return undefined
-    return props.editor.app.engineOffReason(ed.tab, message) ?? (state === 'loading' ? 'loading remote options...' : 'remote options unavailable')
   }
   const availableOptions = (): readonly ComboOption[] => {
     const state = remote()
@@ -84,19 +68,20 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
     } : undefined
     const expected = target ? ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId] : undefined
     const generation = target ? props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId) : undefined
-    const expectedDraft = multi && control !== undefined ? draftGeneration : undefined
+    const expectedDraft = multi && control !== undefined ? draftGeneration() : undefined
     const client = plan?.backend.scopedClient ?? props.editor.app.backendForTab(ed.tab).scopedClient
     const source = { client, route: sourceSpec.route, authority: client.remoteChoiceAuthority() }
     if (!refresh || (previous?.state !== 'ready' && previous?.state !== 'stale')) setRemoteState({ state: 'loading', source })
+    else setRemoteState({ ...previous, refreshing: true })
     client.remoteChoices(sourceSpec.route, { refresh, signal: abort.signal, ...(sourceSpec.timeoutMs === undefined ? {} : { timeoutMs: sourceSpec.timeoutMs }), ...(sourceSpec.maxRetries === undefined ? {} : { maxRetries: sourceSpec.maxRetries }), ...(sourceSpec.refreshMs === undefined ? {} : { refreshMs: sourceSpec.refreshMs }) })
       .then((result) => {
         if (!live || token !== requestToken || client.remoteChoiceAuthority() !== source.authority) return
         const options = result.map((value) => ({ value, label: value }))
-        setRemoteState({ state: 'ready', source, options })
+        setRemoteState({ state: 'ready', source, options, refreshing: false })
         if (control !== undefined && target && result.length > 0) {
           const current = ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId]
           const currentGeneration = props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId)
-          if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration)) {
+          if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration())) {
             const selected = control === 'first' ? result[0]! : result[result.length - 1]!
             props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi)
           }
@@ -105,10 +90,41 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
       .catch((error: unknown) => {
         if (!live || token !== requestToken) return
         const detail = failureMessage(error, 'Choices could not be loaded.')
-        setRemoteState(previous?.state === 'ready' || previous?.state === 'stale' ? { state: 'stale', source, options: previous.options, message: detail } : { state: 'unavailable', source, message: detail })
+        setRemoteState(previous?.state === 'ready' || previous?.state === 'stale' ? { state: 'stale', source, options: previous.options, refreshing: false, message: detail } : { state: 'unavailable', source, message: detail })
       })
   }
   if (spec.remote) load()
+  return { remote, availableOptions, load }
+}
+
+export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
+  const ed = props.editor.ed
+  const spec = ed.spec!
+  const message = useAppMessage()
+  const [query, setQuery] = createSignal('')
+  const [index, setIndex] = createSignal(0)
+  const [folder, setFolder] = createSignal<readonly string[]>([])
+  const [values, setValues] = createSignal<string[]>(multi && Array.isArray(ed.initial) && ed.initial.every((value) => typeof value === 'string') ? [...ed.initial] : [])
+  let draftGeneration = 0
+  const mutateValues = (update: (current: string[]) => string[]) => { draftGeneration += 1; setValues(update) }
+  let highlightSource: ComboHighlightSource = 'programmatic'
+  let root: HTMLDivElement | undefined
+  onCleanup(() => props.editor.bindClickAway?.(undefined))
+  const { remote, availableOptions, load } = createRemoteCombo(props, multi, () => draftGeneration)
+  const remoteStatus = (): string | undefined => {
+    const state = remote()
+    if (state && 'refreshing' in state && state.refreshing) return message('choiceList.refreshing')
+    if (state?.state === 'loading' || state?.state === 'unavailable') {
+      const reason = props.editor.app.engineOffReason(ed.tab, message)
+      if (reason !== undefined) return reason
+    }
+    switch (remote()?.state) {
+      case 'loading': return message('choiceList.loading')
+      case 'stale': return message('choiceList.refreshFailed')
+      case 'unavailable': return message('choiceList.loadFailed')
+      default: return undefined
+    }
+  }
 
   const entries = createMemo(() => comboMenuEntries(availableOptions(), folder(), query()))
   const window = createMemo<ComboRenderWindow, undefined>((previous) => {
@@ -181,8 +197,14 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
     } as CommandInvocation))
   }
 
-  return <div ref={(el) => { root = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi, 'editable-combo-dropdown': editable }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={`Edit ${ed.label} ${multi ? 'MULTI_COMBO' : 'COMBO'}`} style={props.popoverStyle}>
-    <props.header type={multi ? 'MULTI_COMBO' : 'COMBO'} />
+  const retryRemote = (): boolean => remote()?.state === 'stale' || remote()?.state === 'unavailable'
+  const refreshing = (): boolean => {
+    const state = remote()
+    return state?.state === 'loading' || (state !== undefined && 'refreshing' in state && state.refreshing)
+  }
+
+  return <div ref={(el) => { root = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi, 'editable-combo-dropdown': editable }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={message('choiceList.editLabel', { label: ed.label })} style={props.popoverStyle}>
+    <props.header />
     <Show when={editable}><div class="combo-authoring" data-testid="combo-authoring">
       <ProductField controlId="combo-selected-draft" label={message('comboAuthoring.selected')} description={message('comboAuthoring.selectedHint')} layout="stack" invalid={parsedSelection() === undefined}>
         <ProductTextInput id="combo-selected-draft" data-testid="combo-selected-draft" value={selectedDraft()} invalid={parsedSelection() === undefined} onInput={(event) => setSelectedDraft(event.currentTarget.value)} />
@@ -193,28 +215,32 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
       </ProductField>
       <ProductActionFooter><ProductButton data-testid="combo-menu-cancel" onClick={props.close}>{message('comboAuthoring.cancel')}</ProductButton><ProductButton variant="primary" data-testid="combo-menu-apply" disabled={parsedMenu() === undefined} onClick={applyMenu}>{message('comboAuthoring.applyMenu')}</ProductButton></ProductActionFooter>
     </div></Show>
-    <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">No selections</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={`Remove ${label(value)}`} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div></Show>
-    <ProductField controlId={multi ? 'multi-combo-search-control' : 'combo-search-control'} label="Search options" layout="compact"><input id={multi ? 'multi-combo-search-control' : 'combo-search-control'} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : 'Search options...'} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></ProductField>
-    <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><button type="button" aria-label="Back to parent folder" onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} /> Back</button><span>{folder().join(' / ')}</span></div></Show>
-    <div class="combo-options" role="listbox" aria-label={`${ed.label} options`} aria-multiselectable={multi ? 'true' : undefined}>
-      <Show when={remoteStatus()}>{(status) => <div class="combo-status">{status()}</div>}</Show>
-      <Show when={ed.target.kind === 'local' ? ed.target.list : undefined}>{(list) => <div class="combo-status" data-testid="combo-lookup-state">{list().state === 'stale' ? 'options stale' : list().state === 'paused' ? 'Paused. Try again in a moment.' : 'options unavailable'}</div>}</Show>
+    <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">{message('choiceList.noneSelected')}</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={message('choiceList.remove', { label: label(value) })} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div></Show>
+    <ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} />
+    <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><ProductButton size="compact" aria-label={message('choiceList.parent')} onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} />{message('choiceList.back')}</ProductButton><span>{folder().join(' / ')}</span></div></Show>
+    <Show when={remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
+    <Show when={ed.target.kind === 'local' ? ed.target.list : undefined}>{(list) => <div class="combo-status" data-tone="error" role="status" data-testid="combo-lookup-state">{message(list().state === 'stale' ? 'choiceList.refreshFailed' : list().state === 'paused' ? 'choiceList.paused' : 'choiceList.loadFailed')}</div>}</Show>
+    <div class="combo-options" role="listbox" aria-label={message('choiceList.options', { label: ed.label })} aria-multiselectable={multi ? 'true' : undefined}>
       <Show when={window().hiddenBefore > 0}>
-        <button type="button" class="combo-status combo-page" data-testid="combo-earlier" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().start - 1)}>{`${window().hiddenBefore} earlier options`}</button>
+        <button type="button" class="combo-status combo-page" data-testid="combo-earlier" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().start - 1)}>{message('choiceList.earlier', { count: window().hiddenBefore })}</button>
       </Show>
-      <For each={renderedEntries()} fallback={<div class="combo-status">No matching options</div>}>
-        {(entry, row) => <button type="button" classList={{ 'combo-menu-entry': true, 'combo-folder': entry.kind === 'folder', 'combo-option': entry.kind === 'option', active: window().start + row() === index() }} data-testid={multi ? entry.kind === 'folder' ? 'multi-combo-folder' : 'multi-combo-option' : entry.kind === 'folder' ? 'combo-folder' : 'combo-option'} role="option" aria-selected={entry.kind === 'option' && window().start + row() === index()} aria-label={entry.kind === 'folder' ? `Open folder ${entry.label}` : undefined} onMouseEnter={() => { highlightSource = 'pointer'; setIndex(window().start + row()) }} onMouseDown={(event) => event.preventDefault()} onClick={() => entry.kind === 'folder' ? openFolder(entry.path) : choose(entry.option)}>
+      <For each={renderedEntries()} fallback={<Show when={!remoteStatus()}><div class="combo-status">{message(availableOptions().length === 0 ? 'choiceList.empty' : 'choiceList.noMatch')}</div></Show>}>
+        {(entry, row) => <button type="button" classList={{ 'combo-menu-entry': true, 'combo-folder': entry.kind === 'folder', 'combo-option': entry.kind === 'option', active: window().start + row() === index() }} data-testid={multi ? entry.kind === 'folder' ? 'multi-combo-folder' : 'multi-combo-option' : entry.kind === 'folder' ? 'combo-folder' : 'combo-option'} role="option" aria-selected={entry.kind === 'option' && window().start + row() === index()} aria-label={entry.kind === 'folder' ? message('choiceList.openFolder', { label: entry.label }) : undefined} onMouseEnter={() => { highlightSource = 'pointer'; setIndex(window().start + row()) }} onMouseDown={(event) => event.preventDefault()} onClick={() => entry.kind === 'folder' ? openFolder(entry.path) : choose(entry.option)}>
           {entry.kind === 'folder'
             ? <><Icon icon={Folder} /><span>{entry.label}</span><Icon icon={ChevronRight} /></>
             : <span class="combo-option-copy"><strong>{entry.option.label}</strong><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
         </button>}
       </For>
       <Show when={window().hiddenAfter > 0}>
-        <button type="button" class="combo-status combo-page" data-testid="combo-more" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().end)}>{`${window().hiddenAfter} more options - type to narrow`}</button>
+        <button type="button" class="combo-status combo-page" data-testid="combo-more" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().end)}>{message('choiceList.more', { count: window().hiddenAfter })}</button>
       </Show>
     </div>
-    <Show when={ed.target.kind === 'local' ? ed.target.list?.retry : undefined}>{(retry) => <ProductButton variant="ghost" size="compact" class="combo-refresh" data-testid="combo-try-again" onMouseDown={(event) => event.preventDefault()} onClick={() => { retry()(); props.close() }}>{message('common.tryAgain')}</ProductButton>}</Show>
-    <Show when={spec.remote?.refreshButton === true}><button type="button" class="combo-refresh" data-testid={multi ? 'multi-combo-refresh' : 'remote-refresh'} onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>refresh</button></Show>
-    <Show when={multi}><ProductActionFooter><button type="button" data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} /> Cancel</button><button type="button" data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>Clear</button><button type="button" class="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} /> Apply</button></ProductActionFooter></Show>
+    <Show when={!refreshing() && (spec.remote?.refreshButton === true || retryRemote() || (ed.target.kind === 'local' && ed.target.list?.retry !== undefined))}>
+      <ProductActionFooter>
+        <Show when={ed.target.kind === 'local' ? ed.target.list?.retry : undefined}>{(retry) => <ProductButton size="compact" data-testid="combo-try-again" onMouseDown={(event) => event.preventDefault()} onClick={() => { retry()(); props.close() }}>{message('common.tryAgain')}</ProductButton>}</Show>
+        <Show when={spec.remote?.refreshButton === true || retryRemote()}><ProductButton size="compact" disabled={refreshing()} data-testid={multi ? 'multi-combo-refresh' : 'remote-refresh'} onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>{message(retryRemote() ? 'common.tryAgain' : 'choiceList.refresh')}</ProductButton></Show>
+      </ProductActionFooter>
+    </Show>
+    <Show when={multi}><ProductActionFooter><ProductButton data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} />{message('choiceList.cancel')}</ProductButton><ProductButton data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>{message('choiceList.clear')}</ProductButton><ProductButton variant="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} />{message('choiceList.apply')}</ProductButton></ProductActionFooter></Show>
   </div>
 }
