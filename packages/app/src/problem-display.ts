@@ -64,17 +64,28 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       d.data?.['compilerMessage'] ?? d.message])
   }
   const blockingBoundaries = new Set(diagnostics.filter((d) => d.severity === 'error').map(boundaryCause).filter((key) => key !== undefined))
-  const missingInputs = new Set(diagnostics.flatMap((diagnostic) => {
-    if (diagnostic.code !== 'compile.port.unknownInput' || typeof diagnostic.data?.['input'] !== 'string') return []
+  const missingPorts = new Set(diagnostics.flatMap((diagnostic) => {
+    const direction = diagnostic.code === 'compile.port.unknownInput' ? 'input'
+      : diagnostic.code === 'compile.port.unknownOutput' ? 'output' : undefined
+    const port = direction === undefined ? undefined : diagnostic.data?.[direction]
+    if (typeof port !== 'string') return []
     return diagnosticNodeTargets(diagnostic, document).filter((target) => target.graphId !== undefined)
-      .map((target) => JSON.stringify([target.graphId, target.nodeId, diagnostic.data!['input']]))
+      .map((target) => JSON.stringify([target.graphId, target.nodeId, direction, port]))
   }))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
-    if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) => ref.direction === 'input' &&
-      missingInputs.has(JSON.stringify([ref.graphId, ref.nodeId, ref.portId])))) return false
+    if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
+      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId])))) return false
+    const missingPort = diagnostic.code === 'compile.port.unknownInput' ? diagnostic.data?.['input']
+      : diagnostic.code === 'compile.port.unknownOutput' ? diagnostic.data?.['output'] : undefined
+    if (typeof missingPort === 'string' && diagnostic.anchor?.occurrence !== undefined) {
+      const { instancePath, node } = diagnostic.anchor.occurrence
+      const key = JSON.stringify(['missing-port', diagnostic.code, instancePath, node, missingPort])
+      if (seen.has(key)) return false
+      seen.add(key)
+    }
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     if (!typeConflict && rule === undefined) return true
@@ -357,7 +368,11 @@ export function compilerProblemMessage(
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
   if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })
-  if (diagnostic.code === 'compile.port.unknownOutput' && typeof output === 'string') return t('problemBox.outputGone', { output })
+  if (diagnostic.code === 'compile.port.unknownOutput' && typeof output === 'string') {
+    const count = diagnostic.data?.['wireCount']
+    return typeof count === 'number' && count > 1
+      ? t('problemBox.outputGoneMany', { output, count }) : t('problemBox.outputGone', { output })
+  }
   if (diagnostic.code === 'compile.value.unknownInput' && typeof input === 'string') return t('problemBox.fieldGone', { field: input })
   if (diagnostic.code === 'compile.bypass.unrouted' && typeof diagnostic.data?.['outputName'] === 'string') {
     return t('problemBox.bypassNoInput', { output: diagnostic.data['outputName'] })

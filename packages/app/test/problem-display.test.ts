@@ -4,6 +4,7 @@ import {
   asGraphDefId,
   asLineageId,
   asLinkId,
+  asNetId,
   asNodeId,
   asPortId,
   asPromptId,
@@ -132,9 +133,11 @@ describe('problemDisplay', () => {
 
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
     const type = { kind: 'concrete', name: 'STRING' } as const
-    for (const scenario of ['input', 'output', 'field', 'bypass', 'known-empty', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
+    for (const scenario of ['input', 'output', 'output-many', 'output-net', 'field', 'bypass', 'known-empty', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
       const secret = scenario.startsWith('known-secret') || scenario === 'tap-secret'
       const known = scenario.startsWith('known-')
+      const outputGone = scenario.startsWith('output')
+      const many = scenario === 'output-many' || scenario === 'output-net'
       const schemas: NodeSchema[] = [
         { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', isOutputNode: false, body: [
           { kind: 'input', id: 'current_value', displayName: 'Saved value', type, optional: true, ...(secret ? { secret: true } : {}) },
@@ -146,28 +149,39 @@ describe('problemDisplay', () => {
       ]
       const resolve = (key: string) => schemas.find((entry) => entry.type === key)
       const doc: WorkflowDocument = { ...document(), graphs: {
-        g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+        g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 5, nets: scenario === 'output-net' ? {
+          fanout: { id: asNetId('fanout'), name: 'Fan out', source: { node: asNodeId('work'), port: asPortId('old_output') },
+            sinks: [{ node: asNodeId('sink2'), port: asPortId('value') }] },
+        } : {}, reroutes: {}, nodes: {
           work: { id: asNodeId('work'), type: 'StoredWork',
             values: scenario === 'field' ? { old_field: 'unused' } : scenario === 'known-secret-saved' ? { current_value: 'fixture-only' } : {},
             ...(scenario === 'bypass' ? { mode: 'bypassed' } : {}),
           },
           source: { id: asNodeId('source'), type: 'Source', values: {} },
           sink: { id: asNodeId('sink'), type: 'Sink', values: {} },
+          ...(many ? {
+            sink2: { id: asNodeId('sink2'), type: 'Sink', values: {} },
+            sink3: { id: asNodeId('sink3'), type: 'Sink', values: {} },
+          } : {}),
         }, links: {
           delivery: { id: asLinkId('delivery'), from: scenario.startsWith('tap-')
             ? { node: asNodeId('work'), tap: asPortId('current_value') }
-            : { node: asNodeId('work'), port: asPortId(scenario === 'output' ? 'old_output' : 'available') },
+            : { node: asNodeId('work'), port: asPortId(outputGone ? 'old_output' : 'available') },
           to: { node: asNodeId('sink'), port: asPortId('value') } },
           ...(scenario === 'input' ? { incoming: { id: asLinkId('incoming'),
             from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('work'), port: asPortId('old_input') } } } : {}),
+          ...(scenario === 'output-many' ? { second: { id: asLinkId('second'),
+            from: { node: asNodeId('work'), port: asPortId('old_output') }, to: { node: asNodeId('sink2'), port: asPortId('value') } } } : {}),
+          ...(many ? { unrelated: { id: asLinkId('unrelated'),
+            from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('sink3'), port: asPortId('value') } } } : {}),
         } },
       } }
       const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
       const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
       const [code, expected, severity] = scenario === 'input'
         ? ['compile.port.unknownInput', 'This node no longer has the input "old_input". A wire is still connected to it.', 'error']
-        : scenario === 'output'
-          ? ['compile.port.unknownOutput', 'This node no longer has the output "old_output".', 'error']
+        : outputGone
+          ? ['compile.port.unknownOutput', `This node no longer has the output "old_output". ${many ? '2 wires are' : 'A wire is'} still connected to it.`, 'error']
         : scenario === 'field'
           ? ['compile.value.unknownInput', 'This node no longer has the field "old_field". Its saved value is not used.', 'warning']
         : scenario === 'bypass'
@@ -185,9 +199,9 @@ describe('problemDisplay', () => {
       expect(problemDisplay(diagnostic!, doc, { resolve }), scenario).toBe(expected)
       expect(line!.message, scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
       expect(diagnostic!.message).not.toBe(expected)
-      if (scenario === 'input') {
+      if (scenario === 'input' || outputGone) {
         const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
-        expect(live.filter((entry) => entry.code === 'solve.portMissing')).toHaveLength(1)
+        expect(live.some((entry) => entry.code === 'solve.portMissing')).toBe(true)
         expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
         for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
           const groups = groupNodeProblems(combined, doc, 'g0', [])
@@ -195,11 +209,6 @@ describe('problemDisplay', () => {
           expect(groups[0]!.lines).toHaveLength(1)
           expect(problemDisplay(groups[0]!.lines[0]!.diagnostic, doc, { resolve })).toBe(expected)
         }
-      } else if (scenario === 'output') {
-        const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
-        const neutral = live.find((entry) => entry.code === 'solve.portMissing')!
-        expect(neutral).toBeDefined()
-        expect(uniqueProblemDiagnostics([...diagnostics, ...live], doc)).toContain(neutral)
       }
     }
     for (const scenario of ['input', 'output', 'dangling-input', 'dangling-output', 'member', 'fanout'] as const) {

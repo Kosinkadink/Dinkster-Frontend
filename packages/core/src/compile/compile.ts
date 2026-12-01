@@ -1337,7 +1337,9 @@ function compileImpl(
     const addr = portAddressKey(ref.port)
     const output = elab.outputsByAddr.get(addr)
     if (!output) {
-      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port } }))
+      const wireCount = topologyFor(path, asGraphDefId(defId)).filter(({ from }) =>
+        isPortEndpoint(from) && from.node === ref.node && portAddressKey(from.port) === addr).length
+      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port, wireCount } }))
       return undefined
     }
     if (output.kept !== undefined) return 'absent'
