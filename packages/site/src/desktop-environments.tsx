@@ -1075,6 +1075,7 @@ function Environments() {
                 <Show when={planned().token || activeOperation() === 'Confirm and apply'}>
                   <ProductButton
                     fill="solid"
+                    disabled={busy()}
                     pending={activeOperation() === 'Confirm and apply'}
                     onClick={() =>
                       void perform(async (host) => {
@@ -1222,6 +1223,7 @@ function Environments() {
                 <ProductButton
                   intent="remove"
                   fill="solid"
+                  disabled={busy()}
                   pending={activeOperation() === 'Remove binding'}
                   onClick={() =>
                     void perform(async (host) => {
