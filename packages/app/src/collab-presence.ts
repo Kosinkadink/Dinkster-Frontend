@@ -23,6 +23,7 @@ import {
   type PresenceIdentity,
   type PresenceLinkDrag,
   type PresenceRect,
+  type PresenceWorkflow,
   type SettingsProposal,
 } from '@dinkster/client'
 import { createSignal, jsonSameValue, type Json, type Signal } from '@dinkster/core'
@@ -35,6 +36,7 @@ export {
   type PresenceIdentity,
   type PresenceLinkDrag,
   type PresenceRect,
+  type PresenceWorkflow,
   type SettingsProposal,
 } from '@dinkster/client'
 
@@ -48,6 +50,8 @@ export const PRESENCE_TTL_MS = 6000
 export const PRESENCE_SWEEP_MS = 1000
 /** A remote participant's last validated state. */
 export interface RemotePresence {
+  readonly workflow?: PresenceWorkflow
+  readonly enteredAt: number
   readonly activity?: import('@dinkster/client').AgentActivity
   readonly actorId: string
   readonly graph: string
@@ -131,6 +135,7 @@ const sameProposals = (a: readonly SettingsProposal[] | undefined, b: readonly S
 
 const sameLocal = (a: LocalPresence | undefined, b: LocalPresence): boolean =>
   a !== undefined && a.graph === b.graph &&
+  jsonSameValue(a.workflow as unknown as Json, b.workflow as unknown as Json) &&
   a.cursor?.x === b.cursor?.x && a.cursor?.y === b.cursor?.y &&
   a.selection.length === b.selection.length && a.selection.every((id, i) => id === b.selection[i]) &&
   (a.reroutes?.length ?? 0) === (b.reroutes?.length ?? 0) &&
@@ -249,7 +254,13 @@ export class PresenceChannel {
     this.remotes.update((m) => {
       const next = new Map(m)
       if (decoded === 'gone') next.delete(actorId)
-      else next.set(actorId, { actorId, lastSeen: this.now(), ...decoded })
+      else {
+        const previous = m.get(actorId)
+        const enteredAt = previous !== undefined && previous.workflow?.documentId === decoded.workflow?.documentId &&
+          jsonSameValue(previous.workflow?.source as unknown as Json, decoded.workflow?.source as unknown as Json)
+          ? previous.enteredAt : this.now()
+        next.set(actorId, { actorId, enteredAt, lastSeen: this.now(), ...decoded })
+      }
       return next
     })
   }
