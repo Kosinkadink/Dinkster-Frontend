@@ -121,15 +121,39 @@ describe('declared record connections', () => {
       { id: `${name}.field`, name: 'value', type: value, optional: false },
     ] })
     for (const [from, to, message] of [
-      [list(record), list(list(target)), `Expected a list of Wanted records; got ${expected[0]}.`],
-      [outer('private.source', record), outer('private.sink', list(target)), `Record field 'value': Expected a list of Wanted records; got ${expected[0]}.`],
-      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'Record field \'value\': Expected a list of Wanted records; got a group of 1 values.'],
+      [list(record), list(list(target)), `In needs a list of Wanted records, but Source sends ${expected[0]}.`],
+      [outer('private.source', record), outer('private.sink', list(target)), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [list(outer('private.source', record)), list(outer('private.sink', list(target))), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'In needs a list of Wanted records in its field Value, but Source sends a group of 1 values.'],
+      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `In needs a group of 1 values in its field Value, but Source sends a list of ${expected[2]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', { kind: 'tuple', elements: [list(target)] }), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
     ] as const) {
       const producer = schemaOf('Source', [output('out', from)])
       const consumer = schemaOf('Sink', [input('in', to)])
       const solved = solveGraphTypes(graph, (type) => type === 'Source' ? producer : consumer)
       expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
       expect(solved.diagnostics.map((problem) => problem.message)).toEqual([`Sink: ${message}`])
+    }
+    for (const fieldDisplayName of [undefined, 'Sampling options']) {
+      const decode = (nodeType: string, output: boolean, value: unknown) => parseDinksterSchema(nodeType, { body: [{
+        kind: output ? 'output' : 'input', id: output ? 'out' : 'seed', label: output ? 'Generator' : 'Configuration',
+        type: { kind: 'record', types: [`private.${nodeType.toLowerCase()}`], fields: [{
+          id: `${nodeType}-field`, name: 'sampleValues', displayName: fieldDisplayName, type: value, optional: false,
+        }] },
+      }] } as never).schema!
+      const producer = decode('Source', true, { kind: 'record', types: ['private.provided'], fields: [], displayName })
+      const consumer = decode('Sink', false, { kind: 'list', element: { kind: 'record', types: ['private.wanted'], fields: [], displayName } })
+      for (const withAcceptance of [false, true]) {
+        const decodedGraph = defOf({ nodes: { source: { type: 'Source' }, sink: { type: 'Sink' } }, links: {
+          wrong: { from: ['source', 'out'], to: ['sink', 'seed'] },
+        } })
+        const solved = solveGraphTypes(decodedGraph, Object.assign((type: string) => type === 'Source' ? producer : consumer,
+          withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
+        expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+        expect(solved.diagnostics.map((problem) => problem.message)).toEqual([
+          `Sink: Configuration needs a list of ${expected[2]} in its field ${fieldDisplayName ?? 'Sample Values'}, but Source sends ${expected[0]}.`,
+        ])
+      }
     }
   })
 
@@ -254,7 +278,7 @@ describe('declared record connections', () => {
     catalog['Subset'] = decode('Subset', [{ kind: 'input', id: 'record', type: record('consumer.bundle', [field('foreign-id', 'settings', record('consumer.settings', [field('foreign-seed', 'seed', atom('FLOAT'))]))]), required: true }])
     result = solve()
     expect(result.linkVerdicts.get('structural' as never)).toBe('mismatch')
-    expect(result.diagnostics.some((problem) => problem.code === 'solve.recordMismatch' && problem.message.includes('seed') && problem.message.includes('INT') && problem.message.includes('FLOAT'))).toBe(true)
+    expect(result.diagnostics.some((problem) => problem.code === 'solve.recordMismatch' && problem.message.includes('Seed') && problem.message.includes('a whole number') && problem.message.includes('a number'))).toBe(true)
   })
 })
 

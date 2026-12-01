@@ -121,6 +121,7 @@ function checkTypeExpr(c: ShapeChecker, v: unknown, path: string): void {
         if (!c.obj(field, at)) return
         c.str(field['id'], `${at}.id`, { nonEmpty: true })
         c.str(field['name'], `${at}.name`, { nonEmpty: true })
+        if (field['displayName'] !== undefined) c.str(field['displayName'], `${at}.displayName`)
         c.bool(field['optional'], `${at}.optional`)
         checkTypeExpr(c, field['type'], `${at}.type`)
       })

@@ -628,6 +628,12 @@ export function solveGraphTypes(
     options.onWork?.('constraint')
     const origin = typeEdges.get(sourceKey(source))?.find((edge) => edge.from.node === from.node && edge.from.port === from.port)
     const producer = source.kind === 'projectedInput' ? 'the outer input' : sourceName(from, origin?.fromSide)
+    const recordProblem = recordConnectionProblem(fromType, toType)
+    const recordMessage = recordProblem === undefined ? undefined
+      : recordProblem.fields.length === 0 && (fromType.kind === 'record' || toType.kind === 'record')
+        ? `Expected ${words(recordProblem.expected)}; got ${words(recordProblem.actual!)}.`
+      : `${capitalized(rowLabel(to, 'input'))} needs ${words(recordProblem.expected)}${recordProblem.fields.length === 0 ? ''
+        : ` in its field ${recordProblem.fields.map((field) => field.displayName || capitalized(field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))).join(' in field ')}`}, but ${producer} sends ${recordProblem.actual === undefined ? 'nothing' : words(recordProblem.actual)}.`
     // Consult the whole runtime type before peeling any constructor. An
     // atom counterpart does not imply list/asset/tuple equivalence.
     const accepted = allowCoercion && typeAcceptance !== undefined
@@ -635,7 +641,7 @@ export function solveGraphTypes(
     if (accepted !== undefined) {
       setVerdict(source, accepted ? 'ok' : 'mismatch')
       if (!accepted) diagnostics.push(
-        problem('error', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
+        problem('error', 'solve.linkMismatch', to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
           data: { sourceNode: from.node, sourcePort: from.port },
@@ -656,10 +662,9 @@ export function solveGraphTypes(
     }
 
     if (fromType.kind !== 'variable' && toType.kind !== 'variable' && cardinalityOf(fromType) === cardinalityOf(toType)) {
-      const recordProblem = recordConnectionProblem(fromType, toType, resolve.typeDisplayNames)
       if (recordProblem !== undefined && !(allowCoercion && assetCoercible(fromType, toType))) {
         setVerdict(source, 'mismatch')
-        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordProblem, {
+        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordMessage!, {
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }))
         return

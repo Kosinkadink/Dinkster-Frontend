@@ -61,6 +61,7 @@ export type TypeExpr =
 export type RecordField = {
   readonly id: string
   readonly name: string
+  readonly displayName?: string
   readonly type: TypeExpr
   readonly optional: boolean
   readonly default?: Json
