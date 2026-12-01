@@ -61,6 +61,7 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
   return {
     tabs: coreSignal<readonly Tab[]>([tab]), activeTabId: coreSignal(tab.id), activeTab: () => tab,
     registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
+    problemReveal: coreSignal(undefined),
   } as unknown as AppState
 }
 

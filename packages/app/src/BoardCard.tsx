@@ -252,8 +252,9 @@ export function BoardCard(props: {
     }
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
-  const editable = (row: LiveRow) => !row.linked && !row.derived && row.spec !== undefined &&
+  const supported = (row: LiveRow) => row.spec !== undefined &&
     ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'ASSET'].includes(row.spec.widgetType)
+  const editable = (row: LiveRow) => !row.linked && !row.derived && supported(row)
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||
@@ -290,15 +291,17 @@ export function BoardCard(props: {
     onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}>
     <For each={[...rows().keys()]}>{(key) => {
       const row = () => rows().get(key)!
+      const readable = () => typeof (row() as LiveRow).value === 'string' || typeof (row() as LiveRow).value === 'number'
+      const missing = () => (row() as LiveRow).value === undefined && supported(row() as LiveRow)
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
           <Show when={isAssetWidgetInput((row() as LiveRow).item.spec)}>
             <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
               captureCurrent={() => () => false} onCommit={async () => false} />
           </Show>
-          <p class="app-view-readonly" data-tooltip-label={t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported')}>
+          <p class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
             {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
-              : typeof (row() as LiveRow).value === 'string' ? (row() as LiveRow).value as string : JSON.stringify((row() as LiveRow).value) ?? t('appView.value.unset')}
+              : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
         </ExposedParameterRow>}>
           <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} onMode={chooseMode} />
