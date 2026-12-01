@@ -647,7 +647,7 @@ describe('app page tabs', () => {
         input.dispatchEvent(new Event('change', { bubbles: true }))
       }
       const cancel = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="board-import-dialog"] button')]
-        .find((button) => button.textContent === 'Cancel import')!.click()
+        .find((button) => button.textContent === 'Cancel')!.click()
       choose()
       expect(root.querySelector('[data-testid="board-import-dialog"]')?.textContent).toContain('Portrait.png')
       expect(upload).not.toHaveBeenCalled()
