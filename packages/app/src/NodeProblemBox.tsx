@@ -35,6 +35,9 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
       ? line.problem.diagnostic.hiddenRequiredField !== undefined
         ? message('problemBox.requiredHidden')
         : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      : line.rowName !== undefined && line.problem?.diagnostic.code === 'node.rule.failed' &&
+        line.message === message('problemBox.indexOutsideListFull')
+      ? message('problemBox.indexOutsideList')
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
