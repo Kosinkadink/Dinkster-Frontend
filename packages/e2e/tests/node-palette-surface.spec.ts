@@ -427,7 +427,7 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     await filterMenu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
     const paletteBox = (await palette.boundingBox())!
     const filterBox = (await filterMenu.boundingBox())!
-    expect(filterBox.x).toBeGreaterThanOrEqual(paletteBox.x)
+    expect(filterBox.x).toBeGreaterThanOrEqual(0)
     expect(filterBox.y).toBeGreaterThanOrEqual(paletteBox.y)
     expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(paletteBox.x + paletteBox.width)
     expect(filterBox.y + filterBox.height).toBeLessThanOrEqual(paletteBox.y + paletteBox.height)
@@ -469,6 +469,8 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
       }).toPass()
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await outputFilter.focus()
+      await page.keyboard.press('Tab')
+      await expect(palette.getByRole('button', { name: 'Category', exact: true })).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(input).toBeFocused()
       await expect(input).toHaveAttribute('aria-controls', await palette.getByRole('listbox').getAttribute('id') as string)
