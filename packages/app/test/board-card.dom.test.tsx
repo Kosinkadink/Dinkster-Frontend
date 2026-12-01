@@ -1,13 +1,88 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { emptyBoard, exposedKey, type BoardCardItem, type NodeSchema } from '@dinkster/core'
+import { emptyBoard, exposedKey, type BoardCardItem, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { BoardCard } from '../src/BoardCard.js'
+import { AppView } from '../src/AppView.js'
+import { applyCardInputs } from '../src/board-workspace.js'
 import { WORKFLOW_MEDIA_TYPE } from '../src/app-state.js'
 import { activeProjectId } from '../src/projects.js'
 import { useSignal } from '../src/solid-adapter.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('edits a node choice and follows its branch on cards and in App View without changing the saved source', async () => {
+  const amount = (id: string) => ({ kind: 'input' as const, id, optional: false,
+    type: { kind: 'concrete' as const, name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 5 } })
+  const schema: NodeSchema = { type: 'ChoiceCard', displayName: 'Choice', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'mode', displayName: 'Shape', required: true, default: 'wide', shared: [],
+      options: [{ key: 'wide', label: 'Wide', rows: [amount('width')] },
+        { key: 'tall', label: 'Tall', rows: [amount('height')] }] }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  const backend = app.backends.get()[0]!
+  const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'choice-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Choice', nodes: { n0: { id: 'n0', type: schema.type, values: {}, dynamic: { mode: { selected: 'wide' } } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': [input('mode.height'), input('mode'), input('mode.width')] },
+  }
+  const before = JSON.stringify(source)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'choice', scope: 'local', name: 'Choice',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const board = app.boards.open(emptyBoard(), 'Choices', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'choice' }, name: 'Choice' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const choose = async (label: string) => {
+    root.querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull())
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((element) => element.textContent === label)!
+    expect(option).toBeDefined()
+    option.click()
+  }
+  try {
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
+    expect(root.textContent).not.toContain('height')
+    await choose('Tall')
+    await vi.waitFor(() => expect(root.textContent).toContain('height'))
+    expect(root.textContent).not.toContain('width')
+    const field = root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
+    field.value = '37'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input('mode.height'))]).toBe(37))
+    await choose('Wide')
+    await vi.waitFor(() => expect(root.textContent).toContain('width'))
+    await choose('Tall')
+    await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('37'))
+    const card = board.session.doc.items[id] as BoardCardItem
+    // Deliberately put a branch override before the selector in stored order.
+    const snapshot = applyCardInputs(source as unknown as WorkflowDocument, { [exposedKey(input('mode.height'))]: 37, ...card.values }, () => schema)
+    expect(snapshot.graphs['g0']!.nodes['n0']!.dynamic?.['mode']?.selected).toBe('tall')
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values['mode']).toBeUndefined()
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values['mode.height']).toBe(37)
+    expect(JSON.stringify(source)).toBe(before)
+    dispose()
+    await app.openDocument(snapshot, 'Choice')
+    dispose = render(() => <AppView app={app} />, root)
+    await choose('Wide')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.dynamic?.['mode']?.selected).toBe('wide'))
+    expect(root.textContent).not.toContain('height')
+    await app.dispatchTo(app.activeTab()!, { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'n0', construct: 'mode', option: 'tall' } })
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Tall'))
+    expect(root.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('37')
+    app.activeTab()!.store.undo()
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
+  } finally { dispose(); app.dispose() }
+})
 
 it('chooses an exposed picture through the canvas quick list without changing the saved workflow', async () => {
   const schema: NodeSchema = { type: 'PictureCard', displayName: 'Picture card', category: 'test', source: 'v3', isOutputNode: true,
