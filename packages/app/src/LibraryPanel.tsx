@@ -11,7 +11,10 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Workflow from 'lucide-solid/icons/workflow'
 import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
+import { activeProjectId } from './projects.js'
+import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
 
 const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
@@ -278,6 +281,7 @@ function inheritedState(state: CollectionPanelState, message: LibraryMessage) {
 
 export function LibraryPanel(props: LibraryPanelProps) {
   const message = useAppMessage()
+  const project = activeProjectId()
   const [sourceId, setSourceId] = createSignal(props.sources[0]?.id ?? '')
   const [transitionSourceId, setTransitionSourceId] = createSignal<string>()
   const transitionId = createUniqueId()
@@ -525,7 +529,20 @@ export function LibraryPanel(props: LibraryPanelProps) {
         {...(props.onActivate ? { onActivate: props.onActivate } : {})}
         onAction={entryAction}
         titleEditor={titleEditor}
-        entryFallback={() => sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} /> : undefined}
+        drag={{
+          enabled: (entry, owner) => (sourceId() === 'workflows' || sourceId() === 'blueprints') &&
+            props.backend().protocol === 'dinkster' && owner !== undefined && entry.owner === owner &&
+            activeProjectId() === project,
+          start: (entry, event, owner) => {
+            if (!event.dataTransfer || owner === undefined) { event.preventDefault(); return }
+            const data: LibraryCardDrag = { project, owner, kind: sourceId() === 'blueprints' ? 'blueprint' : 'workflow',
+              recordId: entry.id, name: entry.title }
+            event.dataTransfer.setData(LIBRARY_CARD_DRAG_TYPE, JSON.stringify(data))
+            event.dataTransfer.effectAllowed = 'copy'
+          },
+        }}
+        entryFallback={() => sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
+          : sourceId() === 'workflows' ? <ProductIcon icon={Workflow} /> : undefined}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
       />
