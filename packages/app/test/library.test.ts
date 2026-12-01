@@ -108,6 +108,94 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 describe('Board card sources', () => {
+  it('runs changed section branches in dependency order, advances the same batch position and retains takes', async () => {
+    const { backend } = await nativeSetup()
+    const schema: NodeSchema = { type: 'SectionCard', displayName: 'Section card', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'prompt', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'original' } },
+        { kind: 'input', id: 'picture', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+      ] }
+    const registry = backend.registry.get()!
+    backend.registry.set({ ...registry, resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+    const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+    const picture = exposedKey(input('picture'))
+    const source = { ...CHAIN_DOC, graphs: { g0: { ...CHAIN_DOC.graphs.g0, links: {}, nodes: {
+      n0: { id: 'n0', type: schema.type, values: { prompt: 'original' } },
+    } } }, ext: { 'dinkster.exposed': [input('prompt'), input('picture')] } }
+    vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) => digests.map((digest) => ({ digest, status: 'available' })))
+    const asset = (index: number) => ({ digest: `blake3:${String(index).repeat(64)}`, name: `${index}.png`, mediaType: 'image/png', size: 10, virtualPath: `${index}.png` })
+    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [1, 2, 3].map((index) => ({ asset: asset(index) })) } as never)
+    const board = app.boards.open(emptyBoard(), 'Section', backend.baseUrl)
+    const rect = { x: 0, y: 0, width: 340, height: 188 }
+    const card = (id: string) => ({ id, kind: 'workflow' as const, name: id, sectionId: 'section', rect,
+      source: { kind: 'library' as const, recordId: 'r1' }, values: {} })
+    board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'section', kind: 'section', name: 'Section', rect: { ...rect, width: 2000, height: 2000 } },
+      { ...card('consumer'), values: { [picture]: asset(3) }, continuedFrom: { itemId: 'old-third', inputKey: picture } },
+      card('producer'), card('independent'),
+    ] } })
+    for (const id of ['producer', 'consumer', 'independent']) {
+      const snapshot = await app.boards.loadCard(board.id, id, backend.registry.get()!.resolve)
+      const { boardTakeValues } = await import('../src/board-workspace.js')
+      const outcome = board.session.dispatch({ command: 'board.run.add', params: { job: `old-${id}`, card: id,
+        values: boardTakeValues(snapshot, backend.registry.get()!.resolve).values,
+        items: id === 'producer' ? [1, 2, 3].map((index) => ({ id: index === 3 ? 'old-third' : `old-${index}`,
+          kind: 'picture' as const, rect, asset: { digest: asset(index).digest, name: asset(index).name, mediaType: 'image/png' } })) : [],
+      } })
+      expect(outcome.ok).toBe(true)
+    }
+    const submitted: { id: string; ref: { connection: typeof backend.id; prompt: ReturnType<typeof asPromptId> } }[] = []
+    vi.spyOn(backend.connection, 'submit').mockImplementation(async (artifact) => {
+      const origin = artifact.snapshot.ext!['dinkster.boardCard'] as JsonObject
+      const ref = { connection: backend.id, prompt: asPromptId(`section-${submitted.length}`) }
+      submitted.push({ id: origin['card'] as string, ref })
+      return { ok: true, execution: ref, jobRef: ref.prompt }
+    })
+    await app.queueBoardSection(board, 'section')
+    expect(submitted).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('Nothing changed')
+    board.session.dispatch({ command: 'board.card.input', params: { id: 'producer', input: input('prompt'), value: 'changed' } })
+    const run = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Queued')
+    app.store.hydrateArtifacts(submitted[0]!.ref, [1, 2, 3].map((index) => ({ ...asset(index), nodeId: 'n0' })))
+    app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
+    const consumer = board.session.doc.items['consumer']!
+    expect(consumer).toMatchObject({ values: { [picture]: asset(3) }, continuedFrom: {
+      itemId: board.session.doc.runs!['section-0']!.items[2], inputKey: picture,
+    } })
+    expect(board.session.doc.items['old-third']).toBeDefined()
+    app.store.hydrateArtifacts(submitted[1]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[1]!.ref, timestamp: 2 })
+    await run
+    expect(Object.keys(board.session.doc.runs!)).toHaveLength(5)
+    const failedRun = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(3))
+    app.store.hydrateArtifacts(submitted[2]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[2]!.ref, timestamp: 3,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed', traceback: [] } })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer', 'producer', 'independent']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Not run')
+    app.store.hydrateArtifacts(submitted[3]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[3]!.ref, timestamp: 4 })
+    await failedRun
+    const stopped = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(5))
+    const cancel = vi.spyOn(app, 'cancelExecution').mockResolvedValue(undefined)
+    await app.stopBoardSection(board, 'section')
+    await stopped
+    expect(cancel).toHaveBeenCalledWith(submitted[4]!.ref)
+    expect(submitted).toHaveLength(5)
+    expect(app.boardSectionRuns.get().size).toBe(0)
+    expect(board.session.doc.items['old-third']).toBeDefined()
+  })
+
   it('resolves the exact selected file descriptor across catalog pages or authorized mounts without inventing fields', async () => {
     const { backend } = await nativeSetup()
     const { connection } = backend
@@ -482,7 +570,7 @@ describe('Board card sources', () => {
       expect(board.session.doc.items[ids[0]!]!.rect).toEqual(held[0])
       expect(board.session.doc.items[ids[0]!]).toMatchObject({ asset: { digest: DIGEST,
         origin: { job: `native-${count}`, node: 'save-video' } } })
-      expect(board.session.doc.runs?.[`native-${count}`]).toEqual({ card, items: ids })
+      expect(board.session.doc.runs?.[`native-${count}`]).toEqual({ card, items: ids, values: {}, names: {} })
       expect(app.store.get(ref)!.status).toBe(status)
       board.session.dispatch({ command: 'board.item.remove', params: { ids } })
       expect(await app.placeBoardCardResults(board, ref, point)).toEqual([])
@@ -492,7 +580,7 @@ describe('Board card sources', () => {
     app.store.apply({ kind: 'completed', execution: empty, timestamp: 4 })
     app.store.hydrateArtifacts(empty, [])
     expect(await app.placeBoardCardResults(board, empty, point)).toEqual([])
-    expect(board.session.doc.runs?.['native-4']).toEqual({ card, items: [] })
+    expect(board.session.doc.runs?.['native-4']).toEqual({ card, items: [], values: {}, names: {} })
     const snapshot = board.session.doc
     app.boards.close(board.id)
     const reopened = app.boards.open(snapshot, 'Reopened', backend.baseUrl)

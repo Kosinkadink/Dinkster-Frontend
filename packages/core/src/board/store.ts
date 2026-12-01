@@ -34,6 +34,8 @@ export type BoardCommandInvocation =
       readonly job: string
       readonly card: string
       readonly items: readonly BoardItemInput[]
+      readonly values?: JsonObject
+      readonly names?: Readonly<Record<string, string>>
     } }
   | { readonly command: 'board.item.move'; readonly params: { readonly moves: readonly { readonly id: string; readonly x: number; readonly y: number }[] } }
   | { readonly command: 'board.item.resize'; readonly params: { readonly id: string; readonly rect: BoardRect } }
@@ -42,6 +44,7 @@ export type BoardCommandInvocation =
   | { readonly command: 'board.note.edit'; readonly params: { readonly id: string; readonly text: string } }
   | { readonly command: 'board.section.rename'; readonly params: { readonly id: string; readonly name: string } }
   | { readonly command: 'board.card.inputs'; readonly params: { readonly id: string; readonly values: JsonObject } }
+  | { readonly command: 'board.card.feed'; readonly params: { readonly id: string; readonly itemId: string; readonly value: Json } }
   | { readonly command: 'board.card.controller'; readonly params: {
       readonly id: string
       readonly key: string
@@ -106,7 +109,7 @@ export function planBoardCommand(
   const missing = (id: string): Refusal => refuse('item.missing', `no item '${id}' on this board`)
   switch (invocation.command) {
     case 'board.run.add': {
-      const { job, card, items } = invocation.params
+      const { job, card, items, values, names } = invocation.params
       if (Object.hasOwn(board.runs ?? {}, job)) return { ok: true, forward: [], created: [] }
       const source = board.items[card]
       if (source?.kind !== 'workflow' && source?.kind !== 'blueprint') return missing(card)
@@ -117,7 +120,10 @@ export function planBoardCommand(
       if (!addition.ok) return addition
       const forward: PatchOp[] = [...addition.forward]
       if (board.runs === undefined) forward.push({ op: 'add', path: ['runs'], value: {} })
-      forward.push({ op: 'add', path: ['runs', job], value: { card, items: [...addition.created] } })
+      forward.push({ op: 'add', path: ['runs', job], value: { card, items: [...addition.created],
+        ...(values === undefined ? {} : { values: owned(values) }),
+        ...(names === undefined ? {} : { names: owned(names) }),
+      } })
       return { ok: true, forward, created: addition.created }
     }
     case 'board.item.add': {
@@ -230,6 +236,18 @@ export function planBoardCommand(
       if (item.kind !== 'section') return refuse('item.kind', `'${item.id}' is not a section`)
       if (item.name === invocation.params.name) return refuse('edit.none', 'the section already has that name')
       return { ok: true, created: [], forward: [{ op: 'replace', path: ['items', item.id, 'name'], value: invocation.params.name, oldValue: item.name }] }
+    }
+    case 'board.card.feed': {
+      const { id, itemId, value } = invocation.params
+      const item = board.items[id]
+      if (!item || (item.kind !== 'workflow' && item.kind !== 'blueprint') || !item.continuedFrom) return missing(id)
+      const media = board.items[itemId]
+      if (!media || !('asset' in media)) return missing(itemId)
+      const values = { ...item.values, [item.continuedFrom.inputKey]: value }
+      return { ok: true, created: [], forward: [
+        { op: 'replace', path: ['items', id, 'values'], value: owned(values), oldValue: item.values },
+        { op: 'replace', path: ['items', id, 'continuedFrom'], value: { ...item.continuedFrom, itemId }, oldValue: item.continuedFrom },
+      ] }
     }
     case 'board.card.inputs': {
       const { id, values } = invocation.params

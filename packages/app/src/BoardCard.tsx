@@ -12,7 +12,7 @@ import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
 import { appViewWidgetPresentation, buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
-import { applyCardInputs, cardEditorWrites, type BoardEntry } from './board-workspace.js'
+import { applyCardInputs, boardTakeValues, cardEditorWrites, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
@@ -191,6 +191,7 @@ export function BoardCard(props: {
   const [error, setError] = createSignal<string>()
   const executions = useSignal(props.app.store.executions)
   const submissions = useSignal(props.app.boardCardSubmissions)
+  const sectionStatuses = useSignal(props.app.boardSectionCardStatus)
   const runs = createMemo(() => { executions(); return props.app.executionsForBoardCard(props.entry, props.card.id) })
   const latest = () => runs()[0]
   const board = useSignal(props.entry.session.document)
@@ -230,8 +231,17 @@ export function BoardCard(props: {
   const pending = () => submissions().has(props.app.boardCardKey(props.entry, props.card.id))
   const running = () => pending() || runs().some((run) => run.status === 'queued' || run.status === 'running')
   const status = () => {
+    const sectionStatus = sectionStatuses().get(props.app.boardCardKey(props.entry, props.card.id))
+    if (sectionStatus) return sectionStatus
     if (pending() || latest()?.status === 'queued' || latest()?.status === 'running')
       return boardCardStatusLabel(pending(), latest())
+    const last = Object.values(board().runs ?? {}).reverse().find((run) => run.card === props.card.id)
+    const document = source()
+    const schemas = registry()
+    if (last?.values && document && schemas) {
+      const values = boardTakeValues(applyCardInputs(document, props.card.values, schemas.resolve, props.card.controllers), schemas.resolve).values
+      if (!jsonSameValue(last.values, values)) return 'Changed since run'
+    }
     if (recordedJobs() === '[]') return boardCardStatusLabel(false, latest())
     const run = recorded()
     return run === undefined ? '' : executionStatusLabel(run.state === 'failed' ? 'error' : run.state)

@@ -36,6 +36,25 @@ export interface BoardEntry {
   }
 }
 
+/** Resolved exposed values are shared by stored takes and changed-card detection. */
+export function boardTakeValues(document: WorkflowDocument, resolve: (type: string) => NodeSchema | undefined) {
+  const values: Record<string, Json> = {}
+  const names: Record<string, string> = {}
+  for (const row of buildParamRows(document, documentResolver(document, resolve))) {
+    if (row.kind !== 'live' || row.value === undefined) continue
+    const key = exposedKey(row.entry)
+    values[key] = row.value
+    names[key] = row.label
+    for (const [valueKey, input] of cardEditorWrites(row, document, resolve)) {
+      const value = row.node.values[valueKey]
+      if (value === undefined) continue
+      values[exposedKey(input)] = value
+      names[exposedKey(input)] = valueKey
+    }
+  }
+  return { values, names }
+}
+
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
 function cardMediaInput(document: WorkflowDocument, asset: BoardAsset,
   resolve: (type: string) => NodeSchema | undefined,
@@ -558,7 +577,8 @@ export class BoardWorkspace {
     readonly project: string
     readonly baseUrl: string
     readonly assets: readonly BoardAsset[]
-    readonly run?: { readonly job: string; readonly card: string; readonly places?: readonly BoardRect[] }
+    readonly run?: { readonly job: string; readonly card: string; readonly places?: readonly BoardRect[];
+      readonly values?: Readonly<Record<string, Json>>; readonly names?: Readonly<Record<string, string>> }
   }, point: { readonly x: number; readonly y: number }): Promise<readonly string[]> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
@@ -749,10 +769,11 @@ export class BoardWorkspace {
     return items
   }
 
-  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: { readonly job: string; readonly card: string }): readonly string[] {
+  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: { readonly job: string; readonly card: string;
+    readonly values?: Readonly<Record<string, Json>>; readonly names?: Readonly<Record<string, string>> }): readonly string[] {
     const result = entry.session.dispatch(run === undefined
       ? { command: 'board.item.add', params: { items } }
-      : { command: 'board.run.add', params: { job: run.job, card: run.card, items } })
+      : { command: 'board.run.add', params: { ...run, items } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created
   }
