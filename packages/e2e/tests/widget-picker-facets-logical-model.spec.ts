@@ -7,12 +7,17 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'proof', schemaWire: 2 }, nodes: {} } }))
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [
-    { id: 'comfy-input', mode: 'read', state: 'ready', kind: 'media/image' },
+  const mounts = [
+    { id: 'comfy-input', mode: 'readwrite', state: 'ready', kind: 'media/image' },
     { id: 'comfy-output', mode: 'read', state: 'ready', kind: 'media/image' },
     { id: 'custom-library', mode: 'read', state: 'ready' },
     { id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
-  ] } }))
+  ]
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts, importMount: 'comfy-input' } }))
+  await page.route('**/api/mounts/locations', (route) => {
+    const locations = mounts.map((mount) => ({ ...mount, path: `/fixture/${mount.id}` }))
+    return route.fulfill({ json: { mounts: locations, activeMounts: locations, importMount: 'comfy-input' } })
+  })
   await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries\?/, async (route) => {
     const url = new URL(route.request().url())
     const mount = url.pathname.match(/^\/api\/mounts\/([^/]+)\/entries$/)?.[1]
