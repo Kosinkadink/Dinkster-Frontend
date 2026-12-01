@@ -69,8 +69,7 @@ export function BadgePopover(props: {
               <p class="badge-popover-line">
                 definition {info().defId}, {info().nodeCount} nodes (shared; edits affect all instances)
               </p>
-              <button
-                class="banner-button"
+              <ProductButton size="compact"
                 data-testid="badge-open-subgraph"
                 // mousedown, not click: fires before the popover blurs.
                 onMouseDown={(e) => {
@@ -79,7 +78,7 @@ export function BadgePopover(props: {
                 }}
               >
                 Open Subgraph
-              </button>
+              </ProductButton>
             </>
           )}
         </Show>

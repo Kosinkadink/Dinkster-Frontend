@@ -172,7 +172,7 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'boundary-wire', 'boundary-wire-bypassed', 'boundary-net', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed', 'nested-boundary-wire', 'nested-internal-wire', 'nested-internal-wire-bypassed', 'nested-internal-net'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'boundary-wire', 'boundary-wire-bypassed', 'boundary-net', 'boundary-fanout-stored-bypassed', 'boundary-fanout-wire-bypassed', 'boundary-fanout-stored-also-bypassed', 'boundary-fanout-wire-also-bypassed', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed', 'nested-boundary-wire', 'nested-internal-wire', 'nested-internal-wire-bypassed', 'nested-internal-net'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const nested = state.startsWith('nested')
   const origin = nested ? 'source.inner' : 'source'
@@ -182,13 +182,14 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
   const wired = state.startsWith('wired')
   const internalFeed = state.startsWith('nested-internal')
   const boundary = state.includes('boundary')
-  const boundaryWired = boundary && state !== 'boundary'
+  const fanout = state.includes('fanout')
+  const boundaryWired = boundary && state !== 'boundary' && !state.includes('stored')
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
         source: state === 'grouped'
           ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }), mode: 'bypassed', dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
-          : { ...typedNode('source', nested ? '#seed-body' : 'SeedSource', state === 'nested-bypassed-inner-value' ? {} : { value: 7 }), ...(muted ? { mode: 'muted' as const } : ['bypassed', 'wired-bypassed', 'boundary-wire-bypassed', 'nested-wrapper-bypassed'].includes(state) ? { mode: 'bypassed' as const } : {}) },
+          : { ...typedNode('source', nested ? '#seed-body' : 'SeedSource', state === 'nested-bypassed-inner-value' ? {} : { value: 7 }), ...(muted ? { mode: 'muted' as const } : fanout || ['bypassed', 'wired-bypassed', 'boundary-wire-bypassed', 'nested-wrapper-bypassed'].includes(state) ? { mode: 'bypassed' as const } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
@@ -202,7 +203,9 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     }),
     id: asGraphDefId('body'),
     boundary: boundaryOf(
-      [{ id: asPortId('item'), binds: { kind: 'port', ...port(boundary ? 'source' : 'upstream', 'value') } }],
+      [{ id: asPortId('item'), binds: { kind: 'port', ...port(boundary && !state.includes('also') ? 'source' : 'upstream', 'value') },
+        ...(fanout ? { alsoBinds: [{ kind: 'port' as const, ...port(state.includes('also') ? 'source' : 'upstream', 'value') }] } : {}),
+      }],
       [
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },

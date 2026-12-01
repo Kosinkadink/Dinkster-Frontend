@@ -29,6 +29,8 @@ interface RowFocusDetails extends RowBox {
   readonly help?: string
   readonly representation?: RowRepresentation
   readonly arriving?: JSX.Element
+  readonly sideFullWidth?: boolean
+  readonly unboundedValue?: boolean
   readonly cancellation?: string
   readonly tooltipOnly?: boolean
   /**
@@ -76,10 +78,9 @@ export function RowFocusOverlay(props: {
   // A scene refresh updates inspection in place, without remounting its open list.
   const side = (
     <CanvasSidePart
-      {...(props.focus.cancellation === undefined ? {} : { result: props.focus.cancellation })}
       facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
-        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue }]),
-        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText }]),
+        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue, unbounded: props.focus.unboundedValue === true }]),
+        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText, unbounded: props.focus.unboundedValue === true }]),
       ]}
       {...(props.focus.keptValue === undefined ? {} : { problem: message('choiceList.kept') })}
       {...(props.focus.note !== undefined || props.focus.help === undefined ? {} : { help: props.focus.help })}
@@ -89,7 +90,11 @@ export function RowFocusOverlay(props: {
         ...(props.focus.representation.note === undefined ? {} : { note: props.focus.representation.note }),
         onChoose: (id: string) => { if (id !== props.focus.representation?.selected) props.onRepresentation(id) },
       } })}
-    >{props.focus.note ?? props.focus.arriving}</CanvasSidePart>
+      messages={<>
+        {props.focus.cancellation === undefined ? null : <p class="dinkster-canvas-side-note">{props.focus.cancellation}</p>}
+        {props.focus.note ?? props.focus.arriving}
+      </>}
+    />
   )
   let layer!: HTMLDivElement
   let frame!: HTMLDivElement
@@ -126,6 +131,7 @@ export function RowFocusOverlay(props: {
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
+          {...(props.focus.sideFullWidth === undefined ? {} : { sideFullWidth: props.focus.sideFullWidth })}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           onSideSize={setSideSize}
           {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}

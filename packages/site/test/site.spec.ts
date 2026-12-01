@@ -117,6 +117,18 @@ test('administration waits for answers and retains controls while refreshing', a
   const search = page.getByRole('searchbox', { name: 'Search accounts' })
   const input = await search.elementHandle()
   await search.fill('Bob')
+  const clear = page.getByRole('button', { name: 'Clear account search', exact: true })
+  await clear.hover()
+  await page.clock.runFor(500)
+  await expect(page.getByRole('tooltip')).toHaveText('Clear account search')
+  await page.mouse.move(0, 0)
+  await page.clock.runFor(300)
+  await search.focus()
+  await page.keyboard.press('Tab')
+  await expect(clear).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Clear account search')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await page.clock.runFor(1000)
   await expect(search).toHaveValue('Bob')
@@ -326,11 +338,20 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         const ratios: number[] = []
         const sample = () => {
           const style = getComputedStyle(save)
-          const luminances = [style.color, style.backgroundColor].map((color) =>
-            color
-              .match(/[\d.]+/g)!
-              .slice(0, 3)
-              .map(Number)
+          const layers: string[] = []
+          for (let node: Element | null = save; node; node = node.parentElement)
+            layers.unshift(getComputedStyle(node).backgroundColor)
+          let background = [255, 255, 255]
+          for (const layer of layers) {
+            const channels = layer.match(/[\d.]+/g)!.map(Number)
+            const alpha = channels[3] ?? 1
+            background = background.map((behind, index) =>
+              channels[index]! * alpha + behind * (1 - alpha),
+            )
+          }
+          const foreground = style.color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+          const luminances = [foreground, background].map((channels) =>
+            channels
               .map((channel) => channel / 255)
               .map((channel) =>
                 channel <= 0.04045

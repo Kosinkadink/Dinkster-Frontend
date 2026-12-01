@@ -3,6 +3,7 @@ import { createContext, mergeProps, useContext, type JSX } from 'solid-js'
 export const defaultProductStrings = {
   mainNavigation: 'Main navigation',
   toggleNavigation: 'Toggle navigation',
+  contextHelp: 'Context help',
   accountMenu: 'Account menu',
   signedIn: 'Signed in',
   qaServices: 'QA services',
@@ -73,7 +74,7 @@ export const defaultProductStrings = {
   fieldDefault: 'Default',
   fieldDisplay: 'Display',
   fieldNothingArrives: 'Nothing arrives: the node feeding this wire was skipped.',
-  fieldUnknownArrival: 'The wire has no known value yet; this does not mean nothing.',
+  fieldUnknownArrival: "The wire's value is not known yet.",
   fieldStored: 'Stored {value}, used again when the wire is removed.',
   fieldWireColor: 'The wire brings {color}.',
   fieldUsedColor: 'This field does not use opacity, so {color} is used.',

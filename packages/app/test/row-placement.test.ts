@@ -31,7 +31,7 @@ describe('rowPlacement', () => {
   it('opens beside the row at its top when there is room', () => {
     const placed = rowPlacement(row, at(1), canvas(800, 600), { width: 200, height: 120 })
     expect(placed).toMatchObject({ place: 'right', sideTop: 0 })
-    expect(placed.sideMaxHeight).toBeUndefined()
+    expect(placed.sideMaxHeight).toBe(200)
   })
 
   it('slides up beside the row just far enough to end at the bottom edge', () => {

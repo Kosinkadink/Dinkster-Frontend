@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
-import { ProductDisclosure } from '@dinkster/ui'
+import { ProductButton, ProductDisclosure } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -112,9 +112,9 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
               <ProductActionFooter status={<span>
                 {current().removable.length} definition{current().removable.length === 1 ? '' : 's'}, {removableNodeCount()} body node{removableNodeCount() === 1 ? '' : 's'}, and {removableRelatedItemCount()} related saved item{removableRelatedItemCount() === 1 ? '' : 's'} will be removed.
               </span>}>
-                <button type="button" class="danger" data-testid="confirm-subgraph-cleanup" disabled={applying()} onClick={removeUnused}>
+                <ProductButton intent="remove" data-testid="confirm-subgraph-cleanup" disabled={applying()} onClick={removeUnused}>
                   Remove {current().removable.length} unused definition{current().removable.length === 1 ? '' : 's'}
-                </button>
+                </ProductButton>
               </ProductActionFooter>
             </Show>
           </section>

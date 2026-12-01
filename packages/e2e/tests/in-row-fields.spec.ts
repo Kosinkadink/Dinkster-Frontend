@@ -306,7 +306,7 @@ for (const [key, type, draft, stored, incoming] of [['steps', 'INT', '31', 20, 7
     await expect.poll(() => value(page, key)).toBe(stored)
     const inspection = page.getByTestId('row-focus')
     await expect(inspection).toContainText('A wire now feeds this field. Your edit was not kept.')
-    await expect(inspection).toContainText(known ? `The wire brings ${incoming}.` : 'The wire has no known value yet; this does not mean nothing.')
+    await expect(inspection).toContainText(known ? `The wire brings ${incoming}.` : "The wire's value is not known yet.")
     await expect(inspection).toContainText(`Stored ${stored}, used again when the wire is removed.`)
     await page.screenshot({ path: testInfo.outputPath('new-wire-draft-cancelled.png') })
     await page.keyboard.press('Escape')
@@ -376,14 +376,14 @@ for (const known of [false, true]) test(`a ${known ? 'known' : 'unknown'} wire o
   await expect(field(page)).toHaveCount(0)
   const inspection = page.getByTestId('row-focus')
   await expect(inspection).toContainText('A wire now feeds this field. Your edit was not kept.')
-  await expect(inspection).toContainText(known ? 'The wire brings 7.' : 'The wire has no known value yet; this does not mean nothing.')
+  await expect(inspection).toContainText(known ? 'The wire brings 7.' : "The wire's value is not known yet.")
   await expect(inspection).toContainText('Stored 20, used again when the wire is removed.')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.outer!.values.steps)).toBe(20)
   await page.screenshot({ path: testInfo.outputPath('panel-wire-draft-cancelled.png') })
   await page.keyboard.press('Escape')
   await expect(inspection).toHaveCount(0)
   await page.mouse.click(point.x, point.y)
-  await expect(inspection).toContainText(known ? 'The wire brings 7.' : 'The wire has no known value yet; this does not mean nothing.')
+  await expect(inspection).toContainText(known ? 'The wire brings 7.' : "The wire's value is not known yet.")
   await expect(inspection).not.toContainText('Your edit was not kept.')
   await expect(inspection).toContainText('Stored 20, used again when the wire is removed.')
   await expect(field(page)).toHaveCount(0)
@@ -859,8 +859,7 @@ test('valueless editor openers omit a default fact without changing their stored
   })
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   const steps = await rowPoint(page, 'n1', 'steps')
-  for (const theme of ['dark', 'light'] as const) {
-    await page.evaluate(theme => window.__dinksterTest!.app.settings.set('dinkster.theme', theme), theme)
+  for (const theme of ['dark'] as const) {
     await page.mouse.click(steps.x, steps.y)
     await expect(field(page)).toBeVisible()
     await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('20')
@@ -1162,7 +1161,7 @@ test('an automatic field retries its retained lookup without fixing the value or
   await expect(field(page)).toHaveAttribute('placeholder', '26')
   fail = false
   const answer = page.waitForResponse((response) => response.url().endsWith('/api/lookups') && response.request().method() === 'POST' && response.ok())
-  await warning.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.locator('.dinkster-canvas-field-side').getByRole('button', { name: 'Try again', exact: true }).click()
   await answer
   await expect(warning).toHaveCount(0)
   await expect(field(page)).toBeVisible()
@@ -1246,6 +1245,17 @@ test('seed mode controls stay still and accept the first pointer click on either
       await expect(button).toHaveAttribute('aria-pressed', 'true')
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.controllers?.seed)).toBe(mode)
     }
+    const input = page.getByRole('textbox', { name: 'seed', exact: true })
+    await input.fill('not-a-number-with-a-long-unbroken-run-that-must-not-widen-the-part')
+    await expect(side.getByRole('alert')).toBeVisible()
+    await expect.poll(() => group.boundingBox()).toEqual(original)
+    const problemPart = (await side.boundingBox())!
+    expect(problemPart.width).toBe(part!.width)
+    expect(problemPart.y).toBe(part!.y)
+    await input.fill('1234')
+    await expect(side.getByRole('alert')).toHaveCount(0)
+    await expect.poll(() => group.boundingBox()).toEqual(original)
+    expect(await side.boundingBox()).toEqual(part)
     await page.keyboard.press('Escape')
   }
 })

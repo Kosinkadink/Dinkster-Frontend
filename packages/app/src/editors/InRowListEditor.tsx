@@ -8,6 +8,7 @@ import {
   canvasListLayout,
   canvasListBox,
   type CanvasListAction,
+  type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
 } from '@dinkster/ui'
@@ -199,12 +200,23 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const window = createMemo(() => comboRenderWindow(count(), highlight() ?? 0), undefined, {
     equals: (a, b) => a.start === b.start && a.end === b.end,
   })
-  const label = (option: ComboOption): string => option.label
   const duplicates = createMemo(() => {
     const seen = new Map<string, number>()
     for (const option of options()) seen.set(option.label, (seen.get(option.label) ?? 0) + 1)
     return seen
   })
+  const listOption = (option: ComboOption, index: number, searching: boolean): CanvasListOption => {
+    const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
+    // Two options with one label and nothing else to tell them apart show their values.
+    if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
+    return {
+      key: `option:${index}`,
+      label: option.label,
+      ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
+      ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
+      ...(isStored(option) ? { saved: true } : {}),
+    }
+  }
   const listed = createMemo<readonly CanvasListOption[]>(() => {
     const all: CanvasListOption[] = []
     if (back()) all.push({ key: 'back', label: message('choiceList.parent'), kind: 'back' })
@@ -214,17 +226,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         all.push({ key: `folder:${entry.path.join('/')}`, label: entry.label, kind: 'folder' })
         return
       }
-      const option = entry.option
-      const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
-      // Two options with one label and nothing else to tell them apart show their values.
-      if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
-      all.push({
-        key: `option:${index}`,
-        label: label(option),
-        ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
-        ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
-        ...(isStored(option) ? { saved: true } : {}),
-      })
+      all.push(listOption(entry.option, index, searching))
     })
     return all
   })
@@ -417,8 +419,16 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
 
   const [inspection, setInspection] = createSignal<readonly CanvasListOption[]>([])
+  const openingOptions = untrack((): readonly CanvasListOption[] => [
+    ...(options().some((option) => option.folder) ? [{ key: 'back', label: message('choiceList.parent'), kind: 'back' as const }] : []),
+    ...options().flatMap((option, index): CanvasListOption[] => [
+      listOption(option, index, false),
+      listOption(option, index, true),
+      ...(option.folder?.split('/').map((label) => ({ key: `folder:${label}`, label, kind: 'folder' as const })) ?? []),
+    ]),
+  ])
   createEffect(() => {
-    const candidates = listed()
+    const candidates = openingOptions
     void bounds()
     let disposed = false
     const measure = (): void => {
@@ -450,17 +460,20 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const details = createMemo(() => [...new Set(inspection().flatMap((option) => option.detail === undefined ? [] : [option.detail]))])
   const side = createMemo(() => {
     const facts = [
-      ...(labels().length === 0 && cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()?.label, alternatives: labels(), hidden: cut() === undefined }]),
-      ...(details().length === 0 && cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()?.detail, alternatives: details(), hidden: cut()?.detail === undefined }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
         key: message('fieldSide.fieldDefault'),
+        unbounded: true,
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
             {formatWidgetValue(defaultValue, spec)}
           </CanvasListSideLink>
         ),
       }]),
+      ...(!mount && stored !== undefined && stored !== null ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), hidden: !missing(), unbounded: true }] : []),
+      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? ''), unbounded: true }]),
+      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? ''), unbounded: true }]),
+      ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true, unbounded: true }]),
+      ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true, unbounded: true }]),
     ]
     const state = lookupState()
     const problem = props.commitError()
@@ -484,6 +497,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
+  const [opening, setOpening] = createSignal<{
+    layout: CanvasListLayout
+    heading: { width: number; height: number }
+  }>()
   const placement = createMemo(() => {
     const row = rowPlacement(
       { ...inRow, rect: ed.rect },
@@ -493,7 +510,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     )
     const local = row.scale / Math.max(1, row.scale)
     const grow = inRow.look === 'flat-title' ? 1 : 0
-    const screen = canvasListBox(row.screen, bounds(), headingSize(), Math.max(1, row.scale))
+    const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
     const raised = (row.screen.y - screen.y) / Math.max(1, row.scale)
     return {
       ...row,
@@ -501,9 +518,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       rowWidth: screen.width / Math.max(1, row.scale),
       ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
         (inRow.nodeBottom - ed.rect.y) * local + grow + raised,
-        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges),
+        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges, opening()?.layout),
     }
   })
+  createEffect(on(() => [host.viewport(), bounds()], () => {
+    setOpening(undefined)
+    // Resolve opening measurements before holding the list and its side in place.
+    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement), heading: untrack(headingSize) }))
+    onCleanup(() => cancelAnimationFrame(frame))
+  }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })
   // The field cannot be used while a pick is stored; a refusal gives it back.
   let input: HTMLInputElement | undefined
@@ -568,6 +591,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
+          sideFullWidth={mount || lookup !== undefined}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           listPlace={placement().listPlace}
           {...(placement().listMaxHeight === undefined ? {} : { listMaxHeight: placement().listMaxHeight! })}

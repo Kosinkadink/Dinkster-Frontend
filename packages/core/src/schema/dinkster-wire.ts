@@ -2663,6 +2663,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: unsupported schema wire version ${String(wire.schemaVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
@@ -2674,15 +2675,18 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: schema wire version ${String(wire.schemaVersion)} does not match payload version ${String(wireVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
       }
       const { schema, diagnostics: d } = parseDinksterSchema(type, wire)
-      diagnostics.push(...d)
+      diagnostics.push(...d.map((diagnostic) => ({ ...diagnostic, data: { ...diagnostic.data, nodeType: type } })))
       if (schema) schemas.set(type, schema)
     } catch (e) {
-      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`))
+      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`, {
+        data: { nodeType: type },
+      }))
     }
   }
   return { schemas, diagnostics }
