@@ -81,6 +81,7 @@ function mountPanel(
     tabs: createSignal<readonly Tab[]>([tab]),
     activeTabId: createSignal(tab.id),
     diagnosticFocus,
+    problemReveal: createSignal<Diagnostic | undefined>(undefined),
     activeTab: () => tab,
     missingWorkflowModels: () => undefined,
     registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
