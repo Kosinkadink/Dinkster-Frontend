@@ -7,7 +7,7 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -2518,7 +2518,7 @@ interface BackendBase {
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-    | { readonly status: 'error'; readonly message: string }
+    | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
   >
   /**
    * The server's advisory replacement-rule diagnostics.
@@ -5108,7 +5108,7 @@ export class AppState {
       templatesEnabled: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-        | { readonly status: 'error'; readonly message: string }
+        | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
       >({ status: 'idle' }),
       replacementProblems: createSignal<readonly ReplacementProblem[]>([]),
       compatSkips: createSignal<readonly CompatSkip[]>([]),
@@ -5394,10 +5394,10 @@ export class AppState {
               this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
               return
             }
-            base.schemaState.set({ status: 'error', message: failureMessage(e, 'Node definitions could not be loaded.') })
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-              diag('error', 'schema', 'schema.refreshFailed', failureMessage(e, `Node definitions for ${label} could not be refreshed.`)),
-            ])
+            const failure = schemaLoadFailure(e)
+            const diagnostic = diag('error', 'schema', 'schema.refreshFailed', `[${label}] ${failure.message}`)
+            base.schemaState.set({ status: 'error', ...failure, diagnostic })
+            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
           },
         )
       }
@@ -9748,16 +9748,10 @@ export class AppState {
         this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
         return
       }
-      const message = failureMessage(e, 'Node definitions could not be loaded.')
-      backend.schemaState.set({ status: 'error', message })
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        {
-          severity: 'error',
-          origin: 'schema',
-          code: 'schema.fetchFailed',
-          message: `[${backend.label}] ${message}`,
-        },
-      ])
+      const failure = schemaLoadFailure(e)
+      const diagnostic = diag('error', 'schema', 'schema.fetchFailed', `[${backend.label}] ${failure.message}`)
+      backend.schemaState.set({ status: 'error', ...failure, diagnostic })
+      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
     } finally {
       this.pruneExtensionWorlds()
     }
