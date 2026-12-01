@@ -1,6 +1,6 @@
 import { documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { CanvasSeedModeIcon, ProductBoardCard, ProductButton } from '@dinkster/ui'
+import { CanvasSeedModeIcon, ProductBoardCard, ProductBoardPresence, ProductButton } from '@dinkster/ui'
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
@@ -14,6 +14,7 @@ import { applyCardInputs, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
+import { actorLabel, type RemotePresence } from './collab-presence.js'
 import { widgetCommitError } from './widget-commit.js'
 import type { ExecutionState, HistoryRunRecord } from '@dinkster/client'
 
@@ -163,6 +164,18 @@ export function BoardCard(props: {
   const tick = useSignal(props.app.backendsTick)
   const backend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
   const registry = createMemo(() => { tick(); return backend()?.registry.get() })
+  const remotes = props.entry.shared ? useSignal(props.entry.shared.presence.remotes) : () => new Map<string, RemotePresence>()
+  const people = createMemo(() => [...remotes().values()]
+    .filter((peer) => peer.actorId !== props.app.collabActorId && peer.identity?.kind === 'human' &&
+      jsonSameValue(peer.workflow?.source as unknown as Json, props.card.source as unknown as Json))
+    .sort((a, b) => a.enteredAt - b.enteredAt || a.actorId.localeCompare(b.actorId))
+    .map((peer) => ({ id: peer.actorId, name: peer.identity?.displayName ?? actorLabel(peer.actorId) })))
+  const presenceSummary = () => {
+    const peers = people()
+    return peers.length === 1 ? t('board.presence.one', { name: peers[0]!.name })
+      : peers.length === 2 ? t('board.presence.two', { name: peers[0]!.name, other: peers[1]!.name })
+      : t('board.presence.many', { name: peers[0]?.name ?? '', count: peers.length - 1 })
+  }
   const identity = createMemo(() => JSON.stringify([props.entry.id, props.card.id, props.card.kind, props.card.source]))
   const [source, setSource] = createSignal<WorkflowDocument | undefined>(undefined, {
     equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
@@ -285,7 +298,10 @@ export function BoardCard(props: {
     if (!result.ok) setError(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.ok
   }
-  return <ProductBoardCard name={props.card.name} kind={props.card.kind}
+  return <>
+  <ProductBoardPresence people={people()} summary={presenceSummary()} followLabel={t('board.presence.follow')}
+    onFollow={source() && backend() ? (id) => { void props.app.followBoardWorkflow(props.entry, props.card.id, id) } : undefined} />
+  <ProductBoardCard name={props.card.name} kind={props.card.kind}
     lastRun={status()}
     running={running()} disabled={!source() || !registry() || !!projection().error}
     error={error() ?? projection().error}
@@ -322,5 +338,5 @@ export function BoardCard(props: {
         </Show>
       </Show>
     }}</For>
-  </ProductBoardCard>
+  </ProductBoardCard></>
 }

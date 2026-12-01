@@ -51,6 +51,7 @@ import {
   ProductIcon,
   ProductIconButton,
   ProductTextArea,
+  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
@@ -59,6 +60,32 @@ import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+
+export function ProductBoardPresence(props: {
+  readonly people: readonly { readonly id: string; readonly name: string }[]
+  readonly summary: string
+  readonly followLabel: string
+  readonly onFollow?: ((id: string) => void) | undefined
+}) {
+  const avatar = (name: string) => <span class="dinkster-avatar" data-initial={name.slice(0, 1).toUpperCase()} aria-hidden="true" />
+  return <Show when={props.people[0]}>{(first) =>
+    <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
+      {avatar(first().name)}
+      <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary}>{props.summary}</span>
+      <Show when={props.onFollow}>
+        <Show when={props.people.length > 1} fallback={
+          <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
+        }>
+          <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
+            label: person.name,
+            labelContent: <span class="dinkster-board-presence-person">{avatar(person.name)}{person.name}</span>,
+            onSelect: () => props.onFollow?.(person.id),
+          }))} />
+        </Show>
+      </Show>
+    </div>
+  }</Show>
+}
 
 /** Shared card chrome; the source owner supplies exposed controls and run state. */
 export function ProductBoardCard(props: {
