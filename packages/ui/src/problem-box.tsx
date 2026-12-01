@@ -7,7 +7,9 @@
  * places it and sets the limit.
  */
 import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
-import { CircleX, Info, TriangleAlert } from 'lucide-solid'
+import CircleX from 'lucide-solid/icons/circle-x'
+import Info from 'lucide-solid/icons/info'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { ProductTextButton } from './controls.js'
 
