@@ -23,6 +23,7 @@ import { ProductSlider } from '../ProductSlider.js'
 import { ProductButton } from '../ProductControls.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { InRowFieldImplementation } from './InRowFieldEditor.js'
+import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
@@ -32,7 +33,7 @@ import {
 } from '../WidgetEditorController.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
-import { canvasBaselineRow, devicePixelSnap, domFirstBaseline, editorScreenAnchor } from '../widget-editor-position.js'
+import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
@@ -179,13 +180,15 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   onCleanup(() => host.bindClickAway?.(undefined))
 
   if (isInNodeTextEditor(ed)) {
-    // The canvas draws at the viewport offset rounded to device pixels.
+    const bounds = visibleCanvas(host.boundary)
     const anchor = () => {
       const viewport = host.viewport()
       const ratio = window.devicePixelRatio || 1
-      return editorScreenAnchor(ed.rect, { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio })
+      return rowPlacement({ rect: ed.rect, look: 'original', nodeTop: ed.rect.y, nodeBottom: ed.rect.y + ed.rect.height },
+        { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio },
+        bounds(), { width: 0, height: 0 }).screen
     }
-    const scale = () => host.viewport().scale
+    const scale = () => 1
     const [snap, setSnap] = createSignal({ x: 0, y: 0 })
     const [lift, setLift] = createSignal({ label: 0, text: 0 })
     const box = defaultTokens.multilineText
@@ -193,8 +196,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let root: HTMLDivElement | undefined
     let label!: HTMLSpanElement
     let field!: HTMLTextAreaElement
-    // The label and the first line of text move onto the very rows the
-    // canvas painted them on, so opening the box moves no pixel of either.
+    // Match the canvas baseline at normal size without magnifying the editor.
     const align = () => {
       if (root === undefined) return
       setSnap(devicePixelSnap(root))

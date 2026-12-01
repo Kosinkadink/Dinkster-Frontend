@@ -222,7 +222,6 @@ function CanvasEditorProblemNote(props: {
     const place = (): void => {
       const anchor = props.anchor
       const row = anchor.getBoundingClientRect()
-      const scale = row.width / anchor.offsetWidth
       let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
       for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
         boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
@@ -232,12 +231,11 @@ function CanvasEditorProblemNote(props: {
       const top = Math.max(box?.top ?? 0, view?.offsetTop ?? 0)
       const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
       const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
-      popup.style.scale = String(scale)
-      popup.style.maxWidth = `${Math.max(0, right - left) / scale}px`
-      popup.style.maxHeight = `${Math.max(0, bottom - top) / scale}px`
-      const width = popup.offsetWidth * scale
-      const height = popup.offsetHeight * scale
-      const gap = 8 * scale
+      popup.style.maxWidth = `${Math.max(0, right - left)}px`
+      popup.style.maxHeight = `${Math.max(0, bottom - top)}px`
+      const width = popup.offsetWidth
+      const height = popup.offsetHeight
+      const gap = 8
       const below = bottom - row.bottom
       const above = row.top - top
       const placeBelow = below >= height + gap || below >= above
@@ -245,7 +243,7 @@ function CanvasEditorProblemNote(props: {
       const y = Math.max(top, Math.min(placeBelow ? row.bottom + gap : row.top - height - gap, bottom - height))
       popup.style.left = `${x}px`
       popup.style.top = `${y}px`
-      point.style.left = `${Math.max(12, Math.min((row.left + row.width / 2 - x) / scale, popup.offsetWidth - 12))}px`
+      point.style.left = `${Math.max(12, Math.min(row.left + row.width / 2 - x, popup.offsetWidth - 12))}px`
       popup.dataset.place = placeBelow ? 'below' : 'above'
     }
     const outside = (event: Event): void => {
@@ -495,7 +493,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
-  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, scale: 1, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
+  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
   let popup!: HTMLDivElement
   const close = (restore = true): void => {
     if (restore) (local.anchor.matches('button') ? local.anchor : local.anchor.querySelector('button'))?.focus()
@@ -503,8 +501,8 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
   }
   const place = (): void => {
     const anchor = local.anchor
-    const row = anchor.getBoundingClientRect()
-    const scale = row.width / anchor.offsetWidth
+    const boxOnScreen = anchor.getBoundingClientRect()
+    const row = { x: boxOnScreen.x, y: boxOnScreen.y, width: anchor.offsetWidth, height: anchor.offsetHeight }
     let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
     for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
       boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
@@ -515,14 +513,14 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
     const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
     const bounds = { x: left, y: top, width: right - left, height: bottom - top }
-    const menu = canvasListBox(row, bounds, headingSize(), scale)
+    const menu = canvasListBox(row, bounds, headingSize(), 1)
     const width = menu.width
-    const filterHeight = (popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight) * scale
+    const filterHeight = popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight
     const y = Math.max(top, Math.min(row.y, bottom - filterHeight))
     const layout = canvasListLayout({ x: row.x, y, width, height: filterHeight },
-      { x: left, y: top, width: right - left, height: bottom - top }, height() * scale, { width: 0, height: 0 }, 1, 0, 0)
-    const next = { x: menu.x, y, width: width / scale, scale,
-      listPlace: layout.listPlace, listMaxHeight: (layout.listMaxHeight ?? height() * scale) / scale }
+      { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1, 0, 0)
+    const next = { x: menu.x, y, width,
+      listPlace: layout.listPlace, listMaxHeight: layout.listMaxHeight ?? height() }
     setPosition((previous) => Object.keys(next).every((key) => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
   }
   createEffect(() => { height(); headingSize(); queueMicrotask(place) })
@@ -531,7 +529,6 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     if (popup) {
       popup.style.left = `${current.x}px`
       popup.style.top = `${current.y}px`
-      popup.style.scale = String(current.scale)
     }
   })
   onMount(() => {

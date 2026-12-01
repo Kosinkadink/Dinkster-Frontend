@@ -40,14 +40,11 @@ describe('rowPlacement', () => {
     expect(placed).toMatchObject({ place: 'right', sideTop: -30 })
   })
 
-  it('slides down from the top edge and never leaves the row', () => {
-    // The row's top is 10 px above the visible canvas; the side part starts
-    // at the canvas top. With the whole row above the canvas it stays
-    // beside the row's last pixel.
+  it('keeps an open field and its side part inside the top edge', () => {
     expect(rowPlacement(row, at(1), { x: 0, y: 410, width: 800, height: 400 }, { width: 200, height: 120 }))
-      .toMatchObject({ place: 'right', sideTop: 10 })
+      .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 410 } })
     expect(rowPlacement(row, at(1), { x: 0, y: 470, width: 800, height: 400 }, { width: 200, height: 120 }))
-      .toMatchObject({ place: 'right', sideTop: 19 })
+      .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 470 } })
   })
 
   it('goes under or over the field and scrolls when it is taller than the canvas', () => {
@@ -66,10 +63,9 @@ describe('rowPlacement', () => {
   })
 
   it('keeps its normal size under the node when zoomed in', () => {
-    // At 2x the box is drawn at twice its size, so 60 world units under the
-    // row's top are 60 units of the box, not 120.
+    // The node's edge moves with the canvas, but the open surface does not scale.
     expect(rowPlacement(row, at(2), canvas(300, 2000), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'below-node', sideTop: 60 })
+      .toMatchObject({ place: 'below-node', sideTop: 120, screen: { width: 100, height: 20 } })
   })
 
   it('goes over the field when zoomed out and there is no room under it', () => {

@@ -24,8 +24,8 @@ export interface RowPlacement extends CanvasSideLayout {
  * Where an open field, or a row the keyboard is on, sits on screen and where
  * its side part goes. In the flat-title look the box is the row's field
  * grown by one pixel on every side, so its outline sits half in the gap
- * between rows. It keeps its normal size when zoomed out and scales with the
- * canvas when zoomed in. `bounds` is the visible canvas, in the same
+ * between rows. Open controls keep their normal screen size at every canvas
+ * zoom. `bounds` is the visible canvas, in the same
  * coordinates as the viewport. `closed` keeps the painted row's width when
  * zoomed out, since the focus outline has no input needing normal size.
  */
@@ -38,9 +38,8 @@ export function rowPlacement(
 ): RowPlacement {
   const grow = row.look === 'flat-title' ? 1 : 0
   const scale = viewport.scale
-  const rowWidth = row.rect.width * (closed ? Math.min(1, scale) : 1) + grow * 2
-  // Zoomed in, the whole box scales, its one-pixel growth included.
-  const zoom = Math.max(1, scale)
+  const zoom = closed ? scale : 1
+  const rowWidth = row.rect.width + grow * 2
   const screen = {
     x: row.rect.x * scale + viewport.x - grow * zoom,
     y: row.rect.y * scale + viewport.y - grow * zoom,
@@ -49,18 +48,19 @@ export function rowPlacement(
   }
   if (!closed) {
     screen.width = Math.min(screen.width, bounds.width)
+    screen.height = Math.min(screen.height, bounds.height)
     screen.x = Math.max(bounds.x, Math.min(screen.x, bounds.x + bounds.width - screen.width))
+    screen.y = Math.max(bounds.y, Math.min(screen.y, bounds.y + bounds.height - screen.height))
   }
-  // From the box's top to the node's edges, at the box's normal size.
-  const local = scale / zoom
+  // Canvas zoom still locates the node's edges, not the opened surface's size.
   return {
     ...(row.sideEdges === undefined ? {} : { sideEdges: row.sideEdges }),
-    rowWidth: screen.width / zoom,
+    rowWidth: screen.width,
     screen,
-    scale,
-    ...canvasSideLayout(screen, bounds, side, scale,
-      (row.nodeBottom - row.rect.y) * local + grow,
-      (row.rect.y - row.nodeTop) * local - grow,
+    scale: Math.min(1, scale),
+    ...canvasSideLayout(screen, bounds, side, Math.min(1, scale),
+      row.nodeBottom * scale + viewport.y - screen.y,
+      screen.y - (row.nodeTop * scale + viewport.y),
       row.sideEdges),
   }
 }
@@ -101,20 +101,14 @@ export function visibleCanvas(element: HTMLElement | undefined): Accessor<Canvas
 }
 
 /**
- * Puts an element at a placement's top left, scaled when zoomed in. The
- * element sits on whole pixels and the fraction moves inside the scale: a
- * scaled element at a fractional position is drawn snapped to a whole
- * pixel, which would shift its text from where the canvas drew it.
+ * Puts an unscaled control at its row's screen position, compensating for
+ * the canvas bitmap's rounded page origin.
  */
 export function placeRow(element: HTMLElement, placement: RowPlacement): void {
-  const { scale } = placement
   const parent = element.offsetParent?.getBoundingClientRect()
   const fx = parent ? parent.left - Math.round(parent.left) : 0
   const fy = parent ? parent.top - Math.round(parent.top) : 0
   const screen = { x: placement.screen.x - fx, y: placement.screen.y - fy }
-  const x = scale > 1 ? Math.floor(screen.x) : screen.x
-  const y = scale > 1 ? Math.floor(screen.y) : screen.y
-  element.style.left = `${x}px`
-  element.style.top = `${y}px`
-  element.style.transform = scale > 1 ? `scale(${scale}) translate(${(screen.x - x) / scale}px, ${(screen.y - y) / scale}px)` : ''
+  element.style.left = `${screen.x}px`
+  element.style.top = `${screen.y}px`
 }

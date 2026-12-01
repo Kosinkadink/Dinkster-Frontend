@@ -508,17 +508,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       bounds(),
       sideSize(),
     )
-    const local = row.scale / Math.max(1, row.scale)
-    const grow = inRow.look === 'flat-title' ? 1 : 0
+    const viewport = host.viewport()
     const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
-    const raised = (row.screen.y - screen.y) / Math.max(1, row.scale)
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
       ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
-        (inRow.nodeBottom - ed.rect.y) * local + grow + raised,
-        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges, opening()?.layout),
+        inRow.nodeBottom * viewport.scale + viewport.y - screen.y,
+        screen.y - (inRow.nodeTop * viewport.scale + viewport.y), row.sideEdges, opening()?.layout),
     }
   })
   createEffect(on(() => [host.viewport(), bounds()], () => {
