@@ -169,7 +169,7 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
         ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
     } }
   }
-  if (Array.isArray(params.nodeIds) && command !== 'graph.deleteItems') {
+  if (Array.isArray(params.nodeIds)) {
     const graphs = new Map<string, Set<string>>()
     for (const id of params.nodeIds) {
       if (typeof id !== 'string') continue
@@ -179,7 +179,13 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
       nodes.add(source?.nodeId ?? id)
       graphs.set(graphId, nodes)
     }
-    const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: { ...params, graphId, nodeIds: [...nodes] } }))
+    if (command === 'graph.deleteItems' && !graphs.has(scene.graphId) &&
+      ['linkIds', 'rerouteIds', 'netSinks'].some((key) => Array.isArray(params[key]) && params[key].length > 0))
+      graphs.set(scene.graphId, new Set())
+    const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: {
+      ...params, ...(command === 'graph.deleteItems' && graphId !== scene.graphId ? { linkIds: [], rerouteIds: [], netSinks: [] } : {}),
+      graphId, nodeIds: [...nodes],
+    } }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
   if (command === 'node.move' && object(params.positions)) {

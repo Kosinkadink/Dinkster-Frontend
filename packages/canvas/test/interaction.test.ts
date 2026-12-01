@@ -12,7 +12,7 @@ import {
   boundaryOf,
   boundaryItems,
 } from '@dinkster/core'
-import { InteractionController, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost } from '../src/interaction.js'
+import { InteractionController, commandForScene, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost } from '../src/interaction.js'
 import { subgraphMarkRect } from '../src/registry-painter.js'
 import { hitTestBoundaryPin, PIN_HIT_RADIUS } from '../src/hit.js'
 import { BOUNDARY_ADD_SLOT, layoutNode, memberAt, sectionSubgraphMarkRect, type LayoutRow } from '../src/layout.js'
@@ -523,6 +523,13 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 200, y: 100 })
   expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+  expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
+    graphId: 'root', nodeIds: [child.id], linkIds: [], rerouteIds: [], netSinks: [],
+  } })).ok).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner).toBeUndefined()
+  expect(Object.keys(store.doc.graphs.root!.nodes)).toEqual(['first', 'second'])
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
 })

@@ -2461,12 +2461,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly originalTitle: string
     readonly tab: Tab
     readonly graphId: string
+    readonly viewGraphId: string
   }
   const [nodePrompt, setNodePrompt] = createSolidSignal<NodePromptState | undefined>(undefined)
 
   const nodePromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = nodePrompt()
-    if (!p || activeTab() !== p.tab || isReadOnlyTab(p.tab) || currentGraphId(p.tab) !== p.graphId) return
+    if (!p || activeTab() !== p.tab || isReadOnlyTab(p.tab) || currentGraphId(p.tab) !== p.viewGraphId) return
     const invocation = nodeTitleInvocation(p.graphId, p.nodeId, title, p.originalTitle)
     if (invocation) return props.app.dispatchTo(p.tab, invocation)
   }
@@ -2680,6 +2681,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   type OwnedMenuAnchor = MenuAnchor & {
     tab: Tab
     readonly graphId: string
+    readonly editGraphId: string
+    readonly nodeSceneId?: string
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
@@ -3291,6 +3294,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         target.dispose()
       }
     }
+    const enterSubgraph = (tab: Tab, node: SceneNode): void => {
+      const defId = subgraphDefIdOf(node.node.type)
+      if (defId === undefined || tab.store.doc.graphs[defId] === undefined) return
+      if (node.source !== undefined) {
+        const plan = diagnosticFocusPlan(tab.store.doc, { occurrence: {
+          instancePath: node.source.instancePath.map(asNodeId), node: asNodeId(node.source.nodeId),
+        } })
+        if (plan === undefined) return
+        restoreNavigation(tab, plan.graphStack, plan.instancePath)
+      }
+      pushGraph(tab, defId, node.source?.nodeId ?? node.node.id)
+    }
     const beginExtractSubgraph = async (): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
@@ -3433,10 +3448,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       closePalette()
       setEditor(undefined)
+      const menuScene = renderer.getScene()
+      const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
+      const source = targetSceneNode?.source
+      const editGraphId = source?.graphId ?? currentGraphId(tab)
+      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId } : target
       // Schema display name of a node target: menu items (Reset Name) need it
       // to distinguish a real rename from an equal-to-original title.
-      const targetNode = target.kind === 'node'
-        ? tab.store.doc.graphs[currentGraphId(tab)]?.nodes[target.nodeId]
+      const targetNode = editTarget.kind === 'node'
+        ? tab.store.doc.graphs[editGraphId]?.nodes[editTarget.nodeId]
         : undefined
       const menuRegistry = registry()
       const menuResolve = menuRegistry ? documentResolver(tab.store.doc, menuRegistry.resolve) : undefined
@@ -3459,20 +3479,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const combo = props.app.keybindings.combo(command)
           return combo === undefined ? [] : [[command, combo]]
         })),
-        graphId: currentGraphId(tab),
-        target,
+        graphId: editGraphId,
+        target: editTarget,
         selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
+          nodes: [...new Set([...controller.getSelection()].flatMap((id) => {
+            const node = menuScene.nodes.find((node) => node.id === id)
+            return (node?.source?.graphId ?? currentGraphId(tab)) === editGraphId ? [node?.source?.nodeId ?? id] : []
+          }))],
+          links: source === undefined ? [...controller.getLinkSelection()] : [],
+          reroutes: source === undefined ? [...controller.getRerouteSelection()] : [],
         },
-        worldX,
-        worldY,
+        worldX: worldX - (source?.offsetX ?? 0),
+        worldY: worldY - (source?.offsetY ?? 0),
       })
-      const menuNodeIds = target.kind === 'node'
-        ? (ctx.selection.nodes.includes(target.nodeId) ? ctx.selection.nodes : [target.nodeId])
+      const menuNodeIds = editTarget.kind === 'node'
+        ? (ctx.selection.nodes.includes(editTarget.nodeId) ? ctx.selection.nodes : [editTarget.nodeId])
         : []
-      const scopes = menuNodeIds.length > 0
+      const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
       const resolvedGroups = [
@@ -3540,7 +3563,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const vp = renderer.getViewport()
       setMenu({
         x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY, groups,
-        tab, graphId: currentGraphId(tab), pathKey: (viewInstancePath(tab) ?? []).join('/'),
+        tab, graphId: currentGraphId(tab), editGraphId,
+        ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
+        pathKey: (viewInstancePath(tab) ?? []).join('/'),
         documentRevision: tab.store.revision, schemaRegistry: menuRegistry,
         extensionsGeneration: props.app.extensions.changed.get(),
       })
@@ -3859,11 +3884,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onOpenSubgraph: (node) => {
         const tab = activeTab()
-        const defId = subgraphDefIdOf(node.node.type)
         setBadgePopover(undefined)
-        if (tab && defId && tab.store.doc.graphs[defId]) {
-          pushGraph(tab, defId, node.node.id)
-        }
+        if (tab) enterSubgraph(tab, node)
       },
       onToolboxAction: (hit) => {
         const tab = activeTab()
@@ -3876,25 +3898,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (b.id === 'core.delete') return deleteSelection()
         if (b.id === 'core.extractSubgraph') return void beginExtractSubgraph()
         if (b.id === 'core.flattenSubgraph') return void flattenSelectedSubgraph()
-        const graphId = currentGraphId(tab)
+        const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
+        const graphId = selected[0]?.source?.graphId ?? currentGraphId(tab)
         const def = tab.store.doc.graphs[graphId]
-        const nodeIds = [...controller.getSelection()].filter((id) => def?.nodes[id])
+        const nodeIds = selected.filter((node) => (node.source?.graphId ?? currentGraphId(tab)) === graphId)
+          .map((node) => node.source?.nodeId ?? node.id).filter((id) => def?.nodes[id])
         if (nodeIds.length === 0) return
-        const menuRequest = toolboxMenuRequest(hit, nodeIds)
+        const menuRequest = toolboxMenuRequest(hit, selected.map((node) => node.id))
         if (menuRequest) {
           openCanvasMenu(menuRequest.target, menuRequest.worldX, menuRequest.worldY, [], menuRequest.submenuId)
           return
         }
         if (b.id === 'core.openSubgraph') {
-          const defId = subgraphDefIdOf(def!.nodes[nodeIds[0]!]!.type)
-          if (defId && tab.store.doc.graphs[defId]) pushGraph(tab, defId, nodeIds[0]!)
+          enterSubgraph(tab, selected[0]!)
           return
         }
         if (b.id === 'core.toggleSubgraphFrame') {
           const nodeId = nodeIds[0]!
           tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
-            graphId: currentGraphId(tab), nodeId,
-            open: tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[nodeId]?.frame?.open !== true,
+            graphId, nodeId,
+            open: tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open !== true,
           } })
           return
         }
@@ -3948,7 +3971,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ? renderer.fieldCompanion(target.hit.node.id, target.hit.row.valueKey)
               : companionDisplays[target.hit.node.id]?.[target.hit.row.valueKey]
             const linked = companionInputs.get(target.hit.node.id)?.has(target.hit.row.inputId) || scene.links.some((link) =>
-              link.to.kind === 'port' && link.to.node === target.hit.node.id &&
+              link.drivesValue !== false && link.to.kind === 'port' && link.to.node === target.hit.node.id &&
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
             const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
@@ -4591,25 +4614,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           destination: definitions.at(-1)!.name, valid, cancel,
           confirm: () => props.app.dispatchTo(m.tab, { command: 'boundary.showOnAncestor', params }) })
       },
-      openSubgraph: (params) => {
-        const tab = activeTab()
+      openSubgraph: (params, m) => {
+        const tab = m.tab
         const nodeId =
           params && typeof params === 'object' && !Array.isArray(params)
             ? (params as JsonObject)['nodeId']
             : undefined
-        if (!tab || typeof nodeId !== 'string') return
-        const node = tab.store.doc.graphs[currentGraphId(tab)]?.nodes[nodeId]
-        const defId = node ? subgraphDefIdOf(node.type) : undefined
-        if (defId && tab.store.doc.graphs[defId]) {
-          pushGraph(tab, defId, nodeId)
-        }
+        if (typeof nodeId !== 'string') return
+        const node = renderer.getScene().nodes.find((node) => node.id === (m.nodeSceneId ?? nodeId))
+        if (node !== undefined) enterSubgraph(tab, node)
       },
       openNodeHelp: (params, m) => {
         const nodeId = params && typeof params === 'object' && !Array.isArray(params)
           ? (params as JsonObject)['nodeId']
           : undefined
         if (typeof nodeId !== 'string') return
-        const node = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId]
+        const node = m.tab.store.doc.graphs[m.editGraphId]?.nodes[nodeId]
         if (node) props.app.openNodeHelp(m.tab, node.type)
       },
       createSubgraph: (_params, m) => {
@@ -4623,7 +4643,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       removeMember: (params, m) => {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, construct, member } = params as JsonObject
-        if (typeof nodeId === 'string' && typeof construct === 'string' && typeof member === 'string') removeMember(m.tab, m.graphId, nodeId, construct, member)
+        if (typeof nodeId === 'string' && typeof construct === 'string' && typeof member === 'string') removeMember(m.tab, m.editGraphId, nodeId, construct, member)
       },
       pressNodeMenuButton: (params, m) => {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
@@ -4728,14 +4748,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? (params as JsonObject)['nodeId']
             : undefined
         if (typeof nodeId !== 'string') return
-        const node = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId]
+        const node = m.tab.store.doc.graphs[m.editGraphId]?.nodes[nodeId]
         if (!node) return
         const renameRegistry = props.app.registryForTab(m.tab) ?? props.app.keptRegistryForTab(m.tab)
         const renameResolve = renameRegistry ? documentResolver(m.tab.store.doc, renameRegistry.resolve) : undefined
         const originalTitle = renameResolve?.(node.type)?.displayName ?? node.type
         setNodePrompt({
           x: m.x, y: m.y, nodeId, initial: node.title ?? originalTitle, originalTitle,
-          tab: m.tab, graphId: m.graphId,
+          tab: m.tab, graphId: m.editGraphId, viewGraphId: m.graphId,
         })
       },
       copySelection: () => { void copySelection() },
@@ -5864,7 +5884,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setCompanions(companionDisplays)
       const linkedWidgetInputs = new Map<string, Map<string, boolean>>()
       for (const link of scene.links) {
-        if (link.to.kind !== 'port') continue
+        if (link.drivesValue === false || link.to.kind !== 'port') continue
         let ports = linkedWidgetInputs.get(link.to.node)
         if (!ports) linkedWidgetInputs.set(link.to.node, (ports = new Map()))
         ports.set(link.to.port, ports.get(link.to.port) === true || link.boundary !== true)
@@ -6038,7 +6058,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const editorWires: EditorWires = {
         wired: (nodeId, inputId) => nodeId === panelFace?.id ? Object.hasOwn(panel!.fields!.wired, inputId)
           : companionInputs.get(nodeId)?.has(inputId) === true || scene.links.some((link) =>
-            link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
+            link.drivesValue !== false && link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
       refreshPresentationNodes()
@@ -6190,13 +6210,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       docTick()
       selectionScopesChanged()
       const tab = activeTab()
-      const def = tab ? tab.store.doc.graphs[currentGraphId(tab)] : undefined
-      const sel = def ? [...controller.getSelection()].filter((id) => def.nodes[id]) : []
+      const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
+      const graphId = selected[0]?.source?.graphId ?? (tab ? currentGraphId(tab) : undefined)
+      const def = tab && graphId !== undefined ? tab.store.doc.graphs[graphId] : undefined
+      const sel = def ? selected.filter((node) => (node.source?.graphId ?? currentGraphId(tab!)) === graphId)
+        .map((node) => node.source?.nodeId ?? node.id).filter((id) => def.nodes[id]) : []
       if (!tab || isReadOnlyTab(tab) || !def || sel.length === 0) {
         renderer.setToolbox([])
         return
       }
-      const selectedColors = sel.map((id) => tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[id]?.color ?? null)
+      const selectedColors = sel.map((id) => tab.store.doc.view.graphs[graphId!]?.nodes[id]?.color ?? null)
       const sharedColor = selectedColors.every((color) => color === selectedColors[0]) ? selectedColors[0] : undefined
       const modifications = [
         toolboxButton({
@@ -6206,7 +6229,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }),
       ]
       const rows: ToolboxRow[] = []
-      if (currentGraphId(tab) === tab.store.doc.root) {
+      if (graphId === tab.store.doc.root) {
         backendsTick()
         const blockedReason = props.app.engineOffReason(tab, message)
         const scopes = blockedReason === undefined ? props.app.previewSelectionExecutionScopes(tab, sel) : undefined
@@ -6228,7 +6251,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type)
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
           modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
-          const open = tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[sel[0]!]?.frame?.open === true
+          const open = tab.store.doc.view.graphs[graphId!]?.nodes[sel[0]!]?.frame?.open === true
           modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
         }
       }
