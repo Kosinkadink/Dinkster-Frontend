@@ -8,7 +8,7 @@
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
-import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
+import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -6848,8 +6848,8 @@ export class AppState {
       title = title.trim()
       if (!title || title === board.name) return
       try { await this.boards.rename(board.id, title) }
-      catch (error) { return error instanceof Error && error.message === DUPLICATE_BOARD_NAME
-        ? error.message : failureMessage(error, 'The board could not be renamed.') }
+      catch (error) { return failureReason(error) === DUPLICATE_BOARD_NAME || error instanceof Error && error.message === DUPLICATE_BOARD_NAME
+        ? DUPLICATE_BOARD_NAME : failureMessage(error, 'The board could not be renamed.') }
       return
     }
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
@@ -9093,6 +9093,10 @@ export class AppState {
       // replacement session (which reuses this tab id) or resurrect a
       // closed owner's entries.
       if (!this.tabs.get().includes(tab)) return false
+      if (failureReason(e) === DUPLICATE_WORKFLOW_NAME) {
+        this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
+        return false
+      }
       this.reportProblems(tab.id, [
         diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
       ])

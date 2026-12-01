@@ -21,6 +21,7 @@ describe.skipIf(!LIVE_URL)('live native regions', () => {
     { kind: 'while' as const, input: 7, outputId: 'state', expected: 7 },
   ])('authors, submits, and completes a $kind region through AppState', async ({ kind, input, outputId, expected }) => {
     const app = new AppState()
+    for (const backend of app.backends.get()) app.removeBackend(backend.id, false)
     const backend = app.addBackend(LIVE_URL!, undefined, false)!
     const connection = new DinksterConnection({ id: backend.id, baseUrl: LIVE_URL!, clientId: `regions-live-${kind}-${Date.now()}` })
     const registry = await connection.fetchSchemas()

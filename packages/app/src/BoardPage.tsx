@@ -13,7 +13,7 @@ import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
 import { ModalSurface } from './ModalSurface.js'
 import { ProductButton } from './ProductControls.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, failureReason } from './request-failure.js'
 import { DUPLICATE_BOARD_NAME } from './document-names.js'
 import { RequestFailure } from '@dinkster/client'
 import { ProductActionFooter } from './ProductForm.js'
@@ -540,12 +540,12 @@ export function installBoardPages(app: AppState): () => void {
             await app.boards.save(entry.id)
             if (app.boards.entries.get().includes(owner)) setSaveError(undefined)
           } catch (reason) {
-            if (reason instanceof Error && reason.message === DUPLICATE_BOARD_NAME) {
-              app.documentNameProblems.update((problems) => new Map(problems).set(`page:board:${entry.id}`, reason.message))
+            if (!app.boards.entries.get().includes(owner)) return
+            if (failureReason(reason) === DUPLICATE_BOARD_NAME || reason instanceof Error && reason.message === DUPLICATE_BOARD_NAME) {
+              app.documentNameProblems.update((problems) => new Map(problems).set(`page:board:${entry.id}`, DUPLICATE_BOARD_NAME))
               return
             }
-            if (app.boards.entries.get().includes(owner))
-              setSaveError(reason instanceof RequestFailure ? failureMessage(reason, 'The board could not be saved.') : reason instanceof Error ? reason.message : String(reason))
+            setSaveError(reason instanceof RequestFailure ? failureMessage(reason, 'The board could not be saved.') : reason instanceof Error ? reason.message : String(reason))
           }
         },
         snapshot: () => app.boards.entries.get().find((candidate) => candidate.id === entry.id)?.session.doc,
