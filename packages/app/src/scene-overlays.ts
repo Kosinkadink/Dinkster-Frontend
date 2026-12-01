@@ -156,7 +156,7 @@ const digestOutputs = (outputs: ExecutionState['outputs'][string]) => {
   return Object.keys(retained).length > 0 ? retained : undefined
 }
 
-type RecordedAutomatic = NonNullable<ExecutionState['automaticValues']>[number]
+type RecordedAutomatic = Extract<NonNullable<ExecutionState['automaticValues']>[number], { readonly workedOut: boolean }>
 
 /** Calls `visit` for each automatic row of the viewed scene that the run recorded a value for. */
 function eachRecordedAutomaticRow(
@@ -166,7 +166,7 @@ function eachRecordedAutomaticRow(
   keep: (record: RecordedAutomatic) => boolean,
   visit: (node: Scene['nodes'][number], row: Extract<Scene['nodes'][number]['layout']['rows'][number], { kind: 'widget' }>, record: RecordedAutomatic) => void,
 ): void {
-  const records = execution?.automaticValues?.filter(keep) ?? []
+  const records = execution?.automaticValues?.filter((record): record is RecordedAutomatic => record.source !== 'round-seed' && keep(record)) ?? []
   const artifact = execution?.artifact
   if (records.length === 0 || artifact === undefined || instancePath === undefined) return
   const toSource = artifact.provenance.toSource

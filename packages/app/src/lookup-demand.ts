@@ -21,7 +21,7 @@ export const lookupAnswersOf = (lookups: Pick<LookupClient, 'entry'>): NonNullab
  */
 export function recordRunAnswers(lookups: LookupClient, calls: readonly AutomaticCall[], records: readonly AutomaticValueRecord[]): void {
   for (const record of records) {
-    if (!record.workedOut) continue
+    if (record.source === 'round-seed' || !record.workedOut) continue
     const call = calls.find((item) => item.runtimeNodeId === record.runtimeNodeId && item.inputId === record.inputId)
     if (call !== undefined) lookups.answerRecorded({ function: call.lookup, args: call.args }, record.value)
   }

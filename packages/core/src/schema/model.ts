@@ -603,6 +603,8 @@ export interface InputSpec extends PortSpecBase {
   readonly kind: 'input'
   readonly type: TypeExpr
   readonly optional: boolean
+  /** A stored whole-number seed is derived per round inside a repeating frame. */
+  readonly seed?: true
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
   /** Declared record behind a promoted field selector, independent of its saved choice. */

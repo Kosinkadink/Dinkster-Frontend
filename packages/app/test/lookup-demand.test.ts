@@ -536,6 +536,7 @@ describe('recorded run answers', () => {
       { runtimeNodeId: 'n2', inputId: 'fps', value: 12, workedOut: true },
       { runtimeNodeId: 'n3', inputId: 'fps', value: 24, workedOut: false },
       { runtimeNodeId: 'n1', inputId: 'other', value: 24, workedOut: true },
+      { runtimeNodeId: 'n1', inputId: 'fps', value: 71, source: 'round-seed', roundNumbers: [2] },
     ])
     expect(await client.request(call('sd'))).toEqual({ state: 'ready', answer: 25 })
     expect(await client.request(call('sdxl'))).toEqual({ state: 'ready', answer: 30 })

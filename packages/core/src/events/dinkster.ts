@@ -36,6 +36,7 @@ import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeEx
 import { COMPOSITOR_STATE_PREVIEW_CHANNEL, COMPOSITOR_STATE_PREVIEW_STREAM, compositorStateOf } from '../compositor.js'
 import { GLSL_STATE_PREVIEW_CHANNEL, GLSL_STATE_PREVIEW_STREAM, glslShaderStateOf } from '../glsl-shader.js'
 import { isPackJsonObject, type EffectiveExtensionSnapshot } from '../extensions/manifest.js'
+import { parseDecimalIntegerWire } from '../compile/dinkster-graph.js'
 
 /** Raw JSON WS message: a flat record keyed by `type`. */
 export type DinksterRawJson = Readonly<Record<string, unknown>> & { readonly type: string }
@@ -853,15 +854,16 @@ export interface DinksterJobWire {
 }
 
 /** What one automatic field of a run used, as the run record holds it. */
-export interface AutomaticValueRecord {
+export type AutomaticValueRecord = {
   /** The node's runtime id in the run. */
   readonly runtimeNodeId: string
   /** The field's flattened id, the node.values key. */
   readonly inputId: string
   readonly value: Json
-  /** False when the run could not work the value out and used the default. */
-  readonly workedOut: boolean
-}
+} & (
+  | { readonly source?: never; readonly workedOut: boolean }
+  | { readonly source: 'round-seed'; readonly roundNumbers: readonly number[]; readonly workedOut?: never }
+)
 
 /** The automatic values a job record holds; malformed entries are dropped. */
 export function automaticValuesOfJob(job: DinksterJobWire): readonly AutomaticValueRecord[] {
@@ -872,8 +874,17 @@ export function automaticValuesOfJob(job: DinksterJobWire): readonly AutomaticVa
     const runtimeNodeId = str(item?.['nodeId'])
     const inputId = str(item?.['inputId'])
     const source = item?.['source']
-    if (item === undefined || runtimeNodeId === undefined || inputId === undefined ||
-        !Object.hasOwn(item, 'value') || (source !== 'worked-out' && source !== 'default')) continue
+    if (item === undefined || runtimeNodeId === undefined || inputId === undefined || !Object.hasOwn(item, 'value')) continue
+    if (source === 'round-seed') {
+      const value = item['value'] as Json
+      const roundNumbers = item['roundNumbers']
+      if (!Array.isArray(roundNumbers) || roundNumbers.length === 0 ||
+          !roundNumbers.every((round) => Number.isSafeInteger(round) && round >= 0) ||
+          !(typeof value === 'number' && Number.isSafeInteger(value)) && parseDecimalIntegerWire(value) === undefined) continue
+      out.push({ runtimeNodeId, inputId, value, source, roundNumbers })
+      continue
+    }
+    if (source !== 'worked-out' && source !== 'default') continue
     out.push({ runtimeNodeId, inputId, value: item['value'] as Json, workedOut: source === 'worked-out' })
   }
   return out
