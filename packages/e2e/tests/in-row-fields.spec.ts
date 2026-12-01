@@ -128,7 +128,7 @@ test('wired number rows and open editor facts keep the declared step without cha
   await page.screenshot({ path: testInfo.outputPath('number-row-facts-dark.png') })
   await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.00')
   await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.00 to 10.00')
-  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('step0.05')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('Step0.05')
   expect(await page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
     return { source: graph.nodes.source!.values.value, stored: graph.nodes.sink!.values.value, links: graph.links }
@@ -1216,6 +1216,40 @@ test('seed: the mode box sets the after-run mode; new seed fills the field', asy
   await expect.poll(() => value(page, 'seed')).toBe(Number(typed))
 })
 
+test('seed mode controls stay still and accept the first pointer click on either side', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await openSampler(page)
+  for (const place of ['left', 'right'] as const) {
+    await page.evaluate((place) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!
+      renderer.setViewport({ x: place === 'left' ? canvas.clientWidth - node.x - node.layout.width - 4 : 40, y: 40, scale: 1 })
+    }, place)
+    const seed = await rowPoint(page, 'n1', 'seed')
+    await page.mouse.click(seed.x, seed.y)
+    const side = page.locator('.widget-in-row-field .dinkster-canvas-field-side')
+    await expect(side).toHaveAttribute('data-place', place)
+    const group = page.getByRole('group', { name: 'After each run' })
+    const original = await group.boundingBox()
+    const part = await side.boundingBox()
+    for (const mode of ['fixed', 'increment', 'decrement', 'randomize']) {
+      const button = group.getByRole('button', { name: mode, exact: true })
+      const box = (await button.boundingBox())!
+      // Use the first position seen, not a locator click that can chase a moving target.
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await expect(side.locator('.dinkster-canvas-side-current')).toContainText(`${mode}:`)
+      expect(await group.boundingBox()).toEqual(original)
+      expect(await side.boundingBox()).toEqual(part)
+      await page.mouse.down()
+      await page.mouse.up()
+      await expect(button).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.controllers?.seed)).toBe(mode)
+    }
+    await page.keyboard.press('Escape')
+  }
+})
+
 test('text keeps its suggestion list: first Tab picks, next Tab moves; Escape closes only the list', async ({ page }) => {
   await openSampler(page)
   await page.evaluate(() => {
@@ -1374,6 +1408,72 @@ async function openMixed(page: Page, buttons = false, hostDisabled?: 'unknown' |
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
   }, { buttons, hostDisabled })
 }
+
+test('read-only node buttons keep their live face and refuse pointer and keyboard presses without editing', async ({ page }, testInfo) => {
+  await openMixed(page, true)
+  const buttonRect = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = (node.layout.rows as readonly { kind: string; buttonId?: string; y: number; height: number; inset: number; width?: number }[])
+      .find((item) => item.kind === 'button' && item.buttonId === 'increment')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return {
+      x: Math.round(canvas.left + (node.x + row.inset) * viewport.scale + viewport.x),
+      y: Math.round(canvas.top + (node.y + row.y) * viewport.scale + viewport.y),
+      width: Math.round((row.width ?? node.layout.width - row.inset * 2) * viewport.scale),
+      height: Math.round(row.height * viewport.scale),
+    }
+  })
+  const rect = await buttonRect()
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await expect.poll(() => value(page, 'steps')).toBe(21)
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => value(page, 'steps')).toBe(20)
+  await page.mouse.move(0, 0)
+  const live = await page.screenshot({ clip: rect, animations: 'disabled' })
+  await page.screenshot({ path: testInfo.outputPath('live-node-buttons.png'), animations: 'disabled' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const schema = app.backends.get()[0]!.registry.get()!.schemas.get('Mixed') as import('@dinkster/core').NodeSchema
+    app.registerSchemas([{ ...schema, isOutputNode: true }])
+    const compiled = app.compileTab(tab)
+    if (!compiled?.ok) throw new Error('The button workflow must compile')
+    const ref = { connection: compiled.artifact.connection, prompt: 'node-buttons-run' }
+    app.registerRun(tab, ref, compiled.artifact)
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+    await app.openExecutionView(ref)
+    window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
+  })
+  await expect(page.getByTestId('frozen-banner')).toBeVisible()
+  await expect.poll(buttonRect).toEqual(rect)
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await page.screenshot({ path: testInfo.outputPath('frozen-node-buttons.png'), animations: 'disabled' })
+  const frozen = await page.screenshot({ clip: rect, animations: 'disabled' })
+  expect(frozen.equals(live), 'The frozen button face must match the live button pixels').toBe(true)
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer!.getOverlay() as { hoveredButton?: { key: string } }).hoveredButton?.key)).toBe('button:increment')
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  const refusal = page.getByTestId('gesture-refusal-toast')
+  await expect(refusal).toHaveText('Frozen. Open as copy to edit.')
+  await page.screenshot({ path: testInfo.outputPath('frozen-button-refusal.png'), animations: 'disabled' })
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  const button = page.getByRole('button', { name: 'Mixed: Add a step', exact: true })
+  await button.focus()
+  await expect(button).toBeEnabled()
+  await page.keyboard.press('Enter')
+  await expect(refusal).toHaveText('Frozen. Open as copy to edit.')
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await button.focus()
+  await page.keyboard.press(' ')
+  await expect(refusal).toHaveText('Frozen. Open as copy to edit.')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
+  await expect(page.getByTestId('button-ask-form')).toHaveCount(0)
+  await expect(page.getByTestId('button-reason')).toHaveCount(0)
+})
 
 for (const reason of ['unknown', 'wired'] as const) test(`a host-disabled Button keeps keyboard reason inspection when ${reason}`, async ({ page }) => {
   let calls = 0

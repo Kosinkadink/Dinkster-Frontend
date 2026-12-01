@@ -54,7 +54,7 @@ function membership(
     descriptor: session,
     baseUrl: 'http://backend.test/a/long/collaboration/path',
     session: { status, doc: { lineage: session.documentId } },
-    presence: { remotes },
+    presence: { remotes, selfIdentity: createCoreSignal(undefined) },
   } as unknown as CollabTabState
 }
 
@@ -270,7 +270,7 @@ describe('CollabPanel', () => {
     } finally { oldList.resolve(); unmount() }
   })
 
-  it('discovers, joins, leaves and ends a session-backed Board without workflow presence', async () => {
+  it('discovers, joins, leaves and ends a session-backed Board', async () => {
     const mounted = mountProductionRace()
     const { app, root } = mounted
     app.settings.set('features.board.enabled', true)
@@ -283,7 +283,6 @@ describe('CollabPanel', () => {
     await nextTask()
     expect(root.querySelector('#collab-current-heading')?.textContent).toBe('This Board')
     expect(root.querySelector('[data-testid="collab-status"]')?.textContent).toContain('Live')
-    expect(root.querySelector('[data-testid="collab-participants"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[data-testid="collab-leave"]')!.click()
     await nextTask()
     expect(app.boards.entries.get()[0]!.shared).toBeUndefined()
@@ -300,7 +299,6 @@ describe('CollabPanel', () => {
     expect(app.activeTabId.get()).toBe(`page:board:${local.id}`)
     expect(root.querySelector('.collab-session-identity h3')?.textContent).toBe('References')
     expect(app.boards.entries.get()[0]!.session.doc.items.note).toMatchObject({ text: 'Keep this note' })
-    expect(root.querySelector('[data-testid="collab-participants"]')).toBeNull()
     root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     expect(root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
     confirmationButton(root, 'End session for everyone').click()
@@ -354,7 +352,7 @@ describe('CollabPanel', () => {
     expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).toContain(longSession.documentId)
     expect(mounted.root.querySelectorAll('[data-testid="collab-participant"]')).toHaveLength(12)
     const participants = mounted.root.querySelector<HTMLElement>('[data-testid="collab-participants"]')!
-    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('remote')
+    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('Guest')
     expect(participants.tabIndex).toBe(0)
     expect(participants.getAttribute('aria-label')).toBe('Participants in this collaboration session')
 

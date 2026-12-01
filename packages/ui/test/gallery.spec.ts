@@ -90,6 +90,15 @@ for (const control of [
   })
 }
 
+test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
+  await page.goto('/#resource-usage')
+  const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
+  const history = card.getByRole('img', { name: /^Last 2 minutes/ })
+  await expect(history).toHaveAccessibleName(/8 GB.*14 GB.*12 GB/)
+  await history.hover()
+  await expect(history.locator('title')).toHaveCount(0)
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()
@@ -270,6 +279,27 @@ test('asset names keep both ends visible after the bundled font loads', async ({
     await page.setViewportSize({ width: 1280, height: 900 })
     await expect(field).toHaveText('A landscape overlooking the coast with mountains in the distance at sunrise.png')
   } finally { releaseFonts() }
+})
+
+test('search clearing updates results and returns focus to the editable query', async ({ page }) => {
+  await page.goto('/#search-field')
+  const query = page.getByRole('searchbox', { name: 'Search pictures', exact: true })
+  const clear = page.getByRole('button', { name: 'Clear picture search', exact: true })
+  await expect(query).toHaveValue('Portrait')
+  await query.fill('Landscape')
+  await expect(page.getByText('Matching: Landscape', { exact: true })).toBeVisible()
+  await query.press('Tab')
+  await expect(clear).toBeFocused()
+  await clear.press('Enter')
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+  await expect(clear).toBeHidden()
+  await query.fill('A second search')
+  await clear.click()
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
 })
 
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {

@@ -198,14 +198,12 @@
     "text:Name",
     "text:Next",
     "text:Next",
-    "text:Next grid page",
     "text:No execution images are available.",
     "text:Node",
     "text:Output ID",
     "text:Preview color:",
     "text:Previous",
     "text:Previous",
-    "text:Previous grid page",
     "text:Resolution",
     "text:Runtime node",
     "text:Side by side",
@@ -218,18 +216,6 @@
     "text:of",
     "text:of",
     "text:x"
-  ],
-  "ExecutionActivityCard.tsx": [
-    "attribute:aria-label:Loop iteration progress",
-    "text:- item",
-    "text:Blocked:",
-    "text:Following latest",
-    "text:Partial run",
-    "text:Pinned to canvas",
-    "text:Snapshot unavailable - submitted by another client",
-    "text:Workflow progress",
-    "text:agent",
-    "text:error"
   ],
   "GlslEditor.tsx": [
     "attribute:aria-label:Fragment shader source",

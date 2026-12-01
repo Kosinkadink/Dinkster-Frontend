@@ -127,6 +127,7 @@ export class SharedBoardSession implements BoardSession {
   private connected = true
   private work: Promise<void> | undefined
   private unsubscribe: (() => void) | undefined
+  private readonly presenceListeners = new Set<(actorId: string, payload?: Json) => void>()
 
   constructor(
     private readonly connection: CollabConnection,
@@ -166,6 +167,15 @@ export class SharedBoardSession implements BoardSession {
   get revision(): number { return this.confirmedRevision + this.pending.length }
   get canUndo(): boolean { return this.undoStack.length > 0 }
   get canRedo(): boolean { return this.redoStack.length > 0 }
+
+  onPresence(listener: (actorId: string, payload?: Json) => void): () => void {
+    this.presenceListeners.add(listener)
+    return () => this.presenceListeners.delete(listener)
+  }
+
+  sendPresence(payload: Json): void {
+    this.connection.sendPresence(payload)
+  }
 
   dispatch(invocation: BoardCommandInvocation): BoardDispatchOutcome {
     try {
@@ -225,6 +235,7 @@ export class SharedBoardSession implements BoardSession {
     this.statusSignal.set('closed')
     this.unsubscribe?.()
     this.unsubscribe = undefined
+    this.presenceListeners.clear()
     this.connection.close()
   }
 
@@ -238,7 +249,13 @@ export class SharedBoardSession implements BoardSession {
 
   private handleEvent(event: CollabConnectionEvent): void {
     if (this.statusSignal.get() === 'closed' || this.statusSignal.get() === 'error') return
-    if (event.kind === 'connected') {
+    if (event.kind === 'presence') {
+      if (!isValidActorId(event.actorId)) return
+      for (const listener of [...this.presenceListeners]) {
+        try { listener(event.actorId, event.payload) } catch (error) { this.conflict('presence', error) }
+      }
+      return
+    } else if (event.kind === 'connected') {
       const invalid = validateCollabDescriptor(event.descriptor, this.connection.sessionId, 'board')
       if (invalid !== null || event.descriptor.documentId !== this.descriptor.documentId || event.descriptor.scope !== this.descriptor.scope) {
         this.fail(invalid ?? 'Board session identity changed')

@@ -4,6 +4,7 @@ import {
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
 import type { CollabTransport } from './collab.js'
+import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
 import { importAssetFile } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
@@ -31,6 +32,7 @@ export interface BoardEntry {
   readonly shared?: {
     readonly descriptor: CollabSessionDescriptor
     readonly session: SharedBoardSession
+    readonly presence: PresenceChannel
   }
 }
 
@@ -217,6 +219,10 @@ export class BoardWorkspace {
             this.entries.update((entries) => [...entries])
           }
           stops.push(session.title.subscribe(update), session.canEdit.subscribe(update))
+          const presence = entry.shared.presence
+          stops.push(() => presence.dispose(), session.status.subscribe((status) => {
+            if (status === 'closed' || status === 'error') presence.dispose()
+          }))
         }
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
       }
@@ -719,13 +725,24 @@ export class BoardWorkspace {
   }
 
   private mediaItems(entry: BoardEntry, assets: readonly BoardAsset[], point: { readonly x: number; readonly y: number }): readonly BoardItemInput[] {
+    let x = point.x
+    let y = point.y
+    let rowHeight = 0
     const items = assets.map((asset, index): BoardItemInput => {
       const kind = boardMediaKindOf(asset.mediaType)
       if (!kind) throw new Error(`Unsupported Board media: ${asset.name}`)
       const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
       const height = kind === 'sound' ? 80 : Math.max(16, 280 / ratio)
       const width = kind === 'sound' ? 320 : height * ratio
-      return { kind, asset, rect: { x: point.x + index * 24, y: point.y + index * 24, width, height } }
+      if (index > 0 && index % 4 === 0) {
+        x = point.x
+        y += rowHeight + 24
+        rowHeight = 0
+      }
+      const rect = { x, y, width, height }
+      x += width + 24
+      rowHeight = Math.max(rowHeight, height)
+      return { kind, asset, rect }
     })
     const plan = planBoardCommand(entry.session.doc, { command: 'board.item.add', params: { items } })
     if (!plan.ok) throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
@@ -823,8 +840,9 @@ export class BoardWorkspace {
       if (session.title.get() !== undefined) this.titles.set(key, session.title.get()!)
       const titles = this.titles
       const sharedSession = session
+      const presence = new PresenceChannel(session, actorId)
       const entry: BoardEntry = {
-        id: descriptor.documentId, baseUrl, session, shared: { descriptor, session },
+        id: descriptor.documentId, baseUrl, session, shared: { descriptor, session, presence },
         get name() { return sharedSession.title.get() ?? titles.get(key) },
         get title() { return this.name ?? t('board.title') },
       }
@@ -850,6 +868,7 @@ export class BoardWorkspace {
       get title() { return this.name ?? t('board.title') },
     }
     this.cancelImports(id)
+    entry.shared.presence.dispose()
     entry.shared.session.close()
     this.entries.update((entries) => entries.map((candidate) => candidate === entry ? local : candidate))
   }
@@ -866,6 +885,7 @@ export class BoardWorkspace {
     for (const [cancel, owner] of this.adopting) if (owner === id) cancel()
     this.cancelImports(id)
     const entry = this.entries.get().find((entry) => entry.id === id)
+    entry?.shared?.presence.dispose()
     entry?.shared?.session.close()
     this.saved.delete(id)
     this.entries.update((entries) => entries.filter((entry) => entry.id !== id))
@@ -878,7 +898,10 @@ export class BoardWorkspace {
     this.titles.clear()
     for (const abort of this.importing.keys()) abort.abort()
     for (const cancel of this.adopting.keys()) cancel()
-    for (const entry of this.entries.get()) entry.shared?.session.close()
+    for (const entry of this.entries.get()) {
+      entry.shared?.presence.dispose()
+      entry.shared?.session.close()
+    }
     this.entries.set([])
   }
 }

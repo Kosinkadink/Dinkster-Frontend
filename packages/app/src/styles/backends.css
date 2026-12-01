@@ -20,7 +20,7 @@
   .workflow-queue-submit,
   .workflow-queue-toggle,
   .execution-open,
-  .execution-pin,
+  .run-details-actions .product-button,
   :is(.library-panel[data-source='history'], .library-panel[data-source='runs']) :is(.collection-expand, .collection-action, .collection-source-action),
   .library-detail-actions button { min-height: 44px; }
 }
