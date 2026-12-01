@@ -249,7 +249,8 @@
 .dinkster-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--dinkster-space-8); min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-12); border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-control); background: var(--dinkster-action-neutral-bg); color: var(--dinkster-text-primary); font: inherit; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background var(--dinkster-motion-fast) var(--dinkster-motion-easing); }
 .dinkster-button[data-role='add'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-button-fill); }
 .dinkster-button[data-role='remove'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-button-fill); }
-.dinkster-button-surface { display: grid; gap: var(--dinkster-space-8); padding: var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-canvas); }
+.dinkster-button-surface { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-canvas); }
+.dinkster-button-surface > span { min-width: calc(var(--dinkster-space-32) * 3); }
 .dinkster-button-surface[data-surface='Panel'], .dinkster-button-surface[data-surface='Dialog'] { background: var(--dinkster-surface-panel); }
 .dinkster-button-surface[data-surface='Raised block'] { background: var(--dinkster-surface-raised); }
 /* Solid text and fill change together so enabling a neutral disabled button never puts dark text over its old dark fill. */
