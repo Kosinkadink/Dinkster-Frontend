@@ -113,6 +113,7 @@ import {
   canonicalJson,
   jsonSameValue,
   canonicalTypeIdOf,
+  typeProblemWords,
   nodeSearchFields,
   searchVisibilityOf,
   isAssetWidgetInput,
@@ -1448,10 +1449,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
-    if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen') {
-      props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
-        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
+    if (diagnostic?.code !== 'Frozen') {
+      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+        ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
+          ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
     }
     const canvas = canvasEl?.getBoundingClientRect()
@@ -3999,6 +4000,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // Keep the dropped noodle visible while the palette is browsed:
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
+      },
+      onLinkDropTypeMismatch: (from, to) => {
+        if (refuseFrozenEdit()) return
+        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
+          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
       },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()

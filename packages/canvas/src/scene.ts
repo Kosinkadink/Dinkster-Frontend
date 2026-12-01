@@ -233,7 +233,7 @@ const sameTypeExpr = (left: TypeExpr, right: TypeExpr): boolean => {
     case 'concrete': return left.name === (right as typeof left).name
     case 'record': {
       const other = right as typeof left
-      return left.name === other.name && left.fields.length === other.fields.length && left.fields.every((field, index) => {
+      return left.name === other.name && left.displayName === other.displayName && left.fields.length === other.fields.length && left.fields.every((field, index) => {
         const found = other.fields[index]!
         return field.id === found.id && field.name === found.name && field.optional === found.optional && sameTypeExpr(field.type, found.type)
       })
