@@ -1,4 +1,4 @@
-import type { CommandInvocation } from '@dinkster/core'
+import type { CommandInvocation, Json, WidgetSpec } from '@dinkster/core'
 import { isComboValue } from '@dinkster/core'
 import { Check, ChevronLeft, ChevronRight, Folder, X } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from 'solid-js'
@@ -24,11 +24,58 @@ type RemoteState =
 export function createRemoteCombo(props: WidgetEditorImplementationProps, multi = false, draftGeneration = () => 0) {
   const ed = props.editor.ed
   const spec = ed.spec!
+  return createComboChoices({
+    spec, initial: ed.initial, tick: props.editor.app.backendsTick,
+    client: () => props.editor.app.backendForTab(ed.tab).scopedClient,
+    commitPending: props.commitPending,
+    prepareLoad: (refresh, previous) => {
+      const sourceSpec = spec.remote!
+      const control = refresh ? sourceSpec.controlAfterRefresh : undefined
+      const plan = control === undefined && remoteComboRefreshCanAdvance(refresh, previous)
+        ? props.editor.app.prepareComboRefresh(ed.tab, sourceSpec.route) : undefined
+      const target = control !== undefined && ed.target.kind === 'input' ? {
+        graphId: ed.target.familyOwner?.graphId ?? ed.graphId,
+        nodeId: ed.target.familyOwner?.nodeId ?? ed.target.nodeId,
+        inputId: ed.target.familyOwner?.valueKey ?? ed.target.valueKey,
+      } : undefined
+      const expected = target ? ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId] : undefined
+      const generation = target ? props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId) : undefined
+      const expectedDraft = multi && control !== undefined ? draftGeneration() : undefined
+      return {
+        client: plan?.backend.scopedClient ?? props.editor.app.backendForTab(ed.tab).scopedClient,
+        complete: (result) => {
+          if (control !== undefined && target && result.length > 0) {
+            const current = ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId]
+            const currentGeneration = props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId)
+            if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration())) {
+              const selected = control === 'first' ? result[0]! : result[result.length - 1]!
+              props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi)
+            }
+          } else if (refresh) return props.editor.app.completeComboRefresh(plan, result)
+        },
+      }
+    },
+  })
+}
+
+/** Choice requests keep the same authority and cancellation rules in every host. */
+export function createComboChoices(props: {
+  readonly spec: WidgetSpec
+  readonly initial: Json | undefined
+  readonly tick: WidgetEditorImplementationProps['editor']['app']['backendsTick']
+  readonly client: () => RemoteSource['client']
+  readonly commitPending: () => boolean
+  readonly prepareLoad?: (refresh: boolean, previous: RemoteState['state'] | undefined) => {
+    readonly client: RemoteSource['client']
+    readonly complete: (result: readonly string[]) => unknown
+  }
+}) {
+  const spec = props.spec
   let live = true
   let requestToken = 0
   let requestAbort: AbortController | undefined
   const [remoteState, setRemoteState] = createSignal<RemoteState>()
-  const tick = spec.remote === undefined ? undefined : props.editor.app.backendsTick
+  const tick = spec.remote === undefined ? undefined : props.tick
   const [backendTick, setBackendTick] = createSignal(tick?.get() ?? 0)
   const unsubscribe = tick?.subscribe(setBackendTick)
   onCleanup(() => { live = false; requestAbort?.abort(); unsubscribe?.() })
@@ -37,14 +84,14 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
     backendTick()
     const state = remoteState()
     if (!state || !spec.remote) return undefined
-    const client = props.editor.app.backendForTab(ed.tab).scopedClient
+    const client = props.client()
     return state.source.client === client && state.source.route === spec.remote.route && state.source.authority === client.remoteChoiceAuthority() ? state : undefined
   }
   const availableOptions = (): readonly ComboOption[] => {
     const state = remote()
     const available = state?.state === 'ready' || state?.state === 'stale' ? state.options : comboOptions(spec)
-    if (!spec.remote || !isComboValue(ed.initial) || available.some((option) => option.value === ed.initial)) return available
-    return [{ value: ed.initial, label: String(ed.initial) }, ...available]
+    if (!spec.remote || !isComboValue(props.initial) || available.some((option) => option.value === props.initial)) return available
+    return [{ value: props.initial, label: String(props.initial) }, ...available]
   }
   const load = (refresh = false): void => {
     const sourceSpec = spec.remote
@@ -54,18 +101,8 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
     const abort = new AbortController()
     requestAbort = abort
     const previous = remote()
-    const control = refresh ? sourceSpec.controlAfterRefresh : undefined
-    const plan = control === undefined && remoteComboRefreshCanAdvance(refresh, previous?.state)
-      ? props.editor.app.prepareComboRefresh(ed.tab, sourceSpec.route) : undefined
-    const target = control !== undefined && ed.target.kind === 'input' ? {
-      graphId: ed.target.familyOwner?.graphId ?? ed.graphId,
-      nodeId: ed.target.familyOwner?.nodeId ?? ed.target.nodeId,
-      inputId: ed.target.familyOwner?.valueKey ?? ed.target.valueKey,
-    } : undefined
-    const expected = target ? ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId] : undefined
-    const generation = target ? props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId) : undefined
-    const expectedDraft = multi && control !== undefined ? draftGeneration() : undefined
-    const client = plan?.backend.scopedClient ?? props.editor.app.backendForTab(ed.tab).scopedClient
+    const plan = props.prepareLoad?.(refresh, previous?.state)
+    const client = plan?.client ?? props.client()
     const source = { client, route: sourceSpec.route, authority: client.remoteChoiceAuthority() }
     if (!refresh || (previous?.state !== 'ready' && previous?.state !== 'stale')) setRemoteState({ state: 'loading', source })
     else setRemoteState({ ...previous, refreshing: true })
@@ -74,14 +111,7 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
         if (!live || token !== requestToken || client.remoteChoiceAuthority() !== source.authority) return
         const options = result.map((value) => ({ value, label: value }))
         setRemoteState({ state: 'ready', source, options, refreshing: false })
-        if (control !== undefined && target && result.length > 0) {
-          const current = ed.tab.store.doc.graphs[target.graphId]?.nodes[target.nodeId]?.values[target.inputId]
-          const currentGeneration = props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId)
-          if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration())) {
-            const selected = control === 'first' ? result[0]! : result[result.length - 1]!
-            props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi)
-          }
-        } else if (refresh) return props.editor.app.completeComboRefresh(plan, result)
+        return plan?.complete(result)
       })
       .catch((error: unknown) => {
         if (!live || token !== requestToken) return
