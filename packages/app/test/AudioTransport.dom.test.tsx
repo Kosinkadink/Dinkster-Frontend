@@ -33,8 +33,11 @@ describe('shared audio transport lifecycle', () => {
           canvas={document.createElement('canvas')} />, root)
       await next()
       root.querySelector('audio')!.dispatchEvent(new Event('error'))
-      expect(root.querySelector('.audio-waveform')?.textContent).toContain('This browser cannot play this sound')
-      expect(root.querySelector<HTMLButtonElement>('[aria-label="Play audio"]')!.disabled).toBe(true)
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe('This sound cannot be played.')
+      expect(root.querySelector('.audio-waveform')).toBeNull()
+      for (const label of ['Play audio', 'Audio position', 'Loop', 'Preview volume']) {
+        expect(root.querySelector(`[aria-label="${label}"]`)).toBeNull()
+      }
     },
   )
   it('scrubs effective time, cancels superseded work, pages batches and releases URLs', async () => {
