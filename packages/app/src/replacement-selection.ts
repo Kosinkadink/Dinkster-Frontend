@@ -478,10 +478,10 @@ export function replacementSlotMappings(
       [item.binds, ...(item.alsoBinds ?? [])].some((binding) => 'node' in binding && selection.has(binding.node)),
     )
   const trialCommands = projectsReplacementState ? coreCommandRegistry() : undefined
-  const acceptsMapping = (mapping: ReplacementSlotMapping, accepted: readonly ReplacementSlotMapping[]): boolean | undefined => {
-    if (baselines.length === 0 || !mapping.wires.every(solvableWire)) return undefined
+  const acceptsMappings = (proposed: readonly ReplacementSlotMapping[]): boolean | undefined => {
+    if (baselines.length === 0 || !proposed.every((item) => item.wires.every(solvableWire))) return undefined
     const trialDynamic = structuredClone(preservedDynamic)
-    for (const item of [...accepted, mapping]) {
+    for (const item of proposed) {
       const pin = targetPins.get(`${item.direction}:${item.target}`)
       if (pin !== undefined) materializeReplacementPin(trialDynamic, pin.target, pin.stored)
     }
@@ -494,16 +494,7 @@ export function replacementSlotMappings(
         schema,
         addedNode,
         { x: 0, y: 0 },
-        {
-          mappings: [...accepted, mapping],
-          dynamic: trialDynamic,
-          constructs,
-          rowLosses,
-          callerNets,
-          callerLosses,
-          losses: [],
-          stable: true,
-        },
+        { mappings: proposed, dynamic: trialDynamic, constructs, rowLosses, callerNets, callerLosses, losses: [], stable: true },
       )!
       const tx = createTransactionBuilder(document)
       if (
@@ -515,7 +506,7 @@ export function replacementSlotMappings(
       prospective = tx.current
     }
     for (const { source, baselineGraph, baseline } of baselines) {
-      let trial = trialGraph([...accepted, mapping], trialDynamic, source)
+      let trial = trialGraph(proposed, trialDynamic, source)
       const owner = occurrenceOwners.get(source)
       if (prospective !== undefined && owner !== undefined) {
         const view = occurrenceDynamicView(prospective, trialResolve, [...owner.instancePath, owner.node])
@@ -528,7 +519,11 @@ export function replacementSlotMappings(
               const actual = prospective.graphs[graph.id]!.nodes[actualId]!
               return [
                 id,
-                { ...node, values: view.values.get(actualId) ?? actual.values, dynamic: view.dynamic.get(actualId) ?? actual.dynamic ?? {} },
+                {
+                  ...node,
+                  values: view.values.get(actualId) ?? actual.values,
+                  dynamic: view.dynamic.get(actualId) ?? actual.dynamic ?? {},
+                },
               ]
             }),
           ),
@@ -546,7 +541,7 @@ export function replacementSlotMappings(
       // An unknown verdict alone does not distinguish that from an unresolved type.
       if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.portMissing')) return undefined
       if (
-        ![...accepted, mapping]
+        !proposed
           .filter(
             (item) =>
               Object.values(source.links).some((wire) => {
@@ -692,7 +687,7 @@ export function replacementSlotMappings(
             )
               return true
             return (
-              acceptsMapping({ direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires }, []) ??
+              acceptsMappings([{ direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires }]) ??
               group.wires.every((wire) => {
                 const remoteType = (direction === 'input' ? wire.fromType : (wire.toType ?? wire.fromType)) ?? { kind: 'wildcard' as const }
                 return target.kind === 'input'
@@ -757,7 +752,7 @@ export function replacementSlotMappings(
           const target = targets[index]!
           if (connected.has(target.address.port)) continue
           const mapping = { direction, node: group.node, port: group.port, target: target.address.port, wires: group.wires }
-          if (acceptsMapping(mapping, mappings) !== false) {
+          if (acceptsMappings([...mappings, mapping]) !== false) {
             mappings.push(mapping)
             connected.add(target.address.port)
             materializeReplacementPin(dynamic, target, stored)
@@ -782,8 +777,7 @@ export function replacementSlotMappings(
               return true
             })
           const repair = (index: number, proposed: readonly ReplacementSlotMapping[]): readonly ReplacementSlotMapping[] | undefined => {
-            if (index === options.length)
-              return acceptsMapping(proposed[proposed.length - 1]!, proposed.slice(0, -1)) === false ? undefined : proposed
+            if (index === options.length) return acceptsMappings(proposed) === false ? undefined : proposed
             const next = options[index]!
             const tried = new Set<string>()
             for (const target of next.targets) {
@@ -798,7 +792,7 @@ export function replacementSlotMappings(
                 tried.add(key)
               }
               const mapping = { ...next.mapping, target: target.address.port }
-              if (!hasChoices && acceptsMapping(mapping, proposed) === false) continue
+              if (!hasChoices && acceptsMappings([...proposed, mapping]) === false) continue
               const result = repair(index + 1, [...proposed, mapping])
               if (result !== undefined) return result
             }
@@ -832,10 +826,7 @@ export function replacementSlotMappings(
       stable =
         !final.diagnostics.some((item) => item.severity === 'error') &&
         mappings.every((mapping) => final.items.some((item) => item.kind === mapping.direction && item.address.port === mapping.target)) &&
-        (occurrenceGraphs.length === 0 ||
-          !needsSolving ||
-          mappings.length === 0 ||
-          acceptsMapping(mappings[mappings.length - 1]!, mappings.slice(0, -1)) === true)
+        (occurrenceGraphs.length === 0 || !needsSolving || acceptsMappings(mappings) === true)
       break
     }
   }

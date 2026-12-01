@@ -544,10 +544,10 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
-  it('refuses a replacement that leaves a delivery on a deactivated remote choice port', () => {
-    const first = schema('first', [output('out', 'IMAGE')])
+  it.each([false, true])('refuses a replacement that leaves a delivery on a deactivated remote choice port, empty=%s', (empty) => {
+    const first = schema('first', [...(empty ? [input('mode', 'BOOLEAN')] : []), output('out', 'IMAGE')])
     const second = schema('second', [input('in', 'IMAGE')])
-    const target = schema('target', [input('in', 'IMAGE'), output('out', 'MASK')])
+    const target = schema('target', empty ? [] : [input('in', 'IMAGE'), output('out', 'MASK')])
     const remote = schema('remote', [
       input('trigger', 'IMAGE'),
       {
@@ -566,7 +566,7 @@ describe('replace a node or selection', () => {
       [first, second, remote, target],
       { first: 'first', second: 'second', remote: 'remote' },
       [],
-      {},
+      empty ? { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'first', port: 'mode' } }] } } : {},
       {
         view: { graphs: {} },
         root: 'parent',
@@ -598,7 +598,7 @@ describe('replace a node or selection', () => {
     )
     const resolve = (type: string) => [first, second, remote, target].find((item) => item.type === type)
     expect(solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics).toEqual([])
-    const selection = new Set(['first', 'second'])
+    const selection = new Set(empty ? ['first'] : ['first', 'second'])
     const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
     expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
     expect(test.store.doc).toEqual(test.document)
