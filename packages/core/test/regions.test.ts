@@ -751,7 +751,8 @@ describe('region compile lowering', () => {
     if (!result.ok) return
     const nodes = (result.artifact.dinksterGraph!.nodes.n0 as { region: { body: { nodes: Record<string, unknown> } } }).region.body.nodes
     expect(nodes.source).toEqual({ nodeType: 'CountMultiSplitter', inputs: { count: 2 },
-      outputMembers: { images: ['0', '1'], masks: ['0', '1'] } })
+      outputMembers: { images: ['0', '1'], masks: ['0', '1'] },
+    })
     expect(nodes.before).toEqual(expect.objectContaining({
       inputs: { in: { $link: { node: 'source', output: 'before' } } },
     }))

@@ -6215,9 +6215,9 @@ export class AppState {
       for (const [id, link] of Object.entries(topology.links)) for (const side of ['from', 'to'] as const) {
         const previous = current.links[id]?.[side]
         if (previous === undefined || !jsonSameValue(previous as unknown as Json, link[side] as unknown as Json)) continue
-        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, current.owner, previous, side).endpoint
+        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, rawResolve, current.owner, previous, side).endpoint
         if (oldEnd === undefined) continue
-        const end = resolveOccurrenceLinkEndpoint(restored, topology.owner, link[side], side).endpoint
+        const end = resolveOccurrenceLinkEndpoint(restored, rawResolve, topology.owner, link[side], side).endpoint
         // A surviving authored route must still reach the same address.
         if (end === undefined || end.graphId !== oldEnd.graphId ||
           JSON.stringify(end.instancePath) !== JSON.stringify(oldEnd.instancePath) ||
@@ -6239,7 +6239,7 @@ export class AppState {
           const before = notice.records.find((record) => record.forward.some((op) =>
             op.path[0] === 'graphs' && op.path[1] === graph.id && op.path[2] === 'nodes' && op.path[3] === node.id))?.before
           const original = before && Object.values(before.occurrenceTopologies?.[key]?.links ?? {}).some((candidate) => {
-            const originalEnd = resolveOccurrenceLinkEndpoint(before, topology.owner, candidate[side], side).endpoint
+            const originalEnd = resolveOccurrenceLinkEndpoint(before, rawResolve, topology.owner, candidate[side], side).endpoint
             return originalEnd !== undefined && originalEnd.graphId === end.graphId &&
               JSON.stringify(originalEnd.instancePath) === JSON.stringify(end.instancePath) &&
               jsonSameValue(originalEnd.endpoint as unknown as Json, end.endpoint as unknown as Json)
