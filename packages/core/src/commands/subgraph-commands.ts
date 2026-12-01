@@ -492,6 +492,11 @@ const subgraphExtract: CommandDefinition = {
         typeof params.selectionFingerprint !== 'string') {
       return [err('params.invalid', 'subgraph.extract: params must include graphId, instancePath, selection, and selectionFingerprint')]
     }
+    if (params.repeat !== undefined && typeof params.repeat !== 'boolean')
+      return [err('params.invalid', 'subgraph.extract: repeat must be a boolean')]
+    if (params.repeatListInputs !== undefined && (!Array.isArray(params.repeatListInputs) ||
+        params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
+      return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
     const graphId = params.graphId
     const instancePath = params.instancePath as string[]
     if (!contextResolves(doc, graphId, instancePath)) {
@@ -808,7 +813,22 @@ const subgraphExtract: CommandDefinition = {
 
     const parentNodes: Record<string, NodeData> = { ...parent.nodes }
     for (const id of selection.nodeIds) delete parentNodes[id]
-    parentNodes[occurrenceId] = { id: asNodeId(occurrenceId), type: `#${freshGraphId}`, values: {} }
+    const repeatListInputs = (params.repeatListInputs ?? []) as unknown as readonly PortRef[]
+    const elementPorts = audit.inputs.flatMap((cut, index) =>
+      cut.targets.some((target) => repeatListInputs.some((input) => portRefKey(input) === portRefKey(target)))
+        ? [inputNames[index]!.id] : [])
+    for (const cut of enclosingInputs) {
+      if (cut.movedBindings.some((binding) => binding.kind === 'port' &&
+          repeatListInputs.some((input) => input.node === binding.node && input.port === binding.port)))
+        elementPorts.push(inputIdByBoundary.get(cut.itemId)!)
+    }
+    parentNodes[occurrenceId] = {
+      id: asNodeId(occurrenceId), type: `#${freshGraphId}`,
+      values: params.repeat === true ? { $times: 2 } : {},
+      ...(params.repeat === true ? { region: { kind: 'repeat' as const,
+        ...(elementPorts.length > 0 ? { elementPorts } : { countPort: '$times' }),
+      } } : {}),
+    }
     const parentReroutes = { ...parent.reroutes }
     for (const id of selection.rerouteIds) delete parentReroutes[id]
     const innerCursor = innerAllocator.cursor()
@@ -882,7 +902,9 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCollapsedNets.length > 0 ? { collapsedNets: innerCollapsedNets } : {}),
       ...(innerGuideNets.length > 0 ? { guideNets: innerGuideNets } : {}),
     }
-    const occurrenceView = { position: { ...geometryPlan.center } }
+    const occurrenceView = { position: { ...geometryPlan.center },
+      ...(params.repeat === true ? { frame: { open: true } } : {}),
+    }
     parentViewNodes[occurrenceId] = occurrenceView
 
     // Tag placements for nets that moved wholly into the extracted definition

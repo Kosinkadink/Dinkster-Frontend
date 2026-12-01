@@ -3316,12 +3316,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       pushGraph(tab, defId, node.source?.nodeId ?? node.node.id)
     }
-    const beginExtractSubgraph = async (): Promise<boolean> => {
+    const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
       if (!tab || isReadOnlyTab(tab) || !reg || !canExtractSubgraph()) return false
       const graphId = currentGraphId(tab)
-      const invocation = extractSubgraphInvocationThroughBridge({
+      let invocation = extractSubgraphInvocationThroughBridge({
         document: tab.store.doc,
         graphId,
         instancePath: viewInstancePath(tab) ?? [],
@@ -3330,6 +3330,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         report: (diagnostic) => reportGestureRefusal([diagnostic]),
       })
       if (invocation === undefined) return false
+      if (repeat) {
+        const scene = renderer.getScene()
+        const repeatListInputs = scene.links.flatMap((link) => {
+          if (link.fromType?.kind !== 'list' || link.to.kind !== 'port') return []
+          const to = link.to
+          const target = scene.nodes.find((node) => node.id === to.node)
+          if ((target?.source?.graphId ?? scene.graphId) !== graphId) return []
+          return [{ node: target?.source?.nodeId ?? to.node, port: to.port }]
+        })
+        invocation = { ...invocation, params: { ...invocation.params as JsonObject, repeat: true, repeatListInputs } }
+      }
       const target = captureLifecycleTarget(tab, graphId)
       try {
         const result = await commitExtract({
@@ -3529,6 +3540,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
+            ...(!canFlattenSubgraph() ? [{
+              id: 'core.repeatSelection', label: 'Repeat', icon: 'repeat',
+              action: { kind: 'host' as const, action: 'repeatSelection' },
+              disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
+            }] : []),
             // As on the toolbox, Flatten is offered only for one selected
             // subgraph node, disabled when that node cannot be flattened.
             ...(canFlattenSubgraph() ? [{
@@ -3907,6 +3923,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (b.id === 'core.delete') return deleteSelection()
         if (b.id === 'core.extractSubgraph') return void beginExtractSubgraph()
+        if (b.id === 'core.repeatSelection') return void beginExtractSubgraph(true)
         if (b.id === 'core.flattenSubgraph') return void flattenSelectedSubgraph()
         const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
         const graphId = selected[0]?.source?.graphId ?? currentGraphId(tab)
@@ -4665,6 +4682,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       extractSubgraph: () => { beginExtractSubgraph() },
+      repeatSelection: () => { beginExtractSubgraph(true) },
       removeMember: (params, m) => {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, construct, member } = params as JsonObject
@@ -6287,6 +6305,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           icon: 'subgraph',
           label: message('canvas.hover.toolbox.create'),
           disabled: !canExtractSubgraph(),
+        }))
+      }
+      if (!canFlattenSubgraph()) {
+        modifications.push(toolboxButton({
+          id: 'core.repeatSelection', icon: 'repeat', label: 'Repeat', disabled: !canExtractSubgraph(),
         }))
       }
       if (canFlattenSubgraph()) {

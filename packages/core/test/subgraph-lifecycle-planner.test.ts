@@ -499,6 +499,37 @@ describe('occurrence topology lifecycle guards', () => {
 })
 
 describe('subgraph.extract L3 command', () => {
+  it.each([false, true])('makes a Repeat selection with incoming list defaults and one-step undo (list=%s)', (list) => {
+    const initial = document(graph({ links: {
+      entering: link('entering', port('outside', 'out'), port('inside', 'image')),
+      middle: link('middle', port('inside', 'out'), port('inside2', 'image')),
+      leaving: link('leaving', port('inside2', 'out'), port('outside', 'in')),
+    } }))
+    const session = createLocalSession(initial, coreCommandRegistry())
+    const planned = extractInvocation(initial, 'root', ['inside', 'inside2'])
+    expect(session.dispatch({ ...planned, params: { ...planned.params,
+      repeat: true, repeatListInputs: list ? [{ node: 'inside', port: 'image' }] : [],
+    } }).ok).toBe(true)
+    const repeated = session.doc
+    expect(repeated.graphs.root!.nodes.n20!.region).toEqual(list
+      ? { kind: 'repeat', elementPorts: ['image'] }
+      : { kind: 'repeat', countPort: '$times' })
+    expect(repeated.graphs.root!.nodes.n20!.values.$times).toBe(2)
+    expect(repeated.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
+    expect(repeated.graphs.root!.links.entering!.to).toEqual(port('n20', 'image'))
+    expect(repeated.graphs.root!.links.leaving!.from).toEqual(port('n20', 'out'))
+    expect(Object.values(repeated.graphs.g0!.links)).toEqual([
+      expect.objectContaining({ from: port('n0', 'out'), to: port('n1', 'image') }),
+    ])
+    expect(session.undo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
+    expect(session.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
+    expect(session.doc.graphs.g0).toBeUndefined()
+    expect(session.redo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes.n20!.region).toEqual(repeated.graphs.root!.nodes.n20!.region)
+    expect(session.doc.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
+  })
+
   it('extracts nodes, plain links, and named nets into exact parent and definition topology', () => {
     const initial = document(graph({
       nodes: {
