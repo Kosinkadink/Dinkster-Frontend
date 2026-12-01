@@ -9,6 +9,37 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
+  const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
+  const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
+    body: Object.keys(values).map((id) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'PAINTER' },
+      widget: { widgetType: 'PAINTER', options: {} } })),
+  }
+  const app = createWorkflowApp([schema])
+  const backend = app.backends.get()[0]!
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'canvas-controls', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Controls', nodes: { n0: { id: 'n0', type: schema.type, values } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': Object.keys(values).map((inputId) => ({ graphId: 'g0', nodeId: 'n0', inputId })) },
+  }
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'controls', scope: 'local', name: 'Controls',
+    digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+  const board = app.boards.open(emptyBoard(), 'Controls', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'controls' }, name: 'Controls' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <BoardCard app={app} entry={board} card={board.session.doc.items[id] as BoardCardItem} onRemove={() => undefined} />, root)
+  try {
+    await vi.waitFor(() => expect(root.querySelectorAll('.app-view-readonly')).toHaveLength(6))
+    const rows = [...root.querySelectorAll('.app-view-readonly')]
+    expect(rows.map((row) => row.textContent)).toEqual(['Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Landscape', '0'])
+    expect(rows.slice(0, 4).every((row) => !row.hasAttribute('data-tooltip-label'))).toBe(true)
+    expect(rows.slice(4).map((row) => row.getAttribute('data-tooltip-label'))).toEqual(['Edit on the canvas', 'Edit on the canvas'])
+  } finally { dispose(); app.dispose() }
+})
+
 it('chooses an exposed picture through the canvas quick list without changing the saved workflow', async () => {
   const schema: NodeSchema = { type: 'PictureCard', displayName: 'Picture card', category: 'test', source: 'v3', isOutputNode: true,
     body: [{ kind: 'input', id: 'picture', optional: false, type: { kind: 'concrete', name: 'ASSET' },
