@@ -1710,7 +1710,8 @@ describe('occurrence region index pins', () => {
     expect(sceneOf().links.some((link) => link.boundary && link.to.kind === 'boundary' && link.to.item === 'result')).toBe(false)
     const run = compile({ document: store.doc, revision: store.revision, resolve, scope: { kind: 'full' },
       connection: 'test' as never, schemaHash: 'test', graphFeatures: ['regions'] })
-    expect(run.diagnostics).toContainEqual(expect.objectContaining({ code: 'compile.input.missing', blocksExecution: true,
+    expect(run.ok).toBe(false)
+    expect(!run.ok && run.diagnostics).toContainEqual(expect.objectContaining({ code: 'compile.input.missing', blocksExecution: true,
       anchor: expect.objectContaining({ port: { node: 'loop', port: 'result' } }) }))
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(paired)
