@@ -357,9 +357,13 @@ describe('core contributions', () => {
     expect(plain.some((g) => g.items.some((i) => i.id === 'core.node.openSubgraph'))).toBe(false)
     const sub = reg.resolve(ctx({ kind: 'node', nodeId: 's1' }))
     const nav = sub.find((g) => g.group === '10-nav')!
-    expect(nav.items[0]).toMatchObject({
+    expect(nav.items.find((item) => item.id === 'core.node.openSubgraph')).toMatchObject({
       id: 'core.node.openSubgraph',
       action: { kind: 'host', action: 'openSubgraph', params: { nodeId: 's1' } },
+    })
+    expect(nav.items.find((item) => item.id === 'core.node.toggleSubgraphFrame')).toMatchObject({
+      label: 'Open in place',
+      action: { kind: 'command', invocation: { command: 'view.setSubgraphFrame', params: { nodeId: 's1', open: true } } },
     })
   })
 

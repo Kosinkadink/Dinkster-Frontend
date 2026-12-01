@@ -3823,6 +3823,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onBadgeClick: (node, badge, rect) => {
         const tab = activeTab()
         if (!tab) return
+        if (badge.id === 'core.closeSubgraphFrame') {
+          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+            graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id, open: false,
+          } })
+          return
+        }
         closePalette()
         setEditor(undefined)
         setMenu(undefined)
@@ -3881,6 +3887,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (b.id === 'core.openSubgraph') {
           const defId = subgraphDefIdOf(def!.nodes[nodeIds[0]!]!.type)
           if (defId && tab.store.doc.graphs[defId]) pushGraph(tab, defId, nodeIds[0]!)
+          return
+        }
+        if (b.id === 'core.toggleSubgraphFrame') {
+          const nodeId = nodeIds[0]!
+          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+            graphId: currentGraphId(tab), nodeId,
+            open: tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[nodeId]?.frame?.open !== true,
+          } })
           return
         }
         if (b.id === 'core.queueUpToHere') {
@@ -5969,7 +5983,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         badges: model.badges,
         onResult: (id, error) => props.app.reportNodeDecorationResult(id, error),
       })
-      renderer.setBadges(decorations.badges)
+      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, [
+        ...(decorations.badges[node.id] ?? []),
+        { id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
+          placement: 'title' as const, color: defaultTokens.colors.label },
+      ]])) })
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)
       const nodeOutputTexts = lens.id === 'standard' ? model.outputTexts : {}
@@ -6209,6 +6227,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type)
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
           modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
+          const open = tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[sel[0]!]?.frame?.open === true
+          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
         }
       }
       // One selected node gets no create button, so a subgraph node's

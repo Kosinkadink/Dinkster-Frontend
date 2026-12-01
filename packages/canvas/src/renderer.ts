@@ -2798,6 +2798,14 @@ export class CanvasRenderer {
     const offsets = this.overlay.dragOffsets
     const off = (nodeId: string) => offsets?.get(nodeId) ?? ZERO_OFFSET
 
+    // Open bodies sit below their wires and children, like their parent canvas.
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame === undefined) continue
+      const node = this.nodeForPaint(sceneNode)
+      const o = off(node.id)
+      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+    }
+
     // Groups draw first: rectangles UNDER links and nodes.
     for (const group of this.scene.groups) {
       const gOff = this.overlay.groupDragOffset
@@ -3167,6 +3175,7 @@ export class CanvasRenderer {
     }
 
     for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame !== undefined) continue
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
@@ -3189,6 +3198,25 @@ export class CanvasRenderer {
       ctx.scale(size, size)
       ctx.translate(-node.x - o.dx - node.layout.width / 2, -node.y - o.dy - node.layout.height / 2)
       this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+      ctx.restore()
+    }
+
+    // Frame sockets pass a wire through, rather than producing its value.
+    for (const node of scene.nodes) {
+      if (node.frame === undefined) continue
+      const o = off(node.id)
+      ctx.save()
+      ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
+      for (const pin of node.layout.pins) {
+        const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
+        const y = node.y + o.dy + pin.y
+        paintTypedPin(ctx, t, pin.type, x, y, scale, true, pin.direction, t.pinRadius)
+        if (!contentDetail || pin.label === undefined) continue
+        ctx.fillStyle = t.colors.label
+        ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
+        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y)
+      }
       ctx.restore()
     }
 
@@ -4044,7 +4072,9 @@ export class CanvasRenderer {
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
     ctx.fillStyle = unrecognized
       ? tintHex(t.colors.nodeBody, t.colors.error, canvasPaintTokens.node.errorBodyTint)
-      : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
+      : node.frame !== undefined
+        ? tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
     ctx.fill()
     // Header.
     ctx.beginPath()
@@ -4203,6 +4233,7 @@ export class CanvasRenderer {
       )
     }
 
+    if (node.frame !== undefined) return
     this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
     // Whole constructs have no data socket, but a drawn binding still
     // ends visibly at the node edge, like an ordinary promoted field.

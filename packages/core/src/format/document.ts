@@ -749,6 +749,8 @@ export interface NodeViewState {
   readonly position?: Vec2
   /** Manual size override; absent = auto-sized from the row stack. */
   readonly size?: { readonly width: number; readonly height: number }
+  /** The placed subgraph opens on its parent canvas; its closed node size stays separate. */
+  readonly frame?: { readonly open: boolean; readonly width?: number; readonly height?: number }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }

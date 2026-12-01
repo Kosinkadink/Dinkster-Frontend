@@ -203,7 +203,15 @@ const nodeOpenSubgraph: MenuContribution = {
     if (!node) return []
     const defId = subgraphDefIdOf(node.type)
     if (!defId || !ctx.doc.graphs[defId]) return []
+    const open = ctx.doc.view.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]?.frame?.open === true
     return [
+      {
+        id: 'core.node.toggleSubgraphFrame',
+        label: open ? 'Close' : 'Open in place',
+        icon: open ? 'panel-top-close' : 'group',
+        action: { kind: 'command', invocation: { command: 'view.setSubgraphFrame',
+          params: { graphId: ctx.graphId, nodeId: ctx.target.nodeId, open: !open } } },
+      },
       {
         id: 'core.node.openSubgraph',
         label: 'Open subgraph',

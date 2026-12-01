@@ -59,6 +59,46 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('opens a placed subgraph around its body and joins both wire legs at its boundary without changing the definition', () => {
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'in', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
+    ] }
+  const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frames', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+      source: { id: 'source', type: 'Pass', values: {} },
+      first: { id: 'first', type: '#body', values: {} },
+      second: { id: 'second', type: '#body', values: {} },
+    }, links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'first', port: 'image' } } } },
+    body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, boundary: { body: [
+        { kind: 'input', id: 'image', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: {
+    root: { nodes: { first: { position: { x: 350, y: 75 }, frame: { open: true, width: 1, height: 1 } }, second: { position: { x: 950, y: 150 } } } },
+    body: { nodes: { inner: { position: { x: -120, y: 80 } } } },
+  } } }).document!
+  const stored = JSON.stringify(doc)
+  const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, (type) => type === 'Pass' ? schema : undefined),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'first')!
+  const child = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
+  expect(frame.frame?.graphId).toBe('body')
+  expect(scene.nodes.find((node) => node.id === 'second')!.frame).toBeUndefined()
+  expect(child.source).toMatchObject({ graphId: 'body', nodeId: 'inner', instancePath: ['first'], frameId: 'first' })
+  expect(child.x).toBeGreaterThan(frame.x)
+  expect(child.y).toBeGreaterThan(frame.y + frame.layout.headerHeight)
+  expect(child.x + child.layout.width).toBeLessThan(frame.x + frame.layout.width)
+  expect(child.y + child.layout.height).toBeLessThan(frame.y + frame.layout.height)
+  const outer = scene.links.find((link) => link.id === 'wire')!
+  const inner = scene.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === child.id)!
+  expect([outer.x2, outer.y2]).toEqual([inner.x1, inner.y1])
+  expect([inner.x2, inner.y2]).toEqual([child.x, child.y + child.layout.pins.find((pin) => pin.direction === 'in')!.y])
+  expect(JSON.stringify(doc)).toBe(stored)
+})
+
 function sceneOf(workflow: string, graphId = 'g0') {
   const doc = loadDocument(readJson(`fixtures/workflows/${workflow}.json`)).document as WorkflowDocument
   return buildScene({

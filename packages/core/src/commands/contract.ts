@@ -79,6 +79,8 @@ export type SharedReplayPreparation =
  */
 export interface CommandDefinition {
   readonly id: string
+  /** Persist navigation presentation without consuming or clearing edit history. */
+  readonly history?: 'omit'
   /** Recorded history patches already contain their complete view changes. */
   readonly replaysHistory?: true
   /**

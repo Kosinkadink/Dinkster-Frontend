@@ -1645,6 +1645,24 @@ const viewSetAllNetsDisplay: CommandDefinition = {
 // view.setNodeCollapsed {graphId, nodeIds, collapsed}
 // ---------------------------------------------------------------------------
 
+const viewSetSubgraphFrame: CommandDefinition = {
+  id: 'view.setSubgraphFrame',
+  history: 'omit',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' || typeof params.open !== 'boolean')
+      return [err('params.invalid', 'view.setSubgraphFrame: expected graphId, nodeId and open')]
+    const node = doc.graphs[params.graphId]?.nodes[params.nodeId]
+    const body = node && subgraphDefIdOf(node.type)
+    if (!body || !doc.graphs[body]) return [err('subgraph.missing', 'view.setSubgraphFrame: expected a subgraph node')]
+    const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
+    if ((view?.frame?.open === true) === params.open) return []
+    ensureViewGraph(tx, params.graphId)
+    if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: { open: params.open } })
+    else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], { ...view.frame, open: params.open })
+    return []
+  },
+}
+
 const viewSetNodeCollapsed: CommandDefinition = {
   id: 'view.setNodeCollapsed',
   run(doc, params, tx) {
@@ -2719,6 +2737,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetNetCollapsed,
   viewSetNetDisplay,
   viewSetAllNetsDisplay,
+  viewSetSubgraphFrame,
   viewSetNodeCollapsed,
   viewSetNodeSize,
   viewSetNodeColor,

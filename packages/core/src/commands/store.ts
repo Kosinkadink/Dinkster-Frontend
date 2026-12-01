@@ -609,14 +609,15 @@ export class DocumentStore implements DocumentStoreContract {
     })
     const currentHistory = freezeHistory(this.historySnapshot())
     const undo = [...currentHistory.undo]
-    if (outcome.forward.length > 0) {
+    const recordHistory = this.commands.get(ownedInvocation.command)?.history !== 'omit'
+    if (recordHistory && outcome.forward.length > 0) {
       undo.push({ forward: outcome.forward, inverse: outcome.inverse })
       if (undo.length > this.maxUndo) undo.shift()
     }
     const history = freezeHistory({
       revision: revision + (outcome.forward.length > 0 ? 1 : 0),
       undo,
-      redo: outcome.forward.length > 0 ? [] : currentHistory.redo,
+      redo: recordHistory && outcome.forward.length > 0 ? [] : currentHistory.redo,
     })
     let consumed = false
     return Object.freeze({
@@ -659,9 +660,11 @@ export class DocumentStore implements DocumentStoreContract {
       inverse,
       timestamp: Date.now(),
     })
-    this.undoStack.push(record)
-    if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
-    this.redoStack.length = 0
+    if (this.commands.get(ownedInvocation.command)?.history !== 'omit') {
+      this.undoStack.push(record)
+      if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
+      this.redoStack.length = 0
+    }
     this.commit(doc, Object.freeze({ kind: 'dispatch' as const, record, revision, patch: forward }))
     return outcome
   }

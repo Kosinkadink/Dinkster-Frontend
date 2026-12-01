@@ -90,6 +90,29 @@ function doc(graphs: Record<string, GraphDef>, root = 'g0'): WorkflowDocument {
 
 const node = (id: string, type = 'KSampler') => ({ id: asNodeId(id), type, values: {} })
 
+it('opens only the placed subgraph without consuming edit undo or redo, and persists that view', () => {
+  const store = new DocumentStore(doc({
+    g0: graph({ id: 'g0', nodes: { first: node('first', '#body'), second: node('second', '#body') } }),
+    body: graph({ id: 'body', nodes: { inner: node('inner') } }),
+  }), coreCommandRegistry())
+  const semantic = semanticHashOf(store.doc)
+  const open = (value: boolean) => store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'first', open: value } })
+  expect(open(true).ok).toBe(true)
+  expect(store.canUndo).toBe(false)
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'body', nodeId: 'inner', title: 'Detail' } }).ok).toBe(true)
+  expect(open(false).ok).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.title).toBeUndefined()
+  expect(open(true).ok).toBe(true)
+  expect(store.canRedo).toBe(true)
+  expect(store.redo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.title).toBe('Detail')
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+  expect(store.doc.view.graphs.g0!.nodes.second?.frame).toBeUndefined()
+  expect(semanticHashOf(store.doc)).toBe(semantic)
+  expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+})
+
 function makeStore(d?: WorkflowDocument) {
   return new DocumentStore(
     d ??
