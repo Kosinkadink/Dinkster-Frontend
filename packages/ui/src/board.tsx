@@ -40,7 +40,6 @@ import {
   type BoardSession,
 } from '@dinkster/core'
 import {
-  canvasPaintTokens,
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
@@ -55,7 +54,7 @@ import {
 import { ProductAudioWaveform } from './audio-waveform.js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
-import { ProductProgress } from './messages.js'
+import { ProductPanelMessage, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
 
@@ -265,6 +264,12 @@ export function ProductBoardResultBar(props: {
 export interface ProductBoardProps {
   readonly store: BoardSession
   readonly fill?: boolean
+  readonly start?: {
+    readonly message: string
+    readonly media: string
+    readonly workflow: string
+    readonly note: string
+  }
   readonly pendingRuns?: readonly {
     readonly job: string
     readonly card: string
@@ -610,11 +615,26 @@ export function ProductBoard(props: ProductBoardProps) {
   const [tool, setTool] = createSignal<'select' | 'note' | 'section'>('select')
   const [camera, setCamera] = createSignal({ x: 16, y: 80, scale: 1 })
   let surface!: HTMLDivElement
+  let toolbar!: HTMLDivElement
+  onMount(() => {
+    const corner = surface.querySelector('.canvas-corner-controls')
+    const resize = new ResizeObserver(() => {
+      const tools = toolbar.getBoundingClientRect()
+      const controls = corner?.getBoundingClientRect()
+      const bottom = controls && tools.right + 8 > controls.left
+        ? surface.getBoundingClientRect().bottom - controls.top + 8
+        : 10
+      toolbar.style.bottom = `${bottom}px`
+    })
+    resize.observe(surface)
+    resize.observe(toolbar)
+    if (corner) resize.observe(corner)
+    onCleanup(() => resize.disconnect())
+  })
   const gridId = createUniqueId()
   const gridSpacing = () => {
-    const grid = canvasPaintTokens.grid
-    let spacing: number = grid.spacing
-    while (spacing * camera().scale < grid.minScreenSpacing) spacing *= 2
+    let spacing = 40
+    while (spacing * camera().scale < 20) spacing *= 2
     return spacing * camera().scale
   }
   const [preview, setPreview] = createSignal<{
@@ -641,6 +661,20 @@ export function ProductBoard(props: ProductBoardProps) {
   const addCard = async (kind: 'workflow' | 'blueprint') => {
     const id = await props.onAddCard?.[kind]?.(center())
     if (id && props.store.doc.items[id]) setSelected(id)
+  }
+  const addNote = () => {
+    const at = center()
+    const result = props.store.dispatch({
+      command: 'board.item.add',
+      params: {
+        items: [{ kind: 'note', text: '', rect: { x: at.x - 130, y: at.y - 60, width: 260, height: 120 } }],
+      },
+    })
+    if (result.ok) {
+      setSelected(result.created[0])
+      setEditingNote(result.created[0])
+    }
+    setTool('select')
   }
   const zoom = (factor: number) => {
     const view = camera()
@@ -758,7 +792,7 @@ export function ProductBoard(props: ProductBoardProps) {
     if (event.button !== 0 && event.button !== 1) return
     if (
       (event.target as Element).closest(
-        '[data-board-item], .dinkster-board-toolbar, .canvas-corner-controls',
+        '[data-board-item], .dinkster-board-start, .dinkster-board-toolbar, .canvas-corner-controls',
       )
     )
       return
@@ -1026,16 +1060,12 @@ export function ProductBoard(props: ProductBoardProps) {
             id={gridId}
             class="dinkster-board-grid"
             patternUnits="userSpaceOnUse"
-            x={camera().x - gridSpacing() / 2}
-            y={camera().y - gridSpacing() / 2}
+            x={camera().x}
+            y={camera().y}
             width={gridSpacing()}
             height={gridSpacing()}
           >
-            <circle
-              cx={gridSpacing() / 2}
-              cy={gridSpacing() / 2}
-              r={canvasPaintTokens.grid.dotRadius * camera().scale}
-            />
+            <path d={`M ${gridSpacing()} 0 H 0 V ${gridSpacing()}`} />
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill={`url(#${gridId})`} />
@@ -1363,7 +1393,30 @@ export function ProductBoard(props: ProductBoardProps) {
           </For>
         </g>
       </svg>
+      <Show when={Object.keys(document().items).length === 0}>
+        <div class="dinkster-board-start">
+          <ProductPanelMessage message={<>
+            <span>{props.start?.message ?? 'Drag pictures, video or sound onto the board, from Assets or from your computer. A workflow added here runs on the board and its results land beside it.'}</span>
+            <span class="dinkster-board-start-actions">
+              <Show when={props.onAddMedia}>
+                <ProductButton intent="add" onClick={() => props.onAddMedia?.(center())}>
+                  {props.start?.media ?? 'Add media'}
+                </ProductButton>
+              </Show>
+              <Show when={props.onAddCard?.workflow}>
+                <ProductButton intent="add" onClick={() => void addCard('workflow')}>
+                  {props.start?.workflow ?? 'Add workflow'}
+                </ProductButton>
+              </Show>
+              <ProductButton intent="add" onClick={addNote}>
+                {props.start?.note ?? 'Add note'}
+              </ProductButton>
+            </span>
+          </>} />
+        </div>
+      </Show>
       <div
+        ref={toolbar}
         class="dinkster-board-toolbar"
         role="toolbar"
         aria-label="Board tools"

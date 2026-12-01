@@ -316,6 +316,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
+    start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
     pendingRuns={pendingRuns()}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}
       item={item} select={select} remove={remove} actionsRef={actionsRef} choose={chooseCard} onError={setError} />}
