@@ -124,6 +124,7 @@ export interface AssetFilePickerProps {
   setDismissBlocked: (blocked: () => boolean) => void
   setRequestClose: (handler: (close: () => void) => void) => void
   commitImportedFile?: boolean | undefined
+  readonly visible?: boolean
 }
 
 export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
@@ -1038,7 +1039,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   </Show>
                   </Show>
                   }>
-                    {(audio) => <AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform />}
+                    {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
                   </Show>
                 )}
               </Show>
@@ -1182,6 +1183,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
           <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
+          visible={browseFiles()}
           commitImportedFile={file() !== undefined}
           setDismissBlocked={bindDismissBlocked}
           setRequestClose={(handler) => { requestClose = handler }}
