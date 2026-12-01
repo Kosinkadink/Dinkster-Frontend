@@ -1387,7 +1387,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           ? row.item.kept
           : row.item.disabled || row.item.readOnly
             ? (row.item.disabled && row.item.disabledReason) || message('storagePanel.readOnly')
-            : `${row.spec?.widgetType ?? row.label} - ${message('appView.readOnly.unsupported')}`
+            : message('appView.readOnly.unsupported')
 
   const display = (value: Json | undefined): string => {
     return value === undefined ? message('appView.value.unset') : typeof value === 'string' ? value : JSON.stringify(value)
