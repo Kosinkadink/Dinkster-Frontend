@@ -540,6 +540,25 @@ export function replacementSlotMappings(
       // Dropping a trigger can deactivate a surviving remote choice port.
       // An unknown verdict alone does not distinguish that from an unresolved type.
       if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.portMissing')) return undefined
+      // Boundary bindings are not solver edges, so their types need a separate check.
+      for (const item of proposed) {
+        const type = solved.portTypeOf(asNodeId([...selection][0]!), item.direction, item.target)
+        if (type === undefined) continue
+        const pin = targetPins.get(`${item.direction}:${item.target}`)?.target
+        for (const wire of item.wires) {
+          if (wire.boundary !== true) continue
+          const remoteType = wire.fromType ?? { kind: 'wildcard' as const }
+          if (
+            !(item.direction === 'input'
+              ? typesCompatible(
+                  remoteType,
+                  admittedInputType(type, pin?.kind === 'input' && pin.spec.acceptsList === true, cardinalityOf(remoteType)),
+                )
+              : feeds(wire, type))
+          )
+            return false
+        }
+      }
       if (
         !proposed
           .filter(

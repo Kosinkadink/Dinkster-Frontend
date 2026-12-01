@@ -605,6 +605,47 @@ describe('replace a node or selection', () => {
     expect(test.store.canUndo).toBe(false)
   })
 
+  it.each([false, true])('keeps exposed input bindings only on compatible replacement pins, alternative=%s', (alternative) => {
+    const old = schema('old', [input('mode', 'BOOLEAN')])
+    const target = schema('target', [
+      {
+        kind: 'choice',
+        id: 'variant',
+        required: true,
+        shared: [],
+        leader: '"active"',
+        options: [{ key: 'active', rows: [input('image', 'IMAGE'), ...(alternative ? [input('flag', 'BOOLEAN')] : [])] }],
+      },
+    ])
+    const test = fixture(
+      [old, target],
+      { old: 'old' },
+      [],
+      { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    test.replace(['old'], target)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual(
+      alternative ? [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'variant.flag' } }] : [],
+    )
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    test.undo()
+  })
+
   it.each(['local', 'definition', 'nested'].flatMap((delivery) => [false, true].map((callerMode) => ({ delivery, callerMode }))))(
     'uses prospective caller values rather than replacement defaults, $delivery, mode=$callerMode',
     ({ delivery, callerMode }) => {
