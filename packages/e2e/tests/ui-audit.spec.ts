@@ -245,6 +245,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     // fixture) cover the whole canvas; close them to expose the node.
     await page.getByRole('button', { name: 'Close Primary dock panels' }).click()
     await setShellRegion(page, 'right', false)
+    await expect(page.getByTestId('graph-canvas')).toBeVisible()
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
     await openEditor(page, 'image')
     await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
