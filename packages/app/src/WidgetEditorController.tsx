@@ -31,6 +31,7 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
+import { ProductResizeHandle } from '@dinkster/ui'
 import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
@@ -302,8 +303,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       gap: 0,
     })
     el.style.position = useViewport ? 'fixed' : ''
-    el.style.maxWidth = `${placement.maxWidth}px`
-    el.style.maxHeight = `${placement.maxHeight}px`
+    el.style.maxWidth = `${Math.min(placement.maxWidth, ed.hostUi?.sizing?.max?.width ?? Infinity)}px`
+    el.style.maxHeight = `${Math.min(placement.maxHeight, ed.hostUi?.sizing?.max?.height ?? Infinity)}px`
     el.style.left = `${placement.left}px`
     el.style.top = `${placement.top}px`
   }
@@ -434,7 +435,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       ...popoverStyle,
       width: `${width}px`,
       height: `${height}px`,
-      ...(sizing.resizable === true ? { resize: 'both' as const } : {}),
+      'min-width': `${sizing.min?.width ?? 0}px`,
+      'min-height': `${sizing.min?.height ?? 0}px`,
     }
   }
   const bindHostUiPopover = (el: HTMLDivElement): void => {
@@ -469,6 +471,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           errorText="Unable to render extension widget editor."
         />
       </div>
+      <Show when={ed.hostUi?.sizing?.resizable === true}>
+        <ProductResizeHandle target={() => popoverEl!} label={message('common.resize', { label: ed.label })} />
+      </Show>
     </div>
   )
   const EditorContent = () => props.implementation !== undefined ? (
