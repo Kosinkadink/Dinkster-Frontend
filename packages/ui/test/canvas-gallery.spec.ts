@@ -1305,7 +1305,13 @@ for (const theme of ['dark', 'light'] as const) {
       [
         'type-list-error',
         'Blur image',
-        'Image needs one image, but Load images sends a list of images.',
+        'This input takes one value and a list is wired to it.',
+        'error',
+      ],
+      [
+        'type-list-needed',
+        'Combine images',
+        'This input takes a list and one value is wired to it.',
         'error',
       ],
       [

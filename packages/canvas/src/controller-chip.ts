@@ -30,7 +30,8 @@ export function automaticNumberLayout(
     ? controllerChipTextRight(width, tokens.rowHeight, tokens.rowGeometry) : undefined
   const stepperZone = labelFloor + readout <= (fieldRight ?? width - tokens.rowGeometry.stepperZone) - tokens.rowGeometry.stepperZone
     ? tokens.rowGeometry.stepperZone : 0
-  return { labelWidth: Math.max(0, Math.min(label, (fieldRight ?? width - stepperZone) - stepperZone - readout)), stepperZone }
+  const rightInset = stepperZone || tokens.rowGeometry.textEndInset
+  return { labelWidth: Math.max(0, Math.min(label, (fieldRight ?? width - rightInset) - stepperZone - readout)), stepperZone }
 }
 
 /** Half-extent shared by the numeric and combo edge glyphs. */
