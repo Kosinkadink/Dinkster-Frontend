@@ -1824,24 +1824,27 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
             <span>{message('appView.text.formattingHint')}</span>
           </div>
-          <ProductTextArea
-            ref={editor}
-            class="app-layout-text-input"
-            data-testid="app-layout-text-input"
-            aria-label={message('appView.text.content')}
-            value={draft()}
-            readOnly={edit.pending()}
-            aria-invalid={edit.refusal() !== undefined}
-            aria-describedby={edit.refusal() === undefined ? undefined : edit.noticeId}
-            onInput={(event) => setDraft(event.currentTarget.value)}
-            onBlur={commitDraft}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault()
-                commitDraft()
-              }
-            }}
-          />
+          <div onFocusOut={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commitDraft()
+          }}>
+            <ProductTextArea
+              ref={editor}
+              class="app-layout-text-input"
+              data-testid="app-layout-text-input"
+              aria-label={message('appView.text.content')}
+              value={draft()}
+              readOnly={edit.pending()}
+              aria-invalid={edit.refusal() !== undefined}
+              aria-describedby={edit.refusal() === undefined ? undefined : edit.noticeId}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                  event.preventDefault()
+                  commitDraft()
+                }
+              }}
+            />
+          </div>
         </div>
       </Show>
     )

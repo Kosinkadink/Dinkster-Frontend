@@ -2869,7 +2869,8 @@ button.dinkster-row-main { cursor: pointer; }
   font: inherit;
 }
 .product-text-input { padding-left: var(--dinkster-field-value-padding-start); }
-.product-text-area { resize: vertical; }
+.product-text-area-surface { position: relative; width: 100%; min-width: 0; }
+.product-text-area { display: block; resize: none; padding-bottom: var(--dinkster-space-24); }
 .dinkster-resize-handle { position: absolute; right: 0; bottom: 0; display: flex; touch-action: none; }
 .dinkster-resize-handle > .dinkster-button[data-icon-only] { width: var(--dinkster-space-24); height: var(--dinkster-space-24); min-height: 0; padding: var(--dinkster-space-4); cursor: nwse-resize; touch-action: none; }
 .dinkster-resize-handle[data-axis='vertical'] > .dinkster-button { cursor: ns-resize; }

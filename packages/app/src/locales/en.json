@@ -1325,6 +1325,8 @@
   "common.open": "Open",
   "common.tryAgain": "Try again",
   "common.retry": "Retry",
+  "common.resize": "Resize {label}",
+  "common.resizeTextArea": "Resize text area",
   "buttonLink.label": "Open this address",
   "buttonLink.question": "Open this address in a new tab?",
   "assetSelection.choose": "Choose a source",

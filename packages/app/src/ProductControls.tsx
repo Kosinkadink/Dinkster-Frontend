@@ -1,5 +1,6 @@
 import { splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel, useProductSpellcheck } from '@dinkster/ui'
+import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
+import { useAppMessage } from './locale.js'
 
 export type ProductButtonVariant = 'primary' | 'secondary' | 'accent' | 'danger' | 'ghost'
 export type ProductControlSize = 'control' | 'compact'
@@ -47,15 +48,24 @@ export function ProductTextInput(props: Omit<JSX.InputHTMLAttributes<HTMLInputEl
 export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaElement> & {
   readonly invalid?: boolean
 }) {
-  const [local, textarea] = splitProps(props, ['class', 'invalid'])
+  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref'])
   const spellcheck = useProductSpellcheck()
+  const message = useAppMessage()
+  let control!: HTMLTextAreaElement
   return (
-    <textarea
-      {...textarea}
-      spellcheck={spellcheck() && (textarea.spellcheck ?? true)}
-      class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
-      aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
-    />
+    <div class="product-text-area-surface">
+      <textarea
+        {...textarea}
+        ref={(element) => {
+          control = element
+          if (typeof local.ref === 'function') local.ref(element)
+        }}
+        spellcheck={spellcheck() && (textarea.spellcheck ?? true)}
+        class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
+        aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
+      />
+      <ProductResizeHandle target={() => control} label={message('common.resizeTextArea')} axis="vertical" disabled={textarea.disabled === true} />
+    </div>
   )
 }
 
