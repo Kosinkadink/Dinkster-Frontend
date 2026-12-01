@@ -2844,7 +2844,7 @@
   "canvas.wire.direction": "Wires go from an output to an input.",
   "canvas.wire.selfLoop": "A node cannot be wired to itself.",
   "canvas.wire.boundaryDriven": "Another input of this subgraph already feeds this input.",
-  "canvas.wire.useDriven": "This input has a wire that belongs to this use of the subgraph only.",
+  "canvas.wire.useDriven": "This input has a wire that belongs to this use of the subgraph only. Remove it first.",
   "canvas.wire.fieldCycle": "These fields would feed each other in a circle.",
   "canvas.wire.fieldThroughOutputs": "A field's value leaves a subgraph through Outputs.",
   "canvas.wire.refused": "This wire cannot go here.",

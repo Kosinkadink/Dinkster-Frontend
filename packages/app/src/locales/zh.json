@@ -2840,7 +2840,7 @@
   "canvas.wire.direction": "连线必须从输出连接到输入。",
   "canvas.wire.selfLoop": "节点不能连接到自身。",
   "canvas.wire.boundaryDriven": "此子图的另一个输入已连接到该输入。",
-  "canvas.wire.useDriven": "此输入的连线仅属于子图的这一次使用。",
+  "canvas.wire.useDriven": "此输入的连线仅属于子图的这一次使用。请先移除它。",
   "canvas.wire.fieldCycle": "这些字段会相互输入，形成循环。",
   "canvas.wire.fieldThroughOutputs": "字段值通过输出离开子图。",
   "canvas.wire.refused": "此连线不能连接到这里。",
