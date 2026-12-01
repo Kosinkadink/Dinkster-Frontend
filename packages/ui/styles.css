@@ -1416,6 +1416,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-reading > .dinkster-canvas-side-alternatives { flex: none; white-space: pre; }
 .dinkster-canvas-color-reading-value { flex: none; white-space: nowrap; }
 .dinkster-canvas-color-reading-value .dinkster-canvas-color-code > span { min-width: 9ch; }
+.dinkster-canvas-side-facts:has([data-color-link]) { display: flex; flex-direction: column; }
+.dinkster-canvas-side-fact:has([data-color-link]) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
+.dinkster-canvas-side-fact:has([data-color-link]) > dt, .dinkster-canvas-side-fact:has([data-color-link]) > dd { flex: none; }
+.dinkster-canvas-side-controls [data-color-link] .dinkster-canvas-side-link { max-width: none; overflow: visible; }
+[data-color-link] .dinkster-canvas-color-code > span { min-width: 9ch; }
 .dinkster-canvas-field-row:has(.dinkster-canvas-color-square) .dinkster-canvas-field-input { font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-color-line { margin: 0; }
 .dinkster-canvas-color-line .dinkster-spinner { margin-right: var(--dinkster-space-4); }

@@ -261,7 +261,7 @@ export function canvasFieldOutline(
 }
 
 export interface CanvasSideFact {
-  readonly key: string
+  readonly key: JSX.Element
   readonly value: JSX.Element
   readonly alternatives?: readonly string[]
   /** Keep the fact's space while nothing is being inspected. */

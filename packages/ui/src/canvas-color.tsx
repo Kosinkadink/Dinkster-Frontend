@@ -580,7 +580,7 @@ export function CanvasColorSide(props: {
           ? []
           : [
               {
-                key: strings.fieldDefault,
+                key: <CanvasSideAlternatives alternatives={[strings.fieldDefault, strings.fieldSaved]}>{strings.fieldDefault}</CanvasSideAlternatives>,
                 value: (
                   <span data-color-link="default">
                     <CanvasSideLink onClick={() => props.onDefault?.()}>
@@ -594,7 +594,7 @@ export function CanvasColorSide(props: {
           ? []
           : [
               {
-                key: strings.fieldSaved,
+                key: <CanvasSideAlternatives alternatives={[strings.fieldDefault, strings.fieldSaved]}>{strings.fieldSaved}</CanvasSideAlternatives>,
                 hidden: props.savedHidden === true,
                 value: (
                   <span data-color-link="saved">
