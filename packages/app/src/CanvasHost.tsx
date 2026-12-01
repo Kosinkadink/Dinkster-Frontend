@@ -8229,6 +8229,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 const canvas = canvasEl.getBoundingClientRect()
                 element.style.width = ''
                 element.style.maxWidth = `${Math.max(0, Math.min(340, canvas.width - 24))}px`
+                const text = element.querySelector('span')!
+                const range = document.createRange()
+                range.selectNodeContents(text)
+                const longestLine = Math.max(...[...range.getClientRects()].map((line) => line.width))
+                const textStyle = getComputedStyle(text)
+                const unusedWidth = text.clientWidth - parseFloat(textStyle.paddingLeft) - parseFloat(textStyle.paddingRight) - Math.ceil(longestLine)
+                // Balanced lines do not shrink their container's intrinsic width.
+                element.style.width = `${element.getBoundingClientRect().width - Math.max(0, unusedWidth)}px`
                 const size = element.getBoundingClientRect()
                 const placement = placeFloatingSurface({
                   surface: size,
