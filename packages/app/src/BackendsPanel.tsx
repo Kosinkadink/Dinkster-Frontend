@@ -88,6 +88,15 @@ function BackendRow(props: {
   const supervisor = () => { props.tick(); return props.backend?.supervisor.get() }
   const engineDetail = () => {
     const engine = supervisor()
+    if (engine?.state === 'failed') {
+      switch (engine.reason?.code) {
+        case 'engine-exited-during-startup': return message('backendsPanel.engine.failure.startupExit')
+        case 'engine-exited': return message('backendsPanel.engine.failure.exit')
+        case 'startup-timeout': return message('backendsPanel.engine.failure.timeout')
+        case 'engine-unresponsive': return message('backendsPanel.engine.failure.unresponsive')
+        default: return message('backendsPanel.engine.failure.start')
+      }
+    }
     const detail = engine?.detail?.trim()
     if (!detail || detail.toLowerCase() === engine?.state || (engine?.state === 'ready' && detail.toLowerCase() === 'engine healthy')) return undefined
     return detail

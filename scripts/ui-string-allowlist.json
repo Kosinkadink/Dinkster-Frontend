@@ -219,18 +219,6 @@
     "text:of",
     "text:x"
   ],
-  "ExecutionActivityCard.tsx": [
-    "attribute:aria-label:Loop iteration progress",
-    "text:- item",
-    "text:Blocked:",
-    "text:Following latest",
-    "text:Partial run",
-    "text:Pinned to canvas",
-    "text:Snapshot unavailable - submitted by another client",
-    "text:Workflow progress",
-    "text:agent",
-    "text:error"
-  ],
   "GlslEditor.tsx": [
     "attribute:aria-label:Fragment shader source",
     "attribute:aria-label:GLSL browser preview",
