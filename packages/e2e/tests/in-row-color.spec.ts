@@ -92,16 +92,16 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
   // A CSS name is stored as its code; one undo restores the color.
   await open(page, 'fill')
   // The saved color is listed beside the field only once the draft differs from it.
-  await expect(side(page)).not.toContainText('saved')
+  await expect(side(page)).not.toContainText('Saved')
   await page.keyboard.type('Tomato')
   await expect(side(page)).toContainText('Enter stores #ff6347')
-  await expect(side(page)).toContainText(/saved\s*#336699/)
+  await expect(side(page)).toContainText(/Saved\s*#336699/)
   // The saved color is a link that puts it back in the field, storing nothing.
   const kept = await revision(page)
   await page.locator('[data-color-link="saved"] .dinkster-canvas-side-link').click()
   await expect(field(page)).toBeFocused()
   await expect(field(page)).toHaveValue('#336699')
-  await expect(side(page)).not.toContainText('saved')
+  await expect(side(page)).not.toContainText('Saved')
   expect(await revision(page)).toBe(kept)
   await page.keyboard.press('Control+a')
   await page.keyboard.type('Tomato')

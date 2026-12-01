@@ -31,7 +31,7 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductImageUnavailable, ProductSpellcheckProvider } from '@dinkster/ui'
+import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
@@ -3461,7 +3461,12 @@ export function App(props: {
     />
   )
 
+  const fieldStrings = createMemo(() => Object.fromEntries(
+    Object.keys(defaultProductStrings).filter((key) => key.startsWith('field'))
+      .map((key) => [key, message(`fieldSide.${key}`)]),
+  ))
   return (
+    <ProductStringsProvider strings={fieldStrings()}>
     <ProductSpellcheckProvider enabled={textSpellcheck()}>
       <Show
         when={nativePanelDescriptor()}
@@ -3873,6 +3878,7 @@ export function App(props: {
       )}</For>
       </Show>
     </ProductSpellcheckProvider>
+    </ProductStringsProvider>
   )
 }
 
