@@ -590,7 +590,8 @@ export function RowEditingExample(props: {
         <CanvasSidePart
           {...representation}
           facts={
-            defaultText == null ? [] : [{ key: 'default', value: defaultText }]
+            defaultText == null ? [] : [{ key: 'default', value: defaultText,
+              unbounded: row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType) }]
           }
           {...(help !== undefined ? { help: help! } : {})}
         />

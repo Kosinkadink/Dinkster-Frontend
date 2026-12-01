@@ -462,17 +462,18 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     const facts = [
       ...(defaultValue === undefined ? [] : [{
         key: message('fieldSide.fieldDefault'),
+        unbounded: true,
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
             {formatWidgetValue(defaultValue, spec)}
           </CanvasListSideLink>
         ),
       }]),
-      ...(!mount && stored !== undefined && stored !== null ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), hidden: !missing() }] : []),
-      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? '') }]),
-      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? '') }]),
-      ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true }]),
-      ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true }]),
+      ...(!mount && stored !== undefined && stored !== null ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), hidden: !missing(), unbounded: true }] : []),
+      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? ''), unbounded: true }]),
+      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? ''), unbounded: true }]),
+      ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true, unbounded: true }]),
+      ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true, unbounded: true }]),
     ]
     const state = lookupState()
     const problem = props.commitError()

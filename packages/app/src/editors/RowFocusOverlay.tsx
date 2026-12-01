@@ -30,6 +30,7 @@ interface RowFocusDetails extends RowBox {
   readonly representation?: RowRepresentation
   readonly arriving?: JSX.Element
   readonly sideFullWidth?: boolean
+  readonly unboundedValue?: boolean
   readonly cancellation?: string
   readonly tooltipOnly?: boolean
   /**
@@ -78,8 +79,8 @@ export function RowFocusOverlay(props: {
   const side = (
     <CanvasSidePart
       facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
-        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue }]),
-        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText }]),
+        ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue, unbounded: props.focus.unboundedValue === true }]),
+        ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText, unbounded: props.focus.unboundedValue === true }]),
       ]}
       {...(props.focus.keptValue === undefined ? {} : { problem: message('choiceList.kept') })}
       {...(props.focus.note !== undefined || props.focus.help === undefined ? {} : { help: props.focus.help })}

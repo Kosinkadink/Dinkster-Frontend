@@ -71,7 +71,13 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     await expect(surface.getByText('Loading options', { exact: true })).toBeVisible()
     const side = surface.locator('.dinkster-canvas-field-side')
     const defaultLink = side.getByRole('button', { name: 'Landscape', exact: true })
-    if (!multi) await expect(side).toHaveAttribute('data-place', 'above-field')
+    if (!multi) {
+      await expect(side).toHaveAttribute('data-place', 'above-field')
+      const label = (await side.locator('dt').filter({ hasText: 'Default' }).boundingBox())!
+      const value = (await defaultLink.boundingBox())!
+      expect(value.x).toBe(label.x)
+      expect(value.y).toBeGreaterThanOrEqual(label.y + label.height)
+    }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
     const fixed = !multi ? await defaultLink.boundingBox() : undefined
     releaseReady()
@@ -79,6 +85,14 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+      await surface.locator('input').press('End')
+      const highlighted = side.locator('.dinkster-canvas-side-fact').filter({ hasText: portrait })
+      const label = (await highlighted.locator('dt').boundingBox())!
+      const fullName = (await highlighted.locator('dd').boundingBox())!
+      expect(fullName.x).toBe(label.x)
+      expect(fullName.y).toBeGreaterThanOrEqual(label.y + label.height)
+      await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+      await page.screenshot({ path: testInfo.outputPath('single-choice-above-ready.png'), animations: 'disabled' })
       await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 460, y: 40, scale: 1 }))
       await surface.getByRole('option', { name: portrait, exact: true }).hover()
       const name = side.locator('dd').filter({ hasText: portrait })

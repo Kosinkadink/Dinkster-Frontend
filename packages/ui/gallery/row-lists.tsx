@@ -163,7 +163,8 @@ function listScene(
 
 interface SideContent {
   readonly problem?: string
-  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean }[]
+  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean; readonly transient?: boolean }[]
+  readonly unbounded?: boolean
   readonly help?: string
 }
 
@@ -433,6 +434,21 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         side: presetSide,
       },
       {
+        id: 'above-name',
+        title: 'Long name above the field',
+        caption: 'Above the field, names start under their labels at the full column width. The arriving name grows upward, leaving Default next to the field.',
+        node: 'preset',
+        open: 'preset',
+        scale: 0.7,
+        canvas: { height: 340, nodeY: 360 },
+        list: {
+          options: [option('portrait'), option('dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors')],
+          highlight: 1,
+          actions: refresh,
+        },
+        side: { facts: [defaultLink, { key: 'highlighted', value: 'dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors', transient: true }] },
+      },
+      {
         id: 'narrow',
         title: 'No side room',
         caption: 'No room on either side of the node: the side part goes under the node with its own grey border, below the list.',
@@ -565,6 +581,8 @@ function sidePart(side: SideContent) {
       {...(side.problem === undefined ? {} : { problem: side.problem })}
       facts={(side.facts ?? []).map((fact) => ({
         key: fact.key,
+        unbounded: side.unbounded !== false,
+        transient: fact.transient === true,
         value: fact.link === true
           ? <CanvasListSideLink focused={fact.focused === true} onClick={() => undefined}>{fact.value}</CanvasListSideLink>
           : fact.value,
@@ -716,7 +734,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               onSideSize={setSideSize}
               side={sidePart(
                 example().id === 'locked'
-                  ? { facts: [{ key: 'default', value: '1.00' }], help: 'How strongly the preset applies.' }
+                  ? { facts: [{ key: 'default', value: '1.00' }], unbounded: false, help: 'How strongly the preset applies.' }
                   : { facts: [{ key: 'default', value: 'portrait' }], help: PRESET_HELP },
               )}
             />

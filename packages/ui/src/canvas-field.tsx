@@ -264,6 +264,8 @@ export interface CanvasSideFact {
   readonly key: JSX.Element
   readonly value: JSX.Element
   readonly alternatives?: readonly string[]
+  /** Names and text have no fixed widest reading; above a field they use a whole line. */
+  readonly unbounded?: boolean
   /** Keep the fact's space while nothing is being inspected. */
   readonly hidden?: boolean
   /** A lookup's answer belongs with the changing messages, not the controls. */
@@ -764,7 +766,7 @@ export function CanvasSidePart(props: {
       <dl class="dinkster-canvas-side-facts">
         <For each={props.facts?.filter((fact) => group(fact) === name)}>
           {(fact) => (
-            <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined} inert={fact.hidden === true}>
+            <div class="dinkster-canvas-side-fact" data-unbounded={fact.unbounded === true} data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined} inert={fact.hidden === true}>
               <dt>{fact.key}</dt>
               <dd>
                 <Show when={fact.alternatives} fallback={canvasSideText(fact.value)}>
@@ -1038,7 +1040,7 @@ export function CanvasSideLink(props: {
       onPointerDown={(event) => event.preventDefault()}
       onClick={(event) => props.onClick(event)}
     >
-      <span>{props.children}</span>
+      <span>{canvasSideText(props.children)}</span>
     </button>
   )
 }

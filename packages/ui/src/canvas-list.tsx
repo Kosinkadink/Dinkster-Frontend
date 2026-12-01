@@ -17,6 +17,7 @@ import { createListPointer } from './list-pointer.js'
 import {
   CanvasRowField,
   canvasSideLayout,
+  canvasSideText,
   type CanvasBox,
   type CanvasSideLayout,
   type CanvasSidePlace,
@@ -503,7 +504,7 @@ export function CanvasListSideLink(props: {
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => props.onClick()}
     >
-      <span>{props.children}</span>
+      <span>{canvasSideText(props.children)}</span>
     </button>
   )
 }
