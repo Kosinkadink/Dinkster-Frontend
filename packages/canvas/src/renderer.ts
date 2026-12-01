@@ -2352,8 +2352,8 @@ export class CanvasRenderer {
   }
 
   private linkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
-    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1)
-    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2)
+    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
     const a = this.overlay.dragOffsets?.get(sceneEndId(link.from)) ?? ZERO_OFFSET
     const b = this.overlay.dragOffsets?.get(sceneEndId(link.to)) ?? ZERO_OFFSET
     const bounds = linkBounds(from.x + a.dx, from.y + a.dy, to.x + b.dx, to.y + b.dy)
@@ -2897,8 +2897,8 @@ export class CanvasRenderer {
       if (wireProgress === 0) continue
       const o1 = off(sceneEndId(link.from))
       const o2 = off(sceneEndId(link.to))
-      const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1)
-      const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2)
+      const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+      const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
       const x1 = from.x + o1.dx
       const y1 = from.y + o1.dy
       const x2 = to.x + o2.dx
@@ -3871,6 +3871,7 @@ export class CanvasRenderer {
     direction: 'in' | 'out',
     fallbackX: number,
     fallbackY: number,
+    frameId?: string,
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
@@ -3880,15 +3881,18 @@ export class CanvasRenderer {
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
     const node = sceneNode === undefined ? undefined : this.nodeForPaint(sceneNode)
+    // Inside a frame an input supplies the body, and an output receives it.
+    const pinDirection = node?.frame !== undefined && node.id === frameId ? direction === 'out' ? 'in' : 'out' : direction
     const pin = end.kind === 'widgetTap'
       ? node?.layout.pins.find((candidate) => candidate.widgetTap === true && candidate.address.port === end.input)
       : node?.layout.pins.find((candidate) =>
-          candidate.direction === direction && candidate.portId === end.port && candidate.widgetTap !== true,
+          (candidate.direction === pinDirection || candidate.repeatControl !== undefined && candidate.direction === direction) &&
+          candidate.portId === end.port && candidate.widgetTap !== true,
         )
     if (node === undefined || pin === undefined) return { x: fallbackX, y: fallbackY }
     const scale = this.nodePresentationForPaint(node.id).scale
     return {
-      x: node.x + node.layout.width / 2 + ((pin.x ?? (direction === 'out' ? node.layout.width : 0)) - node.layout.width / 2) * scale,
+      x: node.x + node.layout.width / 2 + ((pin.x ?? (pin.direction === 'out' ? node.layout.width : 0)) - node.layout.width / 2) * scale,
       y: node.y + node.layout.height / 2 + (pin.y - node.layout.height / 2) * scale,
     }
   }
