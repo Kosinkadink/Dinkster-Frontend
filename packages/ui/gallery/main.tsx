@@ -75,6 +75,7 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductRefusal,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -205,6 +206,7 @@ function Gallery() {
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
+  const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
@@ -1454,9 +1456,16 @@ function Gallery() {
               </Section>
               <Section
                 title="Messages"
-                components="ProductNotice, ProductErrorBanner, ProductToast, ProductField"
+                components="ProductNotice, ProductRefusal, ProductErrorBanner, ProductToast, ProductField"
               >
                 <ProductLink href="#toasts">Toast stack examples</ProductLink>
+                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
+                <Show when={refusal()}>{(point) => <ProductRefusal balanced ref={(element) => createEffect(() => {
+                  element.style.left = `${point().x}px`
+                  element.style.top = `${point().y}px`
+                })} onDismiss={() => setRefusal(undefined)}>
+                  Desktop is still working. Try again when it is done.
+                </ProductRefusal>}</Show>
                 <ProductNotice>
                   This is a standing page notice. It has no dismiss action.
                 </ProductNotice>

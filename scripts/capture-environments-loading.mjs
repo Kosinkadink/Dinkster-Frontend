@@ -47,7 +47,7 @@ try {
   }
   if (mode === 'refresh') for (const width of [1440, 700]) {
     const name = `${width}-refresh`
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
+    const context = await browser.newContext({ viewport: { width, height: 1400 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
@@ -94,9 +94,16 @@ try {
       sample()
     })
     const save = page.getByRole('button', { name: 'Save remote binding', exact: true })
-    await save.evaluate(element => element.click())
+    await save.click()
     await expect(save).toHaveAttribute('aria-busy', 'true')
-    await expect(input).toBeDisabled()
+    await expect(input).toBeEnabled()
+    await page.screenshot({ path: `${out}/${name}-busy-button.png` })
+    await page.waitForTimeout(1000)
+    await input.click()
+    await expect(input).not.toBeFocused()
+    await expect(page.getByRole('alert')).toHaveText('Desktop is still working. Try again when it is done.')
+    await page.screenshot({ path: `${out}/${name}-held-field-refusal.png` })
+    await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
     await capture('save-held')
     await page.waitForTimeout(1000)
     await page.evaluate(() => window.releaseSave())
@@ -118,8 +125,8 @@ try {
     await page.waitForTimeout(1000)
     await expect(list).toContainText('Local studio')
     await expect(list).not.toContainText('Render remote')
-    await expect(input).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Save remote binding', exact: true })).toBeDisabled()
+    await expect(input).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveAttribute('aria-busy', 'true')
     await capture('retry-held')
     await page.evaluate(() => window.releaseRetry())
     await expect(list).toContainText('Render remote')
