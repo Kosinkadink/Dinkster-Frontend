@@ -434,6 +434,10 @@ test('backend and runtime management remains truthful and usable across wide, na
 
 test('engine settings hide unnamed values and empty locked sections without dimming readable rows', async ({ page }) => {
   await openFixture(page)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as any
+    for (const backend of app.backends.get().slice(1)) app.removeBackend(backend.id, false)
+  })
   for (const emptyLocked of [false, true]) {
     await page.route(/\/api\/settings(?:\?.*)?$/, (route) => route.fulfill({ json: emptyLocked ? {
       categories: { granted: ['jobs'], available: ['jobs', 'future-category', 'missing-category'] },
@@ -446,6 +450,7 @@ test('engine settings hide unnamed values and empty locked sections without dimm
       const settings = page.getByRole('region', { name: 'Settings', exact: true })
       const engine = settings.getByRole('region', { name: 'Local runtime settings', exact: true })
       await expect(engine.locator('[data-setting-id="jobs"]')).toBeVisible()
+      await settings.getByRole('link', { name: 'This engine', exact: true }).evaluate((link) => link.scrollIntoView({ block: 'nearest', inline: 'center' }))
       await expect(engine).not.toContainText('future-category')
       await expect(engine).not.toContainText('server-owned')
       const notice = engine.getByText('This engine does not allow changing these settings from here.', { exact: true })
@@ -463,9 +468,9 @@ test('engine settings hide unnamed values and empty locked sections without dimm
           return { opacity: getComputedStyle(row).opacity, sameColor: getComputedStyle(label).color === getComputedStyle(output).color }
         })).toEqual({ opacity: '1', sameColor: true })
       }
-      expect(await auditLayout(page, '.dinkster-settings')).toEqual([])
+      expect(await auditLayout(page, '.dinkster-settings-main')).toEqual([])
       await page.screenshot({ path: evidencePath('issue-1766', `${emptyLocked ? 'empty-locked' : 'unknown-present'}-${width}.png`), animations: 'disabled' })
-      await settings.getByRole('button', { name: 'Close Settings', exact: true }).click()
+      await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
     }
   }
 })
