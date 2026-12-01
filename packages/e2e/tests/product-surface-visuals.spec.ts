@@ -873,7 +873,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   }
   await openDock(page, 'extensions-toggle')
   await expect(page.getByTestId('extensions-empty')).toBeVisible()
-  await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
   await page.screenshot({ path: testInfo.outputPath('extensions-empty.png'), animations: 'disabled' })
   await page.route('**/collection-visual/api/history?*', (route) => route.fulfill({ status: 503, body: 'History fixture unavailable' }))
   await openRail(page, 'Runs')
