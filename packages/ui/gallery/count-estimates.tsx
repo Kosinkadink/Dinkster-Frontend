@@ -91,7 +91,11 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
     renderer.setScene(scene)
     if (isProblem()) renderer.setBadges({ unpack: [problemBadge(PROBLEM_WARNING_BADGE, 1)] })
     renderer.renderNow()
-    onCleanup(() => renderer.dispose())
+    canvas.dataset.ready = `count-estimate-${props.state}-${props.theme}`
+    onCleanup(() => {
+      delete canvas.dataset.ready
+      renderer.dispose()
+    })
   })
   const message = () => props.state === 'reading' ? 'Reading count...' : props.state === 'unavailable' ? 'Count unavailable'
     : props.state === 'limit' ? 'Estimated count: 900. This node allows 512 outputs.' : 'Estimated count: 85, from the last run.'
