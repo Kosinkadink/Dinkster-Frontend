@@ -14,6 +14,9 @@ import {
   ProductNotice,
   ProductPanelMessage,
   ProductPage,
+  ProductPageLoad,
+  PageLoadError,
+  createPageLoad,
   ProductSection,
   ProductShell,
   ProductTextButton,
@@ -103,7 +106,6 @@ function Library() {
   const bridge = window.dinksterLibrary
   const [installation, setInstallation] = createSignal<LibraryEntry>()
   const [project, setProject] = createSignal<LibraryEntry>()
-  const [notice, setNotice] = createSignal(false)
   const [opening, setOpening] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [notification, setNotification] = createSignal<{ message: string }>()
@@ -135,16 +137,16 @@ function Library() {
       if (active) setOpening(false)
     }
   }
-  const [installations, { refetch: refetchInstallations }] = createResource(async () => {
+  const installations = createPageLoad<readonly LibraryEntry[]>()
+  const readInstallations = async () => {
     try {
       if (!bridge) throw new Error('Desktop library bridge is unavailable')
-      setNotice(false)
       return await bridge.installations()
     } catch {
-      setNotice(true)
-      return []
+      throw new PageLoadError('Could not load installations')
     }
-  })
+  }
+  void installations.load(readInstallations)
 
   return (
     <ProductShell
@@ -167,46 +169,41 @@ function Library() {
           notification={notification()}
           onDismiss={() => setNotification(undefined)}
         />
-        <Show when={notice()}>
-          <ProductPanelMessage tone="error" message="Could not load installations"
-            action={<ProductTextButton label="Try again" onClick={() => void refetchInstallations()} />} />
-        </Show>
         <Show
           when={installation()}
           fallback={
-            <Show
-              when={!installations.loading}
-              fallback={<ProductLoading label="Loading installations" />}
+            <ProductPageLoad
+              page={installations}
+              read={readInstallations}
+              loadingLabel="Loading installations"
+              arrival="fade"
             >
-              <Show when={!notice()}>
-                <Show
-                  when={installations()?.length}
-                  fallback={
-                    <ProductPanelMessage message="No installations yet" />
-                  }
-                >
-                  <ProductList label="Local installations">
-                    <For each={installations()}>
-                      {(entry) => (
-                        <ProductListRow
-                          title={entry.name}
-                          action={
-                            <ProductButton
-                              onClick={() => {
-                                setNotice(false)
-                                setInstallation(entry)
-                              }}
-                            >
-                              View projects
-                            </ProductButton>
-                          }
-                        />
-                      )}
-                    </For>
-                  </ProductList>
-                </Show>
+              <Show
+                when={installations.value()?.length}
+                fallback={
+                  <ProductPanelMessage message="No installations yet" />
+                }
+              >
+                <ProductList label="Local installations">
+                  <For each={installations.value()}>
+                    {(entry) => (
+                      <ProductListRow
+                        title={entry.name}
+                        action={
+                          <ProductButton
+                            onClick={() => {
+                              setInstallation(entry)
+                            }}
+                          >
+                            View projects
+                          </ProductButton>
+                        }
+                      />
+                    )}
+                  </For>
+                </ProductList>
               </Show>
-            </Show>
+            </ProductPageLoad>
           }
           keyed
         >
@@ -218,7 +215,6 @@ function Library() {
                   onClick={() => {
                     setProject(undefined)
                     setInstallation(undefined)
-                    setNotice(false)
                     setError(undefined)
                   }}
                 >
@@ -229,7 +225,6 @@ function Library() {
                     disabled={opening()}
                     onClick={() => {
                       setProject(undefined)
-                      setNotice(false)
                       setError(undefined)
                     }}
                   >
@@ -259,7 +254,6 @@ function Library() {
                       bridge!.projects(selectedInstallation.id, cursor)
                     }
                     onSelect={(entry) => {
-                      setNotice(false)
                       setProject(entry)
                     }}
                   />

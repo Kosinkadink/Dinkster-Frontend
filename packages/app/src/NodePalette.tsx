@@ -1,6 +1,10 @@
 import { createEffect, createMemo, createSignal, on, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import Download from 'lucide-solid/icons/download'
+import Folder from 'lucide-solid/icons/folder'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import Wrench from 'lucide-solid/icons/wrench'
 import {
   defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
   type LinkDropContext, type LinkDoubleClickContext,
