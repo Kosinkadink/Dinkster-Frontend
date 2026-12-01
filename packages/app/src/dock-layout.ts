@@ -276,7 +276,7 @@ const RIGHT_DEFAULT_PRIORITY: ReadonlyMap<string, number> = new Map([['runs', -2
  * Membership as the shell uses it: the stored state plus every registered
  * zone-default panel that is stored in no legal zone, inserted into its
  * default zone's first section in `order`. Right-zone defaults put Runs and
- * Problems first and Help last; new tabs join before stored Help without
+ * Problems first and Help last; new tabs join before a trailing Help without
  * reordering existing tabs. A registered panel is removed
  * from stored zones its descriptor no longer permits; an unregistered id
  * keeps its place so registration order never destroys persisted
@@ -317,8 +317,7 @@ export function effectiveDockState(
     if (extra.length === 0 && open === current.open) continue
     const first = current.sections[0]!
     if (zone === 'right') extra.sort((a, b) => (RIGHT_DEFAULT_PRIORITY.get(a) ?? 0) - (RIGHT_DEFAULT_PRIORITY.get(b) ?? 0))
-    const helpIndex = zone === 'right' ? first.tabs.indexOf('node-help') : -1
-    const insertAt = helpIndex < 0 ? first.tabs.length : helpIndex
+    const insertAt = zone === 'right' && first.tabs.at(-1) === 'node-help' ? first.tabs.length - 1 : first.tabs.length
     const tabs = extra.length === 0 ? first.tabs : [...first.tabs.slice(0, insertAt), ...extra, ...first.tabs.slice(insertAt)]
     const sections = extra.length === 0
       ? current.sections

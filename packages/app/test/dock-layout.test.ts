@@ -171,6 +171,12 @@ describe('registry-derived default membership', () => {
     expect(layout.effective().zones.right.sections[0]).toEqual({
       tabs: ['runs', 'problems', 'pack-panel', 'node-help'], activeTab: 'runs',
     })
+    layout.activate('right', 'runs')
+    panels.push(panel('later-panel', 'rail', 500))
+    expect(layout.effective().zones.right.sections[0]).toEqual({
+      tabs: ['runs', 'problems', 'pack-panel', 'later-panel', 'node-help'], activeTab: 'runs',
+    })
+    panels.pop()
     layout.dock('node-help', 'right', 0)
     layout.dock('runs', 'right', 3)
     layout.activate('right', 'pack-panel')
@@ -181,7 +187,7 @@ describe('registry-derived default membership', () => {
     expect(encodeDockState(restored.effective())).toBe(saved)
     panels.push(panel('later-panel', 'rail', 500))
     expect(restored.effective().zones.right.sections[0]).toEqual({
-      tabs: ['later-panel', 'node-help', 'problems', 'pack-panel', 'runs'], activeTab: 'pack-panel',
+      tabs: ['node-help', 'problems', 'pack-panel', 'runs', 'later-panel'], activeTab: 'pack-panel',
     })
   })
 
