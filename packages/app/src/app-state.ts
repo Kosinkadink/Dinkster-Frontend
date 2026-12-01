@@ -7287,8 +7287,9 @@ export class AppState {
     if (!backend || (card?.kind !== 'workflow' && card?.kind !== 'blueprint')) return false
     const wanted = this.beginDocumentOpen()
     const project = activeProjectId()
-    const current = () => wanted() && activeProjectId() === project && this.backends.get().includes(backend) &&
+    const ownsCard = () => activeProjectId() === project && this.backends.get().includes(backend) &&
       this.boards.entries.get().includes(entry) && entry.session.doc.items[cardId] === card
+    const current = () => wanted() && ownsCard()
     const peer = entry.shared?.presence.remotes.get().get(actorId)
     const location = peer?.identity?.kind === 'human' &&
       jsonSameValue(peer.workflow?.source as unknown as Json, card.source as unknown as Json) ? peer.workflow : undefined
@@ -7311,7 +7312,7 @@ export class AppState {
         }
         if (!tab) {
           const opened = card.source.kind === 'library'
-            ? await this.openFromLibrary(card.source.recordId, backend.id) : await this.openBoardBlueprint(entry, cardId)
+            ? await this.openFromLibrary(card.source.recordId, backend.id, ownsCard) : await this.openBoardBlueprint(entry, cardId)
           if (!opened) return false
           tab = this.activeTab()
         }
@@ -9107,8 +9108,9 @@ export class AppState {
    * record, so a later save patches it. Returns false (with a Problems
    * entry for transport/parse failures) when anything is missing.
    */
-  async openFromLibrary(recordId: string, owner: string): Promise<boolean> {
-    const stillWanted = this.beginDocumentOpen()
+  async openFromLibrary(recordId: string, owner: string, contextCurrent: () => boolean = () => true): Promise<boolean> {
+    const intent = this.beginDocumentOpen()
+    const stillWanted = () => intent() && contextCurrent()
     const backend = this.ownedLibraryBackend(owner)
     if (!backend) return false
     try {

@@ -366,6 +366,19 @@ describe('Board workspace collaboration', () => {
     expect(prior.store.doc).toBe(doc)
     expect(b.collabFor(activeTab(b).id) !== undefined).toBe(!mismatched)
     expect(b.boardWorkflowJump.get()?.view.view).toEqual({ x: 31, y: -47, width: 700, height: 350 })
+    if (mismatched) {
+      b.closeTab(activeTab(b).id)
+      const tabs = b.tabs.get()
+      let reads = 0
+      vi.mocked(bBackend.connection.fetchAssetText).mockImplementation(async () => {
+        if (++reads === 2) b.boards.close(joined.id)
+        return JSON.stringify(seedSubgraph)
+      })
+      expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+      expect(reads).toBe(2)
+      expect(b.tabs.get()).toBe(tabs)
+      expect(b.boardWorkflowJump.get()).toBeUndefined()
+    }
   })
 
   it('imports every media kind as one shared undoable edit without removing a foreign note', async () => {
