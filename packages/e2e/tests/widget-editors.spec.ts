@@ -2383,7 +2383,7 @@ test('a click on a wired row whose value is known only after a run explains it, 
   const note = page.getByTestId('row-focus')
   const radius = await nodeRowPoint(page, 'soften', 'radius')
   await page.mouse.click(radius.x, radius.y)
-  await expect(note).toContainText('The wire has no known value yet; this does not mean nothing.')
+  await expect(note).toContainText("The wire's value is not known yet.")
   await expect(note).toContainText('Stored 12, used again when the wire is removed.')
   await expect(page.locator('.widget-in-row-field')).toHaveCount(0)
   await page.keyboard.press('Escape')

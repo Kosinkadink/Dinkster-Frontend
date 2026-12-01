@@ -9,7 +9,7 @@
   "fieldSide.fieldDefault": "默认值",
   "fieldSide.fieldDisplay": "显示",
   "fieldSide.fieldNothingArrives": "没有传入值：为此连线提供值的节点已跳过。",
-  "fieldSide.fieldUnknownArrival": "连线尚无已知值；这并不表示没有值。",
+  "fieldSide.fieldUnknownArrival": "连线的值尚未知晓。",
   "fieldSide.fieldStored": "已保存 {value}，移除连线后再次使用。",
   "fieldSide.fieldWireColor": "连线传入 {color}。",
   "fieldSide.fieldUsedColor": "此字段不使用不透明度，因此使用 {color}。",

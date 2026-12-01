@@ -9,7 +9,7 @@
   "fieldSide.fieldDefault": "Default",
   "fieldSide.fieldDisplay": "Display",
   "fieldSide.fieldNothingArrives": "Nothing arrives: the node feeding this wire was skipped.",
-  "fieldSide.fieldUnknownArrival": "The wire has no known value yet; this does not mean nothing.",
+  "fieldSide.fieldUnknownArrival": "The wire's value is not known yet.",
   "fieldSide.fieldStored": "Stored {value}, used again when the wire is removed.",
   "fieldSide.fieldWireColor": "The wire brings {color}.",
   "fieldSide.fieldUsedColor": "This field does not use opacity, so {color} is used.",
