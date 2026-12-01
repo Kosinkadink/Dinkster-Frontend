@@ -568,7 +568,6 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
     bottom: 0;
     z-index: 20;
     min-width: 0;
-    width: calc(100vw - 54px) !important;
     max-width: calc(100vw - 54px);
     box-shadow: var(--dinkster-elevation-high);
   }

@@ -25,7 +25,7 @@
 import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 // Barrel import, NOT lucide-solid/icons/* deep imports: this module is
 // transitively imported by unit-tested code (WidgetEditor), and the deep
 // icon paths resolve to lucide's client-compiled ESM under vitest's node
@@ -871,10 +871,9 @@ export function CollectionPanel(props: {
         </Show>
         <Show when={props.navigation === undefined}><SourceControl /></Show>
         <Show when={(source()?.filters ?? []).length > 0}>
-          <details class="collection-filter-disclosure">
-            <summary>{message('collection.filter.title')}</summary>
+          <ProductDisclosure surface="collection-filters" title={message('collection.filter.title')}>
             <div class="collection-filter-controls"><FilterControls /></div>
-          </details>
+          </ProductDisclosure>
         </Show>
       </>
     : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>

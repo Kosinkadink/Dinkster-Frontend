@@ -1981,7 +1981,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return answerOnce<Json>(signal, (answer) => {
         // A list opens in place, as a choice row's does: the button's row becomes its filter.
         const view = props.app.widgetRegistryForTab(request.place.tab).kind(request.spec.widgetType)?.defaultView(request.spec)
-        const box = editsRowsInPlace() && view === 'core.select' && request.spec.remote === undefined
+        const box = editsRowsInPlace() && view === 'core.select'
           ? buttonFieldBox(request.place)
           : undefined
         const rect = box?.rect ?? buttonWorldRect(request.place)
@@ -4761,7 +4761,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.linkDrop !== undefined && connect.length === 0) return
       const target = captureLifecycleTarget(tab, graphId)
       const selectionVersion = selVersion()
-      if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -6348,12 +6349,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /**
      * Number, slider, seed and single-line text rows, and choices, are edited
      * in their own row when the canvas edits in the row; every other kind
-     * keeps its card. A choice fed by the remote-choice route keeps its card.
+     * keeps its card.
      */
     function editsInRow(tab: Tab, node: SceneNode, row: Extract<Hit, { kind: 'widget' }>['row']): boolean {
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
-      const choice = row.viewId === 'core.select' && row.spec.remote === undefined
+      const choice = row.viewId === 'core.select'
       const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
@@ -9069,7 +9070,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const spec = row.widget
                   // The rows a node edits in place open in place here too; the form stands for the node.
                   const view = spec === undefined ? undefined : props.app.widgetRegistryForTab(form.place.tab).kind(spec.widgetType)?.defaultView(spec)
-                  const inRow = view !== undefined && editsRowsInPlace() && spec?.remote === undefined &&
+                  const inRow = view !== undefined && editsRowsInPlace() &&
                     ['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.select'].includes(view)
                   // A form drawn at normal size while zoomed out spans more of the world than it covers on screen.
                   const zoom = Math.max(1, editorViewport().scale)

@@ -170,7 +170,7 @@ describe('SubgraphDefinitionsDialog', () => {
     expect(root.querySelector('[data-state="empty"]')?.textContent).toContain('No unused definitions')
     expect(root.textContent).toContain('Every subgraph definition is reachable')
     expect(root.querySelector('[data-testid="confirm-subgraph-cleanup"]')).toBeNull()
-    root.querySelector<HTMLDetailsElement>('.subgraph-retained-definitions')!.open = true
+    root.querySelector<HTMLDetailsElement>('[data-surface="retained-definitions"]')!.open = true
     const retained = root.querySelector('[aria-label="3 retained subgraph definitions"]')
     expect(retained?.getAttribute('aria-describedby')).toBe('subgraph-retained-scroll-hint')
     expect(root.querySelector('#subgraph-retained-scroll-hint')?.textContent)
