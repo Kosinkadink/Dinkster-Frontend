@@ -2,6 +2,7 @@
 
 import { formatWidgetValue, t as translate, type Json } from '@dinkster/core'
 import type { LayoutRow } from './layout.js'
+import { measureWidth } from './text-fit.js'
 import { canvasPaintTokens, type DesignTokens, type RowGeometry } from './tokens.js'
 
 /** Automatic numbers keep their readout before the name and edge controls. */
@@ -10,7 +11,7 @@ export function automaticNumberLayout(
   value: Json | undefined,
   width: number,
   tokens: DesignTokens,
-  measure: (text: string) => number,
+  ctx: CanvasRenderingContext2D,
 ): { readonly labelWidth: number; readonly stepperZone: number } | undefined {
   if (value !== undefined || row.automatic === undefined || row.kept !== undefined
     || (row.spec.widgetType !== 'INT' && row.spec.widgetType !== 'FLOAT')
@@ -18,12 +19,12 @@ export function automaticNumberLayout(
   const paint = canvasPaintTokens.widget
   const marks = (row.readOnly ? paint.readOnlyMark.size + paint.readOnlyMark.gap : 0)
     + (row.subgraphMark === undefined ? 0 : paint.subgraphMark.size + paint.subgraphMark.gap)
-  const label = marks + measure(row.label) + paint.labelWidthPadding
+  const label = marks + measureWidth(ctx, row.label) + paint.labelWidthPadding
   const dot = row.automatic.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
   const mode = row.controllerMode !== undefined && tokens.widgetEditing === 'in-row'
     ? paint.modeIconLead + paint.modeIconSize + paint.modeIconGap : 0
-  const readout = Math.ceil(measure(formatWidgetValue(row.automatic.value, row.spec)))
-    + measure(translate('automaticField.auto')) + paint.valueWordGap + dot + mode + paint.textPadding * 2
+  const readout = Math.ceil(measureWidth(ctx, formatWidgetValue(row.automatic.value, row.spec)))
+    + measureWidth(ctx, translate('automaticField.auto')) + paint.valueWordGap + dot + mode + paint.textPadding * 2
   const labelFloor = Math.min(label, paint.minLabelWidth)
   const fieldRight = row.controllerMode !== undefined && tokens.widgetEditing !== 'in-row'
     ? controllerChipTextRight(width, tokens.rowHeight, tokens.rowGeometry) : undefined

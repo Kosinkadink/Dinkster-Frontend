@@ -1719,7 +1719,7 @@ export class CanvasRenderer {
     const ctx = this.canvas.getContext('2d')!
     ctx.save()
     ctx.font = `${this.tokens.fontSize}px ${this.tokens.fontFamily}`
-    const layout = automaticNumberLayout(row, display.value, this.widgetContentWidth(node, row), this.tokens, (text) => measureWidth(ctx, text))
+    const layout = automaticNumberLayout(row, display.value, this.widgetContentWidth(node, row), this.tokens, ctx)
     ctx.restore()
     return layout?.stepperZone ?? this.tokens.rowGeometry.stepperZone
   }

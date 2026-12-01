@@ -334,7 +334,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
     }
     const geometry = tokens.rowGeometry
-    const automaticLayout = automaticNumberLayout(row, value, width, tokens, (text) => measureWidth(ctx, text))
+    const automaticLayout = automaticNumberLayout(row, value, width, tokens, ctx)
     const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
     const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
