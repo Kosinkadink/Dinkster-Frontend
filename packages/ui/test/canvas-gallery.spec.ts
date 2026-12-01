@@ -1482,38 +1482,16 @@ for (const theme of ['dark'] as const) {
       }) => {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
-        if (id === 'row-file-previews' && process.env['DINKSTER_THUMBNAIL_DIAGNOSTIC'] !== '0') {
-          page.on('console', (message) => {
-            if (message.text().startsWith('Video thumbnail diagnostic:')) console.log(message.text())
-          })
-          await page.addInitScript(() => {
-            const frames = new WeakMap<HTMLCanvasElement, { ready: number; time: number; width: number; height: number; presented: number }>()
-            const drawImage = CanvasRenderingContext2D.prototype.drawImage
-            CanvasRenderingContext2D.prototype.drawImage = new Proxy(drawImage, {
-              apply(target, context: CanvasRenderingContext2D, args: Parameters<typeof drawImage>) {
-                const source = args[0]
-                if (source instanceof HTMLVideoElement) frames.set(context.canvas, {
-                  ready: source.readyState, time: source.currentTime, width: source.videoWidth,
-                  height: source.videoHeight, presented: source.getVideoPlaybackQuality().totalVideoFrames,
-                })
-                return Reflect.apply(target, context, args)
-              },
-            })
-            const bitmap = window.createImageBitmap.bind(window)
-            window.createImageBitmap = new Proxy(bitmap, { async apply(target, context, args: Parameters<typeof bitmap>) {
-              const image: ImageBitmap = await Reflect.apply(target, context, args)
-              const source = args[0]
-              if (source instanceof HTMLCanvasElement && frames.has(source)) {
-                const sample = new OffscreenCanvas(image.width, image.height)
-                const context = sample.getContext('2d')!
-                context.drawImage(image, 0, 0)
-                const data = context.getImageData(0, 0, image.width, image.height).data
-                let opaque = 0
-                for (let index = 3; index < data.length; index += 4) if (data[index] !== 0) opaque++
-                console.log('Video thumbnail diagnostic:', JSON.stringify({ ...frames.get(source), opaque, pixels: image.width * image.height }))
-              }
-              return image
-            } })
+        if (id === 'row-file-previews') {
+          // Cellular connections can reduce auto preloading to metadata without decoding a frame.
+          const session = await page.context().newCDPSession(page)
+          await session.send('Network.enable')
+          await session.send('Network.emulateNetworkConditions', {
+            offline: false,
+            latency: 1,
+            downloadThroughput: 10_000_000,
+            uploadThroughput: 10_000_000,
+            connectionType: 'cellular3g',
           })
         }
         await page.setViewportSize({ width: 1440, height: 1000 })
