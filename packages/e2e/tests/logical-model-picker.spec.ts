@@ -37,6 +37,13 @@ async function installRoutes(page: Page): Promise<void> {
       ] } })
       return
     }
+    if (url.pathname === '/api/mounts/locations' && !url.searchParams.has('digest')) {
+      await route.fulfill({ json: { mounts: [
+        { id: 'left', path: '/left', mode: 'read', state: 'ready' },
+        { id: 'right', path: '/right', mode: 'read', state: 'ready' },
+      ] } })
+      return
+    }
     const match = url.pathname.match(/^\/api\/mounts\/(left|right)\/entries$/)
     if (match !== null) {
       const kind = url.searchParams.get('kind')
@@ -167,7 +174,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   const mediaEditor = page.getByTestId('asset-editor')
   await expect(mediaEditor).toBeVisible()
   await expect(mediaEditor.getByTestId('collection-panel')).toBeVisible()
-  await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'left')
+  await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'mount:left')
   await expect(mediaEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
   await expect(mediaEditor.getByTestId('asset-upload-trigger')).toBeEnabled()
   await expect(mediaEditor.getByText('up to 256 MiB', { exact: true })).toBeVisible()
