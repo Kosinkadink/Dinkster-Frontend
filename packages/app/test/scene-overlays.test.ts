@@ -479,6 +479,71 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('shows the latest completed round in open and entered bodies without sibling or unfinished results', () => {
+    const registry = scalarExpressionRegistry()
+    const textSchema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+    ] }
+    const resolve = (type: string): NodeSchema | undefined => {
+      if (type === 'Text') return textSchema
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'round-previews', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['loop', 'sibling'].map((id) => [id,
+          { id, type: '#body', values: { '$times': 12 }, region: { kind: 'repeat', countPort: '$times' } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          math: { id: 'math', type: 'dinkster.math.expression', values: { expression: 'a', 'values.a': 3 },
+            dynamic: { values: { members: ['a'] } } },
+          text: { id: 'text', type: 'Text', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+      }, view: { graphs: { root: { nodes: {
+        loop: { position: { x: 0, y: 0 }, frame: { open: true } },
+        sibling: { position: { x: 900, y: 0 }, frame: { open: true } },
+      } } } },
+    }).document!
+    const toSource = { 'loop/math': 'loop.math', 'loop/text': 'loop.text',
+      'sibling/math': 'sibling.math', 'sibling/text': 'sibling.text' }
+    const progress = (typeId: string, value: string | number, state = 'done') =>
+      ({ state, outputs: { [typeId === 'STRING' ? 'text' : 'float']: { typeId, value } } })
+    const nodes = {
+      'loop[10]/math': progress('FLOAT', 41), 'loop[10]/text': progress('STRING', 'round ten'),
+      'loop[2]/math': progress('FLOAT', 17), 'loop[2]/text': progress('STRING', 'round two'),
+      'loop[11]/math': progress('FLOAT', 99), 'loop[11]/text': progress('STRING', 'unfinished'),
+      'sibling[10]/math': progress('FLOAT', 73), 'sibling[10]/text': progress('STRING', 'sibling'),
+    }
+    const execution = exec({ nodes, artifact: { provenance: { toSource } },
+      regions: { loop: { iterationStates: { 2: 'completed', 10: 'completed', 11: 'running' } } } })
+    for (const entered of [false, true]) {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6,
+        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const output = (run = execution, frozen = true, exact = true) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
+        graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
+        instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
+        exactProducer: (id) => exact && (id === 'loop.math' || id === 'loop.text') })
+      const id = (name: string) => viewed.nodes.find((node) => entered ? node.id === name
+        : node.source?.nodeId === name && node.source.instancePath[0] === 'loop')!.id
+      expect(output().outputTexts[id('math')]?.text).toBe('41')
+      expect(output().outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output({ ...execution, roundFinishedAt: { 'loop[2]': 20, 'loop[10]': 10 } })
+        .outputTexts[id('math')]?.text).toBe('17')
+      expect(output(execution, false).outputTexts[id('math')]?.text).toBe('41')
+      expect(output(execution, false).outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output(execution, false, false).outputTexts[id('math')]?.text).not.toBe('41')
+      expect(output(execution, false, false).outputTexts[id('text')]).toEqual({ text: 'round ten', stale: true })
+      const completed = exec({ ...execution, regions: { loop: { iterationStates: { 11: 'completed' } } } })
+      expect(output(completed).outputTexts[id('math')]?.text).toBe('99')
+      expect(output(completed).outputTexts[id('text')]?.text).toBe('unfinished')
+      expect(output({ ...execution, nodes: {} }).outputTexts[id('text')]).toBeUndefined()
+    }
+  })
+
   it('preserves every line of estimated and recorded formula text', () => {
     const schema: NodeSchema = {
       type: 'test.concatenate', displayName: 'Concatenate Text', category: 'test', source: 'v3', isOutputNode: false,

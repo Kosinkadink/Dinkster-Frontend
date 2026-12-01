@@ -53,6 +53,7 @@ import {
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
+  parseDinksterRuntimePath,
   parseOccurrenceKey,
   primitiveOf,
   supportsFormulaMirror,
@@ -1080,8 +1081,64 @@ export function deriveSceneOverlays(args: {
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
   const outputTexts: Record<string, NodeOutputText> = {}
+  const previewOccurrences = new Map<string, NonNullable<typeof occ>>()
+  if (occ !== undefined) previewOccurrences.set(JSON.stringify(instancePath), occ)
+  const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean): readonly string[] => {
+    const path = node.source?.instancePath ?? instancePath
+    if (path === undefined || exec === undefined) return []
+    const key = JSON.stringify(path)
+    let view = previewOccurrences.get(key)
+    if (view === undefined) {
+      view = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(exec.nodes), toSource: executionToSource })
+      previewOccurrences.set(key, view)
+    }
+    const id = node.source?.nodeId ?? node.id
+    const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
+    const rounds = ids.map((runtimeId) => {
+      const path = parseDinksterRuntimePath(runtimeId)
+      const roundIndex = path?.reduce((last, segment, index) => segment.iteration === undefined ? last : index, -1) ?? -1
+      const roundPath = roundIndex < 0 ? undefined : runtimeId.split('/').slice(0, roundIndex + 1).join('/')
+      return { runtimeId, path, roundIndex, roundPath }
+    })
+    if (!rounds.some((round) => round.path?.some((segment) => segment.iteration !== undefined))) return ids
+    const finished = rounds.filter(({ runtimeId, path, roundIndex, roundPath }) => {
+      if (exec.nodes[runtimeId]?.state !== 'done' && exec.nodes[runtimeId]?.state !== 'cached') return false
+      if (roundPath === undefined) return true
+      const region = roundPath.replace(/\[\d+\]$/, '')
+      const state = exec.regions?.[region]?.iterationStates?.[path![roundIndex]!.iteration!]
+      return state === undefined || state === 'completed'
+    })
+    finished.sort((a, b) => {
+      const aFinished = a.roundPath === undefined ? undefined : exec.roundFinishedAt?.[a.roundPath]
+      const bFinished = b.roundPath === undefined ? undefined : exec.roundFinishedAt?.[b.roundPath]
+      if (aFinished !== undefined && bFinished !== undefined && aFinished !== bFinished) return bFinished - aFinished
+      const aRounds = a.path?.flatMap((segment) => segment.iteration === undefined ? [] : [segment.iteration]) ?? []
+      const bRounds = b.path?.flatMap((segment) => segment.iteration === undefined ? [] : [segment.iteration]) ?? []
+      for (let i = 0; i < Math.max(aRounds.length, bRounds.length); i++) {
+        const difference = (bRounds[i] ?? -1) - (aRounds[i] ?? -1)
+        if (difference !== 0) return difference
+      }
+      return 0
+    })
+    return finished[0] === undefined ? [] : [finished[0].runtimeId]
+  }
+  const exactPreviewProducer = (runtimeId: string): boolean => {
+    if (args.exactProducer?.(runtimeId) === true) return true
+    const source = executionToSource[runtimeId.replace(/\[\d+\]/g, '')]
+    return source !== undefined && args.exactProducer?.(source) === true
+  }
   for (const n of scene.nodes) {
-    const runtimeIds = occ ? runtimeIdsFor(occ, n.id) : []
+    const runtimeIds = previewRuntimeIds(n, false)
+    const ownPreviewRuntimeIds = previewRuntimeIds(n, true)
+    const previewProducerValue = (outputId: string): Json | undefined => {
+      if (draftAffected.has(n.id)) return undefined
+      const display = recordedProducerDisplay({
+        ...recordedProducerArgs,
+        runtimeIdsOf: () => ownPreviewRuntimeIds,
+        exactProducer: exactPreviewProducer,
+      }, n.id, outputId, true)
+      return display?.stale === true ? undefined : display?.value
+    }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
@@ -1092,10 +1149,10 @@ export function deriveSceneOverlays(args: {
       schema,
       exec,
       runtimeIds,
-      runtimeIdsOf: ownRuntimeIds,
+      runtimeIdsOf: () => ownPreviewRuntimeIds,
       running: states[n.id]?.state === 'running',
       frozen: args.frozen,
-      exactProducer: args.exactProducer,
+      exactProducer: exactPreviewProducer,
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
@@ -1124,7 +1181,7 @@ export function deriveSceneOverlays(args: {
     }
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
-      const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
+      const recorded = output === undefined ? undefined : previewProducerValue(output.id)
       const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
       // Reserve one result row while typing, including when its value is unknown.
       // Runtime and locally computed results use the same ordinary text surface.
@@ -1138,7 +1195,7 @@ export function deriveSceneOverlays(args: {
       const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
         .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
       const lines = outputs.flatMap((output) => {
-        const recorded = currentProducerValue(n.id, output.address.port)
+        const recorded = previewProducerValue(output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
         if (value === undefined) return []
         const text = typeof value === 'string' ? value : companionText(value)
@@ -1148,7 +1205,7 @@ export function deriveSceneOverlays(args: {
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
-      currentProducerValue(n.id, output.id) !== undefined)
+      previewProducerValue(output.id) !== undefined)
     const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
       draftAffected.has(n.id)
     if (replacesText) delete outputTexts[n.id]
