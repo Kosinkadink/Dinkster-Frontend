@@ -6,7 +6,7 @@
 
 import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
 import X from 'lucide-solid/icons/x'
-import Eye from 'lucide-solid/icons/eye'
+import Download from 'lucide-solid/icons/download'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
@@ -41,7 +41,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
       ? line.actions.map((action) => ({ id: action, label: actionLabel(action),
-        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Eye : action === 'model-storage' ? FolderOpen : undefined }))
+        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined }))
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),

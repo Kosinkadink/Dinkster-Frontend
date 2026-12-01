@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Eye from 'lucide-solid/icons/eye'
+import Download from 'lucide-solid/icons/download'
 import Copy from 'lucide-solid/icons/copy'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
@@ -430,7 +431,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <ProductIcon icon={ChevronRight} />
               <span>{message(missing().models.length === 1 ? 'problems.modelsMissingOne' : 'problems.modelsMissing', { count: missing().models.length })}</span>
             </ProductButton>
-            <ProductButton icon={Eye} variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
+            <ProductButton icon={Download} variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
               {message('problems.action.reviewModel')}
             </ProductButton>
           </div>
