@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
+import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
 import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -124,18 +126,18 @@ export function MountFolderForm(props: {
           <ProductTextInput id="desktop-mount-path" value={mountPath()} onInput={(event) => enterPath(event.currentTarget.value)} required />
           <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
           <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
-          <ProductButton type="submit" variant="primary" disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
+          <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
         </form>
       }>
         <div class="desktop-management-actions">
-          <ProductButton type="button" disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton>
+          <ProductButton icon={Folder} type="button" disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton>
         </div>
         <Show when={mountPath()}>
           <form class="desktop-mount-form" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
             <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
             <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
             <code>{mountPath()}</code>
-            <ProductButton type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
+            <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
           </form>
         </Show>
       </Show>
@@ -147,7 +149,7 @@ export function MountFolderForm(props: {
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions">
             <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-            <Show when={folderChooser.available()}><ProductTextButton label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
+            <Show when={folderChooser.available()}><ProductTextButton icon={Folder} label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
           </div>}
         </SharedField>
         <SharedField label={message('storagePanel.mountName')}>
@@ -156,8 +158,8 @@ export function MountFolderForm(props: {
         <div class="dinkster-actions"><ProductSwitch label={message('storagePanel.allowSaving')} checked={mode() === 'readwrite'} disabled={busy()}
           onChange={(checked) => setMode(checked ? 'readwrite' : 'read')} /><span>{message('storagePanel.allowSaving')}</span></div>
         <div class="dinkster-dialog-actions">
-          <Show when={props.onCancel}><SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
-          <SharedButton type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
+          <Show when={props.onCancel}><SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
+          <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
         </div>
       </form>
     </Show>

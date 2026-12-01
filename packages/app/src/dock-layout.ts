@@ -270,10 +270,14 @@ export const defaultZoneOf = (placement: PanelPlacement): DockZoneId | undefined
 /** Zones a fresh (never-persisted) layout opens once they gain tabs. */
 const OPEN_BY_DEFAULT: Readonly<Record<DockZoneId, boolean>> = { left: false, right: true, bottom: false }
 
+const RIGHT_DEFAULT_PRIORITY: ReadonlyMap<string, number> = new Map([['runs', -2], ['problems', -1], ['node-help', 1]])
+
 /**
  * Membership as the shell uses it: the stored state plus every registered
- * zone-default panel that is stored in no legal zone, appended to its
- * default zone's first section in `order`. A registered panel is removed
+ * zone-default panel that is stored in no legal zone, inserted into its
+ * default zone's first section in `order`. Right-zone defaults put Runs and
+ * Problems first and Help last; new tabs join before a trailing Help without
+ * reordering existing tabs. A registered panel is removed
  * from stored zones its descriptor no longer permits; an unregistered id
  * keeps its place so registration order never destroys persisted
  * membership. A fresh state (never persisted) opens zones per
@@ -312,7 +316,9 @@ export function effectiveDockState(
       : current.open
     if (extra.length === 0 && open === current.open) continue
     const first = current.sections[0]!
-    const tabs = extra.length === 0 ? first.tabs : [...first.tabs, ...extra]
+    if (zone === 'right') extra.sort((a, b) => (RIGHT_DEFAULT_PRIORITY.get(a) ?? 0) - (RIGHT_DEFAULT_PRIORITY.get(b) ?? 0))
+    const insertAt = zone === 'right' && first.tabs.at(-1) === 'node-help' ? first.tabs.length - 1 : first.tabs.length
+    const tabs = extra.length === 0 ? first.tabs : [...first.tabs.slice(0, insertAt), ...extra, ...first.tabs.slice(insertAt)]
     const sections = extra.length === 0
       ? current.sections
       : current.sections.map((section, index) =>
@@ -324,7 +330,7 @@ export function effectiveDockState(
 }
 
 export const encodeDockState = (state: PanelDockState): string =>
-  JSON.stringify({ v: 2, zones: state.zones })
+  JSON.stringify({ v: 3, zones: state.zones })
 
 const decodeSectionTabs = (value: unknown, claimed: Set<string>): readonly string[] | undefined => {
   if (!Array.isArray(value)) return undefined
@@ -349,20 +355,7 @@ const decodeSection = (value: unknown, claimed: Set<string>): DockSectionState |
   return { tabs, activeTab }
 }
 
-const decodeZoneV1 = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
-  if (value === null || typeof value !== 'object') return undefined
-  const row = value as Record<string, unknown>
-  if (typeof row['open'] !== 'boolean') return undefined
-  const section = decodeSection(value, claimed)
-  if (section === undefined) return undefined
-  return {
-    sections: [section],
-    split: DEFAULT_ZONE_SPLIT,
-    open: row['open'] && section.tabs.length > 0,
-  }
-}
-
-const decodeZoneV2 = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
+const decodeZone = (value: unknown, claimed: Set<string>): DockZoneState | undefined => {
   if (value === null || typeof value !== 'object') return undefined
   const row = value as Record<string, unknown>
   if (typeof row['open'] !== 'boolean') return undefined
@@ -388,8 +381,8 @@ const decodeZoneV2 = (value: unknown, claimed: Set<string>): DockZoneState | und
 
 /**
  * Read-boundary decode (FR11): anything structurally wrong yields undefined
- * so the caller falls back. Accepts the current v2 envelope and the
- * pre-section v1 envelope, which loads as one section per zone. Duplicate
+ * so the caller falls back. Only v3 layouts retain user arrangements;
+ * older layouts fall back to the Runs-first defaults. Duplicate
  * ids keep their first spot; the active-tab, lone-empty-section, and
  * empty-zone-closed invariants are restored; the split clamps.
  */
@@ -403,15 +396,14 @@ export function decodeDockState(raw: string): PanelDockState | undefined {
   }
   if (parsed === null || typeof parsed !== 'object') return undefined
   const envelope = parsed as Record<string, unknown>
-  const version = envelope['v']
-  if (version !== 1 && version !== 2) return undefined
+  if (envelope['v'] !== 3) return undefined
   const zonesRaw = envelope['zones']
   if (zonesRaw === null || typeof zonesRaw !== 'object') return undefined
   const zones = {} as Record<DockZoneId, DockZoneState>
   const claimed = new Set<string>()
   for (const zone of DOCK_ZONE_IDS) {
     const value = (zonesRaw as Record<string, unknown>)[zone]
-    const decoded = version === 1 ? decodeZoneV1(value, claimed) : decodeZoneV2(value, claimed)
+    const decoded = decodeZone(value, claimed)
     if (decoded === undefined) return undefined
     zones[zone] = decoded
   }

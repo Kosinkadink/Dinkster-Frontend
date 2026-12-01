@@ -1,5 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Eye from 'lucide-solid/icons/eye'
+import Download from 'lucide-solid/icons/download'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
@@ -17,7 +22,8 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
   editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
@@ -37,6 +43,7 @@ export function activateProblem(app: AppState, diagnostic: Diagnostic,
 
 export interface ProblemFixAction {
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
   readonly run: () => void | Promise<void>
@@ -98,7 +105,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
   createEffect(() => {
     activeTabId()
     tabs()
@@ -123,7 +129,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const controller = new AbortController()
     preparationController = controller
     setProgress(undefined)
-    setCommandsCopied(false)
     setInstall(request)
     try {
       const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack).map(([pack, nodes]) => {
@@ -270,7 +275,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const diagnostic = lines[index]!.problem.diagnostic
         const fix = props.fixes?.forProblem(diagnostic)
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
-          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label,
+          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon,
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
@@ -302,8 +307,19 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0 || missingModels() !== undefined) return undefined
     const action = props.fixes?.all([...new Set(groups().flatMap((group) => group.lines.map((line) => line.diagnostic)))])
-    return action === undefined || action.disabled ? undefined : { label: action.label, run: () => void runFix(action) }
+    return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
+
+  const missingPack = ([pack, nodes]: ReturnType<typeof missingPacks>[number]) => <section class="problem" data-pack={pack}>
+    <h3>{packDisplayName(pack)}</h3>
+    <ul><For each={nodes}>{(node) => <li>
+      <span>{node.sourceClass}</span>
+      <code>{node.graphId}/{node.nodeId}</code>
+      <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
+    </li>}</For></ul>
+    <ProductButton icon={Eye} variant="secondary" size="compact" disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
+      onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
+  </section>
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
@@ -354,43 +370,29 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <span class="problems-group-count">{missingPacks().length}</span>
           </div>
           <p>{message('problems.importedPacks.hint')}</p>
-          <For each={missingPacks()}>{([pack, nodes]) => (
-            <section class="problem" data-pack={pack}>
-              <h3>{pack}</h3>
-              <ul>
-                <For each={nodes}>{(node) => (
-                  <li>
-                    <span>{node.sourceClass}</span>
-                    <code>{node.graphId}/{node.nodeId}</code>
-                    <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
-                  </li>
-                )}</For>
-              </ul>
-              <ProductButton variant="secondary" size="compact"
-                disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
-                onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
-            </section>
-          )}</For>
+          <Show when={missingPacks().some(([pack]) => isDinksterPack(pack))}>
+            <DinksterPackGroup count={missingPacks().filter(([pack]) => isDinksterPack(pack)).length} open={!missingPacks().some(([pack]) => !isDinksterPack(pack))}>
+              <For each={missingPacks().filter(([pack]) => isDinksterPack(pack))}>{missingPack}</For>
+            </DinksterPackGroup>
+          </Show>
+          <For each={missingPacks().filter(([pack]) => !isDinksterPack(pack))}>{missingPack}</For>
           <Show when={install()?.plan}>{(plan) => (
             <div class="problem-detail" data-testid="pack-install-review">
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>
               <pre>{plan().review}</pre>
-              <Show when={plan().commands}>{(commands) => <>
-                <pre>{commands().join('\n')}</pre>
-                <ProductButton variant="secondary" size="compact" onClick={async () => {
+              <Show when={plan().commands}>{(commands) => <div class="dinkster-command-list">
+                <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
-                  setCommandsCopied(false)
+                  if (!review?.current()) throw new Error(message('projectNeeds.changed'))
                   try {
-                    await navigator.clipboard.writeText(commands().join('\n'))
-                    if (install() === review && review?.current()) {
-                      setInstall({ current: review.current, phase: 'review', plan: plan() })
-                      setCommandsCopied(true)
-                    }
-                  } catch {
+                    await navigator.clipboard.writeText(text)
+                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
+                  } catch (error) {
                     if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
+                    throw error
                   }
-                }}>{message(commandsCopied() ? 'problems.importedPacks.copied' : 'problems.importedPacks.copyCommands')}</ProductButton>
-              </>}</Show>
+                }} />}</For>
+              </div>}</Show>
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (
@@ -402,17 +404,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           </Show>
           <ProductActionFooter>
             <Show when={install()?.phase === 'review'} fallback={
-              <ProductButton variant="secondary" size="compact"
+              <ProductButton icon={Eye} variant="secondary" size="compact"
                 disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
                 onClick={() => void planInstall()}>{message('problems.importedPacks.plan')}</ProductButton>
             }>
               <Show when={install()?.apply}>
-                <ProductButton variant="primary" size="compact"
+                <ProductButton icon={Check} variant="primary" size="compact"
                   onClick={() => void install()?.apply?.()}>{message('problems.importedPacks.confirm')}</ProductButton>
               </Show>
             </Show>
             <Show when={install()?.phase === 'review' || install()?.phase === 'planning'}>
-              <ProductButton variant="ghost" size="compact"
+              <ProductButton icon={X} variant="ghost" size="compact"
                 onClick={() => { preparationController?.abort(); setInstall(undefined) }}>{message('problems.importedPacks.cancel')}</ProductButton>
             </Show>
           </ProductActionFooter>
@@ -426,7 +428,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <ProductIcon icon={ChevronRight} />
               <span>{message(missing().models.length === 1 ? 'problems.modelsMissingOne' : 'problems.modelsMissing', { count: missing().models.length })}</span>
             </ProductButton>
-            <ProductButton variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
+            <ProductButton icon={Download} variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
               {message('problems.action.reviewModel')}
             </ProductButton>
           </div>

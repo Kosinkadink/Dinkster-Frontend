@@ -7,6 +7,7 @@ import { asConnectionId, loadDocument, setLocale, type CollectionEntry, type Wor
 import { DinksterConnection, RequestFailure, subscribeRequestFailures, type LibraryProject, type ProjectCreation } from '@dinkster/client'
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
+import { InstallationSandbox } from '../src/projects-page/InstallationSandbox.js'
 import {
   processSource,
   ProjectsPage,
@@ -111,6 +112,7 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
   const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
+    unsavedWorkflows: async () => new Map(),
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
     deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
@@ -513,6 +515,42 @@ it('offers setup only after a failed installations read recovers to a known empt
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
   expect(document.body.textContent).not.toContain('No installations yet')
+  dispose()
+})
+
+it('shows sandbox repair commands separately and copies only the chosen command', async () => {
+  const commands = [
+    'sudo apt install apparmor-profiles',
+    'sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap',
+    'sudo apparmor_parser -r /etc/apparmor.d/bwrap',
+  ]
+  let available = false
+  vi.stubGlobal('fetch', vi.fn(async (input) => Response.json(String(input).includes('/readiness')
+    ? { available, sandboxPacks: false, detail: `AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); fix: ${commands.join(' && ')}` }
+    : { available: true, packs: [] })))
+  const copy = vi.fn().mockRejectedValueOnce(new Error('Clipboard denied')).mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  await settle()
+  document.querySelector('summary')!.click()
+  expect([...document.querySelectorAll('pre code')].map((code) => code.textContent)).toEqual(commands)
+  expect(document.querySelector('details p')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again.')
+  expect(document.body.textContent).not.toContain('AppArmor restricts')
+  const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
+  secondCopy.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not copy')
+  expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
+  secondCopy.click()
+  await settle()
+  expect(copy).toHaveBeenLastCalledWith(commands[1])
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copied')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('Not available on this computer')
+  available = true
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
+  await settle()
+  expect(document.querySelector('details')).toBeNull()
   dispose()
 })
 

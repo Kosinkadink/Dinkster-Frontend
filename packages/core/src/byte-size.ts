@@ -25,10 +25,10 @@ export function formatByteSize(
 
 /** Bare values are GB; fractional sizes round to the nearest whole byte. */
 export function parseByteSize(text: string): number | undefined {
-  const match = /^(\d+(?:\.\d*)?|\.\d+)\s*(B|KB|MB|GB|TB)?$/iu.exec(text.trim())
+  const match = /^(\d+(?:\.\d*)?|\.\d+)\s*(B|[KMGT]B?)?$/iu.exec(text.trim())
   if (!match) return undefined
   const unit = units.indexOf(
-    (match[2]?.toUpperCase() ?? 'GB') as (typeof units)[number],
+    (match[2]?.toUpperCase().replace(/^([KMGT])$/u, '$1B') ?? 'GB') as (typeof units)[number],
   )
   const bytes = Math.round(Number(match[1]) * 1024 ** unit)
   return Number.isSafeInteger(bytes) ? bytes : undefined

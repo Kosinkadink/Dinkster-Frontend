@@ -7,6 +7,7 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import type { HomeRecovery } from './home-recovery.js'
 import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -2136,7 +2137,7 @@ function mergePersistedTabs(
   }
 }
 
-function loadPersistedTabStates(): {
+function loadPersistedTabStates(storageKey = scopedStorageKey): {
   readonly states: readonly PersistedTabs[]
   readonly candidates: readonly { readonly key: string; readonly raw: string }[]
   readonly documentCandidates: readonly PersistedDocumentCandidate[]
@@ -2147,18 +2148,18 @@ function loadPersistedTabStates(): {
   try {
     const storage = globalThis.localStorage
     if (!storage) return { states, candidates, documentCandidates }
-    const canonical = parsePersistedTabs(storage.getItem(tabsKey()))
+    const canonical = parsePersistedTabs(storage.getItem(storageKey(TABS_KEY)))
     if (canonical) states.push(canonical)
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
-      if (key?.startsWith(documentCandidatePrefix())) {
+      if (key?.startsWith(storageKey(DOCUMENT_CANDIDATE_PREFIX))) {
         const candidate = parsePersistedDocumentCandidate(storage.getItem(key))
-        if (candidate && key === `${documentCandidatePrefix()}${encodeURIComponent(persistedTabId(candidate.tab)!)}`) {
+        if (candidate && key === `${storageKey(DOCUMENT_CANDIDATE_PREFIX)}${encodeURIComponent(persistedTabId(candidate.tab)!)}`) {
           documentCandidates.push(candidate)
         }
         continue
       }
-      if (!key?.startsWith(tabsCandidatePrefix())) continue
+      if (!key?.startsWith(storageKey(TABS_CANDIDATE_PREFIX))) continue
       const raw = storage.getItem(key)
       const candidate = parsePersistedTabs(raw)
       if (!raw || !candidate) continue
@@ -2169,6 +2170,20 @@ function loadPersistedTabStates(): {
     return { states, candidates, documentCandidates }
   }
   return { states, candidates, documentCandidates }
+}
+
+/** Count recoverable dirty tabs without opening an editor or changing its scope. */
+export function projectUnsavedWorkflowCount(projectId: string, personId: string): number {
+  const recovery = loadPersistedTabStates((key) => scopedStorageKey(key, { projectId, personId }))
+  const persisted = mergePersistedTabs(recovery.states, recovery.documentCandidates)
+  const ids = new Set<string>()
+  for (const entry of persisted?.tabs ?? []) {
+    const document = persistedWorkflowDocument(entry.doc)
+    if (document && persisted?.tabs.find((tab) => persistedTabId(tab) === document.lineage)?.unsaved !== false) {
+      ids.add(document.lineage)
+    }
+  }
+  return ids.size
 }
 
 function loadWorkspaceOperations(): readonly WorkspaceTabMutation[] {
@@ -3147,6 +3162,7 @@ export class AppState {
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
+  homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
   readonly cancellingExecutions = createSignal<ReadonlySet<string>>(new Set())
   readonly assetConsent: Signal<AssetConsentRequest | undefined> = createSignal<AssetConsentRequest | undefined>(undefined)
@@ -11356,6 +11372,12 @@ export class AppState {
   ): Promise<void> {
     if (this.disposed || isReadOnlyTab(tab)) return // read-only views never queue
     this.queueRefusal.set(undefined)
+    const recovery = this.backendForTab(tab).id === 'local' ? this.homeRecovery?.state() : undefined
+    if (recovery === 'restarting' || recovery === 'failed') {
+      this.refuseQueue(tab, [diag('error', 'validation', 'submit.homeUnavailable',
+        t(recovery === 'restarting' ? 'shell.run.restarting' : 'shell.run.notAnswering'))])
+      return
+    }
     const promotion = this.workspacePromotions.get(tab.id)
     if (promotion?.tab === tab) {
       await promotion.promise

@@ -58,13 +58,13 @@ export function ProductNotice(props: {
 
 export function ProductRecoveryNotice(props: {
   message: string
-  action?: { readonly label: string; readonly onSelect: () => void; readonly pending?: boolean }
+  action?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly onSelect: () => void; readonly pending?: boolean }
   error?: string
 }) {
   return <div class="dinkster-message" data-recovery role="note">
     <span class="dinkster-recovery-copy"><ProductIcon icon={Info} />{props.message}</span>
     <Show when={props.action}>{(action) =>
-      <ProductButton pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
+      <ProductButton icon={action().icon} pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
     }</Show>
     <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
   </div>
@@ -92,9 +92,10 @@ export function ProductProgress(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 
 
 export function ProductErrorBanner(props: {
   children: JSX.Element
+  action?: JSX.Element
   onDismiss?: (() => void) | undefined
 }) {
-  return <ProductNotice tone="error" onDismiss={props.onDismiss}>{props.children}</ProductNotice>
+  return <ProductNotice tone="error" action={props.action} onDismiss={props.onDismiss}>{props.children}</ProductNotice>
 }
 
 export interface ProductToastNotification {
@@ -273,6 +274,7 @@ export interface ProductConfirmationProps {
   title?: string
   consequence: string
   actionLabel: string
+  actionIcon?: LucideIcon | undefined
   intent: ProductRole
   items?: readonly { readonly name: string; readonly detail?: string; readonly outcome: string }[] | undefined
   children?: JSX.Element
@@ -306,10 +308,11 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
       <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
-        <ProductButton ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
+        <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
         </ProductButton>
         <ProductButton
+          icon={props.actionIcon}
           fill="solid"
           intent={props.intent}
           disabled={props.disabled === true}
@@ -442,7 +445,7 @@ export function ProductDialog(props: {
           <footer class="dinkster-dialog-actions">
             <Show when={props.secondaryAction}>{(secondary) => <div class="dinkster-dialog-secondary-action">{secondary()}</div>}</Show>
             <div class="dinkster-dialog-primary-actions">
-              <ProductButton disabled={props.pending === true} onClick={props.onDismiss}>{strings.cancel}</ProductButton>
+              <ProductButton icon={X} disabled={props.pending === true} onClick={props.onDismiss}>{strings.cancel}</ProductButton>
               {action()}
             </div>
           </footer>

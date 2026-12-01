@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
-import { ProductSegmented } from '@dinkster/ui'
+import { declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { initialsOf } from './collections.js'
 import { useAppMessage } from './locale.js'
@@ -12,9 +12,11 @@ import { ProductMenu } from '@dinkster/ui'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Workflow from 'lucide-solid/icons/workflow'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
 import { activeProjectId } from './projects.js'
 import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
+import { isDinksterPack } from './pack-display.js'
 
 const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
@@ -157,11 +159,13 @@ function LibraryDetailRail(props: {
         {(entry) => (
           <>
             <header class="library-detail-header">
+              <Show when={props.sourceId !== 'packs' || !isDinksterPack(entry.id)}>
               <span class="library-detail-initials" aria-hidden="true">
-                <Show when={props.sourceId === 'blueprints'} fallback={initialsOf(entry.title)}>
+                <Show when={props.sourceId === 'blueprints'} fallback={props.sourceId === 'packs' ? entry.title.charAt(0).toUpperCase() : initialsOf(entry.title)}>
                   <ProductIcon icon={BlueprintIcon} />
                 </Show>
               </span>
+              </Show>
               <span>
                 <strong>{entry.title}</strong>
                 <Show when={entry.subtitle}>{(subtitle) => <small>{subtitle()}</small>}</Show>
@@ -189,6 +193,7 @@ function LibraryDetailRail(props: {
                 <For each={entry.actions}>
                   {(action) => props.sourceId === 'blueprints'
                     ? <ProductButton
+                        icon={declaredButtonIcon(action.icon)}
                         data-testid="library-detail-action"
                         data-action={action.id}
                         {...(action.id === 'remove' ? { intent: 'remove' as const } : {})}
@@ -204,6 +209,7 @@ function LibraryDetailRail(props: {
                       aria-pressed={action.id === 'delete' ? armedDelete() : undefined}
                       onClick={() => runAction(entry, action.id)}
                     >
+                      <Show when={declaredButtonIcon(action.icon)}>{(icon) => <ProductIcon icon={icon()} />}</Show>
                       {action.id === 'delete' && armedDelete() ? props.message('library.action.confirmDelete') : action.label}
                     </ProductButton>
                   )}
@@ -236,7 +242,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   }
   if (props.state.sourceLabel === 'Blueprints') {
     return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} action={props.onImportBlueprints
-      ? <ProductTextButton label={props.message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined} />
+      ? <ProductTextButton icon={BlueprintIcon} label={props.message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
@@ -247,7 +253,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
   }
   return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} action={props.onImportWorkflows
-    ? <ProductTextButton label={props.message('projectImport.open')} onClick={props.onImportWorkflows} /> : undefined} />
+    ? <ProductTextButton icon={Workflow} label={props.message('projectImport.open')} onClick={props.onImportWorkflows} /> : undefined} />
 }
 
 function ActivityState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
@@ -490,6 +496,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
           return onImport ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={onImport} /> : undefined
         }}
         modeKey="dinkster.library.view.v1"
+        groupPacks={sourceId() === 'packs'}
+        pageSize={sourceId() === 'packs' ? Number.MAX_SAFE_INTEGER : 24}
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         searchPlaceholder={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
@@ -540,7 +548,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
             event.dataTransfer.effectAllowed = 'copy'
           },
         }}
-        entryFallback={() => sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
+        entryFallback={(entry) => sourceId() === 'packs' ? <span class="collection-initials" aria-hidden="true">{entry.title.charAt(0).toUpperCase()}</span>
+          : sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
           : sourceId() === 'workflows' ? <ProductIcon icon={Workflow} /> : undefined}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
@@ -552,7 +561,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           <ProductConfirmationDialog
             title={message('library.blueprint.remove.title', { name: entry().title })}
             consequence={message('library.blueprint.remove.consequence')}
-            actionLabel={message('library.blueprint.remove.confirm')}
+            actionIcon={Trash2} actionLabel={message('library.blueprint.remove.confirm')}
             intent="remove"
             pending={removalPending()}
             error={removalError()}

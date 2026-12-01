@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import { FolderOpen, Plug, Server, Trash2, X } from 'lucide-solid'
 import type { Diagnostic } from '@dinkster/core'
 import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -195,7 +196,7 @@ function BackendRow(props: {
             <Show when={props.backend} keyed>{(backend) => <>
               <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void restart() }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
               <div class="backend-row-destinations">
-                <Show when={props.onOpenStorage}><ProductTextButton onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
+                <Show when={props.onOpenStorage}><ProductTextButton icon={FolderOpen} onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
                 <Show when={props.onOpenResources}><ProductTextButton onClick={() => props.onOpenResources?.(backend)} label={message('backendsPanel.resources')} /></Show>
                 <Show when={props.onOpenSettings}><ProductTextButton onClick={() => props.onOpenSettings?.(backend)} label={message('shell.panel.settings.title')} /></Show>
               </div>
@@ -206,7 +207,7 @@ function BackendRow(props: {
     </>}>
       <ProductConfirmation title={message('backendsPanel.removeTitle', { backend: props.name })} consequence={message('backendsPanel.removeNotice', { backend: props.name })}
         error={error() || props.connections.error() ? message('backendsPanel.removeFailed', { backend: props.name, reason: error() || props.connections.error() }) : undefined}
-        actionLabel={message('backendsPanel.action.remove')} intent="remove" pending={busy() || props.connections.busy()} onCancel={props.onCancelRemove} onConfirm={() => { void perform(remove) }} />
+        actionLabel={message('backendsPanel.action.remove')} actionIcon={Trash2} intent="remove" pending={busy() || props.connections.busy()} onCancel={props.onCancelRemove} onConfirm={() => { void perform(remove) }} />
     </Show>
   </ProductListRow>
 }
@@ -291,7 +292,7 @@ export function BackendsPanel(props: {
   return <section ref={panel} class="backends-panel" data-testid="backends-panel" aria-label={message('backendsPanel.title')}>
     <div class="backend-toolbar">
       <span class="dinkster-metadata">{message('backendsPanel.count', { count: addresses().length })}</span>
-      <ProductButton intent="add" aria-expanded={adding()} disabled={discovering()} onClick={() => { if (adding()) cancelAdd(); else setAdding(true) }}>{message('backendsPanel.addBackend')}</ProductButton>
+      <ProductButton icon={Server} intent="add" aria-expanded={adding()} disabled={discovering()} onClick={() => { if (adding()) cancelAdd(); else setAdding(true) }}>{message('backendsPanel.addBackend')}</ProductButton>
     </div>
     <Show when={!removingUrl() && connections.error()}><ProductErrorBanner onDismiss={connections.dismissError}>{connections.error()}</ProductErrorBanner></Show>
     <Show when={adding()}><form class="backend-add-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
@@ -311,8 +312,8 @@ export function BackendsPanel(props: {
         <ProductTextInput id="backend-token" data-testid="profile-token-input" type="password" autocomplete="off" value={token()} disabled={discovering()} onInput={(event) => setToken(event.currentTarget.value)} />
       </ProductField></Show>
       <div class="dinkster-actions">
-        <ProductButton disabled={discovering()} onClick={cancelAdd}>{message('common.cancel')}</ProductButton>
-        <ProductButton data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
+        <ProductButton icon={X} disabled={discovering()} onClick={cancelAdd}>{message('common.cancel')}</ProductButton>
+        <ProductButton icon={Plug} labels={[message('connectionProfiles.action.connecting'), message('connectionProfiles.action.connect')]} data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
       </div>
     </form></Show>
     <ProductList label={message('backendsPanel.title')} variant="grouped">
