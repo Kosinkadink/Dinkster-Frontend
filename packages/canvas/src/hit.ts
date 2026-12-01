@@ -180,6 +180,7 @@ export type Hit =
       readonly y: number
       readonly type: TypeExpr
       readonly regionIndex?: true
+      readonly regionUntil?: true
       /** True when the label row, rather than the physical pin, was hit. */
       readonly row?: true
     }
@@ -410,6 +411,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
             type: slot.type,
             row: true,
             ...(slot.regionIndex ? { regionIndex: true } : {}),
+            ...(slot.regionUntil ? { regionUntil: true } : {}),
           }
         }
       }
@@ -977,7 +979,7 @@ export function hitTestBoundaryPin(
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist) {
         bestDist = d
-        best = { kind: 'boundary-pin', bnode, item: pin.portId, direction: pin.direction, x: px, y: py, type: pin.type, ...(pin.regionIndex ? { regionIndex: true } : {}) }
+        best = { kind: 'boundary-pin', bnode, item: pin.portId, direction: pin.direction, x: px, y: py, type: pin.type, ...(pin.regionIndex ? { regionIndex: true } : {}), ...(pin.regionUntil ? { regionUntil: true } : {}) }
       }
     }
   }

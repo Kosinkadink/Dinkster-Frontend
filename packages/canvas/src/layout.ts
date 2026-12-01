@@ -180,6 +180,8 @@ export interface DynamicAnnotations {
   readonly acceptsList?: true
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
+  /** Stop input owned by the immediate Repeat occurrence. */
+  readonly regionUntil?: true
 }
 
 export interface PortSlot extends DynamicAnnotations {
@@ -546,7 +548,7 @@ export interface LayoutLine {
 export interface PinLayout extends DynamicAnnotations {
   readonly portId: string
   /** Inside-frame control, not a port on the subgraph's outside interface. */
-  readonly repeatControl?: 'round'
+  readonly repeatControl?: 'round' | 'until'
   /** Node-local horizontal position for an inside-frame pin. */
   readonly x?: number
   /** The body-facing socket of a port crossing a Repeat wall. */
@@ -2640,6 +2642,7 @@ export interface BoundarySlotInfo {
   readonly type?: TypeExpr
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
+  readonly regionUntil?: true
   /**
    * Inputs panel only: the field rows the subgraph node outside shows for
    * this input (a dropdown that leads options brings its option's fields).
@@ -2678,6 +2681,7 @@ export interface BoundarySlotInfo {
  */
 export const BOUNDARY_ADD_SLOT = '__add__'
 export const REGION_INDEX_SLOT = '@region:index'
+export const REGION_UNTIL_SLOT = '@region:until'
 
 export function layoutBoundaryNode(
   side: 'inputs' | 'outputs',
@@ -2730,14 +2734,14 @@ export function layoutBoundaryNode(
     }
     const height = tokens.rowHeight
     const label = slot.label
-    const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}) }
+    const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}) }
     rows.push({
       kind: 'ports',
       y,
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {

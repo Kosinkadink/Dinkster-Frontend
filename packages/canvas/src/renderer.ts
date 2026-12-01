@@ -3252,9 +3252,19 @@ export class CanvasRenderer {
             t.fontSize, t.colors.label)
           ctx.restore()
         }
+        if (pin.repeatControl === 'until' && contentDetail) {
+          ctx.save()
+          ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+          ctx.strokeStyle = t.colors.label
+          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+          const size = t.fontSize / 2
+          ctx.strokeRect(node.x + o.dx + node.layout.width - (canvasPaintTokens.region.wallWidth + size) / 2,
+            y - size / 2, size, size)
+          ctx.restore()
+        }
         if (!contentDetail || pin.label === undefined || count) continue
         ctx.fillStyle = t.colors.label
-        const left = pin.repeatControl === 'round' || pin.direction === 'in'
+        const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
         ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
           node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
@@ -3954,7 +3964,8 @@ export class CanvasRenderer {
         return { ...pin, y,
           ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
             ? pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth
-              : pin.direction === 'in' ? 0 : frameBounds.width
+              : pin.repeatControl === 'until' ? frameBounds.width - canvasPaintTokens.region.wallWidth
+                : pin.direction === 'in' ? 0 : frameBounds.width
             : pin.x + dx }),
           ...(pin.innerX === undefined ? {} : { innerX: pin.direction === 'in' ? canvasPaintTokens.region.wallWidth
             : frameBounds.width - canvasPaintTokens.region.wallWidth }),

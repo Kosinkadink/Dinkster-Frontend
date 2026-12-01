@@ -94,6 +94,7 @@ import {
   insetRowStack,
   layoutBoundaryNode,
   REGION_INDEX_SLOT,
+  REGION_UNTIL_SLOT,
   TITLE_START,
   layoutNode,
   memberSpans,
@@ -2121,7 +2122,10 @@ export function buildScene(input: BuildSceneInput): Scene {
       regionIndex: true,
     }]
     const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, fieldsSubtitle)
-    const outputsLayout = layoutBoundaryNode('outputs', slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), input.tokens, measure)
+    const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
+      id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
+    }]
+    const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure)
 
     // Default positions hug the content bounds; a persisted position wins.
     let minX = Infinity
@@ -2177,6 +2181,21 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(to.type !== undefined ? { toType: to.type } : {}),
           typeName: 'INT',
           ...(c.effectiveIdentity !== undefined ? { effectiveIdentity: c.effectiveIdentity } : {}),
+        })
+      }
+    }
+
+    const untilPin = outputsLayout.pins.find((pin) => pin.regionUntil === true)
+    if (untilPin !== undefined) {
+      for (const c of connections) {
+        if (!isPortEndpoint(c.to) || c.to.node !== DINKSTER_REGION_PSEUDO_NODE || c.to.port !== 'until') continue
+        const from = endPoint(c.from, 'out')
+        if (!from) continue
+        links.push({ id: c.id, from: from.end,
+          to: { kind: 'boundary', side: 'outputs', item: REGION_UNTIL_SLOT },
+          x1: from.x, y1: from.y, x2: outputsNode.x, y2: outputsNode.y + untilPin.y,
+          ...(from.type === undefined ? {} : { fromType: from.type }), toType: untilPin.type, typeName: 'BOOLEAN',
+          ...(c.effectiveIdentity === undefined ? {} : { effectiveIdentity: c.effectiveIdentity }),
         })
       }
     }
@@ -2552,6 +2571,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       direction: 'out', repeatControl: 'round', x: wallWidth,
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'INT' },
+    }, {
+      portId: REGION_UNTIL_SLOT, address: { port: REGION_UNTIL_SLOT }, label: 'until',
+      direction: 'in', repeatControl: 'until', x: width - wallWidth,
+      y: headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'BOOLEAN' },
     }]
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
       if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
@@ -2592,7 +2616,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const { from, to } = link
       const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === from.item &&
         (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
-      const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.direction === 'out' && pin.portId === to.item) : undefined
+      const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
+        (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
         source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
           frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),

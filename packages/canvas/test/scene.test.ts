@@ -2666,9 +2666,12 @@ describe('boundary pseudo-nodes', () => {
     })
     expect(ordinary.boundaryNodes.flatMap((node) => node.layout.pins).some((pin) => pin.regionIndex)).toBe(false)
     if (kind === 'repeat') {
+      expect(drilled.boundaryNodes.find((node) => node.side === 'outputs')!.layout.rows).toContainEqual(expect.objectContaining({
+        input: expect.objectContaining({ portId: '@region:until', label: 'until', regionUntil: true }),
+      }))
       const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
         .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
-          .flatMap((pin) => pin === undefined || pin.regionIndex ? [] : [[node.side, pin.portId, pin.label]])))
+          .flatMap((pin) => pin === undefined || pin.regionIndex || pin.regionUntil ? [] : [[node.side, pin.portId, pin.label]])))
       expect(labels(drilled)).toEqual(labels(ordinary))
     }
     expect(sceneOf('exec-subgraph').boundaryNodes).toEqual([])

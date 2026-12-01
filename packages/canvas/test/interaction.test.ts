@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
-  parseDinksterSchema, type DinksterWireSchema,
+  parseDinksterSchema, planOccurrenceLinkCommand, type DinksterWireSchema,
   type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument,
   boundaryOf,
   boundaryItems,
@@ -1552,6 +1552,76 @@ describe('context menus', () => {
 })
 
 describe('occurrence region index pins', () => {
+  it.each([false, true])('authors and disconnects occurrence-local Until with real commands (entered=%s)', (entered) => {
+    const schema: NodeSchema = { type: 'Check', displayName: 'Check size', source: 'v3', category: 'test', isOutputNode: false,
+      body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }
+    const resolve = (type: string) => type === 'Check' ? schema : undefined
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'until', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 2, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+        other: { id: 'other', type: '#body', values: {} },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 2, nodes: { check: { id: 'check', type: 'Check', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'check', port: 'done' } },
+        ] } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } } } },
+      body: { nodes: { check: { position: { x: 0, y: 50 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
+      resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: true } } : {}),
+    })
+    const harness = interactionHarness(sceneOf(), { dispatchOccurrenceMutation: (intention) => {
+      const plan = planOccurrenceLinkCommand(store.doc, resolve, { ...intention, command: `occurrence.link.${intention.kind}` })
+      expect(plan).toBeDefined()
+      const outcome = store.dispatch(plan!.invocation)
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      return outcome
+    } })
+    const source = sceneOf().nodes.find((node) => entered ? node.id === 'check' : node.source?.nodeId === 'check')!
+    const untilPoint = () => {
+      const scene = sceneOf()
+      const node = entered ? scene.boundaryNodes.find((node) => node.side === 'outputs')! : scene.nodes.find((node) => node.id === 'loop')!
+      const pin = node.layout.pins.find((pin) => entered ? pin.regionUntil : pin.repeatControl === 'until')!
+      return { x: node.x + (entered ? 0 : pin.x!), y: node.y + pin.y }
+    }
+    for (const reverse of [false, true]) {
+      const a = { x: source.x + source.layout.width, y: source.y + source.layout.pins[0]!.y }
+      const b = untilPoint()
+      const [from, to] = reverse ? [b, a] : [a, b]
+      harness.replaceScene(sceneOf())
+      harness.fire('pointerdown', from.x, from.y)
+      harness.fire('pointermove', to.x, to.y)
+      harness.fire('pointerup', to.x, to.y)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toMatchObject([
+        { from: { kind: 'body', endpoint: { node: 'check', port: 'done' } }, to: { kind: 'body', endpoint: { node: '$region', port: 'until' } } },
+      ])
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
+      harness.replaceScene(sceneOf())
+      const end = untilPoint()
+      harness.fire('pointerdown', end.x, end.y)
+      harness.fire('pointermove', 1000, 1000)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toHaveLength(1)
+      harness.replaceScene(sceneOf())
+      harness.fire('pointerdown', end.x, end.y)
+      harness.fire('pointermove', 1000, 1000)
+      harness.fire('pointerup', 1000, 1000)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toEqual([])
+      expect(store.undo()).toBe(true)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toHaveLength(1)
+      expect(store.undo()).toBe(true)
+    }
+    harness.controller.dispose()
+  })
+
   it('connects the derived region index through the occurrence planner in either drag direction', () => {
     const regionScene = (): Scene => {
       const scene = interactionScene() as any
