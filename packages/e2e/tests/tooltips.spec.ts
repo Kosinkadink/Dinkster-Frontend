@@ -76,6 +76,14 @@ test('workflow tab help previews that document without activating it and preserv
   await expect(tooltip).toBeHidden()
   await expect(settingsTab).not.toHaveAttribute('data-tooltip-picture')
   await page.screenshot({ path: info.outputPath('tab-page-unchanged.png') })
+  await page.evaluate(() => {
+    const backend = window.__dinksterTest!.app.backends.get()[0]!
+    backend.registry.set(undefined)
+    backend.keptRegistry.set(undefined)
+  })
+  await tab(ids.cut).hover()
+  await expect(tooltip).toHaveText('A workflow with a title much longer than the tab can show')
+  await expect(picture).toHaveCount(0)
 })
 
 test('canvas hover sentences follow Chinese and English while retaining workflow names', async ({ page }, testInfo) => {
