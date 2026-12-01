@@ -100,9 +100,11 @@ for (const file of files) {
           .filter((node) => node.type === 'decl')
           .map((node) => [node.prop, node.value]),
       )
-      if (rule.selectors.includes('.dinkster-visually-hidden')) {
-        hiddenStyles = declarations
+      if (/\.dinkster-visually-hidden(?![\w-])/.test(rule.selector)) {
+        if (rule.selectors.includes('.dinkster-visually-hidden'))
+          hiddenStyles = declarations
         if (
+          declarations.has('all') ||
           (declarations.has('clip-path') &&
             declarations.get('clip-path') !== 'inset(50%)') ||
           (declarations.has('position') &&
@@ -219,26 +221,89 @@ for (const file of sources) {
       )
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = text(node.tagName) ?? node.tagName.getText(source)
-      const intrinsic = /^[a-z]/.test(tag)
       const attributes = new Map(
         node.attributes.properties
           .filter(ts.isJsxAttribute)
           .map((attribute) => [attribute.name.getText(source), attribute]),
       )
       const value = (name) => text(attributes.get(name)?.initializer)
-      if (forbiddenTags.has(tag))
-        report(node, `Use a shared product component instead of <${tag}>`)
+      const dynamic = checker
+        .getSignaturesOfType(
+          checker.getTypeAtLocation(node.tagName),
+          ts.SignatureKind.Call,
+        )
+        .some(
+          ({ declaration }) =>
+            declaration &&
+            declaration.name?.getText() === 'Dynamic' &&
+            /\/solid-js\/web\/types\//.test(
+              declaration.getSourceFile().fileName.replaceAll('\\', '/'),
+            ),
+        )
+      let componentType
+      let tags = [tag]
+      if (dynamic) {
+        tags = []
+        for (const attribute of node.attributes.properties) {
+          if (
+            ts.isJsxAttribute(attribute) &&
+            attribute.name.getText(source) === 'component'
+          ) {
+            const initializer = attribute.initializer
+            const expression =
+              initializer && ts.isJsxExpression(initializer)
+                ? initializer.expression
+                : initializer
+            componentType = expression && checker.getTypeAtLocation(expression)
+            tags = text(initializer) === undefined ? [] : [text(initializer)]
+          } else if (ts.isJsxSpreadAttribute(attribute)) {
+            const component = checker
+              .getTypeAtLocation(attribute.expression)
+              .getProperty('component')
+            if (component) {
+              componentType = checker.getTypeOfSymbolAtLocation(
+                component,
+                attribute.expression,
+              )
+              tags = []
+            }
+          }
+        }
+        if (tags.length === 0 && componentType) {
+          const candidates = componentType.isUnion()
+            ? componentType.types
+            : [componentType]
+          tags = candidates
+            .filter((candidate) => candidate.isStringLiteral())
+            .map((candidate) => candidate.value)
+          if (
+            candidates.some(
+              (candidate) =>
+                candidate.flags &
+                (ts.TypeFlags.String | ts.TypeFlags.Any | ts.TypeFlags.Unknown),
+            )
+          )
+            report(node, 'Dynamic intrinsic targets must be statically known')
+        }
+      }
+      const intrinsic = tags.some((tag) => /^[a-z]/.test(tag))
+      if (tags.some((tag) => forbiddenTags.has(tag)))
+        report(
+          node,
+          'Use a shared product component instead of browser-drawn elements',
+        )
       if (
-        tag === 'details' &&
+        tags.includes('details') &&
         (!disclosures.has(file) || value('class') !== disclosures.get(file))
       )
         report(
           node,
           'Use ProductDisclosure; native disclosure markers are forbidden',
         )
-      if (['audio', 'video'].includes(tag) && attributes.has('controls'))
+      const media = tags.some((tag) => ['audio', 'video'].includes(tag))
+      if (media && attributes.has('controls'))
         report(node, 'Use product media controls instead of browser controls')
-      if (tag === 'input') {
+      if (tags.includes('input')) {
         const types = inputTypes(attributes.get('type')?.initializer)
         if (types.some((type) => type === undefined || browserInputs.has(type)))
           report(node, 'Browser-drawn input types are forbidden')
@@ -263,7 +328,9 @@ for (const file of sources) {
           )
       }
       const signature = checker.getSignaturesOfType(
-        checker.getTypeAtLocation(node.tagName),
+        checker.getNonNullableType(
+          componentType ?? checker.getTypeAtLocation(node.tagName),
+        ),
         ts.SignatureKind.Call,
       )[0]
       const parameter = signature?.parameters[0]
@@ -281,7 +348,7 @@ for (const file of sources) {
       for (const attribute of node.attributes.properties) {
         if (!ts.isJsxSpreadAttribute(attribute)) continue
         const spread = checker.getTypeAtLocation(attribute.expression)
-        if (['audio', 'video'].includes(tag) && spread.getProperty('controls'))
+        if (media && spread.getProperty('controls'))
           report(attribute, 'This spread enables browser media controls')
         const title = spread.getProperty('title')
         let owner = node.parent
@@ -303,7 +370,7 @@ for (const file of sources) {
         const inputType = spread.getProperty('type')
         const overriddenType =
           attributes.get('type')?.getStart(source) > attribute.getStart(source)
-        if (tag === 'input' && inputType && !overriddenType) {
+        if (tags.includes('input') && inputType && !overriddenType) {
           const type = checker.getTypeOfSymbolAtLocation(
             inputType,
             attribute.expression,
