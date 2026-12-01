@@ -1404,6 +1404,71 @@ describe('what a press may write', () => {
     expect(args).toHaveLength(2)
   })
 
+  it('uses only known list counts for rules and steps, and refuses stale counts after a wait', async () => {
+    const list = { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }
+    addSchema('test.count_source', [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 2 },
+      { kind: 'output', id: 'items', type: list, listCount: { formula: 'count' } },
+      { kind: 'output', id: 'unknown', type: list },
+      { kind: 'output', id: 'scalar', type: { kind: 'concrete', types: ['INT'] } },
+    ])
+    addSchema('test.count_reader', [
+      { kind: 'input', id: 'items', type: list },
+      { kind: 'input', id: 'result', type: { kind: 'concrete', types: ['INT'] }, default: 41 },
+      { kind: 'button', id: 'read', label: 'Read count', steps: [
+        { step: 'set', field: 'result', value: { formula: 'list_count(items)' } },
+        { step: 'call', function: 'probe', args: [], writes: ['result'] },
+      ] },
+    ])
+    SCHEMAS.set('test.count_reader', { ...SCHEMAS.get('test.count_reader')!,
+      validate: [{ check: { formula: 'list_count(items) > 0' }, message: 'The list is empty.', fix: [], severity: 'warning' }] })
+    for (const [port, count, expected] of [['items', 0, 0], ['items', 3, 3], ['unknown', 7, undefined], ['scalar', 1, 1]] as const) {
+      const doc = documentOf({ n1: { type: 'test.count_reader' }, src: { type: 'test.count_source', values: { count } } }, link('l1', ['src', port], ['n1', 'items']))
+      const host = hostOf({ call: async () => ({ kind: 'answer', fields: {}, notes: [] }) })
+      const session = sessionOf(doc)
+      const available = buttonAvailability(doc, at('read'), host)
+      expect(available.enabled, JSON.stringify({ port, ...available })).toBe(expected !== undefined)
+      const result = await runPress(session, at('read'), host)
+      expect(result.kind).toBe(expected === undefined ? 'failed' : 'done')
+      expect(valuesOf(session).result).toBe(expected)
+      const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
+        listCountEstimateOf: () => ({ kind: 'estimate', count: 0, sources: ['last-run'] }) })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      const diagnostics = compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics
+      expect(diagnostics.filter((item) => item.code === 'node.rule.failed')).toHaveLength(expected === 0 ? 1 : 0)
+      if (expected !== undefined) {
+        const answer = later<CallAnswer>()
+        const started = later<boolean>()
+        const waiting = runPress(session, at('read'), { ...host, call: () => { started.settle(true); return answer.promise } })
+        await started.promise
+        expect(session.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'src', inputId: 'count', value: count + 1 } }).ok).toBe(true)
+        const edited = session.doc
+        answer.settle({ kind: 'answer', fields: {}, notes: [] })
+        expect(await waiting).toMatchObject({ kind: port === 'items' ? 'failed' : 'done' })
+        expect(session.doc).toEqual(edited)
+      }
+    }
+    const outer = documentOf({ left: { type: '#g1' }, right: { type: '#g1' },
+      empty: { type: 'test.count_source', values: { count: 0 } }, full: { type: 'test.count_source', values: { count: 3 } } }, {
+      ...link('l1', ['empty', 'items'], ['left', 'items']), ...link('l2', ['full', 'items'], ['right', 'items']),
+    })
+    const inner = documentOf({ n1: { type: 'test.count_reader' } }).graphs.g0!
+    const doc: WorkflowDocument = { ...outer, graphs: { ...outer.graphs, g1: { ...inner, id: asGraphDefId('g1'),
+      boundary: { body: [{ kind: 'input', id: asPortId('items'), binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('items') } }] },
+    } } }
+    const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (compiled.ok) expect(compiled.artifact.diagnostics.filter((item) => item.code === 'node.rule.failed')).toHaveLength(1)
+    for (const [instance, expected] of [['left', 0], ['right', 3]] as const) {
+      const session = sessionOf(doc)
+      const host = hostOf({ call: async () => ({ kind: 'answer', fields: {}, notes: [] }) })
+      expect(await runPress(session, { graphId: 'g1', nodeId: 'n1', instancePath: [instance], button: 'read' }, host)).toMatchObject({ kind: 'done' })
+      expect(session.doc.graphs.g1!.nodes.n1!.values.result).toBe(expected)
+    }
+  })
+
   it('checks reads against preceding staged values and disconnections without making preflight calls', async () => {
     const set = (field: string, value: unknown) => ({ step: 'set', field, value })
     const cases = [

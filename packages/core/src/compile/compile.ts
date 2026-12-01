@@ -855,6 +855,16 @@ function compileImpl(
     }
   }
 
+  const solvedTypeCache = new Map<string, ReturnType<typeof solveGraphTypes>>()
+  const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
+    const key = JSON.stringify([graphId, instancePath])
+    let solved = solvedTypeCache.get(key)
+    if (!solved) {
+      solved = solveOccurrenceTypes(doc, resolve, graphId, instancePath)
+      if (solved) solvedTypeCache.set(key, solved)
+    }
+    return solved
+  }
   const elabCache = new Map<string, Map<NodeId, NodeElab>>()
   const occElabCache = new Map<string, NodeElab>()
   const elabAt = (ctx: OccCtx, node: NodeData, schema: NodeSchema): NodeElab => {
@@ -863,7 +873,7 @@ function compileImpl(
     const extraIn = ctx.extraIn.get(node.id)
     const extraOut = ctx.extraOut.get(node.id)
     const runtimeId = occurrenceKey({ instancePath: ctx.path, node: node.id })
-    if (doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
+    if (ctx.path.length === 0 && doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
       return elabOf(ctx.defId, node, schema)
     }
     const hit = occElabCache.get(runtimeId)
@@ -883,7 +893,7 @@ function compileImpl(
       schema,
       state,
       connectivity,
-      { graphId: ctx.defId, nodeId: node.id, runtimeId },
+      { graphId: ctx.defId, nodeId: node.id, runtimeId, instancePath: ctx.path },
       countValuesFor(ctx.defId, ctx.path).get(node.id),
     )
     occElabCache.set(runtimeId, elab)
@@ -914,7 +924,7 @@ function compileImpl(
     schema: NodeSchema,
     state: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
     connectivity: Connectivity,
-    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string },
+    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string; readonly instancePath?: readonly NodeId[] },
     listCountValues?: Readonly<Record<string, number>>,
   ): NodeElab {
     // promoteGhosts: false - promotion is a view affordance for the one
@@ -925,6 +935,7 @@ function compileImpl(
     // shifts output wire indexes.
     const e = elaborateInterface(schema, state, connectivity, {
       promoteGhosts: false, nodeId,
+      listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
       ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
@@ -1870,16 +1881,6 @@ function compileImpl(
     return listTypeId(assetTypeId(element ?? dstTypeId))
   }
 
-  const solvedTypeCache = new Map<string, ReturnType<typeof solveGraphTypes>>()
-  const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
-    const key = JSON.stringify([graphId, instancePath])
-    let solved = solvedTypeCache.get(key)
-    if (!solved) {
-      solved = solveOccurrenceTypes(doc, resolve, graphId, instancePath)
-      if (solved) solvedTypeCache.set(key, solved)
-    }
-    return solved
-  }
   /**
    * The type a primitive typed by a type variable holds: the one the fields
    * it feeds bind the variable to. Its value is a plain literal, so it is

@@ -863,6 +863,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const problemRows = new Set(solverProblems)
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      listCountOf: (port: string) => solvedTypes.listCountOf(asNodeId(nodeId), 'input', port),
       ...(countValues.get(nodeId) === undefined ? {} : { listCountValues: countValues.get(nodeId)! }) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem

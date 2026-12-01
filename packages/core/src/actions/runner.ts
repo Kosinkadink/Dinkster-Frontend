@@ -33,6 +33,7 @@ import { buildBypassCandidates, matchBypassInput } from '../compile/bypass.js'
 import { innerConstructAddress, matchBoundaryItem, outerConstructAddress } from '../compile/crossing.js'
 import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type EffectiveLink } from '../compile/effective-topology.js'
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
+import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import type { ControllerMode, GraphDef, Json, NodeData, WorkflowDocument } from '../format/document.js'
 import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
@@ -382,6 +383,7 @@ interface View {
   readonly valueOwners: ReadonlyMap<string, ValueOwner>
   readonly incomingValue: (path: string, onRead?: (place: StepPlace, path: string) => void) => Json | undefined
   readonly incomingType: (path: string, onRead?: (place: StepPlace, path: string) => void) => string | undefined
+  readonly listCountOf: (path: string) => number | undefined
 }
 
 function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, reading = new Set<string>()): View | undefined {
@@ -528,12 +530,17 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
     return field.automatic?.value ?? (readWhenUnset(field.spec) as Json | undefined)
   }
   const contexts = new Map<string, FormulaContext>()
+  let counts: ReturnType<typeof solveOccurrenceTypes>
+  const listCountOf = (port: string): number | undefined => {
+    counts ??= solveOccurrenceTypes(doc, resolve, target.graphId, path.map(asNodeId))
+    return counts?.listCountOf(node.id, 'input', port)
+  }
   const elaborated = elaborateInterface(schema, node, connectivity, {
-    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
+    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType, listCountOf,
     ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),
   })
-  return { doc, graph, node, schema, elaborated, contexts, connectivity, incomingValue, incomingType, valueOwners: occurrence?.valueOwners.get(node.id) ?? new Map() }
+  return { doc, graph, node, schema, elaborated, contexts, connectivity, incomingValue, incomingType, listCountOf, valueOwners: occurrence?.valueOwners.get(node.id) ?? new Map() }
 }
 
 /** One stored-number correction, expressed as the same steps a declared button runs. */
@@ -804,6 +811,7 @@ function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: stri
 // What a press stages
 
 type Action =
+  | { readonly kind: 'listCount'; readonly path: string; readonly count: number | undefined }
   | {
       readonly kind: 'read'
       readonly target?: StepPlace
@@ -850,6 +858,7 @@ function invocationsOf(action: Action, doc: WorkflowDocument, target: StepPlace,
   const { graphId, nodeId } = owner ?? target
   const path = owner?.valueKey ?? (action.kind === 'value' || action.kind === 'mode' ? action.path : '')
   switch (action.kind) {
+    case 'listCount':
     case 'read':
       return []
     case 'value':
@@ -1119,10 +1128,13 @@ class Press {
     for (;;) {
       let pending: ElaboratedInput
       try {
-        const outcome = evaluateIn(context, locals, text, (name, availability) => this.formulaRead(name, context, availability), (name) => {
+        const outcome = evaluateIn(context, locals, text, (name, availability) => this.formulaRead(name, context, availability), (name, fact) => {
           if (locals.values.has(name)) return
           const path = context.paths.get(name)
-          if (path !== undefined) this.retainRead(path, context.scope.names.get(name) === 'group')
+          if (path !== undefined) {
+            this.retainRead(path, context.scope.names.get(name) === 'group')
+            if (fact === 'list_count') this.actions.push({ kind: 'listCount', path, count: this.view.listCountOf(path) })
+          }
         })
         if (outcome.kind === 'value') return outcome.value
         if (fallback !== undefined) return fallback
@@ -1616,7 +1628,10 @@ class Press {
     const written = new Set<string>()
     for (const action of this.actions) {
       const view = viewOf(live.doc, action.kind === 'read' ? action.target ?? this.target : this.target, this.host) ?? refuse('The node was removed while the button waited.')
-      if (action.kind === 'read') {
+      if (action.kind === 'listCount') {
+        if (view.listCountOf(action.path) !== action.count) return refuse(this.options.staleMessage ?? STALE_MESSAGE, this.options.staleMessage !== undefined)
+        continue
+      } else if (action.kind === 'read') {
         for (const { construct, member } of action.members) {
           if (view.node.dynamic?.[construct]?.members?.includes(member) !== true) return refuse('A member this button needs was removed while it waited.')
         }

@@ -764,6 +764,8 @@ export interface ElaborateOptions {
   readonly incomingValue?: (path: string) => Json | undefined
   /** Connected producer's resolved type, independent of its execution value. */
   readonly incomingType?: (path: string) => string | undefined
+  /** Workflow-known list counts only; estimates and opaque values stay unknown. */
+  readonly listCountOf?: (path: string) => number | undefined
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -1403,6 +1405,12 @@ function elaboratePass(
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
     const sizes = new Map<string, number>()
+    for (const name of names.inputs) facts.setLazy(`list_count(${name})`, () => {
+      const path = where.get(name)
+      if (path === undefined || unknown.has(name) || fixed.has(name)) return undefined
+      const count = options.listCountOf?.(path)
+      return count === undefined ? undefined : BigInt(count)
+    })
     const assetOf = (name: string) => {
       if (unknown.has(name)) return undefined
       const constant = fixed.get(name)
