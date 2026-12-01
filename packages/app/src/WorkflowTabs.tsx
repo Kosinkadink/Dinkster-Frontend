@@ -347,8 +347,13 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                 ref={(input) => { renameInput = input; queueMicrotask(() => { input.focus(); input.select() }) }}
                 onPointerDown={(event) => event.stopPropagation()}
                 onBlur={(event) => {
-                  if (renameError() || renamePending()) setRenaming(undefined)
-                  else void finishRename(tab, event.currentTarget.value, false)
+                  const input = event.currentTarget
+                  queueMicrotask(() => {
+                    // Replacing a tab's shared snapshot can replace its input without leaving the edit.
+                    if (!input.isConnected) return
+                    if (renameError() || renamePending()) setRenaming(undefined)
+                    else void finishRename(tab, input.value, false)
+                  })
                 }}
                 onKeyDown={(event) => {
                   event.stopPropagation()

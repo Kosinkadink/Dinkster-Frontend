@@ -110,6 +110,7 @@ describe('workflow tabs', () => {
     input = await start()
     input.value = 'By blur'
     input.blur()
+    await Promise.resolve()
     expect(view.rename).toHaveBeenLastCalledWith(tabs[0], 'By blur')
     input = await start()
     input.value = 'Cancelled'
@@ -117,6 +118,7 @@ describe('workflow tabs', () => {
     input = await start()
     input.value = '   '
     input.blur()
+    await Promise.resolve()
     expect(view.rename).toHaveBeenCalledTimes(2)
     expect(view.root.querySelector('input')).toBeNull()
     view.root.querySelector('[data-tab-id="two"] .tab-title')!
@@ -134,6 +136,7 @@ describe('workflow tabs', () => {
       expect(document.querySelector('[role="alert"]')?.textContent).toBe('A workflow with this name already exists.')
       if (leave === 'Escape') input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       else input.blur()
+      await Promise.resolve()
       expect(view.root.querySelector('input')).toBeNull()
       expect(document.querySelector('[role="alert"]')).toBeNull()
       expect(view.root.querySelector('[data-tab-id="one"] .tab-title')?.textContent).toBe('One')
@@ -165,6 +168,7 @@ describe('workflow tabs', () => {
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('Board')
     input.blur()
+    await Promise.resolve()
     expect(rename).not.toHaveBeenCalled()
     input = (await start())!
     input.value = 'My draft'
@@ -179,6 +183,7 @@ describe('workflow tabs', () => {
     input.value = 'Refused draft'
     setCanEdit(false)
     input.blur()
+    await Promise.resolve()
     expect(root.querySelector('.tab-title')?.textContent).toBe('My draft')
     expect(await start()).toBeNull()
     root.querySelector('[data-tab-id="board"]')!
