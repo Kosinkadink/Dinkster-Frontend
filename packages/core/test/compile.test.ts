@@ -1295,6 +1295,9 @@ describe('small flow nodes', () => {
       expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
       if (!result.ok) continue
       const shrunk = count !== undefined && count < 3
+      const warnings = result.artifact.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      expect(warnings.length).toBe(shrunk ? 1 : 0)
+      if (shrunk) expect(warnings[0]).toMatchObject({ severity: 'warning', data: { construct: 'items' } })
       const sink = result.artifact.dinksterGraph?.nodes.sink
       expect(sink).toMatchObject({ inputs: { value: shrunk ? { $absent: expect.anything() }
         : { $link: { node: 'unpack', output: 'items.2' } } } })

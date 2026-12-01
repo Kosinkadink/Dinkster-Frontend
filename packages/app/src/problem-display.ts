@@ -59,7 +59,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   return diagnostics.filter((diagnostic) => {
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-    if (!typeConflict && rule === undefined) return true
+    const retained = diagnostic.code === 'elab.group.retainedOutputs' ? diagnostic.data?.['construct'] : undefined
+    if (!typeConflict && rule === undefined && retained === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -70,7 +71,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       ...(typeConflict
         ? ['type-conflict', diagnostic.anchor?.port?.port ?? ref?.portId,
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
-        : ['rule', rule])])
+        : retained !== undefined ? ['retained-outputs', retained] : ['rule', rule])])
     if (seen.has(key)) return false
     seen.add(key)
     return true

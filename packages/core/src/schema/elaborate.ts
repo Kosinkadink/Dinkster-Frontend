@@ -2271,6 +2271,10 @@ function elaboratePass(
         if (census) member(position, key, false, true)
         else keep(() => { member(position, key, false, true) }, true)
       }
+      if (!census && !scope.ghost && !scope.dormant && later.size > 0) {
+        const message = t('canvas.hover.kept.outsideCount')
+        report('elab.group.retainedOutputs', message, undefined, 'warning', { construct: path, nodeMessage: message })
+      }
     }
 
     // Members the node offers beyond the stored ones: up to the minimum, and

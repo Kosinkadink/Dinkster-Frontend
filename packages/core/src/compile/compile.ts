@@ -374,6 +374,7 @@ const branchNamesOf = (fn: FlatNode): readonly string[] =>
  * dynamic state, and link connectivity, so the elaboration is identical.
  */
 interface NodeElab {
+  readonly diagnostics: readonly Diagnostic[]
   /** All elaborated inputs, in interface order (ghosts included). */
   readonly inputs: readonly ElaboratedInput[]
   /** All elaborated outputs, in interface order (ghosts included). */
@@ -932,7 +933,7 @@ function compileImpl(
       // The canvas reports an automatic value it cannot work out while the
       // field is shown and drops it the moment a value is fixed; a compiled
       // copy would outlive that fix and list the warning twice.
-      if (d.code === 'automatic.default') continue
+      if (d.code === 'automatic.default' || d.code === 'elab.group.retainedOutputs') continue
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
@@ -981,7 +982,7 @@ function compileImpl(
       outputsByAddr.set(addr, o)
       if (o.wireable !== false) outputIndexByAddr.set(addr, outputIndex++)
     }
-    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, outputsByAddr, outputIndexByAddr }
+    return { diagnostics: e.diagnostics, inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -2680,6 +2681,12 @@ function compileImpl(
 
   for (const fn of flat.values()) {
     if (!validatesNode(fn.runtimeId)) continue
+    for (const diagnostic of fn.elab.diagnostics) {
+      if (diagnostic.code !== 'elab.group.retainedOutputs') continue
+      diags.push({ ...diagnostic, origin: 'compile',
+        anchor: { occurrence: fn.occ }, refs: [{ graphId: fn.graphId, nodeId: fn.node.id }],
+      })
+    }
     const unavailableReason = resolveNode(fn.graphId, fn.node)?.unavailableReason
     if (unavailableReason !== undefined) {
       diags.push(diag('error', 'compile', 'dinksterGraph.nodeUnavailable', unavailableReason, { anchor: { occurrence: fn.occ } }))

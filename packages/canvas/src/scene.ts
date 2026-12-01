@@ -1187,6 +1187,14 @@ export function buildScene(input: BuildSceneInput): Scene {
           enclosingRuns && (node.mode ?? 'active') === 'active')
       : undefined
     for (const diagnostic of elaborated?.diagnostics ?? []) {
+      if (diagnostic.code === 'elab.group.retainedOutputs') {
+        const anchored = { ...diagnostic,
+          refs: [{ graphId: input.graphId, nodeId: node.id }],
+          anchor: { occurrence: { instancePath: sourcePath ?? [], node: asNodeId(node.id) } },
+        }
+        fieldDiagnostics.set(JSON.stringify(anchored), anchored)
+        continue
+      }
       const port = diagnostic.data?.['input']
       if ((diagnostic.code !== 'automatic.default' && diagnostic.code !== 'record-field-removed') || typeof port !== 'string') continue
       const selection = diagnostic.code === 'record-field-removed'
