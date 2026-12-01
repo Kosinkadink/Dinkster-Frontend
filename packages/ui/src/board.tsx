@@ -1172,6 +1172,8 @@ export function ProductBoard(props: ProductBoardProps) {
         <g
           transform={`translate(${camera().x} ${camera().y}) scale(${camera().scale})`}
         >
+          <For each={['sections', 'items'] as const}>{(layer) => <>
+          <Show when={layer === 'items'}>
           <g class="dinkster-board-lines" aria-hidden="true">
             <For each={history()}>{(line) => <g data-traced={tracedLines().has(line)}>
               <path class="dinkster-board-history" data-board-history={line.job} d={line.path} />
@@ -1182,7 +1184,10 @@ export function ProductBoard(props: ProductBoardProps) {
               <circle cx={line.x - 2.6} cy={line.y} r="2.6" />
             </g>}</For>
           </g>
-          <For each={boardPaintOrder(document()).map((item) => item.id)}>
+          </Show>
+          <For each={boardPaintOrder(document())
+            .filter((item) => (item.kind === 'section') === (layer === 'sections'))
+            .map((item) => item.id)}>
             {(id) => {
               const item = () => document().items[id]!
               const initialItem = item()
@@ -1491,6 +1496,7 @@ export function ProductBoard(props: ProductBoardProps) {
               )
             }}
           </For>
+          </>}</For>
           <For each={props.pendingRuns ?? []}>
             {(run) => (
               <For each={run.places}>
