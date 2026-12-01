@@ -602,6 +602,15 @@ function decodeRuntimeSettingsError(status: number, value: unknown): RuntimeSett
   return undefined
 }
 
+export class SchemaVersionMismatchError extends Error {
+  readonly clientWire = DINKSTER_SCHEMA_WIRE_VERSION
+
+  constructor(readonly serverWire: unknown, readonly serverVersion?: string) {
+    super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}`)
+    this.name = 'SchemaVersionMismatchError'
+  }
+}
+
 export class RuntimeSettingsError extends Error {
   readonly offendingFlag?: string
   readonly owner?: string
@@ -2485,9 +2494,7 @@ export class DinksterConnection {
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
     const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(wireVersion)}`,
-      )
+      throw new SchemaVersionMismatchError(wireVersion, serverInfoFromDinksterWire(payload)?.version)
     }
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
@@ -2527,9 +2534,7 @@ export class DinksterConnection {
     )
     if (registry.diagnostics.some((entry) => entry.code === 'schema.dinkster.wireVersion')) {
       const selected = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(selected)}`,
-      )
+      throw new SchemaVersionMismatchError(selected, serverInfoFromDinksterWire(payload)?.version)
     }
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {

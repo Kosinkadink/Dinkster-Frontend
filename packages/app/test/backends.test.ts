@@ -141,6 +141,21 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('keeps both schema wire versions in a failed catalog read and its Problem', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://test').pathname
+      return Response.json(path === '/api/nodes'
+        ? { schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} }
+        : {})
+    })
+    const backend = app.backends.get()[0]!
+    await app.refreshBackendSchemas(backend)
+    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1'
+    expect(backend.registry.get()).toBeUndefined()
+    expect(backend.schemaState.get()).toEqual({ status: 'error', message: `Node definitions could not be loaded. ${detail}` })
+    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(detail) }))
+  })
+
   it('retires a catalog read when account discovery changes its principal and still reports current failures', async () => {
     let finishCatalog!: (response: Response) => void
     let failCatalog = false

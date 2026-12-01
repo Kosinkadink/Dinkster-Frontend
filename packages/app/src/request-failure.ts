@@ -1,4 +1,4 @@
-import { PrincipalsError, RequestFailure, RuntimeSettingsError, requestFailureReason } from '@dinkster/client'
+import { PrincipalsError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
 
@@ -14,6 +14,7 @@ export function failureMessage(error: unknown, sentence = t('request.failure')):
 }
 
 export function failureReason(error: unknown): string | undefined {
+  if (error instanceof SchemaVersionMismatchError) return error.message
   return requestFailureReason(error, {
     unanswered: t('request.reason.unanswered'),
     access: t('request.reason.access'),
