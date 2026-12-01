@@ -90,6 +90,15 @@ for (const control of [
   })
 }
 
+test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
+  await page.goto('/#resource-usage')
+  const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
+  const history = card.getByRole('img', { name: /^Last 2 minutes/ })
+  await expect(history).toHaveAccessibleName(/8 GB.*14 GB.*12 GB/)
+  await history.hover()
+  await expect(history.locator('title')).toHaveCount(0)
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()
