@@ -9,19 +9,24 @@ import {
   cardinalityOf,
   constructRowOf,
   constructShapeKey,
+  coreCommandRegistry,
+  createTransactionBuilder,
   DEFAULT_ELAB_BUDGET,
   defaultValuesOf,
   documentResolver,
   elaborateInterface,
   effectiveOccurrenceTopology,
+  executeCommand,
   initialDynamicStateOf,
   isPortEndpoint,
   isWidgetTapRef,
   netSinkKey,
   occurrenceDynamicView,
+  occurrenceKey,
   resolveBoundaryRoute,
   scopeRowsOf,
   solveGraphTypes,
+  subgraphDefIdOf,
   typesCompatible,
   type CommandInvocation,
   type DynamicPortState,
@@ -31,6 +36,7 @@ import {
   type Json,
   type LinkEndpoint,
   type NodeSchema,
+  type OccurrenceRef,
   type PortRef,
   type SchemaResolver,
   type TypeExpr,
@@ -191,19 +197,25 @@ export function replacementSlotMappings(
 } {
   const occurrenceWires: SceneLink[] = []
   const occurrenceGraphs: GraphDef[] = []
+  const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
+  const topologies = { ...document.occurrenceTopologies }
+  const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>): void => {
+    for (const node of Object.values(parent.nodes)) {
+      const childId = subgraphDefIdOf(node.type)
+      const child = childId === undefined ? undefined : document.graphs[childId]
+      if (child === undefined || ancestors.has(child.id)) continue
+      const owner = { instancePath: path.map(asNodeId), node: node.id }
+      if (child.id === graph.id) topologies[occurrenceKey(owner)] ??= { owner, bodyGraph: child.id, nextOrdinal: 0, links: {} }
+      visit(child, [...path, node.id], new Set([...ancestors, child.id]))
+    }
+  }
+  visit(document.graphs[document.root]!, [], new Set([document.root]))
   let occurrenceStable = true
   let occurrenceSolvingStable = true
-  for (const [key, topology] of Object.entries(document.occurrenceTopologies ?? {})) {
+  for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
-    if (
-      effective === undefined ||
-      effective.projectedParentLinks.length > 0 ||
-      boundaryItems(graph.boundary, 'inputs').some((item) =>
-        [item.binds, ...(item.alsoBinds ?? [])].some((binding) => 'node' in binding && selection.has(binding.node)),
-      )
-    )
-      occurrenceSolvingStable = false
+    if (effective === undefined || effective.projectedParentLinks.length > 0) occurrenceSolvingStable = false
     if (effective !== undefined) {
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
       occurrenceGraphs.push({
@@ -222,6 +234,7 @@ export function replacementSlotMappings(
         ) as GraphDef['links'],
         nets: {},
       })
+      occurrenceOwners.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, topology.owner)
     }
     const relevant = Object.values(topology.links).filter((link) =>
       [link.from, link.to].some((end) => end.kind === 'body' && 'node' in end.endpoint && selection.has(end.endpoint.node)),
@@ -448,7 +461,10 @@ export function replacementSlotMappings(
       })
     : []
   const solvableLinks = new Set([...Object.keys(graph.links), ...occurrenceWires.map((wire) => wire.id)])
-  const solvableWire = (wire: SceneLink) => solvableLinks.has(wire.id) || (wire.netId !== undefined && graph.nets[wire.netId] !== undefined)
+  const solvableWire = (wire: SceneLink) =>
+    solvableLinks.has(wire.id) ||
+    (wire.netId !== undefined && graph.nets[wire.netId] !== undefined) ||
+    (wire.boundary === true && projectsReplacementState && occurrenceSolvingStable)
   const targetPins = new Map<string, { target: ElaboratedInput | ElaboratedOutput; stored: Readonly<Record<string, DynamicPortState>> }>()
   const hasChoices = affectedSchemas.some(
     (item) => item !== undefined && allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice'),
@@ -456,6 +472,12 @@ export function replacementSlotMappings(
   const hasRemoteChoices = affectedSchemas
     .slice(1)
     .some((item) => item !== undefined && allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice'))
+  const projectsReplacementState =
+    occurrenceGraphs.length > 0 &&
+    boundaryItems(graph.boundary, 'inputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) => 'node' in binding && selection.has(binding.node)),
+    )
+  const trialCommands = projectsReplacementState ? coreCommandRegistry() : undefined
   const acceptsMapping = (mapping: ReplacementSlotMapping, accepted: readonly ReplacementSlotMapping[]): boolean | undefined => {
     if (baselines.length === 0 || !mapping.wires.every(solvableWire)) return undefined
     const trialDynamic = structuredClone(preservedDynamic)
@@ -463,8 +485,62 @@ export function replacementSlotMappings(
       const pin = targetPins.get(`${item.direction}:${item.target}`)
       if (pin !== undefined) materializeReplacementPin(trialDynamic, pin.target, pin.stored)
     }
+    let prospective: WorkflowDocument | undefined
+    const addedNode = `n${graph.nextOrdinal}`
+    if (trialCommands !== undefined) {
+      const invocation = replacementSelectionInvocation(
+        graph,
+        selection,
+        schema,
+        addedNode,
+        { x: 0, y: 0 },
+        {
+          mappings: [...accepted, mapping],
+          dynamic: trialDynamic,
+          constructs,
+          rowLosses,
+          callerNets,
+          callerLosses,
+          losses: [],
+          stable: true,
+        },
+      )!
+      const tx = createTransactionBuilder(document)
+      if (
+        executeCommand(trialCommands.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' }).some(
+          (item) => item.severity === 'error',
+        )
+      )
+        return undefined
+      prospective = tx.current
+    }
     for (const { source, baselineGraph, baseline } of baselines) {
-      const trial = trialGraph([...accepted, mapping], trialDynamic, source)
+      let trial = trialGraph([...accepted, mapping], trialDynamic, source)
+      const owner = occurrenceOwners.get(source)
+      if (prospective !== undefined && owner !== undefined) {
+        const view = occurrenceDynamicView(prospective, trialResolve, [...owner.instancePath, owner.node])
+        const replacementId = asNodeId([...selection][0]!)
+        trial = {
+          ...trial,
+          nodes: Object.fromEntries(
+            Object.entries(trial.nodes).map(([id, node]) => {
+              const actualId = id === replacementId ? addedNode : id
+              const actual = prospective.graphs[graph.id]!.nodes[actualId]!
+              return [
+                id,
+                { ...node, values: view.values.get(actualId) ?? actual.values, dynamic: view.dynamic.get(actualId) ?? actual.dynamic ?? {} },
+              ]
+            }),
+          ),
+          boundary: {
+            body: boundaryItems(prospective.graphs[graph.id]!.boundary, 'outputs').map((item) => ({
+              ...item,
+              kind: 'output' as const,
+              binds: 'node' in item.binds && item.binds.node === addedNode ? { ...item.binds, node: replacementId } : item.binds,
+            })),
+          },
+        }
+      }
       const solved = solveGraphTypes(trial, trialResolve, { promoteGhosts: false })
       // Dropping a trigger can deactivate a surviving remote choice port.
       // An unknown verdict alone does not distinguish that from an unresolved type.
@@ -476,7 +552,12 @@ export function replacementSlotMappings(
               Object.values(source.links).some((wire) => {
                 const end = item.direction === 'input' ? wire.to : wire.from
                 return isPortEndpoint(end) && end.node === item.node && end.port === item.port
-              }) || item.wires.some((wire) => wire.netId !== undefined && source.nets[wire.netId] !== undefined),
+              }) ||
+              item.wires.some(
+                (wire) =>
+                  (wire.netId !== undefined && source.nets[wire.netId] !== undefined) ||
+                  (wire.boundary === true && prospective !== undefined && owner !== undefined),
+              ),
           )
           .every((item) => solved.portTypeOf(asNodeId([...selection][0]!), item.direction, item.target) !== undefined)
       )
@@ -751,7 +832,7 @@ export function replacementSlotMappings(
       stable =
         !final.diagnostics.some((item) => item.severity === 'error') &&
         mappings.every((mapping) => final.items.some((item) => item.kind === mapping.direction && item.address.port === mapping.target)) &&
-        (occurrenceWires.length === 0 ||
+        (occurrenceGraphs.length === 0 ||
           !needsSolving ||
           mappings.length === 0 ||
           acceptsMapping(mappings[mappings.length - 1]!, mappings.slice(0, -1)) === true)

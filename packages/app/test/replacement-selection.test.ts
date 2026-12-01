@@ -5,6 +5,7 @@ import {
   documentResolver,
   DocumentStore,
   loadDocument,
+  occurrenceDynamicView,
   solveGraphTypes,
   solveOccurrenceTypes,
   type BodyRow,
@@ -604,58 +605,101 @@ describe('replace a node or selection', () => {
     expect(test.store.canUndo).toBe(false)
   })
 
-  it('refuses occurrence type trials whose replacement can inherit stored boundary values', () => {
-    const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
-    const old = schema('old', [mode, output('value', 'IMAGE')])
-    const target = schema('target', [mode, { ...output('value', 'IMAGE'), type: { kind: 'variable', templateId: 'T' } }])
-    const sink = schema('sink', [input('image', 'IMAGE')])
-    const test = fixture(
-      [old, target, sink],
-      { old: 'old', sink: 'sink' },
-      [],
-      { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
-      {
-        root: 'parent',
-        graphs: {
-          parent: {
-            id: 'parent',
-            name: 'Parent',
-            nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
-            links: {},
-            nets: {},
-            reroutes: {},
-          },
+  it.each(['local', 'definition', 'nested'].flatMap((delivery) => [false, true].map((callerMode) => ({ delivery, callerMode }))))(
+    'uses prospective caller values rather than replacement defaults, $delivery, mode=$callerMode',
+    ({ delivery, callerMode }) => {
+      const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
+      const old = schema('old', [mode, output('value', 'IMAGE')])
+      const target = schema('target', [
+        mode,
+        {
+          kind: 'choice',
+          id: 'variant',
+          required: true,
+          shared: [],
+          leader: '"mask" if mode else "image"',
+          options: [
+            { key: 'image', rows: [output('value', 'IMAGE')] },
+            { key: 'mask', rows: [output('value', 'MASK')] },
+          ],
         },
-        occurrenceTopologies: {
-          instance: {
-            owner: { instancePath: [], node: 'instance' },
-            bodyGraph: 'g0',
-            nextOrdinal: 0,
-            links: {
-              local: {
-                id: 'local',
-                from: { kind: 'body', endpoint: { node: 'old', port: 'value' } },
-                to: { kind: 'body', endpoint: { node: 'sink', port: 'image' } },
-              },
+      ])
+      const sink = schema('sink', [input('image', 'IMAGE')])
+      const test = fixture(
+        [old, target, sink],
+        { old: 'old', sink: 'sink' },
+        delivery === 'local' ? [] : [link('local', 'old', 'value', 'sink', 'image')],
+        { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+        {
+          root: delivery === 'nested' ? 'outer' : 'parent',
+          graphs: {
+            ...(delivery !== 'nested'
+              ? {}
+              : {
+                  outer: {
+                    id: 'outer',
+                    name: 'Outer',
+                    nextOrdinal: 0,
+                    nodes: { stack: { id: 'stack', type: '#parent', values: { mode: callerMode } } },
+                    links: {},
+                    nets: {},
+                    reroutes: {},
+                  },
+                }),
+            parent: {
+              id: 'parent',
+              name: 'Parent',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: { mode: delivery === 'nested' ? !callerMode : callerMode } } },
+              links: {},
+              nets: {},
+              reroutes: {},
+              ...(delivery !== 'nested'
+                ? {}
+                : { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'instance', port: 'mode' } }] } }),
             },
           },
+          ...(delivery !== 'local'
+            ? {}
+            : {
+                occurrenceTopologies: {
+                  instance: {
+                    owner: { instancePath: [], node: 'instance' },
+                    bodyGraph: 'g0',
+                    nextOrdinal: 0,
+                    links: {
+                      local: {
+                        id: 'local',
+                        from: { kind: 'body', endpoint: { node: 'old', port: 'value' } },
+                        to: { kind: 'body', endpoint: { node: 'sink', port: 'image' } },
+                      },
+                    },
+                  },
+                },
+              }),
         },
-      },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
-    )
-    const selection = new Set(['old'])
-    const plan = replacementSlotMappings(
-      test.scene(test.document),
-      selection,
-      target,
-      test.document.graphs.g0!,
-      (type) => [old, target, sink].find((item) => item.type === type),
-      test.document,
-    )
-    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-    expect(test.store.doc).toEqual(test.document)
-  })
+        { owner: { instancePath: delivery === 'nested' ? ['stack' as never] : [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.losses).toHaveLength(callerMode ? 1 : 0)
+      const local =
+        delivery === 'local' ? test.store.doc.occurrenceTopologies!.instance!.links.local : test.store.doc.graphs.g0!.links.local
+      if (callerMode) expect(local).toBeUndefined()
+      else
+        expect(local!.from).toEqual(
+          delivery === 'local'
+            ? { kind: 'body', endpoint: { node: 'n100', port: 'variant.value' } }
+            : { node: 'n100', port: 'variant.value' },
+        )
+      expect(test.store.doc.graphs.g0!.nodes.n100!.values.mode).toBe(false)
+      const resolve = (type: string) => [old, target, sink].find((item) => item.type === type)
+      const path = (delivery === 'nested' ? ['stack', 'instance'] : ['instance']) as never[]
+      expect(occurrenceDynamicView(test.store.doc, resolve, path).values.get('n100')!.mode).toBe(callerMode)
+      expect([...solveOccurrenceTypes(test.store.doc, resolve, 'g0', path)!.linkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+      expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+    },
+  )
 
   it('refuses routed internal occurrence work even when another use supplies matching external pins', () => {
     const old = schema('old', [input('image', 'IMAGE'), output('image', 'IMAGE')])
