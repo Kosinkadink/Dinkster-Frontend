@@ -427,13 +427,17 @@ export function CanvasEditorNumber(props: {
   step?: number
   /** Digits after the point the value shows. */
   precision?: number
+  format?: (value: number | undefined) => string
+  parse?: (text: string) => number | undefined
+  draggable?: boolean
   onChange?: (value: number) => void
 }) {
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [width, setWidth] = createSignal(0)
   let slot!: HTMLDivElement
-  const format = (value: number | undefined) => value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const format = (value: number | undefined) => props.format ? props.format(value) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
   const store = (value: number) => {
     if (Number.isFinite(value)) props.onChange?.(clamp(value))
@@ -457,9 +461,14 @@ export function CanvasEditorNumber(props: {
   return (
     <div class="dinkster-canvas-editor-field-slot" ref={slot}
       onFocusOut={(event) => {
-        if (open() && !slot.contains(event.relatedTarget as Node | null)) { store(Number(text())); setOpen(false) }
+        if (open() && !slot.contains(event.relatedTarget as Node | null)) {
+          const value = parse(text())
+          if (value !== undefined) store(value)
+          setOpen(false)
+        }
       }}>
-      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step} />
+      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
+        {...(props.draggable ? { onDrag: (steps: number) => store((props.value ?? 0) + steps * (props.step ?? 1)) } : {})} />
       <Show when={open()}>
         <CanvasRowField
           look="flat-title"
@@ -472,7 +481,10 @@ export function CanvasEditorNumber(props: {
           onStep={stepText}
           inputRef={(element) => queueMicrotask(() => { element.focus(); element.select() })}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') { store(Number(text())); setOpen(false) }
+            if (event.key === 'Enter') {
+              const value = parse(text())
+              if (value !== undefined) { store(value); setOpen(false) }
+            }
             else if (event.key === 'Escape') setOpen(false)
             else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()

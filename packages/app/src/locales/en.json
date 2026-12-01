@@ -1673,6 +1673,8 @@
   "resources.backendSystemMemory": "Engine's system memory",
   "resources.lockedSystemMemory": "Locked system memory",
   "resources.limits": "Limits",
+  "resources.memoryPolicy": "memory policy",
+  "resources.nextStart": "Applies the next time the engine starts.",
   "resources.otherLimits": "Other limits",
   "resources.disk": "Disk",
   "resources.invalidBudget": "Enter a size or an expression.",

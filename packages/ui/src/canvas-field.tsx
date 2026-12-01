@@ -679,6 +679,7 @@ export function CanvasClosedRow(props: {
   value: string
   onOpen: () => void
   onStep?: (direction: -1 | 1, fast: boolean) => void
+  onDrag?: (steps: number) => void
   /**
    * Names minus and plus and makes them reachable by keyboard, for a row
    * outside a node, with optional shortcut chips in the tooltip.
@@ -689,6 +690,7 @@ export function CanvasClosedRow(props: {
   }
   choice?: boolean
 }) {
+  let drag: { x: number; steps: number; moved: boolean } | undefined
   const stepper = (direction: -1 | 1) => {
     const named = () => props.steps?.[direction < 0 ? 'decrease' : 'increase']
     return (
@@ -714,7 +716,26 @@ export function CanvasClosedRow(props: {
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
         <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : `${props.label}: ${props.value}`}
-          onClick={() => props.onOpen()}>
+          onPointerDown={(event) => {
+            if (event.button !== 0 || props.onDrag === undefined) return
+            drag = { x: event.clientX, steps: 0, moved: false }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            if (drag === undefined) return
+            const steps = Math.trunc((event.clientX - drag.x) / 4)
+            if (steps === drag.steps) return
+            drag.moved = true
+            props.onDrag?.(steps - drag.steps)
+            drag.steps = steps
+          }}
+          onPointerUp={(event) => event.currentTarget.releasePointerCapture?.(event.pointerId)}
+          onPointerCancel={() => { drag = undefined }}
+          onClick={() => {
+            const moved = drag?.moved
+            drag = undefined
+            if (!moved) props.onOpen()
+          }}>
           <span class="dinkster-canvas-field-label">{props.label}</span>
           <span class="dinkster-canvas-closed-row-value">{props.value}</span>
         </button>
