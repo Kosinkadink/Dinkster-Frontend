@@ -1031,6 +1031,8 @@ export class PackInstallError extends Error {
   }
 }
 
+export class PackPreparationError extends Error {}
+
 export interface AssetSelectionOption {
   readonly name: string
   readonly shape: 'file' | 'pair' | 'directory' | 'literal'
@@ -3898,11 +3900,11 @@ export class DinksterConnection {
         }
         if (snapshot['state'] === 'failed') {
           const error = snapshot['error']
-          throw new Error(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
+          throw new PackPreparationError(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
             : error === 'preparation-expired' ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
               : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.')
         }
-        if (snapshot['state'] === 'cancelled') throw new Error('Pack preparation was cancelled. No installation was confirmed.')
+        if (snapshot['state'] === 'cancelled') throw new PackPreparationError('Pack preparation was cancelled. No installation was confirmed.')
         if (snapshot['state'] !== 'preparing') throw new Error('Malformed pack preparation state')
         await new Promise<void>((resolve, reject) => {
           const abort = () => { clearTimeout(timer); reject(signal!.reason) }
