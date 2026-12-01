@@ -7120,9 +7120,11 @@ export class AppState {
     return outcome
   }
 
-  /** A person's edit and its newly caused numeric corrections share one undo step. */
+  /** A person's edit and its newly caused enrolled corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
-    if (tab.execution || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
+    const numbers = this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply'
+    const items = this.settings.get<string>('automaticFixes.itemOutsideList') === 'apply'
+    if (tab.execution || !numbers && !items) return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const answered = this.withListCountAnswers(tab, invocation)
     const prepared = store.prepareDispatch?.(answered)
@@ -7132,11 +7134,12 @@ export class AppState {
       return prepared
     }
     if (prepared.forward.length === 0) return prepared.commit()
-    const existing = this.scanTabNumberFixes(tab)
-    const fixes = this.scanTabNumberFixes(tab, prepared.document).filter((fix) => !existing.some((before) =>
-      before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
-      before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
-      JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
+    const existing = this.scanTabProblemFixes(tab)
+    const fixes = this.scanTabProblemFixes(tab, prepared.document).filter((fix) =>
+      (fix.kind === 'number' ? numbers : items && fix.automaticFix === 'itemOutsideList') &&
+      !existing.some((before) => problemFixKey(before) === problemFixKey(fix) &&
+        (fix.kind === 'rule' ? before.kind === 'rule' && before.cause === fix.cause
+          : before.kind === 'number' && before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after)))
     if (fixes.length === 0) {
       const outcome = prepared.commit()
       if (!outcome.ok) reportFailure(outcome.diagnostics)

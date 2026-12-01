@@ -1625,20 +1625,34 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   })
 }
 
-function wireRule(value: unknown, where: string): RuleSpec {
+function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  rejectUnknownFields(data, ['check', 'message', 'fix', 'fixLabel', 'severity'], where)
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  for (const key of unknown) {
+    diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
+  }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
   const severity = data['severity']
   if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
+  const automatic = data['automaticFix']
+  const localSets = fix.length > 0 && fix.every(step => {
+    const value = step['value']
+    return step.step === 'set' && typeof step['field'] === 'string' && typeof value === 'object' && value !== null &&
+      !Array.isArray(value) && !('lookup' in value) && ('value' in value || 'formula' in value)
+  })
+  const automaticFix = automatic === 'itemOutsideList' && localSets && unknown.length === 0 ? automatic : undefined
+  if (automatic !== undefined && automaticFix === undefined) {
+    diags.push(diag('warning', 'schema', 'schema.rule.automaticFix', `${where}: unsupported automatic fix; keeping the fix manual`))
+  }
   return {
     check: wireFormula(data['check'], `${where}.check`),
     message: wireString(data['message'], `${where}.message`),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
     ...(severity === undefined ? {} : { severity }),
+    ...(automaticFix === undefined ? {} : { automaticFix }),
   }
 }
 
@@ -2149,7 +2163,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
   const derived = wire.derived === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.derived, 'derived')).map(([name, text]) => [wireRowId(name, `derived.${name}`), wireString(text, `derived.${name}`)]),
   )
-  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`))
+  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`, diags))
   const menu = wire.menu === undefined ? [] : decodeRows(nodeType, wire.menu, 'menu', diags).map((row, index) => {
     if (row.kind !== 'button') throw new Error(`menu[${index}] is a Button`)
     return row

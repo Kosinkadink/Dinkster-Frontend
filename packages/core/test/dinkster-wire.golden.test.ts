@@ -51,6 +51,22 @@ describe('Dinkster schema wire', () => {
     expect(labeled.diagnostics).toEqual([])
     expect(labeled.schema!.validate![0]!.fixLabel).toBe('  Use 512!  ')
     expect(labeled.schema!.validate![0]!.message).toBe('  Width must be positive.  ')
+    const automatic = decode({ fix, fixLabel: 'Use 512', automaticFix: 'itemOutsideList' })
+    expect(automatic.diagnostics).toEqual([])
+    expect(automatic.schema!.validate![0]!.automaticFix).toBe('itemOutsideList')
+    for (const extension of [{ automaticFix: 'futurePolicy' }, { automaticFix: null },
+      { automaticFix: 'itemOutsideList', futurePolicy: true }]) {
+      const retained = decode({ fix, fixLabel: 'Use 512', ...extension })
+      expect(retained.diagnostics.some(diagnostic => diagnostic.severity === 'warning')).toBe(true)
+      expect(retained.schema!.validate![0]!.fix).toEqual(labeled.schema!.validate![0]!.fix)
+      expect(retained.schema!.validate![0]!.automaticFix).toBeUndefined()
+    }
+    for (const unsafe of [[{ step: 'randomize', field: 'width' }],
+      [{ step: 'set', field: 'width', value: { lookup: 'limits' } }]]) {
+      const retained = decode({ fix: unsafe, fixLabel: 'Choose width', automaticFix: 'itemOutsideList' })
+      expect(retained.diagnostics.some(diagnostic => diagnostic.severity === 'warning')).toBe(true)
+      expect(retained.schema!.validate![0]!.automaticFix).toBeUndefined()
+    }
     for (const label of [undefined, '', ' \t ', 512, { formula: '"Use 512"' }]) {
       expect(decode({ fix, ...(label === undefined ? {} : { fixLabel: label }) }).schema).toBeUndefined()
     }

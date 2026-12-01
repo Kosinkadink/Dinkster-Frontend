@@ -629,13 +629,15 @@ export interface StoredRuleFix {
   readonly label: string
   readonly message: string
   readonly severity: 'error' | 'warning'
+  readonly automaticFix?: 'itemOutsideList'
   readonly fields: readonly string[]
+  readonly cause: string
   readonly stamp: string
 }
 
 export type StoredProblemFix = StoredNumberFix | StoredRuleFix
 
-/** Rules are always offered, never applied merely because their check failed. */
+/** A failed rule stays manual unless its declaration explicitly enrolls a local fix. */
 export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredRuleFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
@@ -652,9 +654,23 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
     if (!failed.has(index) || rule.fix.length === 0 || !rule.fixLabel?.trim()) return []
     const diagnostic = view.elaborated.diagnostics.find((candidate) => candidate.code === 'node.rule.failed' && candidate.data?.['rule'] === index)!
     const fields = diagnostic.data?.['fields'] as readonly string[]
+    const cause = JSON.stringify([rule, fields.map(path => [path, view.node.values[path],
+      view.incomingValue(path), view.incomingType(path), view.listCountOf(path)])])
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, severity: rule.severity ?? 'warning', fields, stamp,
+    const context = view.contexts.get('')
+    const automatic = rule.automaticFix === 'itemOutsideList' && context !== undefined && steps.every(step => {
+      if (step.step !== 'set' || step.value.kind === 'lookup') return false
+      if (step.value.kind === 'literal') return true
+      const outcome = evaluateIn(context, { kinds: new Map(), values: new Map() }, step.value.text, name => {
+        const path = context.paths.get(name)
+        if (path !== undefined && inputAt(view, path)?.spec.automatic !== undefined && !Object.hasOwn(view.node.values, path)) return UNKNOWN
+        return context.values.values?.get(name)
+      })
+      return outcome.kind === 'value'
+    })
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
+      ...(automatic ? { automaticFix: rule.automaticFix! } : {}),
       part: { ...target, prefix: '', steps } }]
   })
 }

@@ -12,6 +12,83 @@ import { buildScene, defaultTokens } from '@dinkster/canvas'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('applies only enrolled known-list endpoint fixes with the initiating edit and one undo', async () => {
+  vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+  for (const policy of ['ask', 'apply']) for (const numeric of ['ask', 'apply']) {
+    for (const count of [4, 0, undefined]) for (const index of [7, -5, 3, -4, -1]) {
+      const source = parseDinksterSchema('source', { body: [
+        { kind: 'output', id: 'items', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } },
+          ...(count === undefined ? {} : { listCount: count }) },
+      ] }).schema!
+      const decoded = parseDinksterSchema('selector', { body: [
+        { kind: 'input', id: 'items', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } } },
+        { kind: 'input', id: 'index', type: { kind: 'concrete', types: ['INT'] }, default: 1,
+          widget: { type: 'NUMBER', min: -1000 } },
+      ], validate: [
+        { check: { formula: 'list_count(items) == 0 or index < list_count(items)' }, message: 'Past end',
+          fix: [{ step: 'set', field: 'index', value: { formula: 'list_count(items) - 1' } }],
+          fixLabel: 'Use the last item', automaticFix: 'itemOutsideList' },
+        { check: { formula: 'list_count(items) == 0 or index >= -list_count(items)' }, message: 'Before start',
+          fix: [{ step: 'set', field: 'index', value: { value: 0 } }],
+          fixLabel: 'Use the first item', automaticFix: 'itemOutsideList' },
+      ] })
+      if (decoded.schema === undefined) throw new Error(JSON.stringify(decoded.diagnostics))
+      const selector = decoded.schema
+      const manual: NodeSchema = { ...selector, type: 'manual', validate: selector.validate!.map(({ automaticFix: _, ...rule }) => rule) }
+      const app = createWorkflowApp([source, selector, manual])
+      try {
+        app.settings.set('automaticFixes.itemOutsideList', policy)
+        app.settings.set('automaticFixes.numberOutsideLimits', numeric)
+        const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'item-policy', root: 'g',
+          graphs: { g: { id: 'g', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+            source: { id: 'source', type: 'source', values: {} },
+            select: { id: 'select', type: 'selector', values: { index: 1 } },
+            manual: { id: 'manual', type: 'manual', values: { index: 1 } },
+            control: { id: 'control', type: 'manual', values: { index: 203 } },
+          }, links: Object.fromEntries(['select', 'manual'].map(node => [`feed-${node}`, { id: `feed-${node}`,
+            from: { node: 'source', port: 'items' }, to: { node, port: 'items' } }])) } }, view: { graphs: {} },
+        })
+        if (loaded.document === undefined) throw new Error(JSON.stringify(loaded.diagnostics))
+        expect(await app.openDocument(loaded.document, 'Item correction policy')).toEqual([])
+        const tab = app.activeTab()!
+        const before = tab.store.doc
+        const outcome = await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: ['select', 'manual'].map(nodeId => ({
+          command: 'node.setValue', params: { graphId: 'g', nodeId, inputId: 'index', value: index },
+        })) } })
+        expect(outcome.ok, JSON.stringify({ policy, numeric, count, index, outcome })).toBe(true)
+        const expected = policy === 'apply' && count === 4 && index === 7 ? 3
+          : policy === 'apply' && count === 4 && index === -5 ? 0 : index
+        expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(expected)
+        expect(tab.store.doc.graphs.g!.nodes.manual!.values.index).toBe(index)
+        expect(tab.store.doc.graphs.g!.nodes.control!.values.index).toBe(203)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(before)
+        expect(tab.store.canUndo).toBe(false)
+        expect(tab.store.redo()).toBe(true)
+        expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(expected)
+        if (policy === 'apply' && count === 4 && index === 7) {
+          expect(tab.store.dispatch({ command: 'node.setValue', params: {
+            graphId: 'g', nodeId: 'select', inputId: 'index', value: 7,
+          } }).ok).toBe(true)
+          const invalid = tab.store.doc
+          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g', nodeId: 'manual', inputId: 'index', value: 8,
+          } })).ok).toBe(true)
+          expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(7)
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(invalid)
+          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g', nodeId: 'select', inputId: 'index', value: 8,
+          } })).ok).toBe(true)
+          expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(3)
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(invalid)
+        }
+      } finally { app.dispose() }
+    }
+  }
+})
+
 it('keeps a pruned last-run count dimmed without reusing it after execution-relevant changes', async () => {
   vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
   const wire = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8'))
