@@ -485,6 +485,32 @@ export function ProductTextInput(
   )
 }
 
+export function ProductSearchInput(
+  props: Omit<Parameters<typeof ProductTextInput>[0], 'type'> & {
+    clearLabel: string
+  },
+) {
+  const [local, input] = splitProps(props, ['clearLabel'])
+  return (
+    <span class="dinkster-search-entry">
+      <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
+      <ProductIconButton
+        label={local.clearLabel}
+        icon={X}
+        onPointerDown={(event) => { if (event.button === 0) event.preventDefault() }}
+        onClick={(event) => {
+          const field = event.currentTarget.parentElement!.querySelector('input')!
+          if (field.matches(':disabled') || field.readOnly) return
+          field.focus()
+          field.value = ''
+          field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+          field.dispatchEvent(new Event('search', { bubbles: true }))
+        }}
+      />
+    </span>
+  )
+}
+
 const ProductSpellcheckContext = createContext<() => boolean>(() => true)
 
 export function ProductSpellcheckProvider(props: { readonly enabled: boolean; readonly children: JSX.Element }) {
