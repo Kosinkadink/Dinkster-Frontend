@@ -211,6 +211,8 @@ export function replacementSlotMappings(
     readonly { readonly from: PortRef | WidgetTapRef; readonly to: LinkEndpoint; readonly id: string }[]
   >()
   const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets' | 'reroutes'>>()
+  const callerBaselines = new Map<string, ReturnType<typeof solveGraphTypes>>()
+  const callerMismatches = new Set<string>()
   const consumerSchemas = new Map<string, NodeSchema>()
   const fixedConsumerType = (type: TypeExpr): boolean => {
     if (type.kind === 'concrete' || type.kind === 'union' || type.kind === 'wildcard') return true
@@ -313,13 +315,7 @@ export function replacementSlotMappings(
             nodes.length + reroutes.length === members.size &&
             nodes.every((node) => {
               const item = resolve(node.type)
-              return (
-                item !== undefined &&
-                subgraphDefIdOf(node.type) === undefined &&
-                node.region === undefined &&
-                node.mode !== 'bypassed' &&
-                !allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
-              )
+              return item !== undefined && subgraphDefIdOf(node.type) === undefined && node.region === undefined && node.mode !== 'bypassed'
             }) &&
             Object.values(caller.links).every((wire) => {
               const touches = [wire.from, wire.to].some((end) => members.has(entity(end)))
@@ -334,6 +330,12 @@ export function replacementSlotMappings(
               (net) => !members.has(entity(net.source)) || !net.sinks.some((sink) => sink.node === topology.owner.node),
             )
           if (supported) {
+            let original = callerBaselines.get(caller.id)
+            if (original === undefined) {
+              // Removing a feed can change a caller choice before the trial even starts.
+              original = solveGraphTypes(caller, documentResolver(document, resolve), { promoteGhosts: false })
+              callerBaselines.set(caller.id, original)
+            }
             const idOf = (kind: 'node' | 'link' | 'net' | 'reroute', id: string) => {
               let mapped = JSON.stringify(['replacement-caller', caller.id, kind, id])
               while (
@@ -357,6 +359,7 @@ export function replacementSlotMappings(
               if (!members.has(entity(wire.from)) || !members.has(entity(wire.to))) continue
               const id = idOf('link', wire.id)
               callerLinks[id] = { ...wire, id: id as typeof wire.id, from: endpoint(wire.from), to: endpoint(wire.to) }
+              if (original.linkVerdicts.get(wire.id) === 'mismatch') callerMismatches.add(id)
             }
             for (const net of Object.values(caller.nets)) {
               if (!members.has(entity(net.source))) continue
@@ -366,6 +369,13 @@ export function replacementSlotMappings(
                 id: id as typeof net.id,
                 source: port(net.source),
                 sinks: net.sinks.filter((sink) => members.has(entity(sink))).map(port),
+              }
+              for (const [index, sink] of net.sinks.entries()) {
+                if (original.netSinkVerdicts.get(netSinkKey(net.id, index)) !== 'mismatch') continue
+                const mappedIndex = callerNets[id]!.sinks.findIndex(
+                  (mapped) => mapped.node === port(sink).node && mapped.port === sink.port,
+                )
+                if (mappedIndex >= 0) callerMismatches.add(netSinkKey(id, mappedIndex))
               }
             }
             let id = `replacement-output-${outputs.length}`
@@ -656,6 +666,7 @@ export function replacementSlotMappings(
     ...Object.values(graph.nodes)
       .filter((node) => affected.has(node.id) && !selection.has(node.id))
       .map((node) => resolve(node.type)),
+    ...[...callerContexts.values()].flatMap((context) => Object.values(context.nodes).map((node) => resolve(node.type))),
   ]
   const typeDependent = affectedSchemas.some(
     (item) =>
@@ -851,6 +862,18 @@ export function replacementSlotMappings(
         return mapping === undefined ? [] : [{ ...constraint, to: { node: asNodeId([...selection][0]!), port: asPortId(mapping.target) } }]
       })
       const baseConnectivity = buildGraphConnectivity(trial)
+      if (
+        Object.values(callerContexts.get(source)?.nodes ?? {}).some((node) => {
+          const item = trialResolve(node.type)
+          return (
+            item !== undefined &&
+            elaborateInterface(item, node, baseConnectivity(node.id), { promoteGhosts: false }).diagnostics.some(
+              (diagnostic) => diagnostic.severity === 'error',
+            )
+          )
+        })
+      )
+        return undefined
       const solved = solveGraphTypes(trial, trialResolve, {
         promoteGhosts: false,
         projectedInputs,
@@ -927,10 +950,17 @@ export function replacementSlotMappings(
       // delivery, including surviving wires constrained through MatchType.
       if (
         !(
-          [...solved.linkVerdicts].every(([id, verdict]) => verdict !== 'mismatch' || baseline.linkVerdicts.get(id) === 'mismatch') &&
+          [...solved.linkVerdicts].every(
+            ([id, verdict]) =>
+              verdict !== 'mismatch' ||
+              (callerContexts.get(source)?.links[id] !== undefined
+                ? callerMismatches.has(id)
+                : baseline.linkVerdicts.get(id) === 'mismatch'),
+          ) &&
           Object.values(trial.nets).every((net) =>
             net.sinks.every((sink, index) => {
               if (solved.netSinkVerdicts.get(netSinkKey(net.id, index)) !== 'mismatch') return true
+              if (callerContexts.get(source)?.nets[net.id] !== undefined) return callerMismatches.has(netSinkKey(net.id, index))
               const beforeIndex = baselineGraph.nets[net.id]?.sinks.findIndex(
                 (before) => before.node === sink.node && before.port === sink.port,
               )

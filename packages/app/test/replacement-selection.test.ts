@@ -820,6 +820,80 @@ describe('replace a node or selection', () => {
     expect(test.store.canUndo).toBe(false)
   })
 
+  it.each([false, true].flatMap((net) => [false, true].map((preexisting) => ({ net, preexisting }))))(
+    'does not introduce a caller choice mismatch after dropping its trigger, net=$net, preexisting=$preexisting',
+    ({ net, preexisting }) => {
+      const old = schema('old', [output('trigger', 'BOOLEAN')])
+      const target = schema('target', [output('value', 'IMAGE')])
+      const consumer = schema('consumer', [
+        { ...input('trigger', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+        {
+          kind: 'choice',
+          id: 'mode',
+          required: true,
+          shared: [],
+          leader: '"on" if linked(trigger) else "off"',
+          options: [
+            { key: 'on', rows: [output('out', preexisting ? 'IMAGE' : 'MASK')] },
+            { key: 'off', rows: [output('out', 'IMAGE')] },
+          ],
+        },
+      ])
+      const sink = schema('sink', [input('value', 'MASK')])
+      const surviving = link('surviving', 'consumer', 'mode.out', 'sink', 'value')
+      const test = fixture(
+        [old, target, consumer, sink],
+        { old: 'old' },
+        [],
+        { boundary: { body: [{ kind: 'output', id: 'trigger', binds: { kind: 'port', node: 'old', port: 'trigger' } }] } },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: {
+                instance: { id: 'instance', type: '#g0', values: {} },
+                consumer: { id: 'consumer', type: 'consumer', values: {} },
+                sink: { id: 'sink', type: 'sink', values: {} },
+              },
+              links: { trigger: link('trigger', 'instance', 'trigger', 'consumer', 'trigger'), ...(!net ? { surviving } : {}) },
+              nets: net ? { surviving: { id: 'surviving', name: 'Surviving', source: surviving.from, sinks: [surviving.to] } } : {},
+              reroutes: {},
+            },
+          },
+        },
+        { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const resolve = (type: string) => [old, target, consumer, sink].find((item) => item.type === type)
+      const original = solveGraphTypes(test.document.graphs.parent!, documentResolver(test.document, resolve))
+      expect([...original.linkVerdicts.values(), ...original.netSinkVerdicts.values()].includes('mismatch')).toBe(preexisting)
+      const plan = replacementSlotMappings(
+        test.scene(test.document),
+        new Set(['old']),
+        target,
+        test.document.graphs.g0!,
+        resolve,
+        test.document,
+      )
+      const invocation = replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), target, 'n100', { x: 0, y: 0 }, plan)
+      if (preexisting) {
+        expect(invocation).toBeDefined()
+        expect(test.store.dispatch(invocation!).ok).toBe(true)
+        expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+        expect(test.store.doc.graphs.parent!.links.trigger).toBeUndefined()
+        expect(test.store.doc.graphs.parent!.nodes).toEqual(test.document.graphs.parent!.nodes)
+        test.undo()
+        expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      } else {
+        expect(invocation).toBeUndefined()
+        expect(test.store.doc).toEqual(test.document)
+      }
+      expect(test.store.canUndo).toBe(false)
+    },
+  )
+
   it.each(['missing', 'boolean', 'list-accepted', 'list-refused', 'catalog-accepted', 'catalog-refused'])(
     'keeps exposed input bindings only on compatible replacement pins, %s',
     (variant) => {
@@ -1486,28 +1560,60 @@ describe('replace a node or selection', () => {
   })
 
   it.each(
-    [false, true].flatMap((conflict) =>
-      [false, true].flatMap((net) =>
-        [false, true].flatMap((sibling) => [false, true].map((routed) => ({ conflict, net, sibling, routed }))),
+    [false, true]
+      .flatMap((conflict) =>
+        [false, true].flatMap((net) =>
+          [false, true].flatMap((sibling) => [false, true].map((routed) => ({ conflict, net, sibling, routed, choice: 'none' }))),
+        ),
+      )
+      .concat(
+        [false, true].flatMap((conflict) =>
+          ['stored', 'linked', 'slot'].map((choice) => ({ conflict, net: false, sibling: false, routed: true, choice })),
+        ),
       ),
-    ),
   )(
-    'respects surviving caller wires sharing the consumer variable, conflict=$conflict, net=$net, sibling=$sibling, routed=$routed',
-    ({ conflict, net, sibling, routed }) => {
+    'respects surviving caller wires sharing the consumer variable, conflict=$conflict, net=$net, sibling=$sibling, routed=$routed, choice=$choice',
+    ({ conflict, net, sibling, routed, choice }) => {
       const variable = { kind: 'variable' as const, templateId: 'T' }
       const old = schema('old', [{ ...output('value', 'IMAGE'), type: { kind: 'wildcard' } }])
       const target = schema('target', [output('value', 'IMAGE')])
       const consumer = schema('consumer', [
-        { ...input('in', 'IMAGE'), type: variable },
-        { ...(sibling ? input('other', 'IMAGE') : output('out', 'IMAGE')), type: variable },
+        ...(choice === 'slot'
+          ? [
+              {
+                kind: 'typeChoice' as const,
+                id: 'trigger',
+                required: true,
+                typeVariable: 'T',
+                rows: [],
+                variants: ['IMAGE', 'MASK'].map((name) => ({ key: name, type: { kind: 'concrete' as const, name }, rows: [] })),
+              },
+            ]
+          : [{ ...input('trigger', 'IMAGE'), type: variable }]),
+        ...(choice === 'none' || choice === 'slot'
+          ? [{ ...(sibling ? input('other', 'IMAGE') : output('out', 'IMAGE')), type: variable }]
+          : [
+              { ...input('enabled', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+              {
+                kind: 'choice' as const,
+                id: 'mode',
+                required: true,
+                shared: [],
+                leader: choice === 'stored' ? '"on" if enabled else "off"' : '"on" if linked(trigger) else "off"',
+                options: [
+                  { key: 'on', rows: [{ ...output('out', 'IMAGE'), type: variable }] },
+                  { key: 'off', rows: [output('out', 'MASK')] },
+                ],
+              },
+            ]),
       ])
       const sink = schema('sink', [input('value', conflict ? 'MASK' : 'IMAGE')])
       const fixed = schema('fixed', [output('value', conflict ? 'MASK' : 'IMAGE')])
       const control = schema('control', [input('value', 'IMAGE')])
-      const outgoing = link('outgoing', 'instance', 'value', 'consumer', 'in')
+      const outgoing = link('outgoing', 'instance', 'value', 'consumer', 'trigger')
       const surviving = sibling
         ? link('surviving', 'instance', 'fixed', 'consumer', 'other')
-        : link('surviving', 'consumer', 'out', 'sink', 'value')
+        : link('surviving', 'consumer', choice === 'none' || choice === 'slot' ? 'out' : 'mode.out', 'sink', 'value')
       const survivingNet = { id: 'survivingNet', name: 'Surviving', source: surviving.from, sinks: [surviving.to] }
       const routedLinks = (wire: ReturnType<typeof link>) => [
         { ...wire, to: { reroute: `${wire.id}-head` } },
@@ -1550,7 +1656,12 @@ describe('replace a node or selection', () => {
               nextOrdinal: 0,
               nodes: {
                 instance: { id: 'instance', type: '#g0', values: {} },
-                consumer: { id: 'consumer', type: 'consumer', values: {} },
+                consumer: {
+                  id: 'consumer',
+                  type: 'consumer',
+                  values: { enabled: true },
+                  ...(choice === 'slot' ? { dynamic: { trigger: { selected: conflict ? 'MASK' : 'IMAGE' } } } : {}),
+                },
                 sink: { id: 'sink', type: 'sink', values: {} },
                 ...(routed ? { control: { id: 'control', type: 'control', values: {} } } : {}),
               },
