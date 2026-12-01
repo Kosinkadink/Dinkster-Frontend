@@ -5561,15 +5561,19 @@ export class CanvasRenderer {
     ctx.fillText(fitText(ctx, line.text, Math.max(0, room - gap)), x + gap, cy)
     ctx.globalAlpha = alpha
     if (retry === undefined) return
-    const label = translate('canvas.lookup.tryAgain')
+    const label = fitText(ctx, translate('canvas.lookup.tryAgain'), room - (retry.x - x))
     const ry = retry.y
-    if (hovered) {
-      ctx.fillStyle = t.colors.buttonHover
-      const inset = paint.hoverInset
-      ctx.fillRect(retry.x - inset, ry - unit / 2 + inset, ctx.measureText(label).width + inset * 2, unit - inset * 2)
-    }
-    ctx.fillStyle = t.colors.rowLink
-    ctx.fillText(fitText(ctx, label, room - (retry.x - x)), retry.x, ry)
+    ctx.fillStyle = hovered ? t.colors.value : t.colors.label
+    ctx.fillText(label, retry.x, ry)
+    ctx.save()
+    ctx.strokeStyle = t.colors.valueMark
+    ctx.lineWidth = paint.retryUnderline.stroke
+    ctx.setLineDash([...paint.retryUnderline.dash])
+    ctx.beginPath()
+    ctx.moveTo(retry.x, ry + paint.retryUnderline.offset)
+    ctx.lineTo(retry.x + ctx.measureText(label).width, ry + paint.retryUnderline.offset)
+    ctx.stroke()
+    ctx.restore()
   }
 
   private paintEditorSpace(
