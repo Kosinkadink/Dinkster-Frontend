@@ -4,7 +4,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   onCleanup,
   onMount,
   type Accessor,
@@ -59,15 +58,16 @@ import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
 
 export function ProductBoardPresence(props: {
-  readonly people: readonly { readonly id: string; readonly name: string }[]
+  readonly people: readonly { readonly id: string; readonly name: string; readonly initial?: string }[]
   readonly summary: string
   readonly followLabel: string
   readonly onFollow?: ((id: string) => void) | undefined
 }) {
-  const avatar = (name: string) => <span class="dinkster-avatar" data-initial={name.slice(0, 1).toUpperCase()} aria-hidden="true" />
+  const avatar = (person: { readonly name: string; readonly initial?: string }) =>
+    <span class="dinkster-avatar" data-initial={person.initial ?? person.name.slice(0, 1).toUpperCase()} aria-hidden="true" />
   return <Show when={props.people[0]}>{(first) =>
     <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
-      {avatar(first().name)}
+      {avatar(first())}
       <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary}>{props.summary}</span>
       <Show when={props.onFollow}>
         <Show when={props.people.length > 1} fallback={
@@ -75,7 +75,7 @@ export function ProductBoardPresence(props: {
         }>
           <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
             label: person.name,
-            labelContent: <span class="dinkster-board-presence-person">{avatar(person.name)}{person.name}</span>,
+            labelContent: <span class="dinkster-board-presence-person">{avatar(person)}{person.name}</span>,
             onSelect: () => props.onFollow?.(person.id),
           }))} />
         </Show>
@@ -641,34 +641,64 @@ export function ProductBoard(props: ProductBoardProps) {
   const [editingNote, setEditingNote] = createSignal<string>()
   const [tool, setTool] = createSignal<'select' | 'note' | 'section'>('select')
   const [camera, setCamera] = createSignal({ x: 16, y: 80, scale: 1 })
+  const [gridBounds, setGridBounds] = createSignal({ x: 0, y: 0, width: 0, height: 0, density: 1 })
   let surface!: HTMLDivElement
   let toolbar!: HTMLDivElement
   onMount(() => {
     const corner = surface.querySelector('.canvas-corner-controls')
-    const resize = new ResizeObserver(() => {
+    let resolution: MediaQueryList | undefined
+    const measure = () => {
+      const bounds = surface.getBoundingClientRect()
+      const density = window.devicePixelRatio
+      setGridBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, density })
+      resolution?.removeEventListener('change', measure)
+      resolution = window.matchMedia(`(resolution: ${density}dppx)`)
+      resolution.addEventListener('change', measure, { once: true })
       const tools = toolbar.getBoundingClientRect()
       const controls = corner?.getBoundingClientRect()
       const bottom = controls && tools.right + 8 > controls.left
         ? surface.getBoundingClientRect().bottom - controls.top + 8
         : 10
       toolbar.style.bottom = `${bottom}px`
-    })
+    }
+    const resize = new ResizeObserver(measure)
     resize.observe(surface)
     resize.observe(toolbar)
     if (corner) resize.observe(corner)
-    onCleanup(() => resize.disconnect())
+    window.addEventListener('resize', measure)
+    onCleanup(() => {
+      resize.disconnect()
+      window.removeEventListener('resize', measure)
+      resolution?.removeEventListener('change', measure)
+    })
   })
-  const gridId = createUniqueId()
-  const gridSpacing = () => {
+  const gridMarks = createMemo(() => {
+    const view = camera()
+    const bounds = gridBounds()
     let spacing = 48
-    while (spacing * camera().scale < 20) spacing *= 2
-    return spacing * camera().scale
-  }
-  const gridMark = () => {
-    const middle = gridSpacing() / 2
-    const radius = Math.max(3, 4 * camera().scale)
-    return `M ${middle - radius} ${middle} H ${middle + radius} M ${middle} ${middle - radius} V ${middle + radius}`
-  }
+    while (spacing * view.scale < 20) spacing *= 2
+    spacing *= view.scale
+    const radius = Math.max(3, 4 * view.scale)
+    const pixel = 1 / bounds.density
+    const snapX = (x: number) => Math.round((x + bounds.x) * bounds.density) / bounds.density - bounds.x
+    const snapY = (y: number) => Math.round((y + bounds.y) * bounds.density) / bounds.density - bounds.y
+    const startX = ((view.x + spacing / 2) % spacing + spacing) % spacing - spacing
+    const startY = ((view.y + spacing / 2) % spacing + spacing) % spacing - spacing
+    const marks: string[] = []
+    // Draw in screen space: fractional SVG pattern tiles are resampled even with crispEdges.
+    for (let y = startY; y < bounds.height + radius; y += spacing) {
+      const top = snapY(y - radius)
+      const bottom = snapY(y + radius)
+      const middleY = snapY(y)
+      for (let x = startX; x < bounds.width + radius; x += spacing) {
+        const left = snapX(x - radius)
+        const right = snapX(x + radius)
+        const middleX = snapX(x)
+        marks.push(`M ${left} ${middleY} H ${middleX} V ${top} h ${pixel} V ${middleY} H ${right} v ${pixel} H ${middleX + pixel} V ${bottom} h ${-pixel} V ${middleY + pixel} H ${left} Z`)
+      }
+    }
+    return marks.join(' ')
+  })
   const [preview, setPreview] = createSignal<{
     id: string
     rect: BoardItem['rect']
@@ -1087,20 +1117,7 @@ export function ProductBoard(props: ProductBoardProps) {
       }}
     >
       <svg class="dinkster-board-world" width="100%" height="100%">
-        <defs>
-          <pattern
-            id={gridId}
-            class="dinkster-board-grid"
-            patternUnits="userSpaceOnUse"
-            x={camera().x}
-            y={camera().y}
-            width={gridSpacing()}
-            height={gridSpacing()}
-          >
-            <path d={gridMark()} />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill={`url(#${gridId})`} />
+        <path class="dinkster-board-grid" d={gridMarks()} />
         <g
           transform={`translate(${camera().x} ${camera().y}) scale(${camera().scale})`}
         >
