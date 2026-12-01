@@ -90,12 +90,12 @@ export class HostUiContributionRegistry {
   }
 }
 
-function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: CommandRegistry; readonly idPrefix: string; readonly core?: boolean; readonly surface?: HostUiSurfaceV1 }) {
+function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: CommandRegistry; readonly idPrefix: string; readonly core?: boolean }) {
   const toneClass = () => `host-ui-tone-${props.node.kind === 'group' ? 'neutral' : (props.node.tone ?? 'neutral')}`
   return <Switch>
     <Match when={props.node.kind === 'group' ? props.node : undefined}>{(node) => (
       <span class={`host-ui-group host-ui-${node().direction}`} data-host-ui-key={node().key}>
-        <For each={node().children}>{(child) => <HostUiNode node={child} commands={props.commands} idPrefix={props.idPrefix} core={props.core === true} surface={props.surface} />}</For>
+        <For each={node().children}>{(child) => <HostUiNode node={child} commands={props.commands} idPrefix={props.idPrefix} core={props.core === true} />}</For>
       </span>
     )}</Match>
     <Match when={props.node.kind === 'text' ? props.node : undefined}>{(node) => (
@@ -115,7 +115,7 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
       }
       return <>
         <ProductButton
-          variant={props.surface === 'widget-editor' ? 'secondary' : 'ghost'}
+          variant={node().key === 'core.button' ? 'secondary' : 'ghost'}
           size="compact"
           class={`host-ui-action ${toneClass()}`}
           data-host-ui-key={node().key}
@@ -130,9 +130,9 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
   </Switch>
 }
 
-export function HostUiRenderer(props: { readonly contribution: { readonly root: HostUiNodeV1 }; readonly commands: CommandRegistry; readonly core?: boolean; readonly surface?: HostUiSurfaceV1 }) {
+export function HostUiRenderer(props: { readonly contribution: { readonly root: HostUiNodeV1 }; readonly commands: CommandRegistry; readonly core?: boolean }) {
   const idPrefix = `host-ui-${createUniqueId()}`
-  return <HostUiNode node={props.contribution.root} commands={props.commands} idPrefix={idPrefix} core={props.core === true} surface={props.surface} />
+  return <HostUiNode node={props.contribution.root} commands={props.commands} idPrefix={idPrefix} core={props.core === true} />
 }
 
 export interface HostUiProviderHostProps {
@@ -170,7 +170,7 @@ export function HostUiProviderHost(props: HostUiProviderHostProps) {
     }
   })
   return <Show when={result()} fallback={<span class="host-ui-error" role="alert">{props.errorText ?? 'Unable to render extension status.'}</span>}>
-    {(contribution) => <HostUiRenderer contribution={contribution()} commands={props.commands} core={props.core === true} surface={props.surface} />}
+    {(contribution) => <HostUiRenderer contribution={contribution()} commands={props.commands} core={props.core === true} />}
   </Show>
 }
 
