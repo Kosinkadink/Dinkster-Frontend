@@ -65,10 +65,16 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
       { kind: 'input', id: 'in', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
       { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
     ] }
+  const images: NodeSchema = { ...schema, type: 'Images', body: [
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } },
+  ] }
+  const resolve = (type: string) => type === 'Pass' ? schema : type === 'Images' ? images : undefined
   const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frames', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
-      source: { id: 'source', type: 'Pass', values: {} },
-      first: { id: 'first', type: '#body', values: {}, ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
+      source: { id: 'source', type: repeat ? 'Images' : 'Pass', values: {} },
+      first: { id: 'first', type: '#body', values: {}, ...(repeat ? { region: {
+        kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'last' } },
+      } } : {}) },
       second: { id: 'second', type: '#body', values: {} },
     }, links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'first', port: 'image' } } } },
     body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
@@ -81,10 +87,16 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
     body: { nodes: { inner: { position: { x: -120, y: 80 } } } },
   } } }).document!
   const stored = JSON.stringify(doc)
-  const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, (type) => type === 'Pass' ? schema : undefined),
+  const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'first')!
   const child = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
+  if (repeat) {
+    const entering = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'in')!
+    const leaving = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'out')!
+    expect(entering).toMatchObject({ derivedValue: 'broadcast', spec: { default: 'element' } })
+    expect(leaving).toMatchObject({ derivedValue: 'last', spec: { default: 'gather' } })
+  }
   expect(frame.frame?.graphId).toBe('body')
   expect(scene.nodes.find((node) => node.id === 'second')!.frame).toBeUndefined()
   expect(child.source).toMatchObject({ graphId: 'body', nodeId: 'inner', instancePath: ['first'], frameId: 'first' })
@@ -104,13 +116,13 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(JSON.stringify(doc)).toBe(stored)
   const store = new DocumentStore(doc, coreCommandRegistry())
   expect(store.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['first'], collapsed: true } }).ok).toBe(true)
-  const folded = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+  const folded = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure })
   expect(folded.nodes.some((node) => node.source !== undefined)).toBe(false)
   expect(folded.nodes.find((node) => node.id === 'first')!.frame).toBeUndefined()
   expect(store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
   expect(store.undo()).toBe(true)
-  expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+  expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure }).nodes.some((node) => node.source?.nodeId === 'inner')).toBe(true)
 })
 

@@ -2563,7 +2563,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         inset: pin.direction === 'in' ? nameWidth : frame.layout.width - nameWidth - width,
         type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
         derivedValue: pin.repeatChoice.value,
-        spec: { widgetType: 'COMBO', default: pin.repeatChoice.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
+        spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
     if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
