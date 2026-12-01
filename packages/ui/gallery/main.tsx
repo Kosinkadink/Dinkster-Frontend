@@ -1405,9 +1405,10 @@ function Gallery() {
             <Match when={route() === '#refusals'}>
               <Section title="Pointer refusals" components="ProductRefusal">
                 <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
-                <Show when={refusal()}>{(point) => <ProductRefusal balanced ref={(element) => createEffect(() => {
-                  element.style.left = `${point().x}px`
-                  element.style.top = `${point().y}px`
+                <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
                 })} onDismiss={() => setRefusal(undefined)}>
                   Desktop is still working. Try again when it is done.
                 </ProductRefusal>}</Show>
