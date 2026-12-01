@@ -54,6 +54,8 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   await mkdir(PROOF, { recursive: true })
   await page.setViewportSize({ width: 1600, height: 950 })
   const uploads: { url: string; bytes: Buffer; contentType: string | undefined }[] = []
+  let releaseSlow!: () => void
+  const slowUpload = new Promise<void>((resolve) => { releaseSlow = resolve })
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'none' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -111,7 +113,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
       contentType: route.request().headers()['content-type'],
     })
     const name = new URL(route.request().url()).searchParams.get('name')
-    if (name === 'slow.png') await new Promise((resolve) => setTimeout(resolve, 1_000))
+    if (name === 'slow.png') await slowUpload
     const kind = new URL(route.request().url()).searchParams.get('kind')
     await route.fulfill({ status: 201, json: kind === 'media/video'
       ? { asset: canonicalVideo, kind }
@@ -233,12 +235,13 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   })
   await expect.poll(() => uploads.some((upload) => new URL(upload.url).searchParams.get('name') === 'slow.png')).toBe(true)
   const uploadingEditor = page.getByTestId('asset-editor')
-  await expect(uploadingEditor.getByText('Uploading files...', { exact: true })).toBeVisible()
+  await expect(uploadingEditor.getByTestId('asset-upload-trigger')).toHaveText('Uploading...')
   await expect(uploadingEditor.getByTestId('asset-upload-trigger')).toBeDisabled()
   await expect(uploadingEditor.getByTestId('asset-selection-remove')).toHaveCount(0)
   await expect(uploadingEditor.getByRole('button', { name: 'Cancel' })).toBeEnabled()
   await page.screenshot({ path: `${PROOF}/uploading-1600x950.png`, fullPage: true })
   await page.getByTestId('asset-editor').getByRole('button', { name: 'cancel' }).click()
+  releaseSlow()
   await expect(page.getByTestId('asset-editor')).toBeHidden()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(scalarRevision)
   expect(await page.evaluate(() =>

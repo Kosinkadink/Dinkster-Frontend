@@ -618,8 +618,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
    * removed chip or replaced pick must not leave stale facts behind. */
   const selectionDetailItem = (): AssetBrowserItem | undefined => {
     const item = assetSelectedItem()
-    if (item?.digest === undefined) return undefined
-    return assetSelection().some((ref) => ref.digest === item.digest) ? item : undefined
+    const selected = assetSelection()
+    if (item?.digest !== undefined && selected.some((ref) => ref.digest === item.digest)) return item
+    const ref = selected[0]
+    if (ref === undefined || usesLogicalModelSource()) return undefined
+    return { ...ref, id: ref.digest, source: { id: 'all-assets', label: message('assets.source.all') } }
   }
   const selectionDetailModel = (): LogicalModelPickDetail | undefined => {
     const detail = assetSelectedModel()

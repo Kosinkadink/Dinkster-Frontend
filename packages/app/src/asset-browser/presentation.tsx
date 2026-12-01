@@ -49,7 +49,7 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
         <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
           <span class="collection-badges">
             <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
-            <Show when={!image()}><For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For></Show>
+            <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
           </span>
         </Show>
         <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>
