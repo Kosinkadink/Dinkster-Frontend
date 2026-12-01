@@ -195,7 +195,7 @@ export function projectConstructs(
   const projectedConstructs: { target: NodeData; schema: NodeSchema; binding: ConstructBoundaryBinding; itemId: string }[] = []
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
-    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [row.id] : []))
+    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined && !row.unavailable.inactive ? [row.id] : []))
   const dynamicOf = (node: NodeData): Record<string, DynamicPortState> => {
     let found = dynamic.get(node.id)
     if (!found) dynamic.set(node.id, (found = { ...(base.get(node.id) ?? node.dynamic) }))
