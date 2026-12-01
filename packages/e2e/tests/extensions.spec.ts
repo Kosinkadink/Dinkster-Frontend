@@ -612,5 +612,5 @@ test('snapshot activation failure rolls back a staged event consumer', async ({ 
 test('module digest mismatch rejects asset bytes without executing them', async ({ page }) => {
   await installSnapshot(page, { corruptAsset: true })
   await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
 })
