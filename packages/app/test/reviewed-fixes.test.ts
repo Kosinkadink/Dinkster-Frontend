@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { boundaryItems, coreCommandRegistry, documentResolver, DocumentStore, loadDocument, type Json, type MenuItem, type NodeSchema } from '@dinkster/core'
-import { buildScene, defaultTokens, type Scene } from '@dinkster/canvas'
+import { buildScene, defaultTokens, linkDropDestination, type Scene } from '@dinkster/canvas'
 
 vi.mock('lucide-solid', () => ({
   ArrowDown: {}, ArrowUp: {}, Ban: {}, Camera: {}, Check: {}, Circle: {}, CirclePlay: {}, CircleSlash2: {}, Frame: {}, MessageCircleWarning: {}, Route: {}, Copy: {}, CopyPlus: {}, Dice5: {}, DraftingCompass: {}, Eye: {},
@@ -480,9 +480,15 @@ describe('reviewed fixes', () => {
       const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
       const graphId = outward ? 'root' : 'leaf'
       const nodeId = 'n1'
+      const fixedFrom = { node: outward ? inner.id : 'source', port: 'out' }
+      const click = outward ? { x: frame.x + frame.layout.width + 300, y: frame.y + 75 }
+        : { x: frame.x + 40, y: frame.y + frame.layout.height - 15 }
       const drop = { seeking: 'in' as const, anchorType: { kind: 'concrete' as const, name: 'INT' }, anchorX: 0, anchorY: 0,
-        fixedFrom: { node: outward ? inner.id : 'source', port: 'out' },
-        destination: outward ? { graphId } : { graphId, frameId: frame.id } }
+        fixedFrom, destination: linkDropDestination(scene, click, fixedFrom) }
+      expect(drop.destination.graphId).toBe(graphId)
+      expect(linkDropDestination(scene, { x: frame.x, y: click.y }, fixedFrom).graphId).toBe(outward ? 'body' : 'leaf')
+      expect(linkDropDestination(scene, { x: frame.x + 40, y: frame.y + frame.layout.height - 15 },
+        { node: inner.id, port: 'out' }).graphId).toBe('leaf')
       const invocations = [{ command: 'node.add', params: { graphId, type: schema.type, values: {}, position: { x: 57, y: 93 } } },
         ...linkDropInvocations(drop, graphId, nodeId, schema, scene, document)]
       expect(store.dispatch({ command: 'batch', params: { invocations } as unknown as Json }).ok).toBe(true)

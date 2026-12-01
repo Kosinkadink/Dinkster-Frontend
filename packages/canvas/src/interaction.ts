@@ -467,6 +467,35 @@ export interface LinkDropContext {
   readonly fixedMaterialize?: MaterializeStep
 }
 
+/** A blank-edge drop or placement belongs to the far side from its fixed end. */
+export function linkDropDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+  fixed: JsonObject | undefined,
+): NonNullable<LinkDropContext['destination']> {
+  const frames = scene.nodes.filter((node) => node.frame !== undefined &&
+    point.x >= node.x - PIN_HIT_RADIUS && point.x <= node.x + node.layout.width + PIN_HIT_RADIUS &&
+    point.y >= node.y + node.layout.headerHeight && point.y <= node.y + node.layout.height + PIN_HIT_RADIUS)
+    .sort((a, b) => b.frame!.depth - a.frame!.depth)
+  let frame = frames[0]
+  let fixedFrame = typeof fixed?.node === 'string'
+    ? scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId : undefined
+  let fromInside = false
+  while (fixedFrame !== undefined) {
+    if (fixedFrame === frame?.id) { fromInside = true; break }
+    fixedFrame = scene.nodes.find((node) => node.id === fixedFrame)?.source?.frameId
+  }
+  if (frame !== undefined && fromInside &&
+    Math.min(Math.abs(point.x - frame.x), Math.abs(point.x - frame.x - frame.layout.width),
+      Math.abs(point.y - frame.y - frame.layout.height)) <= PIN_HIT_RADIUS) {
+    const parent = frame.source?.frameId
+    frame = parent === undefined ? undefined : scene.nodes.find((node) => node.id === parent)
+  }
+  return frame?.frame === undefined
+    ? { graphId: scene.graphId }
+    : { graphId: frame.frame.graphId, frameId: frame.id }
+}
+
 /** Existing ordinary link double-clicked at a splice position. */
 export interface LinkDoubleClickContext {
   readonly linkId: string
@@ -4722,28 +4751,7 @@ export class InteractionController {
       const empty = hit.kind === 'empty' || frameSurface
       let destination: LinkDropContext['destination']
       if (empty && scene.nodes.some((node) => node.frame !== undefined)) {
-        const frames = scene.nodes.filter((node) => node.frame !== undefined &&
-          w.x >= node.x - PIN_HIT_RADIUS && w.x <= node.x + node.layout.width + PIN_HIT_RADIUS &&
-          w.y >= node.y + node.layout.headerHeight && w.y <= node.y + node.layout.height + PIN_HIT_RADIUS)
-          .sort((a, b) => b.frame!.depth - a.frame!.depth)
-        let frame = frames[0]
-        const fixed = g.seeking === 'in' ? fixedFrom : fixedInto
-        let fixedFrame = fixed !== undefined && 'node' in fixed && typeof fixed.node === 'string'
-          ? scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId : undefined
-        let fromInside = false
-        while (fixedFrame !== undefined) {
-          if (fixedFrame === frame?.id) { fromInside = true; break }
-          fixedFrame = scene.nodes.find((node) => node.id === fixedFrame)?.source?.frameId
-        }
-        if (frame !== undefined && fromInside &&
-          Math.min(Math.abs(w.x - frame.x), Math.abs(w.x - frame.x - frame.layout.width),
-            Math.abs(w.y - frame.y - frame.layout.height)) <= PIN_HIT_RADIUS) {
-          const parent = frame.source?.frameId
-          frame = parent === undefined ? undefined : scene.nodes.find((node) => node.id === parent)
-        }
-        destination = frame?.frame === undefined
-          ? { graphId: scene.graphId }
-          : { graphId: frame.frame.graphId, frameId: frame.id }
+        destination = linkDropDestination(scene, w, g.seeking === 'in' ? fixedFrom : fixedInto)
       }
       if (
         g.moved &&

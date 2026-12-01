@@ -24,6 +24,7 @@ import {
   hitTest,
   InteractionController,
   commandForScene,
+  linkDropDestination,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -7876,9 +7877,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
       const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
+      const drop = placement.anchor?.linkDrop
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
+        ...(drop === undefined ? {} : { linkDrop: { ...drop, destination: linkDropDestination(renderer.getScene(), pointer,
+          drop.seeking === 'in' ? drop.fixedFrom : drop.fixedInto) } }),
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
         worldX: topLeft.x,
