@@ -2136,19 +2136,22 @@ function compileImpl(
     const regionInput = regionInputs.get(input.runtimeId)?.get(input.inputId)
     if (regionInput !== undefined) return { value: regionInput, typeId }
     const bindSeed = (value: Json): Json => {
-      const region = regionOfPath(path)
+      const origin = flat.get(input.runtimeId)
+      const sourcePath = origin?.occ.instancePath ?? path
+      const sourceGraph = origin?.graphId ?? defId
+      const region = regionOfPath(sourcePath)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
       if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
         sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
-      const node = graphOf(defId)!.nodes[nodeId]!
-      const sourceId = occurrenceKey({ instancePath: path.slice(region.childPath.length), node: nodeId })
+      const node = origin?.node ?? graphOf(defId)!.nodes[nodeId]!
+      const sourceId = occurrenceKey({ instancePath: sourcePath.slice(region.childPath.length), node: node.id })
       const apiName = input.input.apiName ?? input.inputId
-      const ctx = occCtxByPath.get(pathKey(path))
+      const ctx = occCtxByPath.get(pathKey(sourcePath))
       const sourceElab = apiName.includes('.')
-        ? flat.get(input.runtimeId)?.elab ?? (ctx ? elabAt(ctx, node, resolveNode(defId, node)!) : elabOf(defId, node, resolveNode(defId, node)!))
+        ? origin?.elab ?? (ctx ? elabAt(ctx, node, resolveNode(sourceGraph, node)!) : elabOf(sourceGraph, node, resolveNode(sourceGraph, node)!))
         : undefined
       seedFields.set(key, {
         region,
