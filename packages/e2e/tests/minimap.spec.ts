@@ -416,8 +416,13 @@ test('the zoom menu is keyboard reachable, truthful, and preserves the document'
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(documentBefore)
 })
 
-test('corner menus dismiss on outside pointerdown and global Escape', async ({ page }) => {
+nativeTest('corner menus toggle on their button and dismiss on outside pointerdown and global Escape', async ({ page }) => {
   for (const trigger of [page.getByTestId('minimap-settings'), page.getByTestId('canvas-zoom-level')]) {
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
     await trigger.click()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     const backdrop = (await page.getByTestId('canvas-popover-backdrop').boundingBox())!

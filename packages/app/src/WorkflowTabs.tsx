@@ -266,7 +266,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
       {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
       <div class="visually-hidden" role="tablist" aria-label={props.label ?? message('shell.workflowTabs.openWorkflows')}
         aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(' ')} />
-      <div class="workflow-tablist" on:wheel={scrollTabRow}>
+      <div class="workflow-tablist" data-tooltip-session="workflow-tabs" data-tooltip-session-return on:wheel={scrollTabRow}>
         <For each={props.tabs}>{(tab, index) => (<>
           <Show when={props.dropIndex === index()}>
             <div class="tab-drop-slot" aria-hidden="true" />
