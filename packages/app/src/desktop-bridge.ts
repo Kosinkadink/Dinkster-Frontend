@@ -157,8 +157,7 @@ export async function nativeFileImportAvailable(backendUrl: string, progress = f
 }
 
 export function isNativeProjectBackend(baseUrl: string, projectId: string): boolean {
-  return desktopFileBridge() !== undefined &&
-    new URL(window.location.href).searchParams.get('dinksterProject') === projectId &&
+  return new URL(window.location.href).searchParams.get('dinksterProject') === projectId &&
     new URL(baseUrl || '/', window.location.href).origin === window.location.origin
 }
 
