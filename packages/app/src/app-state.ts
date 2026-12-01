@@ -3380,6 +3380,7 @@ export class AppState {
   private readonly workspaceAcknowledgedOperations = new Map<string, number>()
   private workspaceOperationSubmission: Promise<unknown> = Promise.resolve()
   private readonly workflowTitleAllocations = new Map<string, { readonly base: string; readonly unavailable: readonly string[] }>()
+  private initialWorkflowId: string | undefined
   private readonly documentPersistenceRevisions = new Map<string, number>()
   private readonly documentPersistenceDirty = new Set<string>()
   private readonly workspaceActorId = randomWorkspaceId('window')
@@ -3811,7 +3812,11 @@ export class AppState {
     if (tabs.length === 0) {
       if (local.protocol === 'dinkster') {
         const loaded = loadDocument(emptyWorkflowJson())
-        if (loaded.document) tabs.push(this.makeTab(loaded.document, 'Untitled'))
+        if (loaded.document) {
+          const tab = this.makeTab(loaded.document, 'Untitled')
+          this.initialWorkflowId = tab.id
+          tabs.push(tab)
+        }
       } else {
         for (const [title, json] of [
           ['Basic', seedBasic],
@@ -8822,6 +8827,10 @@ export class AppState {
 
   /** Reopen the active workflow without discarding unsaved work in other tabs. */
   async openLastProjectWorkflow(): Promise<void> {
+    const initial = this.tabs.get().find((tab) => tab.id === this.initialWorkflowId)
+    this.initialWorkflowId = undefined
+    // Only the constructor's new blank needs allocation; recovered documents keep their names.
+    if (initial && !this.isTabDirty(initial.id) && !this.libraryLinks.has(initial.id)) this.closeTab(initial.id)
     const selected = this.activeTab()
     let selectedId = selected?.id
     for (const cached of this.tabs.get()) {

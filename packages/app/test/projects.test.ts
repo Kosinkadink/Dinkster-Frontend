@@ -109,12 +109,17 @@ describe('opening a project editor', () => {
     let basicProject = 'p-film'
     let otherProject = 'p-film'
     let basicExists = true
+    let savedNames: string[] = []
     vi.stubGlobal('fetch', async (input: string) => {
       const url = new URL(String(input), 'http://test')
       if (url.pathname === '/api/principals') return Response.json([
         { principalId: person, kind: 'human', self: true, categories: {} },
       ])
-      if (url.pathname === '/api/library') return Response.json({ records: [] })
+      if (url.pathname === '/api/library') return Response.json({ records: savedNames.map((name, index) => ({
+        id: `saved-${index}`, scope: 'local', project: url.searchParams.get('project'), name,
+        digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+        labels: ['workflow'], created: 1, modified: 2, revision: 1,
+      })) })
       if (url.pathname.startsWith('/api/library/')) {
         const basic = url.pathname.endsWith('/basic')
         if (basic && !basicExists) return new Response('{}', { status: 404 })
@@ -140,6 +145,12 @@ describe('opening a project editor', () => {
       expect(editor.problems.get().filter((problem) => problem.severity === 'error')).toEqual([])
     }
     try {
+      blank(await open('alice', 'p-film'))
+      savedNames = ['Untitled', 'Untitled 3']
+      expect((await open('bob', 'p-gaps')).tabs.get().map((tab) => tab.title)).toEqual(['Untitled 2'])
+      savedNames.push('Untitled 2')
+      expect((await open('bob', 'p-gaps')).tabs.get().map((tab) => tab.title)).toEqual(['Untitled 2'])
+      savedNames = []
       blank(await open('alice', 'p-film'))
       await app!.openFromLibrary('basic', 'local')
       await app!.openFromLibrary('other', 'local')
