@@ -37,15 +37,17 @@ export interface BoardEntry {
 }
 
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
+export function cardInputAcceptsMedia(row: ParamRow, asset: BoardAsset): boolean {
+  if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
+  const accept = row.spec.options['accept']
+  return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
+    Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
+}
+
 function cardMediaInput(document: WorkflowDocument, asset: BoardAsset,
   resolve: (type: string) => NodeSchema | undefined,
 ) {
-  return buildParamRows(document, documentResolver(document, resolve)).find((row) => {
-    if (row.kind !== 'live' || row.linked || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
-    const accept = row.spec.options['accept']
-    return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
-      Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
-  })
+  return buildParamRows(document, documentResolver(document, resolve)).find((row) => cardInputAcceptsMedia(row, asset))
 }
 
 function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name: string,
@@ -437,7 +439,7 @@ export class BoardWorkspace {
         throw new Error('The selected result file is unavailable')
       const inputKey = exposedKey(input.entry)
       values = { [inputKey]: assetMultiSelect(input.item.spec.type) ? [asset] : asset }
-      continuedFrom = { itemId: origin.id, inputKey }
+      continuedFrom = [{ itemId: origin.id, inputKey }]
       x = origin.rect.x + origin.rect.width + 24
       y = origin.rect.y
       for (;;) {
@@ -460,6 +462,32 @@ export class BoardWorkspace {
     }] } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created[0]!
+  }
+
+  async wireResult(id: string, itemId: string, cardId: string, inputKey: string,
+    resolve: (type: string) => NodeSchema | undefined,
+    stillWanted: () => boolean = () => true,
+  ): Promise<void> {
+    const entry = this.mediaEntry(id)
+    const origin = entry.session.doc.items[itemId]
+    const card = entry.session.doc.items[cardId]
+    if (!origin || !('asset' in origin) || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint'))
+      throw new Error('The result or card is no longer on this Board')
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    const current = () => !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
+      entry.session.doc.items[itemId] === origin && entry.session.doc.items[cardId] === card &&
+      this.options.mediaConnection(entry.baseUrl) === connection
+    const asset = await this.resolveMediaAsset(id, itemId, current)
+    if (!asset || !current()) return
+    const document = await this.loadCard(id, cardId, resolve, current)
+    if (!current()) return
+    const row = buildParamRows(document, documentResolver(document, resolve)).find((row) => exposedKey(row.entry) === inputKey)
+    if (!row || row.kind !== 'live' || !cardInputAcceptsMedia(row, asset))
+      throw new Error('This field cannot take the selected result')
+    const result = entry.session.dispatch({ command: 'board.card.input', params: {
+      id: cardId, input: row.entry, value: assetMultiSelect(row.item.spec.type) ? [asset] : asset, resultItemId: itemId,
+    } })
+    if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
   }
 
   /** A private compile/control snapshot; neither source bytes nor editing tabs are changed. */
