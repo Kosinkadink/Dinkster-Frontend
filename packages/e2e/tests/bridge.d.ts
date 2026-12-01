@@ -278,9 +278,6 @@ interface DinksterTestBridge {
       | { ok: false; diagnostics: readonly unknown[] }
   } | undefined): void
   app: {
-    boards: {
-      entries: { get(): { session: { doc: import('@dinkster/core').BoardDocument; undo(): boolean } }[] }
-    }
     shell: {
       activityBarVisible: { set(visible: boolean): void }
     }
@@ -340,9 +337,14 @@ interface DinksterTestBridge {
       changed: { subscribe(listener: () => void): () => void }
     }
     commands: {
-      get(id: string): { id: string } | undefined
+      get(id: string): { id: string; run(): void | Promise<void> } | undefined
       register(command: { id: string; label: string; run(payload?: import('@dinkster/core').Json): void; enabled?: () => boolean }): () => void
     }
+    boards: {
+      entries: { get(): readonly { id: string; session: import('@dinkster/core').BoardSession }[] }
+      open(document: import('@dinkster/core').BoardDocument, title: string | undefined, baseUrl: string): { id: string }
+    }
+    pages: { open(id: string): void }
     searchRegistry: Pick<import('@dinkster/core').SearchRegistry, 'register'>
     menuRegistry: import('@dinkster/core').MenuRegistry
     flushPersistTabs(forceStage?: boolean): void

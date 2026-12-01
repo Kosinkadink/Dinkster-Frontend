@@ -600,6 +600,8 @@ export interface WidgetPaintArgs {
   readonly companionAlpha?: number
   /** What the host says this editor row reads, in place of the text its view derives from the value. */
   readonly editorSummary?: EditorSummary
+  /** The host already displays this field's name directly above the row. */
+  readonly labelHidden?: boolean
   /** Alpha for the subgraph mark (row.subgraphMark), which a driven row does not dim. */
   readonly markAlpha?: number
   /** Absolute content origin/size (inside node padding). */

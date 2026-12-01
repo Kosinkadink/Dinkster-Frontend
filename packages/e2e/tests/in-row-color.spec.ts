@@ -92,7 +92,7 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
   // A CSS name is stored as its code; one undo restores the color.
   await open(page, 'fill')
   // The saved color is listed beside the field only once the draft differs from it.
-  await expect(side(page)).not.toContainText('Saved')
+  await expect(page.locator('[data-color-link="saved"]')).toBeHidden()
   await page.keyboard.type('Tomato')
   await expect(side(page)).toContainText('Enter stores #ff6347')
   await expect(side(page)).toContainText(/Saved\s*#336699/)
@@ -101,7 +101,7 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
   await page.locator('[data-color-link="saved"] .dinkster-canvas-side-link').click()
   await expect(field(page)).toBeFocused()
   await expect(field(page)).toHaveValue('#336699')
-  await expect(side(page)).not.toContainText('Saved')
+  await expect(page.locator('[data-color-link="saved"]')).toBeHidden()
   expect(await revision(page)).toBe(kept)
   await page.keyboard.press('Control+a')
   await page.keyboard.type('Tomato')
@@ -154,15 +154,20 @@ test('picker and swatches change only the draft; Escape keeps the stored color, 
 test('the keyboard: Alt+Down walks the picker, Enter returns to the text, Tab stores and moves, Ctrl+Enter stores and runs', async ({ page }) => {
   await openPaint(page)
   await open(page, 'fill')
+  const defaultLink = side(page).locator('[data-color-link="default"] button')
+  const fixed = await defaultLink.boundingBox()
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-square')).toBeFocused()
   await expect(side(page)).toContainText('Arrows change the square.')
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('Shift+ArrowLeft')
   await expect(field(page)).not.toHaveValue('#336699')
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-hue')).toBeFocused()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-swatches')).toBeFocused()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   await expect(field(page)).toBeFocused()
@@ -227,6 +232,48 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'code')).toBe(0xab1203)
   await expect(editor(page)).toHaveCount(0)
+
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'tint')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!
+    renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
+  })
+  await open(page, 'tint')
+  await expect(side(page)).toHaveAttribute('data-place', 'above-field')
+  const defaultLink = side(page).locator('[data-color-link="default"] button')
+  const fixed = await defaultLink.boundingBox()
+  await field(page).fill('#12345678')
+  await expect(side(page).locator('[data-color-link="saved"]')).toBeVisible()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+  const savedLink = side(page).locator('[data-color-link="saved"] button')
+  const savedFixed = await savedLink.boundingBox()
+  const reading = side(page).locator('.dinkster-canvas-side-reading')
+  const opening = (await side(page).boundingBox())!
+  for (const control of ['square', 'hue', 'opacity', 'swatches']) {
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(page.getByTestId(`color-picker-${control}`)).toBeFocused()
+    await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+    await expect.poll(() => savedLink.boundingBox()).toEqual(savedFixed)
+    const expanded = (await side(page).boundingBox())!
+    expect(expanded.width).toBe(opening.width)
+    expect(expanded.y + expanded.height).toBe(opening.y + opening.height)
+    const help = (await side(page).locator('.dinkster-canvas-side-messages').boundingBox())!
+    expect(help.y + help.height).toBeLessThanOrEqual((await reading.boundingBox())!.y)
+  }
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toBeFocused()
+  await expect.poll(() => side(page).boundingBox()).toEqual(opening)
+  for (const key of ['default', 'saved']) {
+    const link = side(page).locator(`[data-color-link="${key}"] button`)
+    expect(await link.evaluate((button) => {
+      const code = button.querySelector('.dinkster-canvas-color-code')!.getBoundingClientRect()
+      const bounds = button.getBoundingClientRect()
+      return code.left >= bounds.left && code.right <= bounds.right && code.top >= bounds.top && code.bottom <= bounds.bottom
+    })).toBe(true)
+  }
+  await page.keyboard.press('Escape')
 })
 
 test('a wired color whose opacity the field drops: the row paints the color used, and a click explains it without opening a field', async ({ page }) => {

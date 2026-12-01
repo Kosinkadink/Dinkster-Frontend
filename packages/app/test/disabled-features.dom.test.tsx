@@ -45,6 +45,8 @@ it('retains the loaded Library page and selection when a dock resize is committe
   host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
   const library = () => document.querySelector('[data-testid="library-overlay"]')!
   await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(24))
+  // A backend refresh can retain the first page while paging is disabled.
+  await vi.waitFor(() => expect(library().querySelector<HTMLButtonElement>('[data-testid="collection-more"]')!.disabled).toBe(false))
   library().querySelector<HTMLButtonElement>('[data-testid="collection-more"]')!.click()
   await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25))
   library().querySelector<HTMLElement>('[data-entry="pack-25"]')!.click()

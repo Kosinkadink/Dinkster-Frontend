@@ -115,7 +115,7 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
       }
       return <>
         <ProductButton
-          variant="ghost"
+          variant={node().key === 'core.button' ? 'secondary' : 'ghost'}
           size="compact"
           class={`host-ui-action ${toneClass()}`}
           data-host-ui-key={node().key}

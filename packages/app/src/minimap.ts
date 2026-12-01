@@ -15,6 +15,7 @@
  */
 
 import {
+  BOARD_MINIMAP_ICONS,
   canvasPaintTokens,
   drawMinimapGraph,
   drawMinimapOverlay,
@@ -24,8 +25,9 @@ import {
   type MinimapInput,
   type MinimapTransform,
   type Scene,
+  type Viewport,
 } from '@dinkster/canvas'
-import type { NodeProgress } from '@dinkster/core'
+import type { BoardItem, NodeProgress } from '@dinkster/core'
 import type { SettingsRegistry } from './settings.js'
 
 const MINIMAP_W = canvasPaintTokens.minimap.fallbackWidth
@@ -87,6 +89,15 @@ export interface MinimapHandle {
   dispose(): void
 }
 
+/** Board items share the workflow overview's geometry and colors. */
+export function boardMinimapGraph(items: readonly BoardItem[]): Pick<MinimapInput, 'nodes'> {
+  return { nodes: items.map((item) => ({
+    ...item.rect,
+    titleLine: item.kind === 'workflow' || item.kind === 'blueprint',
+    ...(item.kind === 'section' ? { outlineOnly: true } : { icon: BOARD_MINIMAP_ICONS[item.kind] }),
+  })) }
+}
+
 export function setupMinimap(deps: {
   /** The minimap canvas element. */
   canvas: HTMLCanvasElement
@@ -99,12 +110,45 @@ export function setupMinimap(deps: {
 }): MinimapHandle {
   const { canvas, mainCanvas, renderer, settings } = deps
   let states: Readonly<Record<string, NodeProgress>> = {}
+  const handle = setupMinimapSurface({
+    canvas,
+    scene: () => renderer.getScene(),
+    graph: (sc) => minimapSceneInput(sc, settings, states),
+    viewport: () => ({ ...renderer.getViewport(), canvasWidth: mainCanvas.clientWidth, canvasHeight: mainCanvas.clientHeight }),
+    setViewport: (viewport) => renderer.setViewport(viewport),
+    tokens: () => renderer.getTokens(),
+    overlay: () => ({
+      remoteViewports: renderer.getPresence().flatMap((actor) =>
+        actor.view === undefined ? [] : [{ ...actor.view, color: actor.color }]),
+      markers: deps.markers(),
+    }),
+  })
+  const unsubscribe = renderer.onViewportChange(handle.refreshViewport)
+  return {
+    paint: handle.paint,
+    setStates(next) { states = next; handle.invalidate() },
+    dispose() { unsubscribe(); handle.dispose() },
+  }
+}
+
+/** Shared drawing, backing store and navigation for workflow and Board overviews. */
+export function setupMinimapSurface<Scene>(deps: {
+  canvas: HTMLCanvasElement
+  scene: () => Scene
+  graph: (scene: Scene) => Pick<MinimapInput, 'nodes' | 'groups' | 'nodeColors' | 'renderErrorState' | 'visibility' | 'links' | 'linkColors' | 'reroutes'>
+  viewport: () => NonNullable<MinimapInput['viewport']>
+  setViewport: (viewport: Viewport) => void
+  tokens: () => MinimapInput['tokens']
+  overlay?: () => Pick<MinimapInput, 'remoteViewports' | 'markers'>
+}) {
+  const { canvas } = deps
   let tf: MinimapTransform | undefined
   const graphCanvas = typeof OffscreenCanvas === 'undefined'
     ? canvas.ownerDocument.createElement('canvas')
     : new OffscreenCanvas(1, 1)
   let graphDirty = true
-  let graphScene: ReturnType<CanvasRenderer['getScene']> | undefined
+  let graphScene: Scene | undefined
+  let graphEmpty = true
 
   let hovered = false
   function paint(graphChanged = true): void {
@@ -123,21 +167,19 @@ export function setupMinimap(deps: {
       graphCanvas.height = backingHeight
       graphDirty = true
     }
-    const sc = renderer.getScene()
-    if (graphDirty || graphScene !== sc || sc.nodes.length + sc.groups.length === 0) {
+    const sc = deps.scene()
+    if (graphDirty || graphScene !== sc || graphEmpty) {
+      const graph = deps.graph(sc)
+      graphEmpty = graph.nodes.length + (graph.groups?.length ?? 0) === 0
       const graphContext = graphCanvas.getContext('2d')!
       graphContext.save()
       graphContext.scale(dpr, dpr)
       tf = drawMinimapGraph(graphContext, {
         width,
         height,
-        ...minimapSceneInput(sc, settings, states),
-        viewport: {
-          ...renderer.getViewport(),
-          canvasWidth: mainCanvas.clientWidth,
-          canvasHeight: mainCanvas.clientHeight,
-        },
-        tokens: renderer.getTokens(),
+        ...graph,
+        viewport: deps.viewport(),
+        tokens: deps.tokens(),
       })
       graphContext.restore()
       graphScene = sc
@@ -150,16 +192,10 @@ export function setupMinimap(deps: {
     if (tf) drawMinimapOverlay(ctx, tf, {
       width,
       height,
-      viewport: {
-        ...renderer.getViewport(),
-        canvasWidth: mainCanvas.clientWidth,
-        canvasHeight: mainCanvas.clientHeight,
-      },
-      remoteViewports: renderer.getPresence().flatMap((actor) =>
-        actor.view === undefined ? [] : [{ ...actor.view, color: actor.color }]),
-      markers: deps.markers(),
+      viewport: deps.viewport(),
+      ...deps.overlay?.(),
       hovered,
-      tokens: renderer.getTokens(),
+      tokens: deps.tokens(),
     })
     ctx.restore()
   }
@@ -171,7 +207,6 @@ export function setupMinimap(deps: {
   }
   const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : undefined
   resizeObserver?.observe(canvas)
-  const unsubscribeViewport = renderer.onViewportChange(schedule)
 
   const localPoint = (e: Pick<MouseEvent, 'clientX' | 'clientY'>): { x: number; y: number } => {
     const rect = canvas.getBoundingClientRect()
@@ -186,10 +221,10 @@ export function setupMinimap(deps: {
     if (!tf) return
     const point = localPoint(e)
     const w = minimapToWorld(tf, point.x, point.y)
-    const vp = renderer.getViewport()
-    renderer.setViewport({
-      x: mainCanvas.clientWidth / 2 - w.x * vp.scale,
-      y: mainCanvas.clientHeight / 2 - w.y * vp.scale,
+    const vp = deps.viewport()
+    deps.setViewport({
+      x: vp.canvasWidth / 2 - w.x * vp.scale,
+      y: vp.canvasHeight / 2 - w.y * vp.scale,
       scale: vp.scale,
     })
   }
@@ -221,13 +256,14 @@ export function setupMinimap(deps: {
     e.stopPropagation()
     if (!tf) return
     const point = localPoint(e)
-    renderer.setViewport(minimapWheelViewport(
+    const vp = deps.viewport()
+    deps.setViewport(minimapWheelViewport(
       tf,
       point.x,
       point.y,
-      renderer.getViewport(),
-      mainCanvas.clientWidth,
-      mainCanvas.clientHeight,
+      vp,
+      vp.canvasWidth,
+      vp.canvasHeight,
       e.deltaY,
     ))
   }
@@ -243,14 +279,11 @@ export function setupMinimap(deps: {
 
   return {
     paint,
-    setStates(next) {
-      states = next
-      graphDirty = true
-    },
+    refreshViewport: schedule,
+    invalidate() { graphDirty = true },
     dispose() {
       if (frame) cancelAnimationFrame(frame)
       resizeObserver?.disconnect()
-      unsubscribeViewport()
       canvas.removeEventListener('pointerenter', onPointerEnter)
       canvas.removeEventListener('pointerleave', onPointerLeave)
       canvas.removeEventListener('pointerdown', onPointerDown)

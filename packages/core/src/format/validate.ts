@@ -153,7 +153,7 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (binding['viaReroute'] !== undefined) {
     c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
-    if (kind !== 'port') c.fail(`${path}.viaReroute`, "requires kind 'port'")
+    if (kind !== 'port' && kind !== 'widgetTap') c.fail(`${path}.viaReroute`, "requires kind 'port' or 'widgetTap'")
   }
   if (kind === 'widgetTap') {
     c.str(binding['node'], `${path}.node`, { nonEmpty: true })
@@ -182,9 +182,6 @@ function checkBoundaryItem(c: ShapeChecker, v: unknown, path: string, side: 'inp
   }
   if (primaryBinding?.['kind'] === 'widgetTap' && side === 'inputs') {
     c.fail(`${path}.binds.kind`, "kind 'widgetTap' is output-side only")
-  }
-  if (primaryBinding?.['viaReroute'] !== undefined) {
-    if (side !== 'inputs') c.fail(`${path}.binds.viaReroute`, 'junction attachments are input-side only')
   }
   // Fan-out (alsoBinds): input-side only, entries match the primary binding
   // kind, are non-empty when present (canonical form omits an empty list),

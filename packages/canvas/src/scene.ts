@@ -471,6 +471,8 @@ export interface SceneLink {
    * commands, never link commands, so these are not link hit targets.
    */
   readonly boundary?: true
+  /** Authored attachment, retained when its visible anchor is a junction. */
+  readonly boundaryBinding?: BoundaryItem['binds']
   /** Concrete target input -> Inputs panel row for this construct binding. */
   readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
@@ -680,6 +682,8 @@ export interface BuildSceneInput {
    * may still have one: it is marked `schemaPending`, not missing.
    */
   readonly schemasPending?: boolean
+  /** Presentation-only names for declarations the host cannot read. */
+  readonly missingNodeTitles?: ReadonlyMap<string, string>
   readonly renderVirtualNode?: (node: NodeData) => VirtualNodeRenderModel | undefined
   readonly tokens: DesignTokens
   readonly measure: TextMeasurer
@@ -1240,7 +1244,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         })
       : missingLayout(
-          node,
+          node.title !== undefined || !input.missingNodeTitles?.has(node.type) ? node : { ...node, title: input.missingNodeTitles.get(node.type)! },
           input.tokens,
           measure,
           missingConnections(def, node.id),
@@ -2208,7 +2212,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
       if (binds.kind === 'unbound') return undefined
       if (binds.viaReroute !== undefined) {
-        const reroute = direction === 'in' ? rerouteById.get(binds.viaReroute) : undefined
+        const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
       const node = byId.get(binds.node)
@@ -2333,6 +2337,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(type === undefined ? {} : { fromType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
+            boundaryBinding: b,
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),

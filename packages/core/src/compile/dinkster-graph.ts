@@ -50,6 +50,7 @@ import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
 
 /** Reserved body pseudo-node: body links read region ports through it. */
 export const DINKSTER_REGION_PSEUDO_NODE = '$region'
+export const DINKSTER_SEEDS_PSEUDO_NODE = '$seeds'
 
 /** Characters banned in document node ids at every nesting level (95106fd). */
 export const DINKSTER_NODE_ID_FORBIDDEN = /[/[\]]/
@@ -121,6 +122,7 @@ export const DINKSTER_GRAPH_FEATURE_DECIMAL_INT = 'decimalInt'
 
 /** The /api/nodes graph feature advertising first-class region execution. */
 export const DINKSTER_GRAPH_FEATURE_REGIONS = 'regions'
+export const DINKSTER_GRAPH_FEATURE_SEED_FIELDS = 'seedFields'
 
 /** Build the canonical typed-literal marker (the ONE constructor). */
 export const typedLiteralWire = (type: string, value: Json): DinksterTypedLiteralWire =>
@@ -202,6 +204,13 @@ export type DinksterGraphEntryWire = DinksterNodeEntryWire | DinksterRegionEntry
 
 export interface DinksterGraphWire {
   readonly nodes: Readonly<Record<string, DinksterGraphEntryWire>>
+  readonly seedFields?: Readonly<Record<string, {
+    readonly node: string
+    readonly nodeType: string
+    readonly input: string
+    readonly value: Json
+    readonly context?: Readonly<Record<string, DinksterNodeEntryWire>>
+  }>>
 }
 
 export const isDinksterRegionEntry = (e: DinksterGraphEntryWire): e is DinksterRegionEntryWire =>
@@ -497,9 +506,9 @@ function validateScope(
         diag('error', 'compile', 'dinksterGraph.invalidNodeId', `node id '${id}' at '${path}' is empty or contains a banned character ('/', '[' or ']')`, anchorData(context, path)),
       )
     }
-    if (id === DINKSTER_REGION_PSEUDO_NODE) {
+    if (id === DINKSTER_REGION_PSEUDO_NODE || id === DINKSTER_SEEDS_PSEUDO_NODE) {
       out.push(
-        diag('error', 'compile', 'dinksterGraph.reservedNodeId', `'${DINKSTER_REGION_PSEUDO_NODE}' is reserved for region port reads and cannot name a node ('${path}')`, anchorData(context, path)),
+        diag('error', 'compile', 'dinksterGraph.reservedNodeId', `'${id}' is reserved for engine-owned references and cannot name a node ('${path}')`, anchorData(context, path)),
       )
     }
     const entry = graph.nodes[id]!
@@ -513,6 +522,10 @@ function validateScope(
 
     const inputs = isDinksterRegionEntry(entry) ? entry.region.inputs : entry.inputs
     for (const [inputId, value] of Object.entries(inputs)) {
+      const link = asDinksterLink(value)
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE && graph.seedFields?.[link.output] === undefined) {
+        out.push(diag('error', 'compile', 'dinksterGraph.danglingSeedField', `${path}.${inputId}: seed field '${link.output}' does not exist in this body`, anchorData(context, path, inputId)))
+      }
       const expected = nodeContext?.inputTypes[inputId]
       if (expected === undefined || asDinksterLink(value) !== undefined || isAbsentInputWire(value as Json) ||
           parseTypedLiteralWire(value as Json) !== undefined || parseDecimalIntegerWire(value as Json) !== undefined) continue
@@ -647,8 +660,9 @@ function validateRegion(
   // Outputs: existence in the body, mode/type validity, and state chaining.
   const bodyNodes = region.body.nodes
   const requireBodySource = (source: { node: string; output: string }, what: string, inputId?: string): void => {
+    if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return
     if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
-      if (!ports.has(source.output)) {
+      if (source.output !== 'index' && !ports.has(source.output)) {
         out.push(
           diag('error', 'compile', 'dinksterGraph.danglingOutput', `region '${path}': ${what} references region port '${source.output}', which does not exist`, anchorData(context, path, inputId, 'output')),
         )
@@ -727,7 +741,9 @@ function bodyOutputType(
   path: string,
   context: DinksterGraphValidationContext | undefined,
 ): TypeExpr | undefined {
+  if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return { kind: 'concrete', name: 'INT' }
   if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
+    if (source.output === 'index') return { kind: 'concrete', name: 'INT' }
     const port = region.ports[source.output]
     if (port === undefined) return undefined
     try {

@@ -6,6 +6,7 @@ import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes, parseDinksterSchema }
 import { inputsOf } from '../src/schema/model.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
+import utilitySeed from '../fixtures/utility-seed-declaration.json'
 
 const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
 const SELECTION_DEFAULTS: Record<string, string> = {
@@ -13,6 +14,22 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('loads the utility Seed declaration and preserves its engine-owned seed and integer limits', () => {
+    // Emitted by engine 972bfe9e02dfc808d9f0f6eb42c81eb825079576 from
+    // dinkster-nodes e3a642db43254abfaec4ea34e1d27561f1a39889, utilities 0.0.18.
+    const result = parseDinksterSchema(utilitySeed.nodeType, utilitySeed)
+    expect(result.diagnostics).toEqual([])
+    const input = inputsOf(result.schema!)[0]!
+    expect(input).toMatchObject({ id: 'seed', seed: true, type: { kind: 'concrete', name: 'INT' },
+      widget: { widgetType: 'INT', options: { min: 0, max: '9223372036854775807' }, controllerInitial: 'fixed' } })
+    const resolve = (type: string) => type === utilitySeed.nodeType ? result.schema : undefined
+    const imported = importLitegraph({ nodes: [{ id: 1, type: utilitySeed.nodeType, widgets_values: [73] }], links: [] }, resolve)
+    const compiled = compile({ document: imported.document!, revision: 0, resolve, scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] },
+      connection: asConnectionId('utility-seed'), schemaHash: 'utility-seed' })
+    expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) throw new Error('utility Seed did not compile')
+    expect(compiled.artifact.prompt.n1!.inputs).toEqual({ seed: 73 })
+  })
 
   it('keeps presentation aliases out of ordinary formulas, including derived reads', () => {
     const decode = (output: Record<string, unknown>, extra: Record<string, unknown> = {}) => parseDinksterSchema('Preview', {

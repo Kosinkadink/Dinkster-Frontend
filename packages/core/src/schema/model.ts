@@ -604,8 +604,6 @@ export interface InputSpec extends PortSpecBase {
   readonly kind: 'input'
   readonly type: TypeExpr
   readonly optional: boolean
-  /** A stored whole-number seed is derived per round inside a repeating frame. */
-  readonly seed?: true
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
   /** Declared record behind a promoted field selector, independent of its saved choice. */
@@ -617,6 +615,8 @@ export interface InputSpec extends PortSpecBase {
   readonly acceptsStream?: true
   /** Consume a whole list of the declared type without element mapping or wrapping. */
   readonly acceptsList?: true
+  /** The engine derives one value from this seed for each enclosing round. */
+  readonly seed?: true
   /** Widget backing; when present the input has a value unless connected. */
   readonly widget?: WidgetSpec
   /** A field shown as a pin until the user converts it (declared `pin_first`). */

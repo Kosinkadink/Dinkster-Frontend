@@ -33,6 +33,7 @@ import {
   type RerouteId,
   type NodeId,
   type PortId,
+  type WidgetTapRef,
 } from './ids.js'
 import { inputsOf, outputsOf, type NodeSchema, type TypeExpr } from './schema/model.js'
 
@@ -52,6 +53,21 @@ export interface RerouteIndex {
   readonly successorsOf: ReadonlyMap<string, readonly LinkData[]>
   readonly inputDriverOf: ReadonlyMap<string, LinkData>
   readonly netSourceOf: ReadonlyMap<string, PortRef>
+}
+
+/** The endpoint feeding a junction chain, retaining a field-value source as authored. */
+export function rerouteOutputSource(def: GraphDef, reroute: string): PortRef | WidgetTapRef | undefined {
+  const index = buildRerouteIndex(def)
+  const visited = new Set<string>()
+  let id = reroute
+  while (def.reroutes[id] !== undefined && !visited.has(id)) {
+    visited.add(id)
+    const from = index.driverOf.get(id)?.from
+    if (from === undefined) return undefined
+    if (!isRerouteRef(from)) return from
+    id = from.reroute
+  }
+  return undefined
 }
 
 /** Downstream input ports of a boundary-fed junction, in authored link order. */

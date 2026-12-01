@@ -43,6 +43,7 @@ import {
   type PlacementGhost,
   type LinkDoubleClickContext,
   type LinkDropContext,
+  type WireDropPin,
   type CompanionDisplay,
   type CompanionMap,
   type EditorSummaryMap,
@@ -78,7 +79,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -1437,6 +1438,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly y: number
     readonly maxHeight: number
     readonly contentMaxHeight: number
+    readonly input?: WireDropPin
   }>()
   const [fileDropSurface, setFileDropSurface] = createSolidSignal<CanvasFileDropSurface>()
   let gestureRefusalId = 0
@@ -1479,9 +1481,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
 
-  const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const showGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     const diagnostic = diagnostics[0]
-    if (diagnostic?.code !== 'Frozen') {
+    if (diagnostic === undefined) return
+    if (diagnostic.code !== 'Frozen' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
@@ -1501,6 +1504,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       y,
       maxHeight: Math.max(0, window.innerHeight - y - 12),
       contentMaxHeight: Math.max(0, window.innerHeight - y - 34),
+      ...(input === undefined ? {} : { input }),
     })
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
     gestureRefusalTimer = setTimeout(() => setGestureRefusal(undefined), 4_000)
@@ -3828,6 +3832,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
       },
+      onLinkDropRefused: (code, pin) => {
+        if (refuseFrozenEdit()) return
+        const rect = canvasEl.getBoundingClientRect()
+        const viewport = editorViewport()
+        showGestureRefusal([diag('warning', 'command', code, message('canvas.wire.rerouteUnfed'))], {
+          x: rect.left + viewport.x + pin.x * viewport.scale,
+          y: rect.top + viewport.y + pin.y * viewport.scale,
+          nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
+          nodeBottom: rect.top + viewport.y + pin.nodeBottom * viewport.scale,
+        })
+      },
       resolveWidgetDefault: effectiveWidgetDefault,
       onBoundaryExposureRefused: (_code, source, side) => {
         const tab = activeTab()
@@ -5443,6 +5458,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           resolve,
           schemasPending: reg === undefined,
+          ...(shown?.unreadableNodes === undefined ? {} : {
+            missingNodeTitles: new Map([...shown.unreadableNodes].map(([type, node]) => [type, node.displayName ?? message('executionLog.field.node')])),
+          }),
           // A hidden row shows while its stored value has a problem, as Problems lists it.
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey) &&
             storedValueProblems(valueRegistry, graphId, row, value).some((d) => d.severity !== 'info'),
@@ -5935,7 +5953,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation')),
+          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.code === 'schema.unreadableNode')),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -6858,11 +6876,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         storedValue !== undefined && storedValue !== null &&
         (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
         !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
+      const unknown = companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+      const unbounded = row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType)
       const arriving = !driven ? undefined
-        : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+        : unknown
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })} />
-            <CanvasSidePart result={message('fieldSide.fieldStored', { value: stored })} /></>
+          : <><p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) }))}</p>
+            <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.fieldStored', { value: stored }))}</p></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
@@ -6885,6 +6905,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
+        sideFullWidth: driven && unknown && unbounded,
+        unboundedValue: unbounded,
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),
       }
     }
@@ -8329,12 +8351,53 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
             data-frozen={refusal.diagnostic.code === 'Frozen' ? '' : undefined}
+            data-wire={refusal.input === undefined ? undefined : ''}
             role={refusal.diagnostic.code === 'Frozen' ? 'status' : 'alert'}
             aria-description={refusal.diagnostic.accessibleDescription}
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
+            ref={(element) => {
+              if (refusal.input === undefined) return
+              const input = refusal.input
+              const place = (): void => {
+                const canvas = canvasEl.getBoundingClientRect()
+                element.style.width = ''
+                element.style.maxWidth = `${Math.max(0, Math.min(340, canvas.width - 24))}px`
+                const text = element.querySelector('span')!
+                const range = document.createRange()
+                range.selectNodeContents(text)
+                const longestLine = Math.max(...[...range.getClientRects()].map((line) => line.width))
+                const textStyle = getComputedStyle(text)
+                const unusedWidth = text.clientWidth - parseFloat(textStyle.paddingLeft) - parseFloat(textStyle.paddingRight) - Math.ceil(longestLine)
+                // Balanced lines do not shrink their container's intrinsic width.
+                element.style.width = `${element.getBoundingClientRect().width - Math.max(0, unusedWidth)}px`
+                const size = element.getBoundingClientRect()
+                const placement = placeFloatingSurface({
+                  surface: size,
+                  anchor: { left: input.x, right: input.x, top: input.nodeTop, bottom: input.nodeBottom },
+                  bounds: canvas, direction: 'block', margin: 12, gap: 6,
+                })
+                const controls = [...(canvasEl.closest('.canvas-stage')?.querySelectorAll<HTMLElement>(
+                  '.canvas-stage-toolbar > *, .minimap:not(.hidden), .canvas-corner-bar',
+                ) ?? [])].map((control) => control.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0 &&
+                  placement.left < box.right && placement.left + placement.width > box.left)
+                let top = placement.top
+                for (const box of controls.sort((a, b) => b.top - a.top)) {
+                  if (top < box.bottom && top + size.height > box.top) top = Math.min(input.nodeTop, box.top) - size.height - 6
+                }
+                element.style.left = `${placement.left}px`
+                element.style.top = `${Math.max(canvas.top + 12, top)}px`
+                element.style.width = `${placement.width}px`
+                element.style.maxHeight = `${placement.maxHeight}px`
+              }
+              queueMicrotask(place)
+              window.addEventListener('resize', place)
+              onCleanup(() => window.removeEventListener('resize', place))
+            }}
           >
             <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
+                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+              </Show>
             </span>
             <ProductButton variant="ghost" size="compact"
               type="button"
