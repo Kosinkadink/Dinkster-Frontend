@@ -1,4 +1,5 @@
 import { allRowsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type TypeExpr } from './model.js'
+import { tPlural } from '../i18n/index.js'
 
 /** Presentation names never participate in type identity or compatibility. */
 export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freeze(
@@ -47,7 +48,7 @@ export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plura
   }
   if (type.kind === 'record_field') return 'a record field'
   if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form, names)
-  if (type.kind === 'tuple') return `${form === 'plural' ? 'groups' : form === 'name' ? 'group' : 'a group'} of ${type.elements.length} values`
+  if (type.kind === 'tuple') return tPlural(`typeProblem.group.${form === 'plural' ? 'plural' : form === 'name' ? 'name' : 'value'}`, type.elements.length)
   if (type.kind === 'asset') {
     const element = typeProblemWords(type.element, form === 'plural' ? 'plural' : 'name', names)
     return `${form === 'plural' || form === 'name' || element === 'latent data' || element === 'text' ? 'stored' : 'a stored'} ${element}`
