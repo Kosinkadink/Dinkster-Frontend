@@ -18,7 +18,7 @@ export function UploadDestination(props: {
   readonly picker?: {
     readonly expanded: boolean
     readonly onToggle: () => void
-    readonly footer: (summary: JSX.Element, validFolder: () => boolean) => JSX.Element
+    readonly footer: (summary: () => JSX.Element, validFolder: () => boolean, available: () => boolean) => JSX.Element
   }
 }) {
   const message = useAppMessage()
@@ -30,6 +30,8 @@ export function UploadDestination(props: {
   const load = async (): Promise<void> => {
     const request = ++generation
     setError(undefined)
+    setSettings(undefined)
+    setLocations(undefined)
     try {
       const [next, paths] = await Promise.all([props.connection.fetchMountSettings(), props.connection.fetchMountLocations()])
       if (request !== generation) return
@@ -56,6 +58,7 @@ export function UploadDestination(props: {
     return folder !== '' && (folder.includes('\\') || folder.split('/').some((part) => part === '' || part === '.' || part === '..'))
       ? message('uploadDestination.folderError') : undefined
   }
+  const available = () => !error() && settings() !== undefined && locations() !== undefined
   return <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
@@ -85,7 +88,7 @@ export function UploadDestination(props: {
   </section>}>{(picker) => <>
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
-    <Show when={picker.expanded}>
+    <Show when={available() && picker.expanded}>
       <div class="asset-destination-settings" data-testid="upload-destination">
         <ProductPanel fill="quiet">
           <SharedField label={message('uploadDestination.mountLabel')} layout="inline">{(attributes) => <ProductSelect id={attributes.id}
@@ -103,11 +106,11 @@ export function UploadDestination(props: {
         </ProductPanel>
       </div>
     </Show>
-    {picker.footer(<span class="asset-destination-summary" data-testid="upload-destination-summary">
-      <Show when={selected()} fallback={<span>{error()?.message || message('uploadDestination.defaultUnavailable')}</span>}>{(mount) =>
+    {picker.footer(() => <span class="asset-destination-summary" data-testid="upload-destination-summary">
+      <Show when={selected()} fallback={<span>{message('uploadDestination.defaultUnavailable')}</span>}>{(mount) =>
         <span>{message('uploadDestination.copiedTo', { path: `${mount().id}/${props.value.folder ? `${props.value.folder}/` : ''}` })}</span>}
       </Show>{' '}
       <ProductTextButton label={message('uploadDestination.change')} aria-expanded={picker.expanded} disabled={props.disabled === true} onClick={picker.onToggle} />
-    </span>, () => folderError() === undefined)}
+    </span>, () => folderError() === undefined, available)}
   </>}</Show>
 }

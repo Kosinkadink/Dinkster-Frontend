@@ -92,7 +92,7 @@ const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState
 })
 
 describe('combo search', () => {
-  it.each([{ choices: [] }, { choices: [false, 0, 'duplicate', 'duplicate', ...Array.from({ length: 152 }, (_, index) => `entry${index}`)] }])('edits and reopens authored menus without changing selected values', async ({ choices }) => {
+  it('edits ordered text choices as one undo without changing the saved value, and discards cancelled drafts', async () => {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'authored-menu', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Menu', nodes: { n0: { id: 'n0', type: 'Menu', values: { choice: 'outside', index: 7 },
         dynamic: { extra: { members: ['option9'] } },
@@ -110,39 +110,47 @@ describe('combo search', () => {
         target: { kind: 'input', nodeId: 'n0', valueKey: 'choice', optionsTarget: { construct: 'choice' } },
       }, { dispatchEditTo: (_tab, command) => { const outcome = store.dispatch(command); expect(outcome.ok).toBe(true); return outcome } })
     }
-    for (const dismissal of ['cancel', 'outside']) {
-      const draft = open()
+    const edit = async (mounted: ReturnType<typeof mountEditor>) => {
       await flushMicrotasks()
+      ;[...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Edit options')!.click()
+      await flushMicrotasks()
+    }
+    const fields = (mounted: ReturnType<typeof mountEditor>) => [...mounted.root.querySelectorAll<HTMLInputElement>('.dinkster-text-list-row input')]
+    const change = (input: HTMLInputElement, value: string) => {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }
+    for (const dismissal of ['cancel', 'outside', 'escape']) {
+      const draft = open()
+      await edit(draft)
       const before = structuredClone(store.doc)
-      const menu = draft.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!
-      menu.value = '["unapplied", false]'
-      menu.dispatchEvent(new InputEvent('input', { bubbles: true }))
-      const selected = draft.root.querySelector<HTMLInputElement>('[data-testid="combo-selected-draft"]')!
-      selected.value = '0'
-      selected.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      change(fields(draft)[0]!, 'Unapplied')
       if (dismissal === 'cancel') draft.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-cancel"]')!.click()
+      else if (dismissal === 'escape') fields(draft)[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       else draft.clickAway()
-      expect(draft.root.querySelector('[data-testid="combo-dropdown"]')).toBeNull()
+      await flushMicrotasks()
+      expect(optionLabels(draft.root)).toEqual(['schema'])
       expect(store.doc).toEqual(before)
       draft.unmount()
     }
     const mounted = open()
-    await flushMicrotasks()
-    const control = mounted.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!
-    expect(control).not.toBeNull()
-    expect(control.getAttribute('spellcheck')).toBe('false')
-    for (const invalid of ['[null]', '[{}]', '[[1]]', '[1e999]', 'true', '[']) {
-      control.value = invalid
-      control.dispatchEvent(new InputEvent('input', { bubbles: true }))
-      const apply = mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!
-      expect(apply.disabled).toBe(true)
-      apply.click()
-      expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice).toBeUndefined()
+    await edit(mounted)
+    change(fields(mounted)[0]!, 'Landscape')
+    for (const value of ['Portrait', 'Landscape', '', '8']) {
+      const last = fields(mounted).at(-1)!
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await flushMicrotasks()
+      expect(document.activeElement).toBe(fields(mounted).at(-1))
+      change(fields(mounted).at(-1)!, value)
     }
-    control.value = JSON.stringify(choices)
-    control.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    const handle = mounted.root.querySelector<HTMLButtonElement>('[aria-label="Move Portrait"]')!
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    expect(fields(mounted).map((field) => field.value)).toEqual(['Portrait', 'Landscape', 'Landscape', '', '8'])
+    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.disabled).toBe(false)
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.click()
-    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(choices)
+    await flushMicrotasks()
+    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(['Portrait', 'Landscape', '8'])
+    expect(optionLabels(mounted.root)).toEqual(['Portrait', 'Landscape', '8'])
     expect(store.doc.graphs.g0!.nodes.n0!.values).toEqual({ choice: 'outside', index: 7 })
     expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.extra?.members).toEqual(['option9'])
     expect(store.undo()).toBe(true)
@@ -150,14 +158,14 @@ describe('combo search', () => {
     expect(store.redo()).toBe(true)
     mounted.unmount()
     const reopened = open()
+    await edit(reopened)
+    expect(fields(reopened).map((field) => field.value)).toEqual(['Portrait', 'Landscape', '8'])
+    for (const button of [...reopened.root.querySelectorAll<HTMLButtonElement>('[aria-label^="Remove "]')]) button.click()
+    expect(reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.disabled).toBe(false)
+    reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-menu-apply"]')!.click()
     await flushMicrotasks()
-    expect(JSON.parse(reopened.root.querySelector<HTMLTextAreaElement>('[data-testid="combo-menu-draft"]')!.value)).toEqual(choices)
-    const selected = reopened.root.querySelector<HTMLInputElement>('[data-testid="combo-selected-draft"]')!
-    selected.value = 'false'
-    selected.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    reopened.root.querySelector<HTMLButtonElement>('[data-testid="combo-selected-apply"]')!.click()
-    expect(store.doc.graphs.g0!.nodes.n0!.values.choice).toBe(false)
-    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual(choices)
+    expect(store.doc.graphs.g0!.nodes.n0!.dynamic?.choice?.options).toEqual([])
+    expect(store.doc.graphs.g0!.nodes.n0!.values.choice).toBe('outside')
     reopened.unmount()
   })
 

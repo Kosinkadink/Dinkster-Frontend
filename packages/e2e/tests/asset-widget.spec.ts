@@ -39,7 +39,11 @@ async function openAsset(page: Page): Promise<void> {
   await page.getByTestId('graph-canvas').focus()
   const point = await widgetRowPoint(page)
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 async function targetNativeBackend(page: Page): Promise<void> {
@@ -103,12 +107,9 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
   const railToggle = page.getByTestId('rail-toggle')
   if (await railToggle.getAttribute('aria-pressed') === 'true') await railToggle.click()
   await openAsset(page)
-  const dialog = page.getByRole('dialog', { name: 'Edit image asset' })
+  const dialog = page.getByRole('dialog', { name: 'Choose image', exact: true })
   const editor = page.getByTestId('asset-editor')
   await expect(dialog).toBeVisible()
-  await expect(dialog).toHaveAttribute('aria-describedby', 'widget-editor-description')
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('Single asset')
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('image/png')
   await expect(editor.getByTestId('widget-editor-resize-handle')).toHaveCount(0)
 
   await expect.poll(() => page.evaluate(() => {
@@ -143,14 +144,16 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
   await scroll.hover({ position: { x: 5, y: 5 } })
   await page.mouse.wheel(0, 2400)
   await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  const subfolder = editor.getByRole('textbox', { name: 'Subfolder (relative, optional)', exact: true })
+  await editor.getByRole('button', { name: 'Change', exact: true }).click()
+  const subfolder = editor.getByRole('textbox', { name: 'Folder', exact: true })
   await subfolder.scrollIntoViewIfNeeded()
   await expect(subfolder).toBeInViewport({ ratio: 1 })
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).scrollIntoViewIfNeeded()
   await expect(editor.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(editor.getByTestId('asset-apply')).toBeInViewport({ ratio: 1 })
 
   // A real touch-capable Playwright context reaches the ordinary close control.
-  const close = page.getByRole('button', { name: 'Close image asset editor' })
+  const close = page.getByRole('button', { name: 'Close Choose image', exact: true })
   const closeBounds = await close.boundingBox()
   await page.touchscreen.tap(
     closeBounds!.x + closeBounds!.width / 2,
