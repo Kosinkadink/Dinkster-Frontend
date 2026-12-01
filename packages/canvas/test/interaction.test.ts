@@ -992,6 +992,67 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(routed.doc.graphs.body).toEqual(routedBefore.graphs.body)
   expect(routed.doc.graphs.root!.links).toEqual({})
   routedHarness.controller.dispose()
+  const dangling = new DocumentStore(routedBefore, coreCommandRegistry())
+  const danglingSchema: NodeSchema = { ...schema, body: [...schema.body,
+    { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true }] }
+  const danglingScene = () => buildScene({ document: dangling.doc, graphId: 'root',
+    resolve: documentResolver(dangling.doc, () => danglingSchema), tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const danglingHarness = interactionHarness(danglingScene(), {
+    dispatch: (invocation) => dangling.dispatch(commandForScene(danglingScene(), invocation, dangling.doc)),
+  })
+  const danglingSource = danglingScene().nodes.find((node) => node.id === 'source')!
+  const danglingOutput = danglingSource.layout.pins.find((pin) => pin.direction === 'out')!
+  const danglingBend = danglingScene().reroutes.find((dot) => dot.source?.id === 'last')!
+  danglingHarness.fire('pointerdown', danglingSource.x + danglingSource.layout.width, danglingSource.y + danglingOutput.y)
+  danglingHarness.fire('pointermove', danglingBend.x, danglingBend.y)
+  danglingHarness.fire('pointerup', danglingBend.x, danglingBend.y)
+  expect(boundaryItems(dangling.doc.graphs.leaf!.boundary, 'inputs')).toEqual([
+    { kind: 'input', id: 'out', displayName: 'out', binds: {
+      kind: 'unbound', type: { kind: 'concrete', name: 'INT' }, viaReroute: 'last',
+    } },
+  ])
+  expect(dangling.doc.graphs.leaf!.links).toEqual({ feed: routedBefore.graphs.leaf!.links.feed })
+  expect(Object.values(dangling.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'out' } },
+  ])
+  const danglingSaved = dangling.doc
+  expect(loadDocument(JSON.parse(JSON.stringify(danglingSaved))).document).toEqual(danglingSaved)
+  expect(deriveBoundarySchema(danglingSaved.graphs.leaf!, () => schema).diagnostics).toEqual([])
+  expect(danglingScene().links.some((link) => link.boundary && link.to.kind === 'reroute' && link.to.reroute === danglingBend.id)).toBe(true)
+  const danglingInner = danglingScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+  const mismatchHarness = interactionHarness(danglingScene(), {
+    dispatch: (invocation) => dangling.dispatch(commandForScene(danglingScene(), invocation, dangling.doc)),
+  })
+  const incompatible = danglingInner.layout.pins.find((pin) => pin.portId === 'text')!
+  mismatchHarness.fire('pointerdown', danglingBend.x, danglingBend.y, { altKey: true })
+  mismatchHarness.fire('pointermove', danglingInner.x, danglingInner.y + incompatible.y)
+  mismatchHarness.fire('pointerup', danglingInner.x, danglingInner.y + incompatible.y)
+  expect(dangling.doc).toBe(danglingSaved)
+  mismatchHarness.controller.dispose()
+  expect(dangling.dispatch(commandForScene(danglingScene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { reroute: danglingBend.id }, to: { node: danglingInner.id, port: 'amount' },
+  } }, dangling.doc)).ok).toBe(true)
+  expect(dangling.doc.graphs.leaf!.boundary).toEqual(danglingSaved.graphs.leaf!.boundary)
+  expect(deriveBoundarySchema(dangling.doc.graphs.leaf!, () => schema).diagnostics).toEqual([])
+  const danglingRun = compile({ document: dangling.doc, revision: 1, resolve: () => schema,
+    scope: { kind: 'full' }, connection: 'test' as never, schemaHash: 'test' })
+  expect(danglingRun.ok).toBe(true)
+  if (danglingRun.ok) expect(danglingRun.artifact.prompt['frame.nested.inner']!.inputs.amount).toEqual(['source', 0])
+  const beforeRefeed = dangling.doc
+  expect(dangling.dispatch(commandForScene(danglingScene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'source', port: 'out' }, to: { reroute: danglingBend.id },
+  } }, dangling.doc)).ok).toBe(true)
+  expect(dangling.doc.graphs.leaf).toEqual(beforeRefeed.graphs.leaf)
+  expect(dangling.doc.graphs.body).toEqual(beforeRefeed.graphs.body)
+  expect(dangling.undo()).toBe(true)
+  expect(dangling.undo()).toBe(true)
+  expect(dangling.doc.graphs.leaf).toEqual({ ...danglingSaved.graphs.leaf, nextOrdinal: 2 })
+  expect(dangling.undo()).toBe(true)
+  expect(dangling.doc.graphs.leaf).toEqual({ ...routedBefore.graphs.leaf, nextOrdinal: 2 })
+  expect(dangling.doc.graphs.body).toEqual(routedBefore.graphs.body)
+  expect(dangling.doc.graphs.root!.links).toEqual(routedBefore.graphs.root!.links)
+  danglingHarness.controller.dispose()
   const inwardDocument = loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
     leaf: { ...routedBefore.graphs.leaf!, nodes: { ...routedBefore.graphs.leaf!.nodes,
       authority: { id: 'authority', type: 'Amount', values: {} },

@@ -356,6 +356,17 @@ export function commandForScene(
         const link = scene.links.find((link) => link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port)
         return link === undefined ? key : originalSource(endpointOf(link.from), visited)
       }
+      const sourcePinOf = (end: JsonObject, visited = new Set<string>()): PinLayout | undefined => {
+        const key = endpointKey(end)
+        if (visited.has(key)) return undefined
+        visited.add(key)
+        if (typeof end.reroute === 'string') {
+          const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === end.reroute)
+          return link === undefined ? undefined : sourcePinOf(endpointOf(link.from), visited)
+        }
+        return scene.nodes.find((node) => node.id === end.node)?.layout.pins.find((pin) => pin.direction === 'out' &&
+          (typeof end.tap === 'string' ? pin.widgetTap === true && pin.address.port === end.tap : pin.widgetTap !== true && pin.portId === end.port))
+      }
       const itemsFor = (graphId: string, side: 'inputs' | 'outputs'): BoundaryItem[] => {
         return [...new Map([...boundaryItems(document.graphs[graphId]!.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]
           .map((item) => [item.id, item])).values()]
@@ -379,7 +390,7 @@ export function commandForScene(
           invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
       }
       const expose = (endpoint: JsonObject, frames: string[],
-        side: 'inputs' | 'outputs', common: string | undefined, sourceKey?: string): JsonObject | undefined => {
+        side: 'inputs' | 'outputs', common: string | undefined, sourceKey?: string, sourcePin?: PinLayout): JsonObject | undefined => {
         let end = localEndpoint(endpoint)
         for (const frameId of frames) {
           if (frameId === common) break
@@ -388,9 +399,33 @@ export function commandForScene(
           const graph = document.graphs[graphId]!
           if (typeof end.reroute === 'string') {
             const viaReroute = end.reroute
+            const retained = side === 'inputs' ? itemsFor(graphId, side).find((item) =>
+              item.binds.kind === 'unbound' && item.binds.viaReroute === viaReroute) : undefined
+            if (retained !== undefined) {
+              end = { node: frame.source?.nodeId ?? frame.id, port: retained.id }
+              continue
+            }
             const source = side === 'outputs' ? rerouteOutputSource(graph, viaReroute)
               : rerouteInputTargets(graph, viaReroute)?.[0]
             if (source === undefined) {
+              if (side === 'inputs') {
+                if (sourcePin === undefined || frames.some((id) =>
+                  scene.nodes.find((node) => node.id === id)?.node.region !== undefined)) return undefined
+                let item = itemsFor(graphId, side).find((item) => item.binds.viaReroute === viaReroute)
+                if (item === undefined) {
+                  const taken = [...itemsFor(graphId, 'inputs'), ...itemsFor(graphId, 'outputs'), ...boundaryButtons(graph.boundary)]
+                  let id = sourcePin.portId
+                  for (let suffix = 2; taken.some((item) => item.id === id); suffix++) id = `${sourcePin.portId}_${suffix}`
+                  const displayName = sourcePin.label ?? sourcePin.portId
+                  item = { id, displayName, binds: { kind: 'unbound', type: sourcePin.type, viaReroute: asRerouteId(viaReroute) } }
+                  disconnectInput(graphId, { viaReroute })
+                  invocations.push({ command: 'boundary.addItem', params: { graphId, side, itemId: id,
+                    displayName, kind: 'unbound', type: sourcePin.type as unknown as Json, viaReroute } })
+                  pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
+                }
+                end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+                continue
+              }
               const entering = side === 'outputs' ? rerouteBoundaryInput(graph, viaReroute) : undefined
               const pin = frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === entering?.id)
               if (entering === undefined || pin === undefined || frames.some((id) =>
@@ -465,7 +500,7 @@ export function commandForScene(
         const toFrames = ancestors(to?.frameId)
         const common = fromFrames.find((id) => toFrames.includes(id))
         const fromEnd = expose(fromEndpoint, fromFrames, 'outputs', common)
-        const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint))
+        const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint), sourcePinOf(fromEndpoint))
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
         const moving = connection.movingLink

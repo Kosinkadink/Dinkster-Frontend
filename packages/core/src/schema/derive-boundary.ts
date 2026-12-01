@@ -698,6 +698,12 @@ export function deriveBoundarySchema(
     if (bindings.every((binding) => binding.viaReroute === undefined)) return item
     const expanded = bindings.flatMap((binding): BoundaryBinding[] => {
       if (binding.viaReroute === undefined) return [binding]
+      if (binding.kind === 'unbound') {
+        if (graph.reroutes[binding.viaReroute] === undefined ||
+            Object.values(graph.links).some((link) => 'reroute' in link.to && link.to.reroute === binding.viaReroute))
+          fail('boundary.reroute', `boundary input '${item.id}' has an invalid or internally driven junction attachment`)
+        return [binding]
+      }
       const targets = rerouteInputTargets(graph, binding.viaReroute)
       if (binding.kind !== 'port' || !targets?.length ||
           !targets.some((target) => target.node === binding.node && portAddressKey(target.port) === portAddressKey(binding.port)) ||
