@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, mockProjectPacks, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { auditLayout } from './ui-audit.js'
 import { evidencePath } from './evidence-output.js'
 
@@ -8,6 +8,7 @@ test.use({ hasTouch: true, deviceScaleFactor: 2 })
 
 test('retry feedback replaces the warning and resolved attempts leave Problems', async ({ page }) => {
   await installRoutes(page)
+  await mockProjectPacks(page)
   await page.route('**/api/history**', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('**/api/sessions**', (route) => route.fulfill({ json: { sessions: [] } }))
   await page.addInitScript(() => {
@@ -17,8 +18,8 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
     ] }))
   })
   let answer: 'unanswered' | 'server' | 'duplicate' | 'engine' = 'unanswered'
-  await page.route(/^http:\/\/(studio|added|corrected)\.test:9000\//, async (route) => {
-    if (answer === 'unanswered') return route.abort('connectionrefused')
+  await page.route(/^http:\/\/(studio|added|corrected|garage)\.test:9000\//, async (route) => {
+    if (answer === 'unanswered' || new URL(route.request().url()).hostname === 'garage.test') return route.abort('connectionrefused')
     if (answer === 'server') return route.fulfill({ status: 500, json: {} })
     if (new URL(route.request().url()).pathname === '/api/nodes') {
       if (answer === 'duplicate') await page.evaluate(() => {
@@ -26,6 +27,10 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
       })
       return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'retry-fixture', schemaWire: 2 }, nodes: {} } })
     }
+    if (new URL(route.request().url()).pathname === '/api/projects/default') return route.fulfill({ json: { project: {
+      id: 'default', name: 'Default', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    } } })
+    if (new URL(route.request().url()).pathname === '/api/projects/default/needs') return route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
     return route.fulfill({ status: 404, json: {} })
   })
   await page.goto('/')
@@ -69,7 +74,7 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await setShellRegion(page, 'right', false)
   answer = 'duplicate'
   await studio.getByTestId('profile-connect').click()
-  await expect(studio.getByRole('alert')).toContainText('This is the same backend as Studio.')
+  await expect(studio.getByRole('alert')).toContainText('This backend is already in the list.')
   await capture('duplicate-saved')
   await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
   await panel.getByTestId('backend-url-input').fill('http://studio.test:9000')
@@ -103,6 +108,22 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   })
   await expect(studio.getByRole('alert')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).length)).toBe(0)
+  await expect(page.getByTestId('status-problems')).toContainText('1')
+  await page.evaluate(async () => {
+    const path = '/src/connection-profiles.ts'
+    const { createConnectionProfile } = await import(/* @vite-ignore */ path)
+    createConnectionProfile('Garage', 'http://garage.test:9000')
+    window.dispatchEvent(new Event('connection-profiles-changed'))
+  })
+  const garage = panel.getByTestId('backend-row').filter({ hasText: 'Garage' })
+  await garage.locator('button[aria-controls]').click()
+  await garage.getByTestId('profile-connect').click()
+  await expect(garage.getByRole('alert')).toContainText('Nothing answered at Garage.')
+  await expect(page.getByTestId('status-problems')).toContainText('2')
+  await garage.getByRole('button', { name: 'Actions for Garage' }).click()
+  await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
+  await garage.getByRole('button', { name: 'Remove backend', exact: true }).click()
+  await expect(garage).toHaveCount(0)
   await expect(page.getByTestId('status-problems')).toContainText('1')
 })
 

@@ -27,7 +27,8 @@ function ConnectionFailureMessage(props: { readonly app: AppState; readonly diag
   }
   const showDetails = () => ['unrecognized', 'server', 'addFailed'].includes(kind()) && props.diagnostic !== undefined &&
     problems().some((problem) => problem.code === props.diagnostic!.code && problem.message === props.diagnostic!.message)
-  const duplicateName = () => props.duplicateName ?? (typeof props.diagnostic?.data?.['name'] === 'string' ? props.diagnostic.data['name'] : undefined)
+  // Saved profiles and live backends share a URL row, so a racing add is not another visible row.
+  const duplicateName = () => props.duplicateName ?? (props.name === undefined && typeof props.diagnostic?.data?.['name'] === 'string' ? props.diagnostic.data['name'] : undefined)
   return <span>{kind() === 'duplicate' || props.duplicateName !== undefined
     ? message(duplicateName() ? 'backendsPanel.error.duplicateNamed' : 'backendsPanel.error.duplicate', { name: duplicateName() ?? '' })
     : message(props.name === undefined ? `backendsPanel.error.${kind()}`
@@ -265,7 +266,8 @@ export function BackendsPanel(props: {
           aria-describedby={addError() ? 'backend-add-error' : undefined}
           onInput={(event) => { setUrl(event.currentTarget.value); setAddError('') }} />
       </ProductField>
-      <Show when={addError()}><ProductFieldError id="backend-add-error">{addError() === 'backendsPanel.error.addFailed' || addError() === 'backendsPanel.error.duplicate'
+      <Show when={addError()}><ProductFieldError id="backend-add-error">{addError() === 'backendsPanel.error.duplicate' && !duplicateName()
+        ? message('backendsPanel.error.duplicate') : addError() === 'backendsPanel.error.addFailed' || addError() === 'backendsPanel.error.duplicate'
         ? <ConnectionFailureMessage app={props.app} diagnostic={addFailure()} duplicateName={duplicateName()} /> : message(addError())}</ProductFieldError></Show>
       <ProductField controlId="backend-name" label={message('connectionProfiles.label.name')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-name" data-testid="profile-name-input" placeholder={nameHint()} value={name()} disabled={discovering()} onInput={(event) => setName(event.currentTarget.value)} />
