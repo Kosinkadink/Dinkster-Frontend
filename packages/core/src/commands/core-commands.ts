@@ -215,6 +215,46 @@ const nodeAdd: CommandDefinition = {
 // region occurrence contract edits
 // ---------------------------------------------------------------------------
 
+const regionSetCarriedPair: CommandDefinition = {
+  id: 'region.setCarriedPair',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.inputId !== 'string' || typeof params.outputId !== 'string' || typeof params.carried !== 'boolean')
+      return [err('params.invalid', 'region.setCarriedPair: expected inputId, outputId and carried')]
+    const found = regionNode(doc, params, 'region.setCarriedPair')
+    if (Array.isArray(found)) return found
+    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
+    if (region.kind !== 'repeat') return [err('region.notRepeating', 'Carry to next round requires Repeat')]
+    const node = doc.graphs[graphId]!.nodes[nodeId]!
+    const childId = subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : doc.graphs[childId]
+    const input = boundaryItems(child?.boundary, 'inputs').find((item) => item.id === params.inputId)
+    const output = boundaryItems(child?.boundary, 'outputs').find((item) => item.id === params.outputId)
+    if (!input || !output) return [err('boundary.itemMissing', 'Carry to next round requires an entering and a leaving pin')]
+    if (params.carried && region.elementPorts?.includes(params.inputId))
+      return [err('region.eachItemCannotCarry', 'An each item pin cannot carry a value to the next round')]
+    if (params.carried && region.untilOutput === params.outputId)
+      return [err('region.untilCannotCarry', 'The until pin cannot carry a value to the next round')]
+    const states = new Set(region.statePorts ?? [])
+    const roles = { ...(region.outputRoles ?? {}) }
+    // Replacing a pair leaves its old right pin as a last-value output.
+    for (const [id, role] of Object.entries(roles)) {
+      if (role.kind === 'state' && (role.statePort === params.inputId || id === params.outputId)) {
+        states.delete(role.statePort)
+        roles[id] = { kind: 'last' }
+      }
+    }
+    if (params.carried) {
+      states.add(params.inputId)
+      roles[params.outputId] = { kind: 'state', statePort: params.inputId }
+    } else roles[params.outputId] = { kind: 'last' }
+    const next = { ...region, outputRoles: roles } as Record<string, Json>
+    if (states.size > 0) next.statePorts = [...states]
+    else delete next.statePorts
+    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next)
+    return []
+  },
+}
+
 const regionSetPortRole: CommandDefinition = {
   id: 'region.setPortRole',
   run(doc, params, tx) {
@@ -2711,6 +2751,7 @@ const rerouteRemove: CommandDefinition = {
 
 export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeAdd,
+  regionSetCarriedPair,
   regionSetPortRole,
   regionSetOutputRole,
   regionSetContinueOutput,

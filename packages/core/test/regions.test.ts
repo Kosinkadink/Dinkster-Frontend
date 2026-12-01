@@ -1208,6 +1208,29 @@ describe('region commands and atomic composition', () => {
     expect(session.doc.graphs.root!.nextOrdinal).toBe(1)
   })
 
+  it('pairs and unpairs Repeat pins in one undo step without changing other pairs or wires', () => {
+    const original = documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
+      outputRoles: { result: { kind: 'state', statePort: 'state' } } })
+    const store = new DocumentStore(original, coreCommandRegistry())
+    const params = { graphId: 'root', nodeId: 'n0', inputId: 'other', outputId: 'others' }
+    expect(store.dispatch({ command: 'region.setCarriedPair', params: { ...params, carried: true } }).ok).toBe(true)
+    const paired = store.doc
+    expect(paired.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['state', 'other'], outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'state', statePort: 'other' } } })
+    expect(paired.graphs.body).toEqual(original.graphs.body)
+    expect(paired.graphs.root!.links).toEqual(original.graphs.root!.links)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(original)
+    expect(store.redo()).toBe(true)
+    expect(store.dispatch({ command: 'region.setCarriedPair', params: { ...params, carried: false } }).ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'last' } } })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    const each = new DocumentStore(documentWith({ kind: 'repeat', elementPorts: ['item'] }), coreCommandRegistry())
+    expect(each.dispatch({ command: 'region.setCarriedPair', params: { ...params, inputId: 'item', carried: true } }).ok).toBe(false)
+  })
+
   it('edits binding, max iterations, and paired roles with atomic undo', () => {
     const store = new DocumentStore(documentWith({ kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }), coreCommandRegistry())
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'broadcast' } }).ok).toBe(true)
