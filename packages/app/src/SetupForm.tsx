@@ -154,11 +154,6 @@ export function SetupForm(props: {
         const suffix = !card.minimumDriver ? '-unknown' : !description && card.driver ? '-known' : ''
         return message(`setup.graphics.${description ? 'unused' : 'warning'}.${kind}${suffix}`, params)
       }
-      if (card.reason === 'driver-too-old' && (card.driverSource === 'kernel' || !card.minimumDriver)) {
-        const kind = card.driverSource === 'kernel' ? 'kernel' : 'driver'
-        const suffix = !card.minimumDriver ? '-unknown' : !description && card.driver ? '-known' : ''
-        return message(`setup.graphics.${description ? 'unused' : 'warning'}.${kind}${suffix}`, params)
-      }
       const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason
       const suffix = !vendor && reason === 'no-published-build' ? '-unknown'
         : !description && reason === 'driver-too-old' && card.driver ? '-known' : ''
