@@ -353,20 +353,29 @@ describe('declared list counts', () => {
       }, { ...output('joinedOut', strings), listCount: { input: 'value', group: 'joined' } },
       { ...output('keyCount', strings), listCount: { formula: '3 if pick == "yes" else 0' } },
       { ...output('fieldCount', strings), listCount: { formula: 'pick.width' } },
-      { ...output('emptyCount', strings), listCount: { formula: 'len(pick.vacant.value)' } }] }
+      { ...output('emptyCount', strings), listCount: { formula: 'len(pick.vacant.value)' } }, {
+        kind: 'group', id: 'options', grows: 'button', minMembers: 0, maxMembers: 8,
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, member: [{
+          kind: 'choice', id: 'pick', required: true, leader: '"yes" if size > 0 else "no"', shared: [],
+          options: [{ key: 'yes', rows: [] }, { key: 'no', rows: [] }],
+        }],
+      }, { ...output('aggregateCount', strings), listCount: { formula: '3 if "yes" in options.pick else 0' } },
+      { ...output('unusedAggregate', strings), listCount: { formula: '5 if True else len(options.pick)' } }] }
       for (const authored of [false, true]) {
         const base = defOf({ nodes: { source: { type: 'Source' } } })
         const graph: GraphDef = { ...base, nodes: { ...base.nodes,
-          source: { ...base.nodes.source!, values: authored ? { size: 1 } : {} } } }
+          source: { ...base.nodes.source!, values: authored ? { size: 1 } : {},
+            dynamic: { options: { members: ['part1'] } } } } }
         const before = JSON.stringify(graph)
         for (const held of [false, true]) {
           const solved = solveGraphTypes(graph, () => source, held
             ? { lookupAnswers: () => ({ state: 'ready', answer: 1 }) } : {})
           for (const [port, count] of [['parts.part1.out', 3], ['pick.out', 5], ['joinedOut', 2],
-            ['keyCount', 3], ['fieldCount', 3], ['emptyCount', 0]] as const) {
+            ['keyCount', 3], ['fieldCount', 3], ['emptyCount', 0], ['aggregateCount', 3]] as const) {
             expect.soft(solved.listCountFactOf(n('source'), 'output', port))
               .toEqual(authored || 'formula' in automatic ? { kind: 'known', count } : undefined)
           }
+          expect(solved.listCountFactOf(n('source'), 'output', 'unusedAggregate')).toEqual({ kind: 'known', count: 5 })
           const estimated = solveGraphTypes(graph, () => source, {
             ...(held ? { lookupAnswers: () => ({ state: 'ready' as const, answer: 1 }) } : {}),
             outputListCountEstimateOf: () => ({ kind: 'estimate', count: 7, sources: ['last-run'] }),
@@ -377,6 +386,9 @@ describe('declared list counts', () => {
                 : { kind: 'estimate', count: 7, sources: ['last-run'] })
           }
         }
+        const empty = solveGraphTypes({ ...graph, nodes: { ...graph.nodes,
+          source: { ...graph.nodes.source!, dynamic: { options: { members: [] } } } } }, () => source)
+        expect(empty.listCountFactOf(n('source'), 'output', 'aggregateCount')).toEqual({ kind: 'known', count: 0 })
         expect(JSON.stringify(graph)).toBe(before)
       }
     }

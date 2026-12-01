@@ -1232,9 +1232,18 @@ export function solveGraphTypes(
         facts,
         onRead: (name, fact) => {
           const path = context.paths.get(name)
-          const parts = path?.split('.') ?? []
-          for (let depth = 1; depth <= parts.length; depth++) {
-            if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
+          const paths = path === undefined ? [] : [path]
+          if (path !== undefined && context.scope.names.get(name)?.endsWith('[]') && !context.fixed?.has(name)) {
+            const dot = path.lastIndexOf('.')
+            for (const key of context.values.groupKeys?.get(name.slice(0, name.lastIndexOf('.'))) ?? []) {
+              paths.push(`${path.slice(0, dot)}.${key}${path.slice(dot)}`)
+            }
+          }
+          for (const path of paths) {
+            const parts = path.split('.')
+            for (let depth = 1; depth <= parts.length; depth++) {
+              if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
+            }
           }
           if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
           if (fact === 'list_count') {
