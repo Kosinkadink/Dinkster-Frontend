@@ -8,6 +8,7 @@
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import type { HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -3162,6 +3163,7 @@ export class AppState {
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
+  homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
   readonly cancellingExecutions = createSignal<ReadonlySet<string>>(new Set())
   readonly assetConsent: Signal<AssetConsentRequest | undefined> = createSignal<AssetConsentRequest | undefined>(undefined)
@@ -11432,6 +11434,12 @@ export class AppState {
   ): Promise<void> {
     if (this.disposed || isReadOnlyTab(tab)) return // read-only views never queue
     this.queueRefusal.set(undefined)
+    const recovery = this.backendForTab(tab).id === 'local' ? this.homeRecovery?.state() : undefined
+    if (recovery === 'restarting' || recovery === 'failed') {
+      this.refuseQueue(tab, [diag('error', 'validation', 'submit.homeUnavailable',
+        t(recovery === 'restarting' ? 'shell.run.restarting' : 'shell.run.notAnswering'))])
+      return
+    }
     const promotion = this.workspacePromotions.get(tab.id)
     if (promotion?.tab === tab) {
       await promotion.promise
