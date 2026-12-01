@@ -2786,8 +2786,6 @@
   "installations.sandbox.switch": "在沙箱中运行扩展包代码",
   "installations.sandbox.loading": "正在读取沙箱设置",
   "installations.sandbox.readFailed": "无法加载沙箱设置",
-  "installations.sandbox.unavailable": "不可用。",
-  "installations.sandbox.unavailableReason": "不可用：{reason}。",
   "installations.sandbox.unavailableComputer": "此计算机不支持",
   "installations.sandbox.makeAvailable": "如何使其可用",
   "installations.sandbox.cause.apparmor": "Ubuntu 阻止了沙箱所需的功能。",
