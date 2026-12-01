@@ -428,7 +428,7 @@ describe('SettingsDialog search', () => {
     expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('The action could not be completed. Cleanup unavailable'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Cleanup unavailable'))
     expect(root.querySelector('[role="alert"]')?.closest('.dinkster-settings-section')).not.toBeNull()
     expect(clear()).toBeDefined()
     fail = false

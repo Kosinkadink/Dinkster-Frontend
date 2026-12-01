@@ -43,12 +43,12 @@ test('canvas hover sentences follow Chinese and English while retaining workflow
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id))).toEqual(['example', 'loop'])
   const tooltip = page.getByTestId('app-tooltip')
   const english = [
-    'Value: 39', 'Output: result', 'Original: Example source',
-    'Add the widget step after a run completes.', 'Takes a list from item,',
+    'Value: 39', 'result', 'Renamed from Example source',
+    'Goes up by its step after each run.', 'Runs what is inside once for each item of item',
   ]
   const chinese = [
-    '\u503c\uff1a39', '\u8f93\u51fa\uff1aresult', '\u539f\u540d\uff1aExample source',
-    '\u8fd0\u884c\u5b8c\u6210\u540e\u52a0\u4e0a\u63a7\u4ef6\u6b65\u957f\u3002', '\u4ece item \u83b7\u53d6\u5217\u8868',
+    '\u503c\uff1a39', 'result', '\u539f\u540d\u4e3a Example source',
+    '\u6bcf\u6b21\u8fd0\u884c\u540e\u589e\u52a0\u4e00\u4e2a\u6b65\u957f\u3002', '\u4e3a item \u4e2d\u7684\u6bcf\u4e2a\u9879\u76ee\u8fd0\u884c\u4e00\u6b21\u5185\u90e8\u5185\u5bb9',
   ]
   for (const locale of ['en', 'zh', 'fr']) {
     await page.evaluate((locale) => window.__dinksterTest!.app.settings.set('dinkster.locale', locale), locale)
@@ -82,7 +82,10 @@ test('canvas hover sentences follow Chinese and English while retaining workflow
       await expect(tooltip).toBeHidden()
       await page.mouse.move(point.x, point.y)
       await expect(tooltip).toContainText((locale === 'zh' ? chinese : english)[index]!)
-      if (locale === 'zh') for (const sentence of english) await expect(tooltip).not.toContainText(sentence)
+      if (locale === 'zh') {
+        for (const [sentenceIndex, sentence] of english.entries()) if (sentenceIndex !== 1) await expect(tooltip).not.toContainText(sentence)
+        await expect(tooltip).not.toContainText('Output: result')
+      }
       if (locale !== 'fr') await page.screenshot({ path: testInfo.outputPath(`hover-${locale}-${['widget', 'pin', 'node', 'seed', 'region'][index]}.png`) })
     }
   }

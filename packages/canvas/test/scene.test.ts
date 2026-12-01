@@ -569,10 +569,10 @@ describe('buildScene', () => {
       .toBeUndefined()
     const removed = warnings(sceneWith([{ id: 'different-id', name: 'seed', type: text, optional: false }]))
     expect(removed.map((diagnostic) => [diagnostic.severity, diagnostic.message, diagnostic.anchor?.port]))
-      .toEqual(['read', 'change'].map((node) => ['warning', "Record field 'seed' was removed.", { node, port: 'field' }]))
+      .toEqual(['read', 'change'].map((node) => ['warning', 'Record field "seed" was removed.', { node, port: 'field' }]))
     const retyped = [{ id: 'seed-id', name: 'seed', type: text, optional: false }]
     expect(warnings(sceneWith(retyped)).map((diagnostic) => diagnostic.message))
-      .toEqual(["Record field 'seed' changed type from INT to STRING.", "Record field 'seed' changed type from INT to STRING."])
+      .toEqual(['Record field "seed" changed from INT to STRING.', 'Record field "seed" changed from INT to STRING.'])
     expect(warnings(sceneWith(retyped, selected('STRING')))).toEqual([])
     const output = (scene: Scene) => scene.nodes.find((node) => node.id === 'read')?.layout.pins
       .find((pin) => pin.direction === 'out' && pin.widgetTap !== true && pin.portId === 'value')
