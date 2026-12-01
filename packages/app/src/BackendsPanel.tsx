@@ -86,6 +86,12 @@ function BackendRow(props: {
   const registry = () => { props.tick(); return props.backend?.registry.get() }
   const schemaState = () => { props.tick(); return props.backend?.schemaState.get() }
   const supervisor = () => { props.tick(); return props.backend?.supervisor.get() }
+  const engineDetail = () => {
+    const engine = supervisor()
+    const detail = engine?.detail?.trim()
+    if (!detail || detail.toLowerCase() === engine?.state || (engine?.state === 'ready' && detail.toLowerCase() === 'engine healthy')) return undefined
+    return detail
+  }
   const perform = async (action: () => Promise<unknown>) => {
     if (busy() || props.connections.busy()) return
     setBusy(true)
@@ -161,7 +167,7 @@ function BackendRow(props: {
           } /></Show>
           <ProductFacts label={props.name} items={[
             { label: message('backendsPanel.fact.address'), value: props.url ? <BackendAddress value={props.url} /> : message('backendsPanel.sameOrigin') },
-            ...(supervisor() ? [{ label: message('backendsPanel.engine.label'), value: <><span>{message(`backendsPanel.engine.${supervisor()!.state}`)}</span><Show when={supervisor()!.detail}><span class="dinkster-metadata">{supervisor()!.detail}</span></Show></> }] : []),
+            ...(supervisor() ? [{ label: message('backendsPanel.engine.label'), value: <span class="backend-engine-status"><span>{message(`backendsPanel.engine.${supervisor()!.state}`)}</span><Show when={engineDetail()}>{(detail) => <span class="dinkster-metadata">{detail()}</span>}</Show></span> }] : []),
           ]} />
           <div class="backend-row-actions">
             <Show when={connectionStatus() !== 'connected'}>

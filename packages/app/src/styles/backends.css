@@ -78,6 +78,8 @@
 .backends-panel .dinkster-facts { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--dinkster-space-16); }
 .backends-panel .dinkster-fact { grid-column: 1 / -1; grid-template-columns: subgrid; }
 .backends-panel .dinkster-fact dd { min-width: 0; }
+.backend-engine-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--dinkster-space-4) var(--dinkster-space-8); }
+.backend-engine-status > span { min-width: 0; overflow-wrap: anywhere; }
 .backend-address { display: block; max-width: 100%; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-mono); overflow-wrap: normal; user-select: text; }
 .backend-address > span,
 .backend-address-host > span { display: inline-block; max-width: 100%; vertical-align: top; overflow-wrap: anywhere; }

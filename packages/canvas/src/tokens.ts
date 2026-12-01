@@ -648,7 +648,6 @@ export const canvasPaintTokens = {
     problemHighlightOpacity: 0.18,
     /** Outline of the field a held wire would take. */
     dropStroke: 2,
-    connectedControllerOpacity: 0.5,
     connectedGlyphOpacity: 0.35,
     stepperStroke: 1.5,
     /** Moves a 1 px line onto a pixel row's center. */
