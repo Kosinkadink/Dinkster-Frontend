@@ -1,6 +1,6 @@
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
-import { formatByteSize } from '@dinkster/core'
-import { Mic, Save, Search, Square, Trash2 } from 'lucide-solid'
+import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { Mic, Save, Square, Trash2 } from 'lucide-solid'
+import { ProductPanelMessage } from '@dinkster/ui'
 import './audio-controls.css'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
@@ -32,19 +32,22 @@ export function AudioRecorder(props: {
   const [devices, setDevices] = createSignal<readonly { deviceId: string; label: string }[]>([])
   const [device, setDevice] = createSignal('')
   const [limit, setLimit] = createSignal(60)
-  const [recordedBytes, setRecordedBytes] = createSignal(0)
+  const [elapsed, setElapsed] = createSignal(0)
   const [state, setState] = createSignal<'idle' | 'permission' | 'recording' | 'ready' | 'saving'>('idle')
   createEffect(() => props.onPendingChange?.(state() !== 'idle'))
-  const [message, setMessage] = createSignal(provider ? 'Microphone is off. Recording requires browser permission.' : 'Recording unavailable: this browser needs MediaRecorder and a secure microphone context.')
+  const [message, setMessage] = createSignal('')
+  const [failure, setFailure] = createSignal('')
   let generation = 0
   let stream: MediaStream | undefined
   let recorder: MediaRecorder | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let clock: ReturnType<typeof setInterval> | undefined
   let clip: File | undefined
   let showReadyMessage = false
   let live = true
   const release = () => {
     clearTimeout(timer)
+    clearInterval(clock)
     for (const track of stream?.getTracks() ?? []) track.stop()
     stream = undefined
   }
@@ -52,7 +55,7 @@ export function AudioRecorder(props: {
     generation++
     if (recorder?.state === 'recording') recorder.stop()
     recorder = undefined; release(); clip = undefined; showReadyMessage = false
-    setState('idle'); setMessage('Recording cancelled. No clip saved.')
+    setState('idle'); setMessage('Recording cancelled. No clip saved.'); setFailure('')
   }
   const discover = async () => {
     const request = generation
@@ -60,14 +63,14 @@ export function AudioRecorder(props: {
       const available = await provider?.devices() ?? []
       if (!live || generation !== request) return
       setDevices(available)
-      setMessage(available.length ? 'Choose a microphone, then Record. Device names may require permission.' : 'No microphone devices found. Connect a microphone or check browser permission.')
-    } catch (error) { if (live && generation === request) setMessage(`Device discovery failed: ${error instanceof Error ? error.message : String(error)}`) }
+    } catch { if (live && generation === request) setMessage('Could not find microphones. Check your browser microphone permission.') }
   }
+  onMount(() => { if (provider) void discover() })
   const stop = () => { if (recorder?.state === 'recording') recorder.stop(); release() }
   const record = async () => {
     if (!provider) return
     const request = ++generation
-    clip = undefined; showReadyMessage = false; setRecordedBytes(0); setState('permission'); setMessage('Waiting for explicit browser microphone permission...')
+    clip = undefined; showReadyMessage = false; setFailure(''); setElapsed(0); setState('permission'); setMessage('Waiting for explicit browser microphone permission...')
     timer = setTimeout(() => { cancel(); setMessage('Microphone permission request timed out. No clip saved.') }, 30_000)
     try {
       const opened = await provider.open(device())
@@ -81,9 +84,8 @@ export function AudioRecorder(props: {
       recorder.ondataavailable = (event) => {
         if (generation !== request) return
         bytes += event.data.size
-        if (bytes > 32 * 1024 * 1024) { cancel(); setMessage('Recording exceeds the 32 MB limit. No clip saved.'); return }
+        if (bytes > 32 * 1024 * 1024) { cancel(); setMessage(''); setFailure('Recording reached the size limit. No clip saved.'); return }
         if (event.data.size) chunks.push(event.data)
-        setRecordedBytes(bytes)
       }
       recorder.onerror = () => { if (generation !== request) return; cancel(); setMessage('Microphone recording failed. No clip saved.') }
       recorder.onstop = () => {
@@ -97,13 +99,19 @@ export function AudioRecorder(props: {
         showReadyMessage = true; setState('ready')
       }
       recorder.start(250)
-      setState('recording'); setMessage(`Recording microphone. Stops after ${limit()} seconds or 32 MB.`)
+      const started = Date.now()
+      clock = setInterval(() => setElapsed(Math.min(limit(), Math.floor((Date.now() - started) / 1000))), 250)
+      setState('recording'); setMessage('')
+      void discover()
       timer = setTimeout(() => { stop() }, limit() * 1000)
     } catch (error) {
       if (!live || generation !== request) return
       release(); setState('idle')
       const name = error instanceof Error ? error.name : ''
-      setMessage(name === 'NotAllowedError' ? 'Microphone permission denied. No audio captured.' : name === 'NotFoundError' ? 'No microphone device is available.' : `Recording unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      setMessage(name === 'NotAllowedError' ? 'Microphone permission denied. Allow microphone access in your browser to record.'
+        : name === 'NotFoundError' ? 'No microphone device is available. Connect a microphone to record.'
+          : name === 'NotReadableError' ? 'The microphone could not be opened. Close other apps using it and try again.'
+            : 'Recording could not start. Check your microphone and browser permission, then try again.')
     }
   }
   const save = async () => {
@@ -119,13 +127,16 @@ export function AudioRecorder(props: {
   }
   onCleanup(() => { live = false; cancel() })
   const idle = () => state() === 'idle' || state() === 'ready'
+  const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   return <section class="audio-recorder" aria-label="Record audio">
-    <p role="status">{state() === 'ready' && showReadyMessage
-      ? appMessage('audioRecorder.ready', { bytes: formatByteSize(recordedBytes()) })
-      : message()}</p>
-    <Show when={state() === 'recording'}><p data-testid="audio-recorded-bytes">{appMessage('audioRecorder.recorded', { bytes: formatByteSize(recordedBytes()) })}</p></Show>
-    <Show when={state() !== 'ready' && state() !== 'saving'}>
-      <ProductButton icon={Search} type="button" disabled={!provider || !idle() || props.disabled} onClick={() => void discover()}>Find microphones</ProductButton>
+    <Show when={provider} fallback={<p role="status">{window.isSecureContext === false
+      ? 'Recording is not available over this connection. Open Dinkster on the computer it runs on to record.'
+      : 'Recording is not available in this browser. Try a browser that supports microphone recording.'}</p>}>
+    <Show when={failure()}>{(text) => <ProductPanelMessage tone="error" message={text()} />}</Show>
+    <Show when={message() || state() === 'ready'}><p role="status">{state() === 'ready' && showReadyMessage
+      ? appMessage('audioRecorder.ready')
+      : message()}</p></Show>
+    <Show when={state() === 'idle'}>
       <label>Microphone <ProductSelect
         ariaLabel="Microphone"
         disabled={!idle() || props.disabled === true}
@@ -133,11 +144,15 @@ export function AudioRecorder(props: {
         options={[{ id: '', label: 'Browser default', value: '' }, ...devices().map((entry, index) => ({ id: entry.deviceId, label: entry.label || `Microphone ${index + 1}`, value: entry.deviceId }))]}
         onSelect={(option) => setDevice(option.value)}
       /></label>
-      <label>Limit (s) <ProductNumberInput value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
-      <ProductButton icon={Mic} type="button" variant="primary" disabled={!provider || !idle() || props.disabled} onClick={() => void record()}>Record microphone</ProductButton>
+      <label>Limit (s) <ProductNumberInput ariaLabel="Recording limit in seconds" value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
+      <ProductButton icon={Mic} type="button" variant="accent" disabled={props.disabled} onClick={() => void record()}>{appMessage('inNodeAudio.record')}</ProductButton>
     </Show>
-    <Show when={state() === 'recording'}><ProductButton icon={Square} type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
+    <Show when={state() === 'recording'}>
+      <span role="status" data-testid="audio-recording-time" class="dinkster-audio-time">{time(elapsed())} / {time(limit())}</span>
+      <ProductButton icon={Square} type="button" variant="danger" onClick={stop}>Stop recording</ProductButton>
+    </Show>
     <Show when={state() !== 'idle'}><ProductButton icon={Trash2} type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
     <Show when={state() === 'ready'}><ProductButton icon={Save} type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
+    </Show>
   </section>
 }
