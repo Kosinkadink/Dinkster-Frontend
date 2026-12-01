@@ -56,7 +56,7 @@ import {
 import { paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
 import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
-import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, wrapText } from './text-fit.js'
+import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { foldChanged, foldForPaint, type FoldPaint } from './motion.js'
 
 const productMotion = canvasPaintTokens.motion
@@ -4597,7 +4597,8 @@ export class CanvasRenderer {
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
           ctx.globalAlpha = rowAlpha * paint.fallback.opacity
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
-          const valueWidth = Math.max(0, usable - rowLabelFloor(ctx, row.label) - paint.labelValueGap)
+          const valueWidth = rowValueWidth(ctx, row.label, row.text.split('\n').reduce((longest, line) =>
+            measureWidth(ctx, line) > measureWidth(ctx, longest) ? line : longest, ''), usable - paint.labelValueGap)
           const lines = row.text.split('\n').map((line) => fitText(ctx, line, valueWidth))
           const labelWidth = Math.max(0, usable - Math.max(...lines.map((line) => measureWidth(ctx, line))) - paint.labelValueGap)
           ctx.fillStyle = t.colors.label
@@ -5851,8 +5852,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     : undefined
   const valueRight = controller === undefined ? width - paint.labelInset : controllerChipTextRight(width, rowHeight, tokens.rowGeometry)
   const usable = Math.max(0, valueRight - paint.labelInset)
-  const labelFloor = rowLabelFloor(ctx, row.label)
-  const displayText = fitText(ctx, text, Math.max(0, usable - markReserve - labelFloor - paint.labelValueGap))
+  const displayText = fitText(ctx, text, rowValueWidth(ctx, row.label, text, usable - markReserve - paint.labelValueGap))
   const labelWidth = Math.max(0, usable - markReserve - measureWidth(ctx, displayText) - paint.labelValueGap)
   ctx.fillStyle = tokens.colors.label
   ctx.textAlign = 'left'
@@ -5981,6 +5981,24 @@ export interface SummaryFit {
   readonly count?: string
   /** Shorter forms of `text`, tried in order; the last is cut if none fits. */
   readonly shorter?: readonly string[]
+}
+
+/** Choose a longer readout only when it fits beside the whole field name. */
+export function rowSummary(ctx: CanvasRenderingContext2D, summary: SummaryFit, besideName: number): SummaryFit {
+  if (measureWidth(ctx, summary.text) + summaryThumbnailReserve(ctx, summary.thumbnails) <= Math.floor(besideName)) return summary
+  if (summary.shorter !== undefined) {
+    return { text: summary.shorter.find((form) => measureWidth(ctx, form) <= Math.floor(besideName)) ?? summary.shorter.at(-1) ?? summary.text }
+  }
+  if (summary.count !== undefined) {
+    const parts = fitSummaryParts(ctx, summary, besideName)
+    if (parts.every((part) => !part.text.includes('...')) && summaryPartsWidth(ctx, parts) <= besideName) {
+      // Whole list items followed by a remaining count are already a short form.
+      const text = parts.map((part) => (part.separator ?? '') + part.text).join('')
+      if (parts.every((part) => part.thumbnail === undefined)) return { text }
+    }
+    return { text: summary.count }
+  }
+  return summary
 }
 
 /** The text of `summary` that fits in `maxWidth`. */
@@ -6124,12 +6142,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   // The subgraph mark before the name widens the name's share, as the painter lays it out.
   const mark = (row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap)
     + (row.readOnly ? canvasPaintTokens.widget.readOnlyMark.size + canvasPaintTokens.widget.readOnlyMark.gap : 0)
+  const nameWidth = Math.ceil(measureWidth(ctx, row.label))
   const labelFloor = rowLabelFloor(ctx, row.label)
   const valueFont = words === undefined && summary !== undefined && (row.viewId === 'core.color' || swatch !== undefined)
     ? `${tokens.fontSize}px ${tokens.fontMono}` : prevFont
   ctx.font = valueFont
   const nameInset = numeric ? tokens.rowGeometry.stepperLabelInset : canvasPaintTokens.widget.labelInset
-  const availableWidth = Math.max(0, field.right - field.left - mark - nameInset - labelFloor - canvasPaintTokens.widget.labelValueGap - swatchReserve)
+  const available = field.right - field.left - mark - nameInset - canvasPaintTokens.widget.labelValueGap - swatchReserve
   const unproven = companion.state === 'stale' || (companion.state === undefined && companion.stale === true)
   // No value arrives: quiet upright words, never the italic of a value.
   const color = words !== undefined
@@ -6138,11 +6157,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
       ? tokens.colors.companionUnproven
       : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
+  const selected = summary === undefined ? undefined : rowSummary(ctx, summary, Math.max(0, available - nameWidth))
+  const availableWidth = rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right
-  const parts = summary === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
-    : fitSummaryParts(ctx, summary, availableWidth)
+  const parts = selected === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
+    : fitSummaryParts(ctx, selected, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
   paintSummaryParts(ctx, parts, textRight, textY, tokens)

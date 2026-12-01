@@ -11,7 +11,7 @@ import {
   type JSX,
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
-import { canvasPaintTokens, fitText, measureWidth, rowLabelFloor, SUBGRAPH_ICON } from '@dinkster/canvas'
+import { canvasPaintTokens, fitText, measureWidth, rowLabelFloor, rowValueWidth, SUBGRAPH_ICON } from '@dinkster/canvas'
 import { Icon as LucideBaseIcon, type IconNode } from 'lucide-solid'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
@@ -602,11 +602,13 @@ export function CanvasRowField(
       const separation = Math.max(0, gap - parseFloat(font.paddingRight) - parseFloat(controlStyle.paddingLeft))
       const available = Math.max(0, row.clientWidth - reserve - namePadding - controlPadding - separation)
       const floor = rowLabelFloor(ctx, props.label)
+      const nameWidth = Math.ceil(measureWidth(ctx, props.label))
       ctx.font = `${controlStyle.fontWeight} ${controlStyle.fontSize} ${controlStyle.fontFamily}`
-      const valueWidth = Math.min(measureWidth(ctx, (props.value || props.placeholder || '').split('\n')[0]!),
-        Math.max(0, available - floor))
-      const openingWidth = opening ? Math.min(measureWidth(ctx, props.initialValue ?? props.value),
-        Math.max(0, available - floor)) : 0
+      const value = (props.value || props.placeholder || '').split('\n')[0]!
+      const valueWidth = Math.min(measureWidth(ctx, value), rowValueWidth(ctx, props.label, value, available, nameWidth, floor))
+      const initial = props.initialValue ?? props.value
+      const openingWidth = opening ? Math.min(measureWidth(ctx, initial),
+        rowValueWidth(ctx, props.label, initial, available, nameWidth, floor)) : 0
       opening = false
       narrowest = Math.min(narrowest, Math.max(0, available - Math.max(valueWidth, openingWidth)))
       ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`

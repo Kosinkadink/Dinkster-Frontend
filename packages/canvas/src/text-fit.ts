@@ -117,7 +117,7 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
     if (measureWidth(ctx, `${text.slice(0, mid)}${ELLIPSIS}`) <= width) lo = mid
     else hi = mid - 1
   }
-  return `${text.slice(0, lo)}${ELLIPSIS}`
+  return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
 }
 
 /** Share the stem's room between its beginning and end, keeping the extension whole. */
@@ -135,7 +135,7 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
     const extension = dot > 0 ? characters.length - dot : 0
     const candidate = (kept: number): string => {
       const tail = extension + Math.floor((kept - extension) / 2)
-      return characters.slice(0, kept - tail).join('') + ELLIPSIS + characters.slice(-tail).join('')
+      return characters.slice(0, kept - tail).join('').trimEnd() + ELLIPSIS + characters.slice(-tail).join('')
     }
     let low = extension + 2
     let high = characters.length - 1
@@ -198,4 +198,13 @@ export function rowLabelFloor(ctx: CanvasRenderingContext2D, label: string): num
     end++
   }
   return Math.ceil(measureWidth(ctx, end < letters.length ? letters.slice(0, end).join('') + ELLIPSIS : label))
+}
+
+/** Do not cut a short name for a value that still cannot fit whole. */
+export function rowValueWidth(ctx: CanvasRenderingContext2D, label: string, value: string, available: number,
+  nameWidth = Math.ceil(measureWidth(ctx, label)), nameFloor = rowLabelFloor(ctx, label)): number {
+  const width = Math.max(0, available - nameFloor)
+  const besideName = Math.max(0, available - nameWidth)
+  return /^[\p{L}\p{N} ]{1,6}$/u.test(label) && measureWidth(ctx, value) > Math.floor(width)
+    && besideName >= rowLabelFloor(ctx, value) ? besideName : width
 }

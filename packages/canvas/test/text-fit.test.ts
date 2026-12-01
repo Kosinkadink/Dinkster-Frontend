@@ -46,7 +46,7 @@ describe('fitText', () => {
       if (18 > w) return ''
       let end = t.length
       while (end > 0 && (end + 3) * 6 > w) end -= 1
-      return `${t.slice(0, end)}...`
+      return `${t.slice(0, end).trimEnd()}...`
     }
     for (let w = 0; w <= text.length * 6 + 6; w += 1) {
       expect(fitText(ctx, text, w)).toBe(naive(text, w))

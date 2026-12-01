@@ -48,7 +48,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   await openPage(page, 'row-states')
   await page.evaluate(() => document.fonts.ready)
   await page.addScriptTag({ content: script.code })
-  const { samples, idle, edits } = await page.evaluate(() => (window as typeof window & {
+  const { samples, policies, idle, edits } = await page.evaluate(() => (window as typeof window & {
     rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())
   const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
@@ -59,6 +59,20 @@ test('Field names use the unused room before their drawn values', async ({ page 
     const value = sample.draws.find((draw) => draw.align === 'right')!
     expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
     if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
+  }
+  for (const sample of [...samples, ...policies]) {
+    for (const draw of sample.draws) expect(draw.text).not.toMatch(/\s\.\.\./)
+  }
+  for (const sample of policies.filter((sample) => sample.width === 220)) {
+    const name = sample.draws.find((draw) => draw.align === 'left')!.text
+    expect(name === sample.label).toBe(sample.label.length <= 6)
+  }
+  const wholeValue = policies.find((sample) => sample.label === 'choice' && sample.width === 130)!
+  expect(wholeValue.draws.find((draw) => draw.align === 'right')!.text).toBe('abcdefghijk')
+  expect(wholeValue.draws.find((draw) => draw.align === 'left')!.text).not.toBe('choice')
+  for (const sample of policies.filter((sample) => sample.label === 'populated')) {
+    expect(sample.draws.map((draw) => draw.text)).toContain('populated')
+    expect(sample.draws.find((draw) => draw.align === 'right')!.text).toBe(Array.isArray(sample.value) ? '3 selected' : '3 lines')
   }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)

@@ -8,7 +8,8 @@ import {
   type LayoutRow,
   type WidgetMeasure,
 } from '@dinkster/canvas'
-import type { Json, WidgetSpec } from '@dinkster/core'
+import { registerCatalog, type Json, type WidgetSpec } from '@dinkster/core'
+import english from '../../../app/src/locales/en.json' with { type: 'json' }
 import {
   createWidgetRegistry,
   registerCoreWidgets,
@@ -30,6 +31,7 @@ export function mountTyping() {
 }
 
 export function mount(pointer = false) {
+  registerCatalog('en', english)
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
   const tokens = {
@@ -161,6 +163,30 @@ export function mount(pointer = false) {
       y += 25
     }
   }
+  const policies: { label: string; width: number; value: Json; draws: Draw[] }[] = []
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, 0, 0)
+  ctx.clip()
+  for (const label of ['choice', 'text 1', 'text 12']) {
+    for (const value of ['A deliberately long value that cannot fit', 'abcdefghijk']) {
+      const width = value === 'abcdefghijk' ? 130 : 220
+      draws = []
+      painter({ ctx, row: { ...original, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
+        value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
+      policies.push({ label, width, value, draws })
+    }
+  }
+  for (const [viewId, spec, value] of [
+    ['core.markdown', { widgetType: 'MARKDOWN', options: {} }, '# Heading\nline two\nline three'],
+    ['core.multiSelect', { widgetType: 'MULTI_COMBO', options: {} }, ['DPM++ 2M SDE', 'Euler', 'DPM++ 2M']],
+  ] as const) {
+    draws = []
+    painter({ ctx, row: { ...original, label: 'populated', viewId, spec },
+      value: value as Json, x: 0, y: 0, width: 168, rowHeight: original.height, tokens, connected: false })
+    policies.push({ label: 'populated', width: 168, value: value as Json, draws })
+  }
+  ctx.restore()
   document.body.replaceChildren(canvas)
   const dragCanvas = document.createElement('canvas')
   dragCanvas.width = dragCanvas.height = 1000
@@ -221,7 +247,7 @@ export function mount(pointer = false) {
     new InteractionController(dragCanvas, renderer, {
       dispatch: () => ({ ok: true }),
     })
-    return { samples, idle, edits: [], point: { x: 20 + (original.inset + 150) * scale, y: 20 + (original.y + original.height / 2) * scale } }
+    return { samples, policies, idle, edits: [], point: { x: 20 + (original.inset + 150) * scale, y: 20 + (original.y + original.height / 2) * scale } }
   }
   const edits = [1, 10, 100, 1000, 999, 1000, 1, 1].map((value, index) => {
     renderer.setRowDrag(
@@ -233,5 +259,5 @@ export function mount(pointer = false) {
     return name
   })
   renderer.dispose()
-  return { samples, idle, edits }
+  return { samples, policies, idle, edits }
 }

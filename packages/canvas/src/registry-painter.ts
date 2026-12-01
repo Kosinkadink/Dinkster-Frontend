@@ -11,9 +11,9 @@
 import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
-import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
+import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
-import { fitText, measureWidth, paintCenteredText, rowLabelFloor, wrapText } from './text-fit.js'
+import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
@@ -361,10 +361,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
     const nameInset = numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
     const labelLeft = x + lead + leftControl + nameInset
+    const nameWidth = args.labelHidden ? 0 : Math.ceil(measureWidth(ctx, row.label))
+    const nameFloor = args.labelHidden ? 0 : rowLabelFloor(ctx, row.label)
     // Values use the row up to a three-letter name. The name then takes
     // the space left by the value as actually drawn, not its padded zone.
     const labelFloor = args.labelHidden ? 0 : lead + nameInset
-      + rowLabelFloor(ctx, row.label) + paint.labelValueGap
+      + nameFloor + paint.labelValueGap
     const labelWidth = multiline
       ? 0
       : labelFirst
@@ -560,14 +562,19 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               + (swatch !== undefined ? paint.valueSwatch.size + paint.valueSwatch.gap : 0)
               + (thumbnail !== undefined ? paint.valueThumbnail.size + paint.valueThumbnail.gap : 0)
             const iconReserve = markReserve + (marked ? wordReserve : 0)
-            const fitWidth = Math.max(0, availableWidth - iconReserve)
+            const maxFitWidth = Math.max(0, availableWidth - iconReserve)
+            const rowAvailable = maxFitWidth + (args.labelHidden ? 0 : Math.min(naturalLabelWidth, labelFloor) - lead - nameInset - paint.labelValueGap)
+            const besideName = Math.max(0, rowAvailable - nameWidth)
             const line = run.split('\n')[0] ?? ''
-            const fit = { ...summaryFitOf(run, style),
+            const fit = rowSummary(ctx, { ...summaryFitOf(run, style),
               ...(row.viewId === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
-            }
+              ...(!row.unfolded && summary?.thumbnails !== undefined ? { thumbnails: summary.thumbnails } : {}),
+            }, besideName)
+            const fitWidth = labelFirst ? maxFitWidth
+              : Math.min(maxFitWidth, rowValueWidth(ctx, row.label, fit.text, rowAvailable, nameWidth, nameFloor))
             const fitted = fitSummary(ctx, fit, fitWidth)
-            const parts = alignRight && !row.unfolded && summary?.thumbnails !== undefined
-              ? fitSummaryParts(ctx, { ...fit, thumbnails: summary.thumbnails }, fitWidth)
+            const parts = alignRight && fit.thumbnails !== undefined
+              ? fitSummaryParts(ctx, fit, fitWidth)
               : undefined
             // An empty text or opener cut to fewer than three letters
             // before its ellipsis is not drawn at all.
