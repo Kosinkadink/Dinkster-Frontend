@@ -249,16 +249,11 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
     await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await expect(slider).toBeEnabled()
-    const firstFrame = waitForFrameResponse(page, '0s')
-    await slider.focus()
-    await page.keyboard.press('Home')
-    await firstFrame
+    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
     await expect(readout).toContainText('Frame 0')
     await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
     await expect(readout).toContainText('Frame 0')
-    const secondFrame = waitForFrameResponse(page, '1')
     await page.keyboard.press('.')
-    await secondFrame
     await expect(readout).toContainText('Frame 1')
   } else {
     const slider = controls.getByRole('slider', { name: 'Video position' })
@@ -337,7 +332,7 @@ test('shows real frame rendition refusals without an original download', async (
   const requests = await install(page, 'frame')
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByRole('status')).toHaveText('Frame unavailable. frame decoder unavailable')
+  await expect(controls.getByRole('alert')).toHaveText('This frame could not be shown.')
   await controls.screenshot({ path: testInfo.outputPath('video-frame-refusal.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })

@@ -448,7 +448,7 @@ describe('sourceFor', () => {
     expect(loaded.download).toEqual({ src: loaded.src, name: 'mesh.glb' })
   })
 
-  it('scopes saved media URL and failure caches to the execution backend', async () => {
+  it('scopes saved media URLs to the execution backend', async () => {
     const digest = `blake3:${'8'.repeat(64)}`
     const artifact = {
       nodeId: 'save',
@@ -482,9 +482,6 @@ describe('sourceFor', () => {
     await flush()
     expect(l.resolve(backendB)?.download?.src).toBe(`http://backend-b/api/assets/${digest}`)
 
-    l.markUnavailable!(backendA)
-    expect(l.unavailable!(backendA)).toBe(true)
-    expect(l.unavailable!(backendB)).toBe(false)
     expect(l.resolve(backendB)?.download?.src).toBe(`http://backend-b/api/assets/${digest}`)
     expect(l.sourceFor(execution('backend-b'), ['save'], false)?.key).toBe(backendB.key)
   })

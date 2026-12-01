@@ -1458,7 +1458,7 @@ describe('ASSET widget modal integration', () => {
     unmount()
   })
 
-  it('renders selected video bytes through an owned blob with controls and a download fallback', async () => {
+  it('renders selected video bytes through an owned blob and reports playback failure in the preview', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
@@ -1520,11 +1520,8 @@ describe('ASSET widget modal integration', () => {
     expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))
-    const fallback = root.querySelector<HTMLElement>('[data-testid="asset-video-fallback"]')!
-    expect(fallback.textContent).toContain('Video preview unavailable.')
-    const download = fallback.querySelector<HTMLAnchorElement>('a')!
-    expect(download.getAttribute('href')).toBe('blob:video-preview')
-    expect(download.download).toBe('clip.webm')
+    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
   })

@@ -136,7 +136,7 @@ describe('VideoEditEditor', () => {
     expect(video.autoplay).toBe(false)
     expect(video.muted).toBe(true)
     video.dispatchEvent(new Event('error'))
-    expect(root.textContent).toContain('The bounded video preview could not be played.')
+    expect(root.textContent).toContain('This video could not be played.')
     set(input(root, 'video-trim-start-frame'), '45')
     expect(input(root, 'video-trim-end-frame').value).toBe('90')
     root.querySelector<HTMLButtonElement>('[aria-label="Crop ratio presets"] button:nth-child(3)')!.click()
