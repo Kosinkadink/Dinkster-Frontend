@@ -120,8 +120,8 @@ export function ExecutedImageFacts(props: {
   return (
     <dl class="output-facts">
       <div><dt>Type</dt><dd>{props.image.mediaType.split('/').at(-1)?.toUpperCase()}</dd></div>
-      <Show when={props.image.batchIndex !== undefined && (props.pictureCount ?? 0) > 1}><div><dt>Picture</dt><dd>{props.image.batchIndex! + 1} of {props.pictureCount}</dd></div></Show>
-      <Show when={props.dimensions}>{(dimensions) => <div><dt>Size</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
+      <Show when={props.image.batchIndex !== undefined && (props.pictureCount ?? 0) > 1}><div><dt>{message('assets.selection.picture')}</dt><dd>{message('outputs.image.position', { index: props.image.batchIndex! + 1, count: props.pictureCount! })}</dd></div></Show>
+      <Show when={props.dimensions}>{(dimensions) => <div><dt>{message('assets.fact.size')}</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
       <Show when={props.backendLabel}><div><dt>Backend</dt><dd>{props.backendLabel}</dd></div></Show>
       <Show when={props.image.name}><div><dt>Name</dt><dd>{props.image.name}</dd></div></Show>
       <Show when={props.image.virtualPath}>{(virtualPath) => <div><dt>{message('outputFile.writtenPath')}</dt><dd>
@@ -304,8 +304,8 @@ export function ExecutedImageViewer(props: {
           </Show>
           <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
           <ProductButton size="compact" type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
-          <ProductIconButton label="Zoom out" icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
-          <ProductIconButton label="Zoom in" icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
+          <ProductIconButton label={message('canvas.corner.zoomOut')} icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
+          <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
         </Show>
         <Show when={mode() === 'grid'}>
           <ProductButton size="compact" type="button" disabled={gridPage() === 0} onClick={() => setGridPage((page) => page - 1)}>Previous grid page</ProductButton>
@@ -352,7 +352,7 @@ export function ExecutedImageViewer(props: {
                 </Show>
               </div>
               <aside class="output-viewer-details" aria-label="Selected output identity">
-                <h3>{props.provenance.nodeTitle(image.runtimeId)}<Show when={count() > 1}><span class="output-viewer-grid-identity"> {index() + 1} of {count()}</span></Show></h3>
+                <h3>{props.provenance.nodeTitle(image.runtimeId)}<Show when={count() > 1}><span class="output-viewer-grid-identity"> {message('outputs.image.position', { index: index() + 1, count: count() })}</span></Show></h3>
                 <ExecutedImageFacts image={image} pictureCount={props.batch?.count ?? props.images.filter((entry) => entry.runtimeId === image.runtimeId && entry.outputId === image.outputId).length} backendLabel={props.provenance.showBackend ? props.provenance.backendLabel : undefined} dimensions={naturalSizes().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
                 <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
               </aside>
@@ -376,7 +376,7 @@ export function ExecutedImageViewer(props: {
                   </Show>
                 </span>
                 <span class="output-viewer-grid-position">{props.provenance.nodeTitle(image.runtimeId)}</span>
-                <span class="output-viewer-grid-identity">{itemIndex + 1} of {count()}</span>
+                <span class="output-viewer-grid-identity">{message('outputs.image.position', { index: itemIndex + 1, count: count() })}</span>
                 <Show when={image.name}><span class="output-viewer-grid-identity">{image.name}</span></Show>
               </ProductButton>
             </div>

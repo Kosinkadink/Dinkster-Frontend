@@ -1572,6 +1572,7 @@
   "outputs.pages.previous": "Previous output page",
   "outputs.pages.next": "Next output page",
   "outputs.pages.position": "{first}-{last} of {count}",
+  "outputs.image.position": "{index} of {count}",
   "resources.ofTotal": "of {total}",
   "resources.used": "Used",
   "resources.models": "Models",

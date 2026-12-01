@@ -1590,6 +1590,7 @@
   "outputs.pages.previous": "上一页输出",
   "outputs.pages.next": "下一页输出",
   "outputs.pages.position": "第 {first}-{last} 项，共 {count} 项",
+  "outputs.image.position": "第 {index} 项，共 {count} 项",
   "resources.ofTotal": "/ {total}",
   "resources.used": "已用",
   "resources.models": "模型",
