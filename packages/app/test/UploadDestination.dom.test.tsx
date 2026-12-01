@@ -58,7 +58,7 @@ describe('import destination', () => {
     try {
       expect(root.textContent).not.toContain('cannot be saved to from this project')
       loaded()
-      await vi.waitFor(() => expect(root.textContent).toContain('Only active writable project folders'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Some folder changes take effect after the engine restarts.'))
       expect(root.textContent).not.toContain('cannot be saved to from this project')
       setValue({ remember: false })
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
