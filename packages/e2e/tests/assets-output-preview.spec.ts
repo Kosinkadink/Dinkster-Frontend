@@ -305,7 +305,12 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.keyboard.press('Escape')
   await expect(pager.getByRole('button', { name: /Open image 3 of 3/ })).toBeFocused()
 
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.2 }))
+  await page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    app.settings.set('canvas.detailMode', 'fixed')
+    app.settings.set('canvas.detailMinPercent', 30)
+    renderer!.setViewport({ x: 0, y: 0, scale: 0.2 })
+  })
   await expect(page.getByTestId('node-output-pager')).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/09-low-zoom-simplification-1920.png`, animations: 'disabled' })
   await page.setViewportSize({ width: 1366, height: 768 })
