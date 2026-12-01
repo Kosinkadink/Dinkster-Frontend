@@ -741,7 +741,7 @@
   "uploadDestination.defaultUnavailable": "The imports folder cannot be used. Choose another folder.",
   "uploadDestination.subfolder": "Subfolder",
   "uploadDestination.remember": "Remember for this project",
-  "uploadDestination.restart": "Folder settings have pending changes. Only active writable project folders are offered for import.",
+  "uploadDestination.restart": "Some folder changes take effect after the engine restarts.",
   "uploadDestination.missing": "{mount} cannot be saved to from this project. Choose another folder.",
   "modelProvider.refresh": "Check sign-in status",
   "modelProvider.title": "Hugging Face sign-in",

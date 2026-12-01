@@ -714,7 +714,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
         </Show>
         {summary?.()}
-        <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
+        <Show when={canUpload() && nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}

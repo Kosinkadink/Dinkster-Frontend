@@ -1630,10 +1630,13 @@ describe('ASSET widget modal integration', () => {
       chooseDirectory: async () => undefined,
       importFile,
     }
+    const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
         uploadMediaAsset,
         fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
