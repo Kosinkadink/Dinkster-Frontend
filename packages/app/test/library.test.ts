@@ -426,7 +426,9 @@ describe('Board card sources', () => {
   it('delivers only a card run\'s recorded saved files, including partial saves, without replaying removed results', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
-    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify({ ...CHAIN_DOC,
+      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'a' }] },
+    }))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
     let available = true
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) =>
@@ -438,8 +440,11 @@ describe('Board card sources', () => {
     const card = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
       kind: 'workflow', source: { kind: 'library', recordId: 'r1' }, name: 'Rain' }, { x: 17, y: 29 })
     const point = { x: 410, y: 29 }
+    const inputKey = exposedKey({ graphId: 'g0', nodeId: 'n0', inputId: 'a' })
     for (const status of ['completed', 'error', 'cancelled'] as const) {
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: { [inputKey]: 17 + count } } })
       const ref = (await app.queueBoardCard(board, card))!
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: { [inputKey]: -100 } } })
       const execution = app.store.get(ref)!
       const held = app.boardResultPlaces(board, execution)
       const cardRect = board.session.doc.items[card]!.rect
@@ -482,7 +487,16 @@ describe('Board card sources', () => {
       expect(board.session.doc.items[ids[0]!]!.rect).toEqual(held[0])
       expect(board.session.doc.items[ids[0]!]).toMatchObject({ asset: { digest: DIGEST,
         origin: { job: `native-${count}`, node: 'save-video' } } })
-      expect(board.session.doc.runs?.[`native-${count}`]).toEqual({ card, items: ids })
+      const take = board.session.doc.runs![`native-${count}`]!
+      expect(take).toMatchObject({ card, items: ids, values: { [inputKey]: 16 + count } })
+      const reloaded = loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document!
+      expect(reloaded.runs![`native-${count}`]!.values).toEqual({ [inputKey]: 16 + count })
+      const beforeRestore = board.session.doc
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: take.values! } })
+      const restored = await app.boards.loadCard(board.id, card, backend.registry.get()!.resolve)
+      expect(restored.graphs['g0']!.nodes['n0']!.values['a']).toBe(16 + count)
+      expect(board.session.undo()).toBe(true)
+      expect(board.session.doc).toEqual(beforeRestore)
       expect(app.store.get(ref)!.status).toBe(status)
       board.session.dispatch({ command: 'board.item.remove', params: { ids } })
       expect(await app.placeBoardCardResults(board, ref, point)).toEqual([])
@@ -492,7 +506,7 @@ describe('Board card sources', () => {
     app.store.apply({ kind: 'completed', execution: empty, timestamp: 4 })
     app.store.hydrateArtifacts(empty, [])
     expect(await app.placeBoardCardResults(board, empty, point)).toEqual([])
-    expect(board.session.doc.runs?.['native-4']).toEqual({ card, items: [] })
+    expect(board.session.doc.runs?.['native-4']).toMatchObject({ card, items: [], values: { [inputKey]: -100 } })
     const snapshot = board.session.doc
     app.boards.close(board.id)
     const reopened = app.boards.open(snapshot, 'Reopened', backend.baseUrl)
