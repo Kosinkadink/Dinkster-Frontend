@@ -38,6 +38,11 @@ test('adds existing mixed media at the Board Add point as one undo step without 
         .matrixTransform(world.getScreenCTM()!.inverse())
       return { x: point.x, y: point.y }
     })
+    await board.getByRole('button', { name: 'Add media', exact: true }).click()
+    await expect(picker).toBeVisible()
+    await expect(picker.getByTestId('collection-entry').filter({ hasText: 'Board chimes.wav' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
     await board.getByRole('button', { name: 'Add', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Media', exact: true }).click()
     await expect(picker).toBeVisible()
