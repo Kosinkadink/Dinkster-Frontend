@@ -70,12 +70,11 @@ export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem
   return out
 }
 
-/** Group bounds belong to one drawn surface, not merely one graph definition. */
-export function selectionGroupInvocation(
+/** A selected frame covers descendants, including through nested frames. */
+export function selectionOnSurface(
   scene: Scene,
-  graphId: string,
   selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
-): CommandInvocation | undefined {
+) {
   const nodes = new Map(scene.nodes.map((node) => [node.id, node]))
   const covered = (frameId: string | undefined): boolean => {
     while (frameId !== undefined) {
@@ -85,13 +84,25 @@ export function selectionGroupInvocation(
     return false
   }
   const selected = scene.nodes.filter((node) => selection.nodes.has(node.id) && !covered(node.source?.frameId))
-  if (selected.length === 0) return undefined
+  const reroutes = scene.reroutes.filter((point) => selection.reroutes.has(point.id) && !covered(point.source?.frameId))
+  const groups = scene.groups.filter((group) => selection.groups.has(group.id) && !covered(group.source?.frameId))
   const surfaces = new Set([
     ...selected,
-    ...scene.reroutes.filter((point) => selection.reroutes.has(point.id) && !covered(point.source?.frameId)),
-    ...scene.groups.filter((group) => selection.groups.has(group.id) && !covered(group.source?.frameId)),
+    ...reroutes,
+    ...groups,
   ].map((item) => item.source?.frameId))
   if (surfaces.size !== 1) return undefined
+  return { nodes: selected, reroutes, groups }
+}
+
+/** Group bounds belong to one drawn surface, not merely one graph definition. */
+export function selectionGroupInvocation(
+  scene: Scene,
+  graphId: string,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+): CommandInvocation | undefined {
+  const selected = selectionOnSurface(scene, selection)?.nodes
+  if (selected === undefined || selected.length === 0) return undefined
   const source = selected[0]!.source
   const minX = Math.min(...selected.map((node) => node.x)) - (source?.offsetX ?? 0)
   const minY = Math.min(...selected.map((node) => node.y)) - (source?.offsetY ?? 0)

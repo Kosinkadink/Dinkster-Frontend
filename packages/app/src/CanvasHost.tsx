@@ -204,7 +204,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -1485,7 +1485,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen' && input === undefined) {
+    if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
@@ -3286,14 +3286,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let controller!: InteractionController
-    const lifecycleSelection = (): LifecycleSelectionSnapshot => ({
-      nodeIds: [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
-      rerouteIds: [...controller.getRerouteSelection()],
-      groupIds: [...controller.getGroupSelection()],
-      geometry: geometryOfLifecycleScene(scene),
-      ...(scene.groupMembership !== undefined ? { groupMembership: scene.groupMembership } : {}),
+    const selectedSurface = () => selectionOnSurface(scene, {
+      nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
     })
-    const canExtractSubgraph = (): boolean => hasExtractSelection(lifecycleSelection())
+    const lifecycleSelection = (): LifecycleSelectionSnapshot => {
+      const surface = selectedSurface()
+      return {
+        nodeIds: surface?.nodes.map((node) => node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
+        rerouteIds: surface?.reroutes.map((point) => point.id) ?? [...controller.getRerouteSelection()],
+        groupIds: surface?.groups.map((group) => group.id) ?? [...controller.getGroupSelection()],
+        geometry: geometryOfLifecycleScene(scene),
+        ...(scene.groupMembership !== undefined ? { groupMembership: scene.groupMembership } : {}),
+      }
+    }
+    const canExtractSubgraph = (): boolean => {
+      const selection = lifecycleSelection()
+      return selectedSurface() === undefined
+        ? selection.nodeIds.length + selection.rerouteIds.length + selection.groupIds.length > 0
+        : hasExtractSelection(selection)
+    }
     const canFlattenSubgraph = (): boolean => {
       const tab = activeTab()
       return tab !== undefined && isFlattenSelection(tab.store.doc, currentGraphId(tab), [...controller.getSelection()], lifecycleOtherSelectionCount(controller))
@@ -3351,6 +3362,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
       if (!tab || isReadOnlyTab(tab) || !reg || !canExtractSubgraph()) return false
+      if (selectedSurface() === undefined) {
+        showGestureRefusal([diag('info', 'command', 'subgraph.extract.mixedSurfaces', message('canvas.subgraph.selectOneSurface'))])
+        return false
+      }
       const graphId = currentGraphId(tab)
       const invocation = extractSubgraphInvocationThroughBridge({
         document: tab.store.doc,
@@ -3558,14 +3573,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...selectionLifecycleMenuGroups(target, {
           group: '15-subgraph-lifecycle',
           items: [
-            {
+            ...(selectedSurface() !== undefined ? [{
               id: 'core.subgraph.extract',
               label: 'Create subgraph',
               icon: 'subgraph',
               ...(props.app.keybindings.combo('subgraph.extract') ? { shortcut: props.app.keybindings.combo('subgraph.extract')! } : {}),
-              action: { kind: 'host' as const, action: 'extractSubgraph' },
+              action: { kind: 'host' as const, action: 'extractSubgraph' as const },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
-            },
+            }] : []),
             // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
@@ -6319,7 +6334,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // One selected node gets no create button, so a subgraph node's
       // toolbox never shows the subgraph icon as both its mark and an
       // action; the menu and the shortcut still create from one node.
-      if (sel.length > 1) {
+      if (sel.length > 1 && selectedSurface() !== undefined) {
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
