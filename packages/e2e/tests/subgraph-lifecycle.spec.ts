@@ -1,5 +1,5 @@
 
-import { expect, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
@@ -95,7 +95,7 @@ function expectRetainedGraphOrdinals(undone: unknown, highWater: unknown): void 
   }
 }
 
-test('creates an empty subgraph from universal search and returns through its path', async ({ page }) => {
+nativeTest('creates an empty subgraph from universal search and returns through its path', async ({ page }) => {
   await ready(page, true)
   await page.getByTestId('topbar-search').click()
   await page.getByTestId('universal-search-input').fill('> Create empty subgraph')
