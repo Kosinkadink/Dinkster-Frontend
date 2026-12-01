@@ -121,6 +121,7 @@ test.describe('plain widget editors', () => {
 
 test.describe('asset and mount editors (mock dinkster backend)', () => {
   test.beforeEach(async ({ page }) => {
+    await page.routeWebSocket('ws://ui-audit.test/api/events?*', () => {})
     const mounts = [
       { id: 'input', mode: 'read', state: 'ready', path: '/fixture/input' },
       { id: 'output', mode: 'readwrite', state: 'ready', path: '/fixture/output' },
@@ -175,8 +176,10 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await page.getByTestId('backend-url-input').fill(MOCK)
     await page.getByTestId('backend-add').click()
     await selectProductOption(page, page.getByTestId('tab-target'), MOCK)
-    await expect.poll(() => page.evaluate((url) =>
-      window.__dinksterTest!.app.backends.get().find((backend) => backend.baseUrl === url)?.registry.get() !== undefined,
+    await expect.poll(() => page.evaluate((url) => {
+      const backend = window.__dinksterTest!.app.backends.get().find((backend) => backend.baseUrl === url)
+      return backend?.registry.get() !== undefined && backend.connection.status.get() === 'connected'
+    },
     MOCK)).toBe(true)
     await page.evaluate(async () => {
       window.__dinksterTest!.app.registerSchemas([{
