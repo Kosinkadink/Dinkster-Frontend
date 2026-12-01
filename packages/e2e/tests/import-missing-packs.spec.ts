@@ -39,7 +39,6 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('registry could not be reached')
   await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
-  await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'registry could not be reached' }).click()
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
     mkdirSync(evidence, { recursive: true })
@@ -54,7 +53,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   const online = await open()
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })
-  await expect(page.getByTestId('imported-packs-report')).toContainText('dinkster-missing')
+  await expect(page.getByTestId('imported-packs-report').getByRole('heading', { name: 'missing', exact: true })).toBeVisible()
   if (evidence) await page.screenshot({ path: resolve(evidence, 'registry-reachable.png') })
 })
 
