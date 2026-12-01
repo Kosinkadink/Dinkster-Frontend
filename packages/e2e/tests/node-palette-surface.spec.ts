@@ -199,7 +199,7 @@ test('palette insertion awaits acceptance without stealing newer selection or na
   expect(await state()).toEqual({ nodes: [], selection: [] })
   await page.screenshot({ path: testInfo.outputPath('palette-pending.png') })
   await page.evaluate(() => (window as any).__completePalette(false))
-  const refusal = page.locator('.dinkster-toast-message').filter({ hasText: 'Cannot make that change: it is not supported here.' })
+  const refusal = page.locator('.dinkster-toast-message').filter({ hasText: 'That change cannot be made here.' })
   await expect(refusal).toBeVisible()
   expect(await state()).toEqual({ nodes: [], selection: [] })
   await page.screenshot({ path: testInfo.outputPath('palette-refused.png') })

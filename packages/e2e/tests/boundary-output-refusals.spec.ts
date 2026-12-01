@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_OUTPUT_REFUSAL_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -94,18 +94,18 @@ async function dragReroute(page: Page): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
-  await page.route('/object_info', (route) => route.fulfill({ json: {} }))
-  await page.route('/queue', (route) => route.fulfill({ json: { queue_running: [], queue_pending: [] } }))
-  await page.route('/history*', (route) => route.fulfill({ json: {} }))
-  await page.routeWebSocket('/ws*', () => {})
+  await page.route('/api/*', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'boundary-refusal-test', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest !== undefined)
   await waitForWorkspaceReady(page)
   await registerSchemas(page)
 })
 
-test('a reroute refuses a direct boundary output with a visible diagnostic', async ({ page }) => {
+test('a reroute refuses a direct boundary output at the pin without changing the boundary', async ({ page }) => {
   await openStructuralWorkflow(page)
   const before = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -113,11 +113,9 @@ test('a reroute refuses a direct boundary output with a visible diagnostic', asy
       .find((item) => item.side === 'outputs')!.layout.pins.map((pin) => pin.portId)
     return { revision: tab.store.revision, outputs }
   })
-  const message = "Cannot expose reroute 'junction' on boundary outputs: structural producers require stamped public output types"
   await dragReroute(page)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
-    .filter((diagnostic) => diagnostic.code === 'boundary.structuralProducerUnsupported')
-    .map((diagnostic) => diagnostic.message))).toEqual([message])
+  await expect(page.getByTestId('gesture-refusal-toast')).toHaveText('This wire cannot go here.')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.toastNotifications.get())).toEqual([])
   const after = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const outputs = window.__dinksterTest!.renderer!.getScene().boundaryNodes
@@ -126,9 +124,6 @@ test('a reroute refuses a direct boundary output with a visible diagnostic', asy
   })
   expect(after).toEqual(before)
 
-  await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel')).toBeVisible()
-  await expect(page.getByTestId('problems-panel')).toContainText("Cannot expose reroute 'junction' on boundary outputs")
   await page.mouse.move(20, 20)
   if (proofDir) {
     await page.screenshot({
