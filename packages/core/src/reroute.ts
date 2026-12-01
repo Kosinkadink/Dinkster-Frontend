@@ -23,6 +23,7 @@
  */
 
 import type { GraphDef, LinkData } from './format/document.js'
+import { boundaryItems, type BoundaryItem } from './format/document.js'
 import {
   isRerouteRef,
   isWidgetTapRef,
@@ -65,6 +66,22 @@ export function rerouteOutputSource(def: GraphDef, reroute: string): PortRef | W
     const from = index.driverOf.get(id)?.from
     if (from === undefined) return undefined
     if (!isRerouteRef(from)) return from
+    id = from.reroute
+  }
+  return undefined
+}
+
+/** The entering boundary slot feeding a junction chain, if no local node does. */
+export function rerouteBoundaryInput(def: GraphDef, reroute: string): BoundaryItem | undefined {
+  const index = buildRerouteIndex(def)
+  const visited = new Set<string>()
+  let id = reroute
+  while (def.reroutes[id] !== undefined && !visited.has(id)) {
+    visited.add(id)
+    const from = index.driverOf.get(id)?.from
+    if (from === undefined) return boundaryItems(def.boundary, 'inputs').find((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) => binding.viaReroute === id))
+    if (!isRerouteRef(from)) return undefined
     id = from.reroute
   }
   return undefined

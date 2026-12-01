@@ -495,8 +495,11 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
       if (child !== undefined && sourceNode.mode !== 'bypassed') {
         const def = doc.graphs[child]
         const match = matchBoundaryItem(boundaryItems(def?.boundary, 'outputs'), endpoint)
-        if (!def || !match.ok || match.item.binds.kind === 'unbound') return undefined
+        if (!def || !match.ok) return undefined
         const binding = match.item.binds
+        if (binding.viaReroute !== undefined)
+          return endpointRead(child, [...instancePath, sourceNode.id], { reroute: binding.viaReroute }, mode, onRead)
+        if (binding.kind === 'unbound') return undefined
         const port = binding.kind === 'construct'
           ? innerConstructAddress(def, binding, match.item.id, endpoint.port, (node) => host.schemaOf(doc, child, node)) : undefined
         return endpointRead(child, [...instancePath, sourceNode.id], binding.kind === 'widgetTap'

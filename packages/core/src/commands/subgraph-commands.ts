@@ -221,7 +221,12 @@ function remapEndpoint(endpoint: LinkEndpoint, ids: ExtractIdMaps): LinkEndpoint
 }
 
 function remapBinding(binding: BoundaryBinding, nodeIds: ReadonlyMap<string, string>, rerouteIds?: ReadonlyMap<string, string>): BoundaryBinding {
-  if (!isNodeBoundaryBinding(binding)) return binding
+  if (!isNodeBoundaryBinding(binding)) {
+    if (binding.viaReroute === undefined) return binding
+    const reroute = rerouteIds?.get(binding.viaReroute)
+    if (reroute === undefined) throw new Error(`subgraph.extract: no reroute map for '${binding.viaReroute}'`)
+    return { ...binding, viaReroute: asRerouteId(reroute) }
+  }
   const node = nodeIds.get(binding.node)
   if (node === undefined) throw new Error(`subgraph.extract: no node map for '${binding.node}'`)
   if (binding.viaReroute !== undefined) {

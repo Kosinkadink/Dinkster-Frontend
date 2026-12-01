@@ -242,7 +242,11 @@ function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, by
   } as unknown as Json
 }
 
-const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'widgetTap'
+const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'unbound'
+  ? { kind: binding.kind, type: binding.type as unknown as Json,
+      ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
+    }
+  : binding.kind === 'widgetTap'
   ? { kind: binding.kind, node: binding.node, tap: binding.tap,
       ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
     } as unknown as Json

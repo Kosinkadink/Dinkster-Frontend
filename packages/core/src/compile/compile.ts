@@ -1282,12 +1282,12 @@ function compileImpl(
         sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
         return undefined
       }
-      if (item.binds.kind === 'unbound') return undefined
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
         return { structuralSource: { path: [...path, node.id], defId: childId, endpoint: { reroute: item.binds.viaReroute } } }
       }
+      if (item.binds.kind === 'unbound') return undefined
       if (item.binds.kind === 'widgetTap') {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined

@@ -1223,7 +1223,9 @@ export function auditExtractionCuts(
       const movedBindings = bindings.filter((binding) => bindingSelected(binding, selected))
       const retainedBindings = bindings.filter((binding) => !bindingSelected(binding, selected))
       if (bindings.some((binding) => binding.viaReroute !== undefined &&
-          selected.nodes.has(binding.node) !== selected.reroutes.has(binding.viaReroute))) {
+          (isNodeBoundaryBinding(binding)
+            ? selected.nodes.has(binding.node) !== selected.reroutes.has(binding.viaReroute)
+            : selected.reroutes.has(binding.viaReroute)))) {
         const refusal: CutRefusal = { code: 'subgraph.extract.structuralCutUnsupported', source: 'boundary', id: item.id }
         refusals.push(refusal)
         boundaries.push({

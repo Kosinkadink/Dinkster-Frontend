@@ -67,6 +67,7 @@ import {
   withBoundaryItems,
   type IntegerWidgetValue,
   typesCompatible,
+  rerouteBoundaryInput,
   rerouteInputTargets,
   rerouteOutputSource,
   type CommandInvocation,
@@ -389,7 +390,26 @@ export function commandForScene(
             const viaReroute = end.reroute
             const source = side === 'outputs' ? rerouteOutputSource(graph, viaReroute)
               : rerouteInputTargets(graph, viaReroute)?.[0]
-            if (source === undefined) return undefined
+            if (source === undefined) {
+              const entering = side === 'outputs' ? rerouteBoundaryInput(graph, viaReroute) : undefined
+              const pin = frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === entering?.id)
+              if (entering === undefined || pin === undefined || frames.some((id) =>
+                scene.nodes.find((node) => node.id === id)?.node.region !== undefined)) return undefined
+              let item = itemsFor(graphId, 'outputs').find((item) =>
+                item.binds.kind === 'unbound' && item.binds.viaReroute === viaReroute)
+              if (item === undefined) {
+                const taken = [...itemsFor(graphId, 'inputs'), ...itemsFor(graphId, 'outputs'), ...boundaryButtons(graph.boundary)]
+                let id = entering.id
+                for (let suffix = 2; taken.some((item) => item.id === id); suffix++) id = `${entering.id}_${suffix}`
+                const displayName = pin.label ?? entering.displayName ?? entering.id
+                item = { id, displayName, binds: { kind: 'unbound', type: pin.type, viaReroute: asRerouteId(viaReroute) } }
+                invocations.push({ command: 'boundary.addItem', params: { graphId, side: 'outputs', itemId: id,
+                  displayName, kind: 'unbound', type: pin.type as unknown as Json, viaReroute } })
+                pending.set(`${graphId}:outputs`, [...(pending.get(`${graphId}:outputs`) ?? []), item])
+              }
+              end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+              continue
+            }
             end = { ...source, viaReroute }
           }
           if (typeof end.node !== 'string') return undefined

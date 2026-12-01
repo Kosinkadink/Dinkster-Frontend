@@ -205,6 +205,8 @@ export function routeMatchesOwnerChain(
     if (bindingMatches.length !== 1)
       return false
     const binding = bindingMatches[0]!
+    if (binding.kind === 'unbound') return side === 'from' && offset + 1 === route.length &&
+      binding.viaReroute !== undefined && graph.reroutes[binding.viaReroute] !== undefined
     if (!isNodeBoundaryBinding(binding)) return false
     if (binding.viaReroute !== undefined &&
         (offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
@@ -637,6 +639,8 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
+            if (b.viaReroute !== undefined && (side !== 'outputs' || def.reroutes[b.viaReroute] === undefined))
+              diags.push(diag('error', 'invariant', 'doc.boundary.rerouteInvalid', where(`boundary '${item.id}' has an invalid junction attachment`)))
             continue
           }
           if (b.viaReroute !== undefined) {

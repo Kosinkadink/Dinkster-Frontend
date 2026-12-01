@@ -1024,6 +1024,58 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(deriveBoundarySchema(inwardRoute.doc.graphs.leaf!, () => schema).diagnostics).toEqual([])
   expect(inwardScene().links.some((link) => link.boundary && link.to.kind === 'reroute' && link.to.reroute === firstBend.id)).toBe(true)
   expect(loadDocument(JSON.parse(JSON.stringify(inwardRoute.doc))).document).toEqual(inwardRoute.doc)
+  const beforePass = inwardRoute.doc
+  const passScene = inwardScene()
+  const pass = inwardRoute.dispatch(commandForScene(passScene, { command: 'link.connect', params: {
+    graphId: 'root', from: { reroute: firstBend.id }, to: { node: 'sink', port: 'amount' },
+  } }, inwardRoute.doc))
+  expect(pass.ok).toBe(true)
+  const passed = inwardRoute.doc
+  expect(passed.graphs.leaf!.links).toEqual(beforePass.graphs.leaf!.links)
+  for (const graphId of ['body', 'leaf']) {
+    const derived = deriveBoundarySchema(passed.graphs[graphId]!, documentResolver(passed, () => schema))
+    expect(derived.diagnostics).toEqual([])
+    const frame = inwardScene().nodes.find((node) => node.frame?.graphId === graphId)!
+    expect(frame.layout.pins.map((pin) => ({ direction: pin.direction, label: pin.label, type: pin.type }))).toEqual([
+      { direction: 'in', label: 'amount', type: { kind: 'concrete', name: 'INT' } },
+      { direction: 'out', label: 'amount', type: { kind: 'concrete', name: 'INT' } },
+    ])
+  }
+  expect(loadDocument(JSON.parse(JSON.stringify(passed))).document).toEqual(passed)
+  const renamed = new DocumentStore(passed, coreCommandRegistry())
+  const leafOutput = boundaryItems(passed.graphs.leaf!.boundary, 'outputs')[0]!
+  expect(renamed.dispatch({ command: 'boundary.renameItem', params: {
+    graphId: 'leaf', side: 'inputs', itemId: 'amount', displayName: 'Entry',
+  } }).ok).toBe(true)
+  expect(renamed.dispatch({ command: 'boundary.renameItem', params: {
+    graphId: 'leaf', side: 'outputs', itemId: leafOutput.id, displayName: 'Exit',
+  } }).ok).toBe(true)
+  const renamedScene = buildScene({ document: renamed.doc, graphId: 'root', resolve: documentResolver(renamed.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  expect(renamedScene.nodes.find((node) => node.frame?.graphId === 'leaf')!.layout.pins.map((pin) => pin.label)).toEqual(['Entry', 'Exit'])
+  const forRun = { ...passed, graphs: { ...passed.graphs,
+    root: { ...passed.graphs.root!, nodes: { ...passed.graphs.root!.nodes,
+      source: { ...passed.graphs.root!.nodes.source!, values: { amount: 7 } } } },
+    leaf: { ...passed.graphs.leaf!, nodes: { ...passed.graphs.leaf!.nodes,
+      inner: { ...passed.graphs.leaf!.nodes.inner!, values: { amount: 9 } } } },
+  } }
+  const directLinks = Object.fromEntries(Object.entries(forRun.graphs.root.links).map(([id, link]) =>
+    [id, 'node' in link.to && link.to.node === 'sink' ? { ...link, from: { node: asNodeId('source'), port: asPortId('out') } } : link]))
+  const runPass = (document: WorkflowDocument) => compile({ document, revision: 1, resolve: () => schema,
+    scope: { kind: 'full' }, connection: 'test' as never, schemaHash: 'test' })
+  const passRun = runPass(forRun)
+  const directRun = runPass({ ...forRun, graphs: { ...forRun.graphs, root: { ...forRun.graphs.root, links: directLinks } } })
+  expect(passRun.ok).toBe(true)
+  expect(directRun.ok).toBe(true)
+  if (passRun.ok && directRun.ok) {
+    expect(passRun.artifact.prompt.sink!.inputs.amount).toEqual(['source', 0])
+    expect(passRun.artifact.prompt['frame.nested.target']!.inputs.amount).toEqual(['source', 0])
+    expect(passRun.artifact.prompt).toEqual(directRun.artifact.prompt)
+  }
+  expect(inwardRoute.undo()).toBe(true)
+  expect(inwardRoute.doc.graphs.leaf).toEqual(beforePass.graphs.leaf)
+  expect(inwardRoute.doc.graphs.body).toEqual(beforePass.graphs.body)
+  expect(inwardRoute.doc.graphs.root!.links).toEqual(beforePass.graphs.root!.links)
   expect(inwardRoute.undo()).toBe(true)
   expect(inwardRoute.doc.graphs.leaf).toEqual(inwardBefore.graphs.leaf)
   expect(inwardRoute.doc.graphs.body).toEqual(inwardBefore.graphs.body)

@@ -36,7 +36,7 @@ import { generatedBoundaryLabel, regionBoundaryLabels } from './boundary-labels.
 import { isNodeBoundaryBinding, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type ConstructBoundaryBinding, type DynamicPortState, type GraphDef, type NodeData, type RegionContract, type RouteBoundaryBinding } from '../format/document.js'
 import { asPortId, isPortEndpoint, portAddressKey, type DynamicMemberId } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
+import { rerouteBoundaryInput, rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
 import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
@@ -715,6 +715,11 @@ export function deriveBoundarySchema(
   const outputs = boundaryItems(graph.boundary, 'outputs').map((item): BoundaryItem => {
     currentItem = item
     if (item.binds.viaReroute === undefined) return item
+    if (item.binds.kind === 'unbound') {
+      if (rerouteBoundaryInput(graph, item.binds.viaReroute) === undefined)
+        fail('boundary.reroute', `boundary output '${item.id}' has no entering boundary value behind its junction attachment`)
+      return item
+    }
     const source = rerouteOutputSource(graph, item.binds.viaReroute)
     if (source === undefined) {
       fail('boundary.reroute', `boundary output '${item.id}' has no producing endpoint behind its junction attachment`)
