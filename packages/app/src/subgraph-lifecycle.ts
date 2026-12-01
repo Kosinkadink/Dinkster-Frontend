@@ -59,16 +59,15 @@ export function repeatRoomInvocation(
     if (item.x >= box.right) choices.push({ side: 'right', distance: Math.max(0, frame.x + frame.layout.width + gap - item.x) })
     if (item.y + item.height <= box.top) choices.push({ side: 'top', distance: Math.max(0, item.y + item.height - frame.y + gap) })
     if (item.y >= box.bottom) choices.push({ side: 'bottom', distance: Math.max(0, frame.y + frame.layout.height + gap - item.y) })
-    const side = choices.length === 1 ? choices[0] : undefined
-    if (side !== undefined) distances[side.side] = Math.max(distances[side.side], side.distance)
-    return side?.side
+    for (const choice of choices) distances[choice.side] = Math.max(distances[choice.side], choice.distance)
+    return choices.map((choice) => choice.side)
   })
   const params: Record<string, Json> = { graphId: scene.graphId }
   items.forEach((item, index) => {
-    const side = sides[index]
-    if (side === undefined || distances[side] === 0) return
-    const dx = side === 'left' ? -distances[side] : side === 'right' ? distances[side] : 0
-    const dy = side === 'top' ? -distances[side] : side === 'bottom' ? distances[side] : 0
+    const side = sides[index]!
+    const dx = side.includes('left') ? -distances.left : side.includes('right') ? distances.right : 0
+    const dy = side.includes('top') ? -distances.top : side.includes('bottom') ? distances.bottom : 0
+    if (dx === 0 && dy === 0) return
     if (item.kind === 'netViews') {
       const stub = netViews.find((stub) => stub.id === item.id)!
       const entries = (params.netViews ??= []) as Json[]

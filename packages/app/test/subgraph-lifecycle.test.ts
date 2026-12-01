@@ -33,7 +33,7 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
-  it('makes room for Repeat without moving selected nodes and restores all neighbours in one undo', () => {
+  it.each([false, true])('makes room for Repeat without moving selected nodes and restores all neighbours in one undo (above needs room: %s)', (aboveNeedsRoom) => {
     const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
       resolve: documentResolver(doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure })
@@ -43,11 +43,17 @@ describe('subgraph lifecycle app plans', () => {
     const gap = defaultTokens.padX * 2
     const doc = loadDocument({ ...initial, graphs: { root: { ...initial.graphs.root,
       nodes: { ...initial.graphs.root!.nodes, farther: { id: 'farther', type: 'Plain', values: {} },
-        above: { id: 'above', type: 'Plain', values: {} }, below: { id: 'below', type: 'Plain', values: {} } } } },
+        above: { id: 'above', type: 'Plain', values: {} }, below: { id: 'below', type: 'Plain', values: {} },
+        upperRight: { id: 'upperRight', type: 'Plain', values: {} }, lowerRight: { id: 'lowerRight', type: 'Plain', values: {} },
+        upperLeft: { id: 'upperLeft', type: 'Plain', values: {} } } } },
       view: { graphs: { root: { nodes: { ...initial.view.graphs.root!.nodes,
         outside: { position: { x: inside.x + inside.layout.width + gap, y: inside.y } },
         farther: { position: { x: inside.x + inside.layout.width + gap + 300, y: inside.y } },
-        above: { position: { x: inside.x, y: -800 } }, below: { position: { x: inside.x, y: 800 } },
+        above: { position: { x: inside.x, y: aboveNeedsRoom ? inside.y - inside.layout.height - gap : -800 } },
+        below: { position: { x: inside.x, y: 800 } },
+        upperRight: { position: { x: inside.x + inside.layout.width + gap + 300, y: -800 } },
+        lowerRight: { position: { x: inside.x + inside.layout.width + gap + 300, y: 800 } },
+        upperLeft: { position: { x: -800, y: -800 } },
       } } } },
     }).document!
     const original = sceneOf(doc)
@@ -70,7 +76,20 @@ describe('subgraph lifecycle app plans', () => {
     const outside = after.nodes.find((node) => node.id === 'outside')!
     expect(outside.x - created.x - created.layout.width).toBe(gap)
     expect(after.nodes.find((node) => node.id === 'farther')!.x - outside.x).toBe(300)
-    for (const id of ['above', 'below']) expect(after.nodes.find((node) => node.id === id)).toEqual(original.nodes.find((node) => node.id === id))
+    const above = after.nodes.find((node) => node.id === 'above')!
+    const beforeAbove = original.nodes.find((node) => node.id === 'above')!
+    const topShift = aboveNeedsRoom ? created.y - gap - beforeAbove.layout.height - beforeAbove.y : 0
+    expect({ x: above.x, y: above.y }).toEqual({ x: beforeAbove.x, y: beforeAbove.y + topShift })
+    expect(after.nodes.find((node) => node.id === 'below')).toEqual(original.nodes.find((node) => node.id === 'below'))
+    const rightShift = outside.x - original.nodes.find((node) => node.id === 'outside')!.x
+    for (const id of ['upperRight', 'lowerRight', 'upperLeft']) {
+      const beforeCorner = original.nodes.find((node) => node.id === id)!
+      const corner = after.nodes.find((node) => node.id === id)!
+      expect({ x: corner.x, y: corner.y }).toEqual({
+        x: beforeCorner.x + (id === 'upperLeft' ? 0 : rightShift),
+        y: beforeCorner.y + (id === 'lowerRight' ? 0 : topShift),
+      })
+    }
     const changed = store.doc
     store.undo()
     expect(store.doc.view).toEqual(doc.view)
