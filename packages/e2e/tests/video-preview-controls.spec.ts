@@ -247,8 +247,10 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
   if (unknown) {
     await expect(readout).toHaveText(/^\d+:\d{2} \/ \d+:\d{2}$/)
     await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
+    const slider = controls.getByRole('slider', { name: 'Video position' })
+    await expect(slider).toBeEnabled()
     const firstFrame = waitForFrameResponse(page, '0s')
-    await controls.getByRole('slider', { name: 'Video position' }).focus()
+    await slider.focus()
     await page.keyboard.press('Home')
     await firstFrame
     await expect(readout).toContainText('Frame 0')
