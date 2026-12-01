@@ -541,7 +541,7 @@
 .collection-state-list:has(> .collection-error) { align-content: start; }
 .collection-state-list .collection-error { width: 100%; }
 .collection-state-list .collection-state:has(> .dinkster-message[data-recovery]) { width: 100%; }
-.collection-panel:has(.collection-state > .dinkster-message[data-recovery]) > .collection-footer .collection-total { display: none; }
+.collection-panel:has(> .collection-content > .collection-state-list > .collection-state > .dinkster-message[data-recovery], > .collection-continuation-error > .collection-state > .dinkster-message[data-recovery]) > .collection-footer .collection-total { display: none; }
 
 .collection-items {
   flex: 1;

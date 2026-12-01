@@ -1,6 +1,9 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { CollectionEntry } from '@dinkster/core'
 
+const visibilityTargets = new Map<Element, Set<(visible: boolean) => void>>()
+let visibilityObserver: IntersectionObserver | undefined
+
 /** The same cancellable thumbnail lifetime serves cards and selection details. */
 export function CollectionImage(props: {
   readonly entry: Pick<CollectionEntry, 'thumbUrl' | 'thumbRender'>
@@ -16,9 +19,26 @@ export function CollectionImage(props: {
   const [failed, setFailed] = createSignal(false)
   const [rendered, setRendered] = createSignal<string>()
   onMount(() => {
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting === true))
-    observer.observe(host.parentElement!)
-    onCleanup(() => observer.disconnect())
+    visibilityObserver ??= new IntersectionObserver((entries) => {
+      for (const entry of entries)
+        for (const update of visibilityTargets.get(entry.target) ?? []) update(entry.isIntersecting)
+    })
+    const target = host.parentElement!
+    const updates = visibilityTargets.get(target) ?? new Set<(visible: boolean) => void>()
+    updates.add(setVisible)
+    visibilityTargets.set(target, updates)
+    visibilityObserver.observe(target)
+    onCleanup(() => {
+      updates.delete(setVisible)
+      if (updates.size === 0) {
+        visibilityTargets.delete(target)
+        visibilityObserver?.unobserve(target)
+      }
+      if (visibilityTargets.size === 0) {
+        visibilityObserver?.disconnect()
+        visibilityObserver = undefined
+      }
+    })
   })
   createEffect(() => {
     const direct = props.entry.thumbUrl
