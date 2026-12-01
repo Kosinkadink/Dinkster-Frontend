@@ -318,6 +318,7 @@
 .dinkster-input::placeholder { color: var(--dinkster-text-muted); opacity: 1; }
 .dinkster-input[aria-invalid='true'] { border-color: var(--dinkster-danger-border); }
 .dinkster-search-entry { position: relative; display: inline-flex; width: 100%; min-width: 0; }
+.dinkster-search-entry > .dinkster-input:placeholder-shown { text-overflow: ellipsis; }
 .dinkster-root .dinkster-search-entry > .dinkster-input[type='search'] { padding-inline-end: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
 .dinkster-search-entry > .dinkster-input::-webkit-search-cancel-button,
 .dinkster-search-entry > .dinkster-input::-webkit-search-decoration { appearance: none; display: none; }
