@@ -86,6 +86,39 @@ async function openNativeFixture(app: AppState): Promise<Tab> {
 
 describe('connection extension worlds', () => {
 
+  it('starts a pack enabled after loading with its saved switch off and retains feature preferences', async () => {
+    const { target, projected } = setup()
+    const world = new ExtensionWorld(asConnectionId('a'), digest, {
+      ...target,
+      initialGates: { packs: { demo: false }, categories: {}, contributions: { 'demo.other': false } },
+    })
+    const snapshot = snapshotFor('setting', 'app-workflow')
+    const entry = snapshot.extensions[0]!.frontend![0]!
+    const extended = { ...snapshot, extensions: [{ ...snapshot.extensions[0]!, frontend: [entry, { ...entry,
+      id: 'demo.other-entry', moduleUrl: `${entry.moduleUrl}.other`,
+      contributions: [{ id: 'demo.other', kind: 'setting' as const }],
+    }] }] }
+    const load = async () => ({ frontendExtension: { activate(context: FrontendActivationContext) {
+      for (const { id } of context.contributions) context.setting(id, {
+        id, name: id, type: 'boolean', defaultValue: true,
+      })
+    } } })
+    world.select(true)
+    await world.activate(extended, '', [], load)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.contribution']))
+    world.host.setContributionEnabled('demo.contribution', false)
+    world.host.setContributionEnabled('demo.other', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.other']))
+    world.host.setPackEnabled('demo', false)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    expect([...projected]).toEqual(['demo.other'])
+    world.dispose()
+    expect([...projected]).toEqual([])
+  })
+
   it('projects node decorations only from the selected extension world', async () => {
     const { target, nodeDecorations } = setup()
     const world = new ExtensionWorld(asConnectionId('a'), digest, target)

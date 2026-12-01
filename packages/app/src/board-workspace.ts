@@ -7,7 +7,7 @@ import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
 import { importAssetFile } from './asset-browser/import-file.js'
-import { buildParamRows } from './app-view-rows.js'
+import { buildParamRows, parameterValueCommand, parameterValueEditable } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
@@ -79,8 +79,12 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
   const store = new DocumentStore(document, coreCommandRegistry([], documentResolver(document, resolve)))
   const pending = new Set(Object.keys(values))
   while (pending.size > 0) {
-    const row = buildParamRows(store.doc, documentResolver(store.doc, resolve))
-      .find((candidate) => pending.has(exposedKey(candidate.entry)))
+    const rows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
+      .filter((candidate) => pending.has(exposedKey(candidate.entry)))
+    // Choose the branch before applying values belonging to that branch.
+    const selectors = rows.filter((candidate) => candidate.kind === 'live' && candidate.item.origin.kind === 'selector')
+      .sort((a, b) => a.entry.inputId.length - b.entry.inputId.length)
+    const row = selectors[0] ?? rows[0]
     if (!row) {
       const controller = cardControllerInputs(store.doc, resolve)
         .find((input) => !input.fixed && (pending.has(input.key) || pending.has(exposedKey(input))))
@@ -96,10 +100,8 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
     const key = exposedKey(row.entry)
     pending.delete(key)
     if (row.kind === 'stale') throw new Error(`Card input is unavailable: ${row.reason}`)
-    if (row.linked || row.derived) continue
-    const result = store.dispatch({ command: 'node.setValue', params: {
-      graphId: row.entry.graphId, nodeId: row.entry.nodeId, inputId: row.valueKey, value: values[key]!,
-    } })
+    if (!parameterValueEditable(row)) continue
+    const result = store.dispatch(parameterValueCommand(row, values[key]!))
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
   }
   for (const row of buildParamRows(store.doc, documentResolver(store.doc, resolve))) {

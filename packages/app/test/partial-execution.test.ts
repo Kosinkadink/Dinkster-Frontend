@@ -163,7 +163,7 @@ describe('directed partial-execution scopes', () => {
       targets: [{ instancePath: [], node: asNodeId('n1') }],
     })
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('Select two or more nodes that are wired to each other.')
+    expect(scopes.betweenReason).toBe('Select nodes that are wired to each other.')
   })
 
   it('ignores registered virtual notes when deriving execution scopes', async () => {
@@ -244,7 +244,7 @@ describe('directed partial-execution scopes', () => {
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.upTo).toBeDefined()
     expect(scopes.fromOnwards).toBeUndefined()
-    expect(scopes.fromOnwardsReason).toBe('No node after the selection saves or shows a result.')
+    expect(scopes.fromOnwardsReason).toBe('Nothing after this node saves or shows a result.')
   })
 
   it('keeps both executable scopes when an unrelated component is cyclic', async () => {
@@ -275,7 +275,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Upstream cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n1'])!
     expect(scopes.upTo).toBeUndefined()
-    expect(scopes.upToReason).toBe('Nodes before the selection are wired in a circle.')
+    expect(scopes.upToReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('disables between with a cycle reason when selected nodes participate in a cycle', async () => {
@@ -289,7 +289,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Selected cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['cycleA', 'cycleB'])!
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('The nodes between the selected ones are wired in a circle.')
+    expect(scopes.betweenReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('disables a between target that cannot survive node-mode lowering', async () => {
@@ -300,7 +300,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Muted between sink'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0', 'n1'])!
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('Nothing in the selection can run.')
+    expect(scopes.betweenReason).toBe('Nothing selected can run.')
   })
 
   it('disables from-onwards when an output plan closure contains a cycle', async () => {
@@ -317,7 +317,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Output closure cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.fromOnwards).toBeUndefined()
-    expect(scopes.fromOnwardsReason).toBe('Nodes after the selection are wired in a circle.')
+    expect(scopes.fromOnwardsReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('wires each public action to its exact derived scope', async () => {

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
 import { ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
@@ -63,13 +63,12 @@ interface AssetPreview {
 
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
-  readonly onError: (error?: unknown) => void
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={{ kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}) }}
-      preferences={preferences()} onPreferences={setPreferences} onMediaError={() => props.onError()}
+      preferences={preferences()} onPreferences={setPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -154,7 +153,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const uploadBackend = props.backend()
   const project = activeProjectId()
   let connectionChanged = false
-  const unsubscribeConnection = uploadBackend.connection.status.subscribe(() => { connectionChanged = true })
+  const [connected, setConnected] = createSolidSignal(uploadBackend.connection.status.get() === 'connected')
+  const unsubscribeConnection = uploadBackend.connection.status.subscribe((status) => {
+    connectionChanged = true
+    setConnected(status === 'connected')
+  })
   onCleanup(unsubscribeConnection)
   const pickerContextCurrent = (): boolean =>
     live && !connectionChanged && props.unchanged() && activeProjectId() === project
@@ -394,46 +397,54 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
   }
 
+  let sourceRequest = 0
   const loadAssetSources = async (): Promise<void> => {
     if (mountDiscoveryLoading()) return
+    const request = ++sourceRequest
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') return
     const local = usesLogicalModelSource() ? [localAssetSource(backend.connection)] : []
     setMountDiscoveryLoading(true)
     try {
       const sources = await mountAssetSources(backend.connection, assetBrowseKind())
-      if (!live || props.backend() !== backend || !props.current()) return
+      if (!live || request !== sourceRequest || props.backend() !== backend || !props.current()) return
       const combined = [...local, ...sources]
       setAssetSources(combined)
       setMountDiscoveryError(undefined)
       void loadLogicalModels(combined)
     } catch (reason) {
-      if (live && props.backend() === backend && props.current()) {
+      if (live && request === sourceRequest && props.backend() === backend && props.current()) {
         setAssetSources(local)
         setMountDiscoveryError(pageLoadFailure(reason, message('assets.picker.loadFailed')))
         void loadLogicalModels(local)
       }
     } finally {
-      if (live) setMountDiscoveryLoading(false)
+      if (live && request === sourceRequest) setMountDiscoveryLoading(false)
     }
   }
 
-  if (ed.spec?.widgetType === 'ASSET') {
-    const backend = props.backend()
-    const asset = isAssetRef(ed.initial) ? ed.initial : isAssetRefArray(ed.initial) ? ed.initial[0] : undefined
-    if (asset !== undefined && backend.protocol === 'dinkster') {
-      void stageAssetSelection((current) => current, () => {
-        if (asset.digest !== ed.missingAssetDigest) void publishAssetRefPreview(asset)
-      })
-    }
-    if (backend.protocol !== 'dinkster') {
-      setAssetSourcesError('Asset browsing requires a native Dinkster backend')
-    } else {
-      const local = usesLogicalModelSource() ? [localAssetSource(backend.connection)] : []
-      if (local.length > 0) setAssetSources(local)
+  createEffect(() => {
+    const online = connected()
+    untrack(() => {
+      sourceRequest++
+      logicalModelLoad++
+      logicalModelAbort?.abort()
+      clearAssetPreview()
+      setAssetSources(undefined)
+      setMountDiscoveryError(undefined)
+      setMountDiscoveryLoading(false)
+      setLogicalModels(undefined)
+      if (!online || ed.spec?.widgetType !== 'ASSET') return
+      const backend = props.backend()
+      if (backend.protocol !== 'dinkster') {
+        setAssetSourcesError('Asset browsing requires a native Dinkster backend')
+        return
+      }
+      const asset = assetSelection()[0]
+      if (asset !== undefined && asset.digest !== ed.missingAssetDigest) void publishAssetRefPreview(asset)
       void loadAssetSources()
-    }
-  }
+    })
+  })
 
   /**
    * Upload one file and stage/commit it. Returns false when the batch must
@@ -694,19 +705,19 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
   props.setDismissBlocked(assetUploading)
   props.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
-  const renderFooter = (summary?: JSX.Element, validFolder: () => boolean = () => true) => <ProductActionFooter
+  const renderFooter = (summary?: () => JSX.Element, validFolder: () => boolean = () => true, available: () => boolean = connected) => <ProductActionFooter
     status={<div class="asset-import-line">
-      <Show when={!usesLogicalModelSource()}>
+      <Show when={available() && !usesLogicalModelSource()}>
         <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
           label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
-        {summary}
+        {summary?.()}
         <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
       accept={Array.isArray(ed.spec?.options['accept']) ? (ed.spec!.options['accept'] as string[]).join(',') : ''}
-      disabled={assetUploading() || usesLogicalModelSource() || !validFolder()}
+      disabled={assetUploading() || !available() || usesLogicalModelSource() || !validFolder()}
       onCancel={() => { setDestination(readUploadDestination(String(uploadBackend.id), project)); restoreAssetUploadFocus() }}
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? [])
@@ -751,7 +762,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               }
             }}>
             <div class="asset-editor-scroll" ref={assetScroll}>
-            <Show when={unresolvedAsset !== undefined}>
+            <Show when={connected() && unresolvedAsset !== undefined}>
               <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label="Missing model resolution">
                 <header class="asset-section-heading">
                   <div>
@@ -797,11 +808,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
               </section>
             </Show>
-            <Show when={assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
-            <div class="asset-editor-body" ref={(element) => {
+            <Show when={connected() && assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
+            <div class="asset-editor-body" data-connected={connected()} ref={(element) => {
               let frame = 0
               const resize = () => {
-                const card = element.querySelector<HTMLElement>('.asset-selection-summary')!
+                const card = element.querySelector<HTMLElement>('.asset-selection-summary')
+                if (card === null) {
+                  element.dataset.pictureBudget = 'false'
+                  element.dataset.scrollBody = 'false'
+                  return
+                }
                 const header = card.querySelector<HTMLElement>('.asset-section-heading')!
                 const content = card.querySelector<HTMLElement>('.asset-selection-content')!
                 const browse = element.querySelector<HTMLElement>('.asset-browser-section')!
@@ -856,6 +872,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               onCleanup(() => { observer.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame) })
             }}>
             <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
+              <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
               <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
                 action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
@@ -940,7 +957,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   </Show>
                 </Show>
               </Show>
+              </Show>
             </section>
+            <Show when={connected()}>
             <section class="asset-selection-summary" data-testid="asset-selection-summary" aria-label="Selection" data-has-selection={assetSelection().length > 0} data-inspecting-model={inspectedModelDetail() !== undefined}>
               <header class="asset-section-heading">
                 <div>
@@ -995,21 +1014,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       />
                     </Show>
                   }>
-                    <Show when={!assetPreviewFailed()} fallback={
-                      <div class="asset-preview asset-preview-fallback" data-testid="asset-video-fallback" role="status">
-                        <span>Video preview unavailable.</span>
-                        <PreviewDownload class="" download={preview()} label="Download video" />
-                      </div>
-                    }>
-                      <AssetVideoPreview
-                        preview={preview()}
-                        onError={(error) => {
-                          if (error !== undefined) setAssetError(failureMessage(error, 'Video preview unavailable.'))
-                          setAssetPreviewFailed(true)
-                        }}
-                        onDimensions={setAssetPreviewDims}
-                      />
-                    </Show>
+                    <AssetVideoPreview
+                      preview={preview()}
+                      onDimensions={setAssetPreviewDims}
+                    />
                   </Show>
                   </Show>
                 )}
@@ -1064,8 +1072,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </div>
               </div>
             </section>
+            </Show>
             </div>
-            <Show when={classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true}>
+            <Show when={connected() && classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true}>
               <AudioRecorder disabled={assetUploading()} onSave={async (file) => {
                 const abort = new AbortController()
                 assetUploadAbort = abort
@@ -1080,9 +1089,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 }
               }} />
             </Show>
-            <Show when={uploadedLocation()}><ProductNotice tone="status">{uploadedLocation()}</ProductNotice></Show>
+            <Show when={connected() && uploadedLocation()}><ProductNotice tone="status">{uploadedLocation()}</ProductNotice></Show>
             </div>
-            <Show when={!classifiedLatent && !usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined}
+            <Show when={connected() && !classifiedLatent && !usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined}
               keyed fallback={renderFooter()}>
               {(backend) => <UploadDestination connection={backend.connection} machine={backend.label} value={destination()}
                 disabled={assetUploading()} onChange={setDestination} picker={destinationPicker} />}

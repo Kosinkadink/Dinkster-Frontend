@@ -4,7 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
-import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
 import { ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
@@ -107,7 +107,7 @@ function prepareAssetEditorApp(app: AppState, ed: WidgetEditorState): AppState {
     registryForTab?: AppState['registryForTab']
     tabs?: AppState['tabs']
   }
-  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('disconnected' as const) })
+  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('connected' as const) })
   context.registryForTab ??= () => typeof backend.registry?.get === 'function' ? backend.registry.get() : undefined
   context.tabs ??= createCoreSignal([ed.tab])
   return app
@@ -325,6 +325,7 @@ describe('ASSET widget modal integration', () => {
         return new Response(JSON.stringify({ entries: [], assets: [], locations: [] }))
       },
     })
+    Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const app = { backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
@@ -850,6 +851,8 @@ describe('ASSET widget modal integration', () => {
       }
       const doc = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [null] }], links: [] }, () => schema).document!
       const app = createWorkflowApp([schema])
+      const status = app.connection.status as Signal<ReturnType<typeof app.connection.status.get>>
+      status.set('connected')
       expect((await app.openDocument(doc, 'Picker'))).toEqual([])
       const tab = app.activeTab()!
       const ref = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.safetensors', size: 12,
@@ -896,8 +899,10 @@ describe('ASSET widget modal integration', () => {
             command: 'node.setValue', params: expect.objectContaining({ value: ref }),
           })))
         } else {
-          expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
-            .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
+          if (scenario === 'disconnected' || scenario === 'disposed')
+            await vi.waitFor(() => expect(root.querySelector('.asset-browser-section')?.textContent).toBe('The backend is not connected.'))
+          else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
+              .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
         }
       } finally { unmount(); app.dispose(); vi.unstubAllGlobals() }
@@ -1448,7 +1453,7 @@ describe('ASSET widget modal integration', () => {
     unmount()
   })
 
-  it('renders selected video bytes through an owned blob with controls and a download fallback', async () => {
+  it('renders selected video bytes through an owned blob and reports playback failure in the preview', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
@@ -1510,11 +1515,8 @@ describe('ASSET widget modal integration', () => {
     expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))
-    const fallback = root.querySelector<HTMLElement>('[data-testid="asset-video-fallback"]')!
-    expect(fallback.textContent).toContain('Video preview unavailable.')
-    const download = fallback.querySelector<HTMLAnchorElement>('a')!
-    expect(download.getAttribute('href')).toBe('blob:video-preview')
-    expect(download.download).toBe('clip.webm')
+    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
   })

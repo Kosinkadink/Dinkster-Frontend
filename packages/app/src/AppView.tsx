@@ -4,7 +4,7 @@
  *
  * This file intentionally imports nothing from
  * @dinkster/canvas. It reads the same DocumentSession, resolves the same
- * schema registry, writes through the same node.setValue command, and
+ * schema registry, writes through the same widget value commands, and
  * queues through the same AppState.queue path as the graph editor - an
  * exposed value edited here is the identical document write a canvas
  * widget edit produces.
@@ -15,8 +15,7 @@
  * commit/reorder/rename dispatches.
  *
  * Inline control coverage: INT/FLOAT, STRING (single/multiline), BOOLEAN,
- * COLOR, ASSET, and static/remote COMBO. Selector-derived rows remain
- * read-only with an "edit on canvas" hint.
+ * COLOR, ASSET, and static/remote COMBO, including a node's own selector.
  */
 
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
@@ -43,6 +42,7 @@ import {
   inputsOf,
   isCanonicalUnsafeInteger,
   isAssetWidgetInput,
+  isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
@@ -60,6 +60,8 @@ import {
   moveExposedInvocation,
   moveExposedPreviewInvocation,
   numberAttr,
+  parameterValueCommand,
+  parameterValueEditable,
   previewRuntimeMapping,
   type ParamRow,
   type PreviewRow,
@@ -79,6 +81,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
+import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -320,7 +323,7 @@ function AppViewColorPicker(props: {
 }
 
 function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'COMBO'
+  return isComboWidgetInput(row.item.spec)
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
@@ -358,6 +361,7 @@ export function ExposedParameterInput(props: {
   readonly onError: (message: string | undefined) => void
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
+  readonly multiCombo?: JSX.Element
   readonly video?: JSX.Element
   readonly asset?: JSX.Element
 }) {
@@ -407,6 +411,7 @@ export function ExposedParameterInput(props: {
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
+    <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
     <Match when={isVideoParameter(props.row)}>{props.video}</Match>
     <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
@@ -905,15 +910,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const store = tab.store
     const owner = commitOwner
     try {
-      const outcome = await props.app.dispatchTo(tab, {
-        command: 'node.setValue',
-        params: {
-          graphId: row.entry.graphId,
-          nodeId: row.entry.nodeId,
-          inputId: row.valueKey,
-          value,
-        },
-      })
+      const outcome = await props.app.dispatchTo(tab, parameterValueCommand(row, value))
       if (!live || !stillWanted() || owner !== commitOwner || activeTab() !== tab || tab.store !== store) return false
       if (!outcome.ok) setError(row.entry, outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
       return outcome.ok
@@ -1402,14 +1399,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })
   }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT', 'ASSET'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
-    !row.linked &&
-    !row.derived &&
-    row.item.kept === undefined &&
-    !row.item.readOnly &&
-    !row.item.disabled &&
+    parameterValueEditable(row) &&
     row.spec !== undefined &&
     editableKinds.has(row.spec.widgetType)
 
@@ -1915,6 +1908,14 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         onCommit={(value, current) => commit(liveRow(), value, current)}
         onError={(error) => setError(liveRow().entry, error)} onDraftActive={inlineDraftActive}
         combo={<ComboControl row={liveRow()} problemId={optionProblem() === undefined ? undefined : optionProblemId} />}
+        multiCombo={<ExposedMultiChoiceField app={props.app} row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+          captureCurrent={() => {
+            const tab = activeTab()!
+            const store = tab.store
+            const registry = props.app.registryForTab(tab)
+            const owner = commitOwner
+            return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
+          }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
         asset={<AssetControl />}
         video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
           onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />

@@ -8,7 +8,7 @@ export function FileName(props: {
   const [visible, setVisible] = createSignal(props.value)
   let element!: HTMLSpanElement
   const measure = () => {
-    const available = element.clientWidth
+    const available = element.getBoundingClientRect().width
     if (!available) {
       setVisible(props.value)
       return

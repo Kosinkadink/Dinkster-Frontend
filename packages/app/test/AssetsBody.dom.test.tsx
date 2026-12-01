@@ -37,7 +37,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 
 describe('Assets dock body', () => {
   it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 180.5, 20))
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       measureText: (text: string) => ({ width: text.length * 10 }),
     } as unknown as CanvasRenderingContext2D)
