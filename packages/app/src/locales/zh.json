@@ -1343,6 +1343,8 @@
   "common.open": "打开",
   "common.tryAgain": "重试",
   "common.retry": "重试",
+  "common.resize": "调整{label}的大小",
+  "common.resizeTextArea": "调整文本区域大小",
   "buttonLink.label": "打开此地址",
   "buttonLink.question": "在新标签页中打开此地址？",
   "assetSelection.choose": "选择源",
