@@ -4139,6 +4139,18 @@ export class InteractionController {
         this.host.onLinkDropRefused?.('wire.fieldThroughOutputs', pin)
         return
       }
+      if (g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' && hit.item === BOUNDARY_ADD_SLOT) {
+        let source: SceneLinkEnd | undefined = { kind: 'reroute', reroute: g.fromReroute }
+        const visited = new Set<string>()
+        while (source?.kind === 'reroute') {
+          const id: string = source.reroute
+          if (visited.has(id)) { source = undefined; break }
+          visited.add(id)
+          source = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
+        }
+        this.host.onLinkDropRefused?.(source === undefined ? 'wire.rerouteUnfed' : 'wire.rerouteThroughOutputs', pin)
+        return
+      }
       const direction = hit.kind === 'widgetTap' ? 'out' : hit.kind === 'pin' || hit.kind === 'boundary-pin' ? hit.direction : undefined
       if (direction !== g.seeking) {
         this.host.onLinkDropRefused?.('wire.direction', pin)

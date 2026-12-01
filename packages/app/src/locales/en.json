@@ -2847,6 +2847,8 @@
   "canvas.wire.useDriven": "This input has a wire that belongs to this use of the subgraph only. Remove it first.",
   "canvas.wire.fieldCycle": "These fields would feed each other in a circle.",
   "canvas.wire.fieldThroughOutputs": "A field's value leaves a subgraph through Outputs.",
+  "canvas.wire.rerouteThroughOutputs": "Drag from the output that feeds this point.",
+  "canvas.wire.rerouteUnfed": "Nothing feeds this point yet.",
   "canvas.wire.refused": "This wire cannot go here.",
   "listCount.retained.known": "Some outputs are outside the list count. Their wires give nothing.",
   "listCount.retained.estimated": "Some outputs are outside the estimated list count. Their wires give nothing.",

@@ -1560,6 +1560,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : diagnostic.code === 'occurrence.topology.definitionReferenced' ? 'canvas.wire.useDriven'
         : diagnostic.code === 'link.tapCycle' ? 'canvas.wire.fieldCycle'
         : diagnostic.code === 'wire.fieldThroughOutputs' ? 'canvas.wire.fieldThroughOutputs'
+        : diagnostic.code === 'wire.rerouteThroughOutputs' ? 'canvas.wire.rerouteThroughOutputs'
+        : diagnostic.code === 'wire.rerouteUnfed' ? 'canvas.wire.rerouteUnfed'
         : 'canvas.wire.refused')
     const rect = canvasEl.getBoundingClientRect()
     const viewport = editorViewport()

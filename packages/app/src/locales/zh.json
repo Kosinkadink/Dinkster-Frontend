@@ -2843,6 +2843,8 @@
   "canvas.wire.useDriven": "此输入的连线仅属于子图的这一次使用。请先移除它。",
   "canvas.wire.fieldCycle": "这些字段会相互输入，形成循环。",
   "canvas.wire.fieldThroughOutputs": "字段值通过输出离开子图。",
+  "canvas.wire.rerouteThroughOutputs": "请从连接到此点的输出拖动。",
+  "canvas.wire.rerouteUnfed": "此点尚未连接任何来源。",
   "canvas.wire.refused": "此连线不能连接到这里。",
   "listCount.retained.known": "部分输出超出列表数量。它们的连线不提供值。",
   "listCount.retained.estimated": "部分输出超出预计的列表数量。它们的连线不提供值。",
