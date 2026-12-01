@@ -547,7 +547,7 @@ The output descriptor editor uses compact `ProductButton` actions,
 containers. The editor retains draft commits, profile probing, read-only
 metadata, exact stored JSON and stale-link disconnection behavior.
 
-Disabled primary buttons use the neutral raised surface and secondary text
+Disabled primary buttons use the plain dim body without an outline and secondary text
 without fading their labels. The missing accent fill distinguishes them from
 enabled primary actions while keeping the action name readable in both themes.
 
@@ -611,8 +611,9 @@ remove buttons keep the product coral. A plain
 button uses primary text over an 8%, 12%, then 16% primary-text tint of its
 containing surface, keeping it visible on pages, panels, raised blocks and
 dialogs without an outline. Quiet buttons and keyboard focus rings are
-unchanged, and solid buttons keep their own fill. A disabled solid
-button turns neutral: the raised fill, the subtle outline and secondary text.
+unchanged, and solid buttons keep their own fill. An unavailable ordinary button
+uses the plain dim body with no outline, preserving its existing words; an
+unavailable solid button keeps secondary text. Pending buttons keep their working fill.
 
 Each screen and each dialog shows at most one solid coloured button, the one
 that does its main job. Its other actions have dim filled bodies of their role.

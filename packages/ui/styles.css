@@ -277,8 +277,9 @@
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-primary-bg); filter: brightness(0.9); }
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
 .dinkster-button[data-role='remove'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-danger-foreground); }
-/* A disabled solid button turns neutral: the raised fill, the subtle outline and secondary text, so an unavailable action is not a block of colour. A pending button is working, not unavailable, and keeps its colour. */
-.dinkster-button[data-fill='solid']:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: var(--dinkster-text-secondary); background: var(--dinkster-surface-raised); border-color: var(--dinkster-border-subtle); opacity: 1; filter: none; }
+/* Unavailable actions use the plain dim body. Pending actions keep their working colour. */
+.dinkster-button:not([data-fill='quiet']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
+.dinkster-button[data-fill='solid']:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: var(--dinkster-text-secondary); background: var(--dinkster-action-neutral-bg); border-color: transparent; opacity: 1; filter: none; }
 .dinkster-button[data-icon-only][data-fill='quiet'][aria-pressed='true'] { color: var(--dinkster-accent-foreground); background: transparent; border-color: transparent; }
 /* The slim X that cancels a run: 22 px, muted at rest, coral under the pointer. */
 .dinkster-button[data-cancel] { width: 22px; min-height: 22px; height: 22px; color: var(--dinkster-text-muted); border-radius: var(--dinkster-radius-small); }
@@ -2160,6 +2161,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button[data-variant='primary']:is(:hover, :active):not(:disabled) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
 .product-button:disabled { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .product-button[data-variant='primary']:disabled { border-color: var(--dinkster-border-subtle); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-raised); opacity: 1; }
+.product-button:not([data-variant='ghost']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
 
 @container templates (max-width: 840px) {
   .dinkster-templates { grid-template-columns: 172px minmax(0, 1fr); }
