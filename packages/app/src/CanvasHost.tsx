@@ -3316,6 +3316,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       pushGraph(tab, defId, node.source?.nodeId ?? node.node.id)
     }
+    const repeatInvocation = (node: SceneNode): CommandInvocation => ({
+      command: 'region.setRepeat', params: {
+        graphId: node.source?.graphId ?? renderer.getScene().graphId,
+        nodeId: node.source?.nodeId ?? node.id,
+        enabled: node.node.region?.kind !== 'repeat',
+        elementPorts: [...new Set(renderer.getScene().links.flatMap((link) =>
+          link.drivesValue !== false && link.fromType?.kind === 'list' && link.to.kind === 'port' && link.to.node === node.id
+            ? [link.to.port] : []))],
+      },
+    })
     const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
@@ -3540,11 +3550,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            ...(!canFlattenSubgraph() ? [{
+            ...(ctx.selection.nodes.length === 1 && targetSceneNode?.isSubgraph ? [{
+              id: 'core.repeat', label: 'Repeat', icon: 'repeat',
+              checked: targetSceneNode.node.region?.kind === 'repeat',
+              action: { kind: 'command' as const, invocation: repeatInvocation(targetSceneNode) },
+              disabled: isReadOnlyTab(tab),
+            }] : [{
               id: 'core.repeatSelection', label: 'Repeat', icon: 'repeat',
               action: { kind: 'host' as const, action: 'repeatSelection' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
-            }] : []),
+            }]),
             // As on the toolbox, Flatten is offered only for one selected
             // subgraph node, disabled when that node cannot be flattened.
             ...(canFlattenSubgraph() ? [{
@@ -3875,6 +3890,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onBadgeClick: (node, badge, rect) => {
         const tab = activeTab()
         if (!tab) return
+        if (badge.id === 'core.repeat') {
+          if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
+          return
+        }
         if (badge.id === 'core.closeSubgraphFrame') {
           tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
             graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id, open: false,
@@ -6047,10 +6066,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         badges: model.badges,
         onResult: (id, error) => props.app.reportNodeDecorationResult(id, error),
       })
-      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, [
+      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
+        (node.frame !== undefined || node.regionKind === 'repeat')).map((node) => [node.id, [
         ...(decorations.badges[node.id] ?? []),
-        { id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
-          placement: 'title' as const, color: defaultTokens.colors.label },
+        ...(node.frame !== undefined ? [{ id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
+          placement: 'title' as const, color: defaultTokens.colors.label }] : []),
+        { id: 'core.repeat', glyph: 'Repeat', icon: 'repeat' as const, placement: 'title' as const,
+          color: defaultTokens.colors.label,
+          ...(node.frame !== undefined ? { pressed: node.regionKind === 'repeat' } : { interactive: false as const }),
+        },
       ]])) })
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)

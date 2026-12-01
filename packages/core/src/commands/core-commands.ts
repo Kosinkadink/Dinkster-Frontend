@@ -215,6 +215,76 @@ const nodeAdd: CommandDefinition = {
 // region occurrence contract edits
 // ---------------------------------------------------------------------------
 
+function removeRegionCountInput(graphId: string, nodeId: string, port: string, tx: TransactionBuilder, context: CommandExecutionContext): readonly Diagnostic[] {
+  const def = tx.current.graphs[graphId]!
+  const target = { node: asNodeId(nodeId), port: asPortId(port) }
+  removeDriver(def, graphId, target, tx)
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    for (const [id, link] of Object.entries(topology.links)) {
+      if (link.to.kind === 'body'
+        ? topology.bodyGraph === graphId && sameEndpoint(link.to.endpoint, target)
+        : occurrenceBoundaryTargets(tx.current, link.to, graphId, target))
+        tx.remove(['occurrenceTopologies', key, 'links', id])
+    }
+  }
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.kind !== 'port' || binding.node !== nodeId || binding.port !== port) continue
+      const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) => command.id === 'boundary.unbind')!,
+        tx.current, { graphId, side: 'inputs', itemId: item.id, node: nodeId, port }, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+    }
+  }
+  return []
+}
+
+const regionSetRepeat: CommandDefinition = {
+  id: 'region.setRepeat',
+  run(doc, params, tx, context) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
+        typeof params.enabled !== 'boolean' || (params.elementPorts !== undefined &&
+          (!Array.isArray(params.elementPorts) || params.elementPorts.some((id) => typeof id !== 'string'))))
+      return [err('params.invalid', 'region.setRepeat: expected graphId, nodeId, enabled and optional elementPorts')]
+    const node = doc.graphs[params.graphId]?.nodes[params.nodeId]
+    const bodyId = node && subgraphDefIdOf(node.type)
+    const body = bodyId === undefined ? undefined : doc.graphs[bodyId]
+    if (!node || !body) return [err('subgraph.missing', 'Repeat requires a subgraph node')]
+    const { graphId, nodeId } = params
+    if (params.enabled) {
+      if (node.region?.kind === 'repeat') return []
+      const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
+      const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+      if (elementPorts.some((id) => !inputs.has(id)))
+        return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
+      tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], { kind: 'repeat',
+        ...(elementPorts.length > 0 ? { elementPorts } : { countPort: '$times' }),
+      })
+      if (node.values.$times === undefined) tx.set(['graphs', graphId, 'nodes', nodeId, 'values', '$times'], 2)
+      return []
+    }
+    if (node.region === undefined) return []
+    if (node.region.countPort !== undefined) {
+      const diagnostics = removeRegionCountInput(graphId, nodeId, node.region.countPort, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+    }
+    for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+      let parent = doc.graphs[doc.root]
+      for (const hop of topology.owner.instancePath) {
+        const childId = parent?.nodes[hop] && subgraphDefIdOf(parent.nodes[hop]!.type)
+        parent = childId === undefined ? undefined : doc.graphs[childId]
+      }
+      if (parent?.id !== graphId || topology.owner.node !== nodeId) continue
+      for (const [id, link] of Object.entries(topology.links)) {
+        if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body' &&
+            isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region'))
+          tx.remove(['occurrenceTopologies', key, 'links', id])
+      }
+    }
+    tx.remove(['graphs', graphId, 'nodes', nodeId, 'region'])
+    return []
+  },
+}
+
 const regionSetCarriedPair: CommandDefinition = {
   id: 'region.setCarriedPair',
   run(doc, params, tx) {
@@ -285,18 +355,9 @@ const regionSetPortRole: CommandDefinition = {
     if (states.length === 0) delete next.statePorts
     if (Object.keys(outputRoles).length === 0) delete next.outputRoles
     if (region.kind === 'repeat') {
-      const def = doc.graphs[graphId]!
       if (elements.length > 0 && region.countPort !== undefined) {
-        const countPort = region.countPort
-        removeDriver(def, graphId, { node: asNodeId(nodeId), port: asPortId(countPort) }, tx)
-        for (const item of boundaryItems(def.boundary, 'inputs')) {
-          for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
-            if (binding.kind !== 'port' || binding.node !== nodeId || binding.port !== countPort) continue
-            const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) => command.id === 'boundary.unbind')!,
-              tx.current, { graphId, side: 'inputs', itemId: item.id, node: nodeId, port: countPort }, tx, context)
-            if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
-          }
-        }
+        const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
         delete next.countPort
       } else if (elements.length === 0 && region.countPort === undefined) {
         next.countPort = '$times'
@@ -2769,6 +2830,7 @@ const rerouteRemove: CommandDefinition = {
 
 export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeAdd,
+  regionSetRepeat,
   regionSetCarriedPair,
   regionSetPortRole,
   regionSetOutputRole,

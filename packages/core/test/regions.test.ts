@@ -1208,6 +1208,56 @@ describe('region commands and atomic composition', () => {
     expect(session.doc.graphs.root!.nextOrdinal).toBe(1)
   })
 
+  it.each([false, true])('enables Repeat on an ordinary subgraph without changing its body (list=%s)', (list) => {
+    const doc = structuredClone(documentWith({ kind: 'repeat' }))
+    delete (doc.graphs.root!.nodes.n0! as { region?: RegionContract }).region
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    expect(store.dispatch({ command: 'region.setRepeat', params: {
+      graphId: 'root', nodeId: 'n0', enabled: true, elementPorts: list ? ['item'] : [],
+    } }).ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual(list
+      ? { kind: 'repeat', elementPorts: ['item'] } : { kind: 'repeat', countPort: '$times' })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(2)
+    expect(store.doc.graphs.body).toEqual(doc.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+  })
+
+  it('turns Repeat off with its count wiring and round links without editing a shared body or another occurrence', () => {
+    const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
+      outputRoles: { result: { kind: 'state', statePort: 'state' } } }))
+    const root = doc.graphs.root!
+    ;(root as { nextOrdinal: number }).nextOrdinal = 2
+    ;(root.nodes as Record<string, unknown>).n1 = { ...root.nodes.n0, id: 'n1', values: { ...root.nodes.n0!.values, $times: 9 } }
+    ;(root.nodes.n0!.values as Record<string, Json>).$times = 7
+    ;(root.nodes as Record<string, unknown>).source = { id: 'source', type: 'Producer', values: {} }
+    ;(root.links as Record<string, unknown>).count = { id: 'count', from: { node: 'source', port: 'value' }, to: { node: 'n0', port: '$times' } }
+    ;(root as { boundary: unknown }).boundary = boundaryOf([
+      { id: 'limit' as never, binds: { kind: 'port', node: 'n0' as never, port: '$times' as never },
+        alsoBinds: [{ kind: 'port', node: 'n1' as never, port: '$times' as never }] },
+    ], [])
+    ;(doc as { occurrenceTopologies?: unknown }).occurrenceTopologies = Object.fromEntries(['n0', 'n1'].map((id) => [id, {
+      owner: { instancePath: [], node: id }, bodyGraph: 'body', nextOrdinal: 1,
+      links: { l0: { id: 'l0', from: { kind: 'body', endpoint: { node: '$region', port: 'index' } },
+        to: { kind: 'body', endpoint: { node: 'n0', port: 'in_other' } } } },
+    }]))
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const outcome = store.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } })
+    expect(outcome, JSON.stringify(outcome.diagnostics)).toMatchObject({ ok: true })
+    expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
+    expect(store.doc.graphs.root!.links).toEqual({})
+    expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: '$times' })
+    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(store.doc.occurrenceTopologies!.n1).toEqual(doc.occurrenceTopologies!.n1)
+    expect(store.doc.graphs.root!.nodes.n1).toEqual(doc.graphs.root!.nodes.n1)
+    expect(store.doc.graphs.body).toEqual(doc.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
+  })
+
   it('pairs and unpairs Repeat pins in one undo step without changing other pairs or wires', () => {
     const original = documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } } })

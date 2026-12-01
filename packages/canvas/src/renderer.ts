@@ -3952,12 +3952,12 @@ export class CanvasRenderer {
       const title = badge.placement === 'title'
       const color = this.badgeColor(badge)
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
-      const words = tintHex(t.colors.title, color, paint.textMix)
+      const words = badge.pressed ? t.colors.title : tintHex(t.colors.title, color, paint.textMix)
       ctx.save()
       ctx.globalAlpha = 1
       ctx.beginPath()
       ctx.roundRect(x + paint.stroke / 2, y + paint.stroke / 2, width - paint.stroke, height - paint.stroke, canvasPaintTokens.badge.radius)
-      ctx.fillStyle = tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
+      ctx.fillStyle = badge.pressed ? t.colors.nodeSelectedHeader : tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
       ctx.lineWidth = paint.stroke
       ctx.strokeStyle = hover ? words : tintHex(ground, color, paint.lineMix)
@@ -4208,7 +4208,7 @@ export class CanvasRenderer {
       const markLefts = badgeLayout.filter((entry) => entry.badge.placement === 'title').map((entry) => entry.x)
       const badgeLeft = markLefts.length > 0 ? Math.min(...markLefts) : node.x + l.width - t.padX
       let titleX = node.x + TITLE_START
-      if (node.regionKind !== undefined) {
+      if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
         const paint = canvasPaintTokens.region
         const glyphX = titleX + paint.glyphInset
         const glyphY = node.y + l.headerHeight / 2
