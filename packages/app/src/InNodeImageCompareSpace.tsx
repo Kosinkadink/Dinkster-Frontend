@@ -13,13 +13,14 @@ import { useAppMessage } from './locale.js'
  */
 export function ImageCompareSpace(props: {
   readonly frames: Readonly<Record<ImageCompareSide, readonly PreviewData[]>>
-  readonly pictureHeight: number
+  readonly pictureHeight?: number
   readonly measured?: (height: number) => void
 }) {
   const message = useAppMessage()
   const [split, setSplit] = createSignal<number>(canvasPaintTokens.editor.imageCompare.initialSplit)
   const [selected, setSelected] = createSignal<Record<ImageCompareSide, number>>({ image_a: 0, image_b: 0 })
   let canvas: HTMLCanvasElement | undefined
+  let picture: HTMLDivElement | undefined
   const shown = (side: ImageCompareSide): PreviewData | undefined => {
     const available = props.frames[side]
     return available.find((frame) => (frame.frameIndex ?? 0) === selected()[side]) ?? available[0]
@@ -32,7 +33,7 @@ export function ImageCompareSpace(props: {
     if (canvas === undefined) return
     // Drawn at twice the picture's size, so it stays sharp when the canvas is zoomed in.
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * 2))
-    canvas.height = Math.max(1, Math.round(props.pictureHeight * 2))
+    canvas.height = Math.max(1, Math.round((props.pictureHeight ?? picture?.clientHeight ?? 0) * 2))
     const images = Object.fromEntries(IMAGE_COMPARE_SIDES.flatMap((side) =>
       loaded[side] !== undefined && loaded[side]!.frame === wanted[side] ? [[side, loaded[side]!.image]] : []))
     drawImageCompare(canvas, images, split(), {
@@ -52,6 +53,10 @@ export function ImageCompareSpace(props: {
         if (wanted[side] !== frame) { image.close(); return }
         loaded[side]?.image.close()
         loaded[side] = { frame, image }
+        if (props.pictureHeight === undefined && picture !== undefined) {
+          const first = loaded.image_a?.image ?? loaded.image_b?.image
+          if (first !== undefined) picture.style.aspectRatio = `${first.width} / ${first.height}`
+        }
         redraw()
       })
     }
@@ -59,7 +64,7 @@ export function ImageCompareSpace(props: {
     props.pictureHeight
     untrack(redraw)
   })
-  onCleanup(() => { for (const side of IMAGE_COMPARE_SIDES) loaded[side]?.image.close() })
+  onCleanup(() => { for (const side of IMAGE_COMPARE_SIDES) { delete wanted[side]; loaded[side]?.image.close() } })
   // The divider follows the pointer while it is held on the picture.
   const drag = (event: PointerEvent): void => {
     if (canvas === undefined || count() < 2 || (event.type === 'pointermove' && event.buttons === 0)) return
@@ -71,7 +76,13 @@ export function ImageCompareSpace(props: {
     message('inNodeCompare.frame', { index: (frame.frameIndex ?? 0) + 1, count: frame.frameCount ?? 1 })
   return (
     <>
-      <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
+      <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')} ref={(element) => {
+        picture = element
+        if (props.pictureHeight !== undefined) return
+        const observer = new ResizeObserver(redraw)
+        observer.observe(element)
+        onCleanup(() => observer.disconnect())
+      }}
         {...(count() === 0 ? { message: message('inNodeEditor.notKnown') } : {})}>
         <canvas class="node-image-compare" data-images={count()} role="img" aria-label={message('imageCompareWidget.preview')}
           ref={(element) => { canvas = element }}

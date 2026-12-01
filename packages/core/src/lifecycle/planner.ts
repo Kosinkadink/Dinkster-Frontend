@@ -37,7 +37,7 @@ import { scopeRowsOf, type NodeSchema } from '../schema/model.js'
 import { DEFAULT_ELAB_BUDGET, elaborateInterface, EMPTY_CONNECTIVITY, valueKeyOf } from '../schema/elaborate.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, projectConstructs } from '../compile/crossing.js'
-import { rerouteInputTargets } from '../reroute.js'
+import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { boundaryItems } from '../format/document.js'
 import { belongsToGroup, initialGroupMembership } from '../group-membership.js'
 
@@ -261,7 +261,7 @@ export function classifyFlattenBoundaryRoute(
   resolveSchema: SchemaResolver,
   expectedSide?: 'input' | 'output',
 ): FlattenRouteKind {
-  const routes = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding)).map((binding) => {
+  const routes = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding, expectedSide)).map((binding) => {
     if (!isNodeBoundaryBinding(binding)) return 'unresolved'
     const node = body.nodes[binding.node]
     return classifyFlattenBindingRoute(binding, node === undefined ? undefined : resolveSchema(node.type), expectedSide, node)
@@ -269,7 +269,11 @@ export function classifyFlattenBoundaryRoute(
   return routes.includes('unresolved') ? 'unresolved' : routes[0] ?? 'unresolved'
 }
 
-function flattenBindingTargets(body: GraphDef, binding: BoundaryBinding): readonly BoundaryBinding[] {
+function flattenBindingTargets(body: GraphDef, binding: BoundaryBinding, side: 'input' | 'output' = 'input'): readonly BoundaryBinding[] {
+  if (side === 'output' && binding.viaReroute !== undefined) {
+    const source = rerouteOutputSource(body, binding.viaReroute)
+    return source === undefined ? [] : ['tap' in source ? { kind: 'widgetTap', ...source } : { kind: 'port', ...source }]
+  }
   if (binding.kind !== 'port' || binding.viaReroute === undefined) return [binding]
   return (rerouteInputTargets(body, binding.viaReroute) ?? []).map((target) => ({ kind: 'port', ...target }))
 }
@@ -379,7 +383,7 @@ function planFlattenState(
       fail('subgraph.flatten.stateUnresolved', `boundary '${item.id}' has no unique schema interpretation`, side, item.id)
       continue
     }
-    for (const binding of [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding))) {
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding, side))) {
       if (!isNodeBoundaryBinding(binding)) continue
       const original = body.nodes[binding.node]
       const schema = original === undefined ? undefined : resolveSchema(original.type)
@@ -1540,9 +1544,12 @@ export function checkProspectiveFlattenDag(
 
 export type FlattenShellRefusal =
   | 'subgraph.flatten.modeUnsupported'
+  | 'subgraph.flatten.repeatUnsupported'
   | 'subgraph.flatten.regionUnsupported'
 
 export function flattenShellRefusal(node: Pick<NodeData, 'mode' | 'region'>): FlattenShellRefusal | undefined {
+  const kind: string | undefined = node.region?.kind
+  if (kind === 'repeat') return 'subgraph.flatten.repeatUnsupported'
   if (node.region !== undefined) return 'subgraph.flatten.regionUnsupported'
   // A muted subgraph node flattens to muted nodes; a bypassed one has no plain equivalent.
   if (node.mode === 'bypassed') return 'subgraph.flatten.modeUnsupported'
@@ -1560,7 +1567,9 @@ export function flattenShellRefusalDiagnostic(
     'error',
     'command',
     code,
-    node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
+    code === 'subgraph.flatten.repeatUnsupported'
+      ? 'A repeating subgraph cannot be flattened.'
+      : node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
       anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(nodeId) } },

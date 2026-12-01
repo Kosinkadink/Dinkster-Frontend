@@ -689,12 +689,7 @@ export function CanvasGallery() {
       window.removeEventListener('scroll', dismiss, true)
     })
   })
-  // Only the dark theme is designed; `?theme=light` keeps the light theme
-  // reachable for checks without a control on the page.
-  const theme = (): Theme =>
-    new URLSearchParams(window.location.search).get('theme') === 'light'
-      ? 'light'
-      : 'dark'
+  const theme = (): Theme => 'dark'
   const page = canvasPage
   writePageToAddress(page())
   const step = (by: number) => pageOrder[pageOrder.indexOf(page()) + by]

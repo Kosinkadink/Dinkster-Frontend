@@ -9,6 +9,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
+import { Crosshair, Group } from 'lucide-solid'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
@@ -942,7 +943,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <Show when={kind() === 'BOOLEAN'} fallback={
               <>
                 <span class="boundary-default-text">{value() === undefined ? '' : typeof value() === 'string' ? value() as string : JSON.stringify(value())}</span>
-                <ProductButton type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
+                <ProductButton icon={Crosshair} type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
                   {message('boundaryPanel.default.showOnCanvas')}
                 </ProductButton>
               </>
@@ -1012,7 +1013,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
             <For each={['gather', 'compact', 'flatten'] as const}>
               {(role) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1028,12 +1029,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
                 >
                   {role}
-                </button>
+                </ProductButton>
               )}
             </For>
             <For each={region().statePorts ?? []}>
               {(statePort) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1046,10 +1047,10 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
                 >
                   state: {statePort}
-                </button>
+                </ProductButton>
               )}
             </For>
-            <button
+            <ProductButton size="compact"
               type="button"
               class="boundary-button"
               data-region-output={item().id}
@@ -1064,7 +1065,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               })}
             >
               continuation
-            </button>
+            </ProductButton>
           </div>
         }
       >
@@ -1075,7 +1076,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             ['broadcast', 'Capture'],
           ] as const}>
             {([role, label]) => (
-              <button
+              <ProductButton size="compact"
                 type="button"
                 class="boundary-button"
                 data-region-input={item().id}
@@ -1086,7 +1087,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
               >
                 {label}
-              </button>
+              </ProductButton>
             )}
           </For>
         </div>
@@ -1345,7 +1346,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <div class="boundary-remove-confirm" role="group" data-testid="boundary-remove-confirm">
               <ProductConfirmation title={message('boundaryPanel.remove.question', { name: itemName(row()), subgraph: context()!.def.name })}
                 consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                 error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
                 onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }} onConfirm={() => void remove(row())} />
             </div>
@@ -1455,7 +1456,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           title={message('boundaryPanel.empty.title')}
           hint={message('boundaryPanel.empty.hint')}
           action={availableDefinitions().length > 0 ? <For each={availableDefinitions()}>
-            {(entry) => <ProductButton type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
+            {(entry) => <ProductButton icon={Group} type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
               {message('boundaryPanel.empty.open', { name: entry.def.name })}
             </ProductButton>}
           </For> : undefined}
@@ -1510,7 +1511,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <span class="region-control-label">Binding</span>
                   <For each={['zip', 'cross', 'broadcast'] as const}>
                     {(binding) => (
-                      <button
+                      <ProductButton size="compact"
                         type="button"
                         class="boundary-button"
                         data-region-binding={binding}
@@ -1520,7 +1521,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                         onClick={() => regionDispatch('region.setBinding', { binding })}
                       >
                         {binding}
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>
@@ -1606,7 +1607,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                     <div class="boundary-remove-confirm" role="group">
                       <ProductConfirmation title={message('boundaryPanel.remove.question', { name: buttonName(button().id), subgraph: context()!.def.name })}
                         consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                        actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                        actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                         error={notice()?.key === `button:${button().id}` ? message('boundaryPanel.remove.failed', { name: buttonName(button().id), reason: notice()!.text }) : undefined}
                         onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }}
                         onConfirm={() => void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`)} />

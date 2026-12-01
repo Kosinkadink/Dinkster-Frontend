@@ -285,7 +285,7 @@ test('native crop source-pixel geometry, pointer handles, presets, and App edito
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('views-switcher')).toHaveAttribute('aria-label', 'View: App')
-  await page.getByRole('button', { name: 'Edit Video edit video' }).click()
+  await page.getByRole('button', { name: 'Edit Video edit', exact: true }).click()
   await expect(page.getByRole('dialog', { name: /Edit Video edit/ })).toBeVisible()
   await page.getByTestId('widget-modal-surface').screenshot({ path: info.outputPath('app-video-editor.png') })
   await page.getByTestId('video-crop-width').fill('0')
@@ -354,7 +354,7 @@ test('execution snapshots refuse VIDEO_EDIT writes and changing editor views', a
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'edit', inputId: 'trim', value: {} } })).ok
   })).toBe(false)
-  await expect(page.getByRole('button', { name: 'Edit Video edit video' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit Video edit', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('video-edit-editor')).toHaveCount(0)
   expect(await valuesOf(page)).toEqual({ video_edit: imported, strict_duration: false })
 })

@@ -1,4 +1,5 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { Check, X } from 'lucide-solid'
 import { boundingBoxKind, type BoundingBox } from '@dinkster/widgets'
 import { defaultRenditionOf } from '@dinkster/client'
 import { asNodeId, companionSourcesOf, occurrencesForView } from '@dinkster/core'
@@ -112,7 +113,7 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
   onCleanup(() => { props.editor.bindClickAway?.(undefined) })
 
   return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover" data-testid="bounding-box-editor" data-editor-surface="popover" role="dialog" aria-label={message('boundingBoxWidget.title')}>
-    <props.header type="BOUNDING_BOX" />
+    <props.header />
     <canvas ref={canvas} class="bounding-box-preview" classList={{ 'is-ready': preview() !== undefined }} role="img" aria-label={message('boundingBoxWidget.preview')} />
     <Show when={!preview()}><ProductNotice tone="info">{loading() ? message('boundingBoxWidget.loading') : message('boundingBoxWidget.sourceUnavailable')}</ProductNotice></Show>
     <For each={fields}>{(field) => {
@@ -125,8 +126,8 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
     }}</For>
     <Show when={!valid()}><ProductNotice tone="error">{message('boundingBoxWidget.invalid')}</ProductNotice></Show>
     <ProductActionFooter>
-      <ProductButton type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
+      <ProductButton icon={X} type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
     </ProductActionFooter>
   </div>
 }

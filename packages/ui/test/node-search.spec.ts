@@ -85,9 +85,8 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   await page.clock.install()
   const search = page.getByTestId('node-search-wire')
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText([
-    'Image Batch to Listinto batch', 'Image Statsinto image',
-    'Blend Imagesinto first', 'Invert Imageinto image', 'Save Image (PGM)into image',
-    'Upscale image 2xinto image', 'Rerouteinto value',
+    'Image Statsinto image', 'Blend Imagesinto first', 'Image Batch to Listinto batch',
+    'Invert Imageinto image', 'Rerouteinto value', 'Save Image (PGM)into image', 'Upscale image 2xinto image',
   ])
   await expect(search.getByRole('option').locator('.dinkster-search-row-icon > svg')).toHaveCount(7)
   const dot = search.locator('.dinkster-search-chip .dinkster-search-chip-dot')
@@ -109,7 +108,7 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   const field = search.getByRole('combobox', { name: 'Search nodes', exact: true })
   await field.focus()
   await field.press('Enter')
-  await expect(page.getByTestId('node-search-wire-chosen')).toHaveText('Place Image Batch to List connected into batch')
+  await expect(page.getByTestId('node-search-wire-chosen')).toHaveText('Place Image Stats connected into image')
   await search.getByRole('tab', { name: 'Blueprints', exact: true }).click()
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText(['Upscale image 2xinto image'])
   await search.getByRole('tab', { name: 'All', exact: true }).click()
@@ -126,10 +125,11 @@ test('recent entries, categories, type menus and installation actions stay on th
   await expect(before.getByRole('group', { name: 'Recent', exact: true }).getByRole('option')).toHaveText([
     'Gradient Imagedev / image', 'Image Statsdev / image',
   ])
-  await before.getByRole('group', { name: 'Categories', exact: true }).getByRole('option', { name: 'Notes 1', exact: true }).click()
+  await before.getByRole('button', { name: 'Category', exact: true }).click()
+  await before.getByRole('menuitemcheckbox', { name: 'Notes (1)', exact: true }).click()
   await expect(before.getByRole('listbox').getByRole('option')).toHaveText(['Number to Textdev / image'])
-  await page.getByRole('button', { name: 'All categories', exact: true }).click()
-  await expect(before.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
+  await before.getByRole('button', { name: 'Remove category: Notes', exact: true }).click()
+  await expect(before.getByRole('group', { name: 'Recent', exact: true })).toBeVisible()
 
   const typed = page.getByTestId('node-search-typed')
   await typed.scrollIntoViewIfNeeded()
@@ -234,7 +234,7 @@ test('list filters keep plain names, directional pin shapes and whole-list input
   const wire = page.getByTestId('node-search-list-wire')
   await expect(wire.getByRole('group', { name: 'Input: image list', exact: true })).toHaveText('image list')
   await expect(wire.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
-  await expect(wire.getByRole('option')).toHaveText(['Image List to Batchinto images', 'Image Statsinto image'])
+  await expect(wire.getByRole('option')).toHaveText(['Image Statsinto image', 'Image List to Batchinto images'])
 })
 
 test('picked requirements keep order, require all types and support individual or empty-query Backspace removal', async ({ page }, testInfo) => {

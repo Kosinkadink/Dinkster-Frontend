@@ -1031,6 +1031,8 @@ export class PackInstallError extends Error {
   }
 }
 
+export class PackPreparationError extends Error {}
+
 export interface AssetSelectionOption {
   readonly name: string
   readonly shape: 'file' | 'pair' | 'directory' | 'literal'
@@ -2212,6 +2214,8 @@ export class DinksterConnection {
   readonly status: ReadonlySignal<ConnectionStatus>
   private readonly principalChanges = createSignal(0)
   readonly principalGeneration: ReadonlySignal<number> = this.principalChanges
+  private readonly secretChanges = createSignal(0)
+  readonly secretRevision: ReadonlySignal<number> = this.secretChanges
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
@@ -2404,6 +2408,7 @@ export class DinksterConnection {
         const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
         const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
           method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+          expectedStatuses: [400, 403],
         })
         if (!response.ok) return
         const challenge = await response.json() as { challenge?: unknown; port?: unknown }
@@ -2761,15 +2766,19 @@ export class DinksterConnection {
   }
 
   async saveSecret(name: string, value: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, '', {
+    const presence = await this.requestSecret(name, '', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value, scope }),
     })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   async removeSecret(name: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    const presence = await this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   private async requestSecret(name: string, query: string, init: RequestInit): Promise<SecretPresence> {
@@ -3110,7 +3119,7 @@ export class DinksterConnection {
    * history eviction or a restart).
    */
   async fetchJob(jobId: string, operation = 'inspect'): Promise<DinksterJobRecord | undefined> {
-    const res = await this.fetchFn(this.jobUrl(jobId))
+    const res = await this.fetchFn(this.jobUrl(jobId), { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, operation)
     return this.decodeJobRecord(await res.json(), jobId)
@@ -3119,7 +3128,7 @@ export class DinksterConnection {
   /** Inspect a stored run without changing this connection's submission identity. */
   async fetchHistoryJob(run: HistoryRunRecord): Promise<DinksterJobRecord | undefined> {
     const jobRef = run.jobRef ?? run.runId
-    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`)
+    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`, { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, 'inspect')
     const job = this.decodeJobRecord(await res.json(), run.jobId, run.clientId)
@@ -3898,11 +3907,11 @@ export class DinksterConnection {
         }
         if (snapshot['state'] === 'failed') {
           const error = snapshot['error']
-          throw new Error(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
+          throw new PackPreparationError(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
             : error === 'preparation-expired' ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
               : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.')
         }
-        if (snapshot['state'] === 'cancelled') throw new Error('Pack preparation was cancelled. No installation was confirmed.')
+        if (snapshot['state'] === 'cancelled') throw new PackPreparationError('Pack preparation was cancelled. No installation was confirmed.')
         if (snapshot['state'] !== 'preparing') throw new Error('Malformed pack preparation state')
         await new Promise<void>((resolve, reject) => {
           const abort = () => { clearTimeout(timer); reject(signal!.reason) }
@@ -5360,6 +5369,17 @@ export function buildDinksterRegistry(
 ): SchemaRegistry {
   const parsed = parseDinksterNodes(raw)
   const schemas = new Map(parsed.schemas)
+  const unreadableNodes = new Map<string, { displayName?: string; pack?: string }>()
+  if (typeof raw.nodes === 'object' && raw.nodes !== null) {
+    for (const [type, entry] of Object.entries(raw.nodes)) {
+      if (schemas.has(type)) continue
+      const wire = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {}
+      unreadableNodes.set(type, {
+        ...(typeof wire['displayName'] === 'string' && wire['displayName'].trim() !== '' ? { displayName: wire['displayName'] } : {}),
+        ...(typeof wire['pack'] === 'string' ? { pack: wire['pack'] } : {}),
+      })
+    }
+  }
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
@@ -5382,6 +5402,7 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
+    unreadableNodes,
     packs,
     typeDisplayNames,
     ...(server !== undefined ? { server } : {}),

@@ -33,7 +33,7 @@ import {
 } from '@dinkster/core'
 import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
-import { requestFailureReason, subscribeRequestFailures } from '../src/request-failure.js'
+import { requestFailureReason, requestFetch, subscribeRequestFailures } from '../src/request-failure.js'
 
 const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
@@ -279,7 +279,18 @@ it('decodes and revalidates static registry import metadata without backend cred
     expect.objectContaining({ status: 'installable', pack: 'dinkster-text', version: '0.0.1' }),
   ])
   status = 304
-  expect(await connection.fetchComfyTranslations()).toEqual(first)
+  const failures: string[] = []
+  const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
+  try {
+    expect(await connection.fetchComfyTranslations()).toEqual(first)
+    expect(failures).toEqual([])
+    const missing = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'importer',
+      fetchFn: async () => new Response(null, { status: 404 }), webSocketFactory: () => ({}) as WebSocketLike })
+    expect(await missing.fetchJob('evicted')).toBeUndefined()
+    expect(failures).toEqual([])
+    await requestFetch(async () => new Response(null, { status: 500 }))('/api/jobs/importer/broken')
+    expect(failures).toEqual(['GET /api/jobs/importer/broken failed: 500'])
+  } finally { unsubscribe() }
   status = 200
   etag = '"second"'
   payload = { schemaVersion: 1, items: [indexRow('0.0.2')] }
@@ -1606,7 +1617,9 @@ describe('promptToDinksterGraph', () => {
     const resolve = documentResolver(document, effective.resolve)
     const solved = solveGraphTypes(document.graphs[document.root]!, resolve)
     expect([...solved.linkVerdicts.values()]).toEqual([accepted ? 'ok' : 'mismatch'])
-    expect(solved.diagnostics.filter((problem) => problem.code === 'solve.linkMismatch').map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
+    const mismatchCode = source.startsWith('list<') && !destination.startsWith('list<') ? 'solve.listIntoScalar' : 'solve.linkMismatch'
+    expect(solved.diagnostics.map((problem) => problem.code)).toEqual(accepted ? [] : [mismatchCode])
+    expect(solved.diagnostics.map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
     for (const graphFeatures of [[], ['regions']]) {
       const run = (target: string) => compile({
         document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
@@ -1615,7 +1628,7 @@ describe('promptToDinksterGraph', () => {
       })
       const affected = run('sink')
       expect(affected.ok, JSON.stringify(affected)).toBe(accepted)
-      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === 'compile.inputTypeMismatch')).toBe(true)
+      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === (mismatchCode === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : mismatchCode))).toBe(true)
       expect(run('independent').ok).toBe(true)
       expect(compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
         scope: { kind: 'full' }, graphFeatures }).ok).toBe(accepted)
@@ -1680,7 +1693,8 @@ describe('promptToDinksterGraph', () => {
         const result = compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash, graphFeatures,
           scope: { kind: 'partial', targets: [{ instancePath, node: asNodeId('admit') }] } })
         expect(result.ok, JSON.stringify(result)).toBe(admitted)
-        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === 'compile.inputTypeMismatch').map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
+        const mismatchCode = !accepted && admittedType.startsWith('list<') ? 'solve.scalarIntoList' : 'compile.inputTypeMismatch'
+        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === mismatchCode).map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
       }
     }
   })
@@ -3873,7 +3887,7 @@ describe('workflow library wire', () => {
       vi.unstubAllGlobals()
     }
   })
-  it.each([true, false])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
+  it.each([true, false, 400, 403])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
     const browser = { location: { origin: 'https://editor.example' } }
     Object.assign(browser, { top: browser, self: browser })
     vi.stubGlobal('window', browser)
@@ -3890,7 +3904,8 @@ describe('workflow library wire', () => {
     const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
       keepSchemas: (payload) => { kept = payload },
       fetchFn: async (url, init) => {
-        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-challenge')) return typeof local === 'number'
+          ? jsonResponse(local, {}) : jsonResponse(200, { challenge: 'challenge', port: 54321 })
         if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: 'upload-capability', expiresIn: 300 })
         if (url.endsWith('/api/nodes')) {
           const proved = new Headers(init?.headers).has('X-Dinkster-Local-Upload')
@@ -3901,13 +3916,17 @@ describe('workflow library wire', () => {
         return jsonResponse(201, { digest: DIGEST })
       },
     })
+    const failures: string[] = []
+    const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
     try {
-      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local ? {} : limits)
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local === true ? {} : limits)
       expect((kept?.dinkster as { uploadLimits?: unknown }).uploadLimits).toEqual(limits)
       await expect(conn.uploadAsset(file)).resolves.toBe(DIGEST)
       expect(received?.body).toBe(file)
-      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local ? 'upload-capability' : null)
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local === true ? 'upload-capability' : null)
+      expect(failures).toEqual([])
     } finally {
+      unsubscribe()
       conn.disconnect()
       vi.unstubAllGlobals()
     }

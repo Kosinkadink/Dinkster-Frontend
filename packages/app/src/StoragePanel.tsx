@@ -7,7 +7,8 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Download from 'lucide-solid/icons/download'
 import Star from 'lucide-solid/icons/star'
 import Lock from 'lucide-solid/icons/lock'
-import Plus from 'lucide-solid/icons/plus'
+import Folder from 'lucide-solid/icons/folder'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
@@ -29,8 +30,6 @@ export function StoragePanel(props: {
 }) {
   const message = useAppMessage()
   const backends = useSignal(props.app.backends)
-  const settingsTick = useSignal(props.app.settings.changed)
-  const theme = (): 'dark' | 'light' => (settingsTick(), props.app.settings.get('dinkster.theme'))
   const [selected, setSelected] = createSignal<string>()
   createEffect(() => setSelected(props.focusBackend?.id))
   const backend = createMemo(() => backends().find((row) => row.id === selected()) ?? props.activeBackend())
@@ -48,7 +47,7 @@ export function StoragePanel(props: {
         const [restartActive, setRestartActive] = createSignal(false)
         return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
           action={<ProductTextButton label={message('common.tryAgain')} onClick={() => void props.app.startBackend(native)} />} />}>
-        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme={theme()}
+        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
         connected={status() === 'connected'} onRestartActivity={setRestartActive}
         restartFailed={supervisor()?.state === 'failed'}
@@ -361,7 +360,7 @@ export function StorageFolders(props: {
   const removalQuestion = (id: string, model: boolean) => <ProductConfirmation
     title={message(leaving()?.saving ? 'storagePanel.stopSavingTitle' : 'projectFolders.removeTitle', { folder: id })}
     consequence={!model && id === settings()?.outputMount && replacements(id).length === 0 ? '' : message(leaving()?.saving ? 'storagePanel.stopSavingNotice' : 'projectFolders.removeNotice')}
-    actionLabel={message(leaving()?.saving ? 'storagePanel.stopSavingAction' : 'projectFolders.remove')} intent={leaving()?.saving ? 'remove' : 'neutral'} surface="inherit" pending={busy()}
+    actionIcon={Trash2} actionLabel={message(leaving()?.saving ? 'storagePanel.stopSavingAction' : 'projectFolders.remove')} intent={leaving()?.saving ? 'remove' : 'neutral'} surface="inherit" pending={busy()}
     disabled={!model && id === settings()?.outputMount && !replacements(id).some((row) => row.id === replacement())}
     onCancel={() => { setError(''); setLeaving(undefined) }} onConfirm={leave}>
     <Show when={!model && id === settings()?.outputMount} fallback={<Show when={error()}><ProductFieldError>{message(leaving()?.saving ? 'storagePanel.accessFailed' : 'storagePanel.stopFailed', { folder: id, reason: error() })}</ProductFieldError></Show>}>
@@ -561,10 +560,10 @@ export function StorageFolders(props: {
           action={<Show when={props.onRestart && !restartPending()}><ProductTextButton label={message(restartError() ? 'common.tryAgain' : 'shell.engine.restart')} disabled={busy()} onClick={() => { void restart() }} /></Show>} /></Show>
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
-        <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
+        <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Folder} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
         <Show when={usedModels().length > 0}><ProductList label={message('storagePanel.models')} variant="grouped"><For each={usedModels()}>{modelRow}</For></ProductList></Show>
         <Show when={usedModels().length === 0}><ProductPanelMessage message={message('storagePanel.noModels')} /></Show>
-        <div class="storage-group-heading"><h3>{message('storagePanel.folders')}</h3><Show when={settings()?.mountChangesAllowed}><ProductTextButton icon={Plus} disabled={busy()} onClick={() => setEditing('folders')} label={message('storagePanel.add')} /></Show></div>
+        <div class="storage-group-heading"><h3>{message('storagePanel.folders')}</h3><Show when={settings()?.mountChangesAllowed}><ProductTextButton icon={Folder} disabled={busy()} onClick={() => setEditing('folders')} label={message('storagePanel.add')} /></Show></div>
         <Show when={folders().length > 0}><ProductList label={message('storagePanel.folders')} variant="grouped"><For each={folders()}>{(mount) => folderRow(mount, true)}</For></ProductList></Show>
         <Show when={folders().length === 0}><ProductPanelMessage message={message('storagePanel.noProjectFolders')} /></Show>
         <Show when={unusedCount() > 0}><ProductDisclosure title={message('storagePanel.unused', { count: unusedCount() })}>

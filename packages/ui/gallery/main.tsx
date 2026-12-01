@@ -46,6 +46,7 @@ import {
   ProductSignInControl,
   ProductBrandMark,
   ProductCodeBlock,
+  ProductCommandBlock,
   ProductCopyValue,
   ProductCountStrip,
   ProductDisclosure,
@@ -126,6 +127,7 @@ import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
 import { BoardPresenceGallery } from './board-presence.js'
+import { BoardLinesGallery } from './board-lines.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -258,7 +260,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -273,6 +275,8 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#board-lines'
+            ? 'Board lines'
             : route() === '#board-presence'
             ? 'Workflow presence'
             : route() === '#form-actions'
@@ -305,7 +309,7 @@ function Gallery() {
             ? 'Fixed examples drawn by the canvas renderer the editor uses, without a backend.'
             : 'The live shared components. Use a pointer or keyboard to inspect hover, focus and pressed states.'
         }
-        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
+        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-lines' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
       >
         <Show
           when={!loading()}
@@ -645,14 +649,14 @@ function Gallery() {
                 </div>
               </Section>
               <Section
-                title="Light appearance and QA identity"
+                title="QA identity"
                 components="ProductAbout"
               >
-                <div class="dinkster-about-preview" data-theme="light">
+                <div class="dinkster-about-preview" data-theme="dark">
                   <ProductAbout
                     title="Dinkster Desktop [QA]"
                     version="0.2.8"
-                    theme="light"
+                    theme="dark"
                   />
                 </div>
               </Section>
@@ -681,6 +685,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#board-results'}>
               <BoardResultsGallery />
+            </Match>
+            <Match when={route() === '#board-lines'}>
+              <BoardLinesGallery />
             </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
@@ -751,9 +758,9 @@ function Gallery() {
                       <div class="dinkster-actions">
                         <ProductButton
                           intent={intent}
-                          onClick={() => complete(`${label} outline chosen`)}
+                          onClick={() => complete(`${label} dim chosen`)}
                         >
-                          {label} outline
+                          {label} dim
                         </ProductButton>
                         <ProductButton
                           intent={intent}
@@ -777,6 +784,21 @@ function Gallery() {
                       </div>
                     )
                   }}
+                </For>
+              </Section>
+              <Section title="Buttons on every surface" components="ProductButton">
+                <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>
+                  {(surface) => (
+                    <div class="dinkster-button-surface" data-surface={surface}>
+                      <span>{surface}</span>
+                      <div class="dinkster-actions">
+                        <ProductButton intent="add" onClick={() => complete('Add chosen')}>Add media</ProductButton>
+                        <ProductButton onClick={() => complete('Check chosen')}>Check again</ProductButton>
+                        <ProductButton intent="remove" onClick={() => setDialog(true)}>Remove</ProductButton>
+                        <ProductButton fill="solid" onClick={() => complete('Set up chosen')}>Set up</ProductButton>
+                      </div>
+                    </div>
+                  )}
                 </For>
               </Section>
               <Section
@@ -1146,10 +1168,10 @@ function Gallery() {
             </Match>
             <Match when={route() === '#count-strips'}>
               <Section title="Count strips" components="ProductCountStrip">
-                <For each={['dark', 'light'] as const}>{(theme) => {
+                <For each={['dark'] as const}>{(theme) => {
                   const colors = canvasTypePaintForTheme(theme).typeColors
                   return <div class="dinkster-panel dinkster-stack" data-theme={theme}>
-                    <h3 class="dinkster-heading">{theme === 'dark' ? 'Dark' : 'Light'}</h3>
+                    <h3 class="dinkster-heading">Dark</h3>
                     <For each={['All sizes known', 'One size unavailable', 'No sizes known']}>{(state) => <div class="dinkster-stack">
                     <h4 class="dinkster-heading">{state}</h4>
                     <ProductCountStrip label={`Model kinds, ${theme}, ${state}`} segments={[
@@ -1512,6 +1534,12 @@ function Gallery() {
                   onCopied={() => complete('Copied.')}
                 />
               </Section>
+              <Section title="Terminal commands" components="ProductCommandBlock">
+                <p>Run these in a terminal, in order.</p>
+                <ProductCommandBlock value="sudo apt install apparmor-profiles" />
+                <ProductCommandBlock value="sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap" />
+                <ProductCommandBlock value="sudo apparmor_parser -r /etc/apparmor.d/bwrap" />
+              </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">
                 <ProductCodeBlock
                   label="Example recovery codes"
@@ -1817,7 +1845,7 @@ function WindowToolbarGallery() {
         </ProductField>
         <p role="status">{activity()}</p>
       </ProductPage>
-      <For each={['dark', 'light'] as const}>
+      <For each={['dark'] as const}>
         {(theme) => (
           <For each={['production', 'qa', 'custom'] as const}>
             {(service) => (

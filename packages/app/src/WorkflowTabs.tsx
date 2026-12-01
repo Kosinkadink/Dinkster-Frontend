@@ -266,7 +266,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
       {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
       <div class="visually-hidden" role="tablist" aria-label={props.label ?? message('shell.workflowTabs.openWorkflows')}
         aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(' ')} />
-      <div class="workflow-tablist" on:wheel={scrollTabRow}>
+      <div class="workflow-tablist" data-tooltip-session="workflow-tabs" data-tooltip-session-return on:wheel={scrollTabRow}>
         <For each={props.tabs}>{(tab, index) => (<>
           <Show when={props.dropIndex === index()}>
             <div class="tab-drop-slot" aria-hidden="true" />
@@ -335,6 +335,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               class="tab-select"
               role="tab"
               data-tooltip-label={props.tooltip?.(tab) ?? tab.title}
+              data-tooltip-picture={tab.editorKind === 'graph' || tab.id.startsWith('page:board:') ? '' : undefined}
               aria-label={label(tab)}
               aria-selected={tab.id === props.activeId}
               aria-controls={props.panelId ?? 'workflow-editor-panel'}
@@ -348,7 +349,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                 queued={props.runState?.(tab) === 'queued'}
                 result={props.runState?.(tab) === 'finished' ? 'finished' : props.runState?.(tab) === 'failed' ? 'failed' : undefined}
               />
-              <span class="tab-title" onDblClick={() => startRename(tab)}>{tab.title}</span>
+              <span class="tab-title" data-tooltip-visible-label onDblClick={() => startRename(tab)}>{tab.title}</span>
             </button>
             </Show>
             <span classList={{

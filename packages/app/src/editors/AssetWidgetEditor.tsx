@@ -5,6 +5,7 @@ import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import X from 'lucide-solid/icons/x'
@@ -741,9 +742,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         event.currentTarget.value = ''
         uploadFiles(files)
       }} />
-    <button type="button" onClick={abortAssetUploadAndClose}>Cancel</button>
+    <ProductButton onClick={abortAssetUploadAndClose}>Cancel</ProductButton>
     <Show when={assetSelection().length > 0 || hasInitialValue}>
-    <button type="button" class="primary" data-testid="asset-apply" disabled={assetUploading()}
+    <ProductButton size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
         const selection = assetSelection()
@@ -756,7 +757,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
         : `Use ${assetVocabulary().singular}`}
-    </button>
+    </ProductButton>
     </Show>
   </ProductActionFooter>
   const destinationPicker = {
@@ -786,14 +787,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     <span class="asset-section-eyebrow">Unresolved import</span>
                     <h3>Choose a local replacement</h3>
                   </div>
-                  <button
+                  <ProductButton size="compact"
                     type="button"
                     data-testid="asset-retry-match"
                     disabled={assetMatchPending() || assetUploading()}
                     onClick={() => { void retryAssetMatch() }}
                   >
                     <Icon icon={RotateCw} /> {assetMatchPending() ? 'Matching...' : 'Retry matching'}
-                  </button>
+                  </ProductButton>
                 </header>
                 <p>The imported reference is not available. Select an exact local asset below.</p>
                 <dl class="widget-modal-metadata">
@@ -811,14 +812,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <div class="asset-match-candidates">
                   <For each={assetMatchCandidates()}>
                     {(candidate) => (
-                      <button type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
+                      <ProductButton size="compact" type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
                         <span class="asset-match-candidate-copy">
                           <strong>{candidate.name}</strong>
                           <span>{candidate.virtualPath}</span>
                         </span>
                         <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
                         <code data-tooltip-label={candidate.digest} data-tooltip-visible-label>{candidate.digest}</code>
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>
@@ -1125,6 +1126,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
 export interface AssetPickerProps extends Omit<AssetFilePickerProps,
   'state' | 'setDismissBlocked' | 'setRequestClose' | 'commitImportedFile'> {
+  readonly title?: string
   readonly state: AssetFilePickerProps['state'] & Pick<WidgetEditorState, 'label'>
   readonly quickList?: Omit<AssetQuickListProps,
     'state' | 'backend' | 'uploadLimits' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
@@ -1157,7 +1159,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   const bindDismissBlocked = (blocked: () => boolean): void => {
     createEffect(() => setDismissBlocked(blocked()))
   }
-  const title = () => `Choose ${assetPickerNoun(kind())}`
+  const title = () => props.title ?? `Choose ${assetPickerNoun(kind())}`
   return <Show when={picker()} fallback={
     <AssetQuickList {...props.quickList!} state={ed} backend={props.backend()}
       {...(props.uploadLimits === undefined ? {} : { uploadLimits: props.uploadLimits })}
@@ -1180,7 +1182,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
       <Show when={filesVisited()}><div class="asset-editor-mode" hidden={!browseFiles()}>
         <Show when={ed.spec?.selection === true}>
-          <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
+          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}

@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Users from 'lucide-solid/icons/users'
 import type { CollabSessionDescriptor, SharedSessionStatus } from '@dinkster/core'
 import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
@@ -447,21 +449,21 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                               </dl>
                               <Show when={proposal.note !== undefined}><p class="collab-proposal-note">{proposal.note}</p></Show>
                               <div class="collab-proposal-actions">
-                                <button
+                                <ProductButton
                                   type="button"
-                                  class="collab-primary-action"
+                                  variant="accent"
                                   data-testid="collab-proposal-apply"
                                   disabled={definition() === undefined || !valid() || applied()}
                                   onClick={() => {
                                     props.app.settings.set(proposal.settingId, proposal.value)
                                     updateProposalState(setAppliedProposals, key)
                                   }}
-                                >{applied() ? 'Applied' : 'Apply'}</button>
-                                <button
+                                >{applied() ? 'Applied' : 'Apply'}</ProductButton>
+                                <ProductButton
                                   type="button"
                                   data-testid="collab-proposal-dismiss"
                                   onClick={() => updateProposalState(setDismissedProposals, key)}
-                                >Dismiss</button>
+                                >Dismiss</ProductButton>
                               </div>
                             </li>
                           )
@@ -473,7 +475,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
 
                 <Show when={ending()} fallback={
                   <div class="collab-current-actions">
-                    <button
+                    <ProductButton
                       type="button"
                       data-testid="collab-leave"
                       data-action-state={isPending('leave') ? 'pending' : 'idle'}
@@ -483,16 +485,16 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                     >
                       <Show when={isPending('leave')}><span class="collab-spinner" aria-hidden="true" /></Show>
                       {isPending('leave') ? 'Leaving...' : 'Leave session'}
-                    </button>
-                    <button
+                    </ProductButton>
+                    <ProductButton
                       ref={endButton}
                       type="button"
-                      class="danger"
+                      variant="danger"
                       data-testid="collab-end"
                       onClick={() => askToEnd(entry.descriptor.sessionId)}
                     >
                       End for everyone
-                    </button>
+                    </ProductButton>
                   </div>
                 }>
                   <div class="collab-end-confirm" data-testid="collab-end-confirm" role="group" aria-label="Confirm ending session">
@@ -518,6 +520,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <span class="collab-eyebrow">Available now</span>
         <ProductPanelHeader headingId="collab-join-heading" title="Shared sessions" actions={
           <ProductButton
+            icon={RotateCw}
+            labels={['Refreshing...', 'Refresh']}
             type="button"
             data-testid="collab-refresh"
             data-action-state={isPending('refresh') ? 'pending' : 'idle'}
@@ -526,7 +530,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
             disabled={backend() === undefined}
             onClick={() => void refresh()}
           >
-            <Show when={isPending('refresh')}><span class="collab-spinner" aria-hidden="true" /></Show>
             {isPending('refresh') ? 'Refreshing...' : 'Refresh'}
           </ProductButton>
         } />
@@ -557,6 +560,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         : session.documentId}
                       secondary={<>{session.documentKind === 'board' ? 'Board - ' : ''}<code>{session.sessionId}</code> - Revision {session.revision}</>}
                       actions={<ProductButton
+                        icon={Users}
+                        labels={['Joining...', 'Join session']}
                         type="button"
                         variant="primary"
                         data-testid="collab-join"
@@ -565,7 +570,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         aria-disabled={isPending(key)}
                         onClick={() => join(session.sessionId, session.documentKind === 'board')}
                       >
-                        <Show when={isPending(key)}><span class="collab-spinner" aria-hidden="true" /></Show>
                         {isPending(key) ? 'Joining...' : 'Join session'}
                       </ProductButton>}
                     />

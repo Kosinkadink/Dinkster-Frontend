@@ -105,8 +105,10 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.webcam': 'camera',
   'core.load3d': 'box',
   'core.boundingBox': 'crop',
+  'core.painter': 'palette',
   'core.imageCompare': 'columns-2',
   'core.saveTarget': 'folder-output',
+  'core.mount': 'folder-output',
   'core.videoEdit': 'film',
   'core.list': 'list',
   'core.curve': 'spline',
@@ -167,7 +169,7 @@ export function subgraphMarkRect(
   const multiline = row.viewId === 'core.text'
   const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? stepperZone : 0
   return {
-    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined ? geometry.stepperLabelInset : paint.labelInset),
+    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
     y: multiline ? geometry.fieldInsetY + (tokens.multilineText.labelHeight - size) / 2 : (rowHeight - size) / 2,
     size,
   }
@@ -327,9 +329,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       if (!row.unfolded) ctx.stroke()
       paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
         nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
-      // An editor shown in the node points down while it is unfolded under this row.
+      // Mount opens a list; other editors point down only while unfolded.
       if (!row.readOnly && !row.disabled) {
-        paintToolboxIcon(ctx, row.unfolded ? 'chevron-down' : 'chevron-right', x + width - paint.opener.trailingInset - paint.opener.iconSize,
+        paintToolboxIcon(ctx, row.unfolded || row.viewId === 'core.mount' ? 'chevron-down' : 'chevron-right', x + width - paint.opener.trailingInset - paint.opener.iconSize,
           (sketch === undefined ? y + rowHeight / 2 : chrome.y + chrome.height / 2) - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
       }
     }
@@ -340,10 +342,10 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
     const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
       || (rowsRaisedForEditors && row.viewId === 'core.mount')
-    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
+    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
     const usableWidth = Math.max(0, width - leftControl - rightControl)
     const lead = labelMarkReserve(row)
-    const naturalLabelWidth = lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
+    const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
     // Deficit-proportional label/value split (text-fit.ts): when both fit,
     // the label takes exactly its natural width; when they do not, each side
@@ -406,6 +408,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ? Math.min(naturalLabelWidth, Math.max(0, fieldWidth - modeIconReserve))
         : shareRowWidth(fieldWidth - modeIconReserve, naturalLabelWidth, naturalValueWidth, true)
     const paintLabel = () => {
+      if (args.labelHidden) return
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       if (row.recordSelection !== undefined && row.recordSelection.depth > 0) {
@@ -414,7 +417,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
       paintCenteredText(ctx,
         ellipsize(ctx, row.label, Math.max(0, (multiline ? width : labelWidth) - lead - paint.labelClipPadding)),
-        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined ? geometry.stepperLabelInset : paint.labelInset),
+        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
@@ -489,7 +492,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             return
           }
           if (style['role'] === 'comboChevron') {
-            if (row.readOnly || row.disabled) return
+            if (row.readOnly || row.disabled || openerIcon !== undefined) return
             const center = x + edgeActionCenterX(width, 'trailing', geometry)
             const middle = y + rowHeight / 2
             ctx.save()
@@ -540,7 +543,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             ctx.fillStyle = tokens.colors.valueMark
             ctx.textAlign = 'left'
             paintCenteredText(ctx, ellipsize(ctx, viewRun, Math.max(0, sketchLeft - joinLeft - paint.labelValueGap)),
-              joinLeft, nameY + paint.curve.lineStep, tokens.fontSize)
+              joinLeft, nameY + (args.labelHidden ? 0 : paint.curve.lineStep), tokens.fontSize)
             return
           }
           const summary = viewStyle['role'] === 'widgetValue' ? args.editorSummary : undefined
@@ -608,7 +611,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               ctx.rect(alignRight ? zoneRight - zoneWidth : px + reserveLeft, clipTop, zoneWidth, clipBottom - clipTop)
               ctx.clip()
               const before = marked ? wordReserve : 0
-              const textX = alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
+              const textX = args.labelHidden && alignRight && sketch === undefined
+                ? contentStart + TEXT_PAD + measureWidth(ctx, text)
+                : alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
               else if (!(alignRight && paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens))) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)

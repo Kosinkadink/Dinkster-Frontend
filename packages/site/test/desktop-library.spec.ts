@@ -5,14 +5,32 @@ test('browse projects and separately paged workflows and files without network a
   page,
   baseURL,
 }) => {
+  const now = new Date('2026-12-01T12:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
+    let releaseProjects: () => void
+    const projects = new Promise<void>((resolve) => {
+      releaseProjects = resolve
+    })
+    let retryWorkflow = false
+    let rejectWorkflow: () => void
+    const workflowPage = new Promise<void>((_resolve, reject) => {
+      rejectWorkflow = () => reject(new Error('Private workflow page details'))
+    })
     Object.assign(window, {
+      releaseProjects: () => releaseProjects(),
+      rejectWorkflowPage: () => rejectWorkflow(),
+      recoverWorkflowPage: () => {
+        retryWorkflow = true
+      },
       dinksterLibrary: {
         installations: async () => [{ id: 'studio', name: 'Local studio' }],
         projects: async (installation: string, cursor: string | null) => {
           if (installation !== 'studio') throw new Error('Wrong installation')
           if (cursor !== null && cursor !== 'next-project')
             throw new Error('Wrong project cursor')
+          await projects
           return cursor === null
             ? {
                 items: [{ id: 'grain', name: 'Film grain tests' }],
@@ -30,6 +48,7 @@ test('browse projects and separately paged workflows and files without network a
           if (project !== 'grain') throw new Error('Wrong project')
           if (cursor !== null && cursor !== 'next-workflow')
             throw new Error('Wrong workflow cursor')
+          if (cursor === 'next-workflow' && !retryWorkflow) await workflowPage
           return cursor === null
             ? {
                 items: [
@@ -84,7 +103,9 @@ test('browse projects and separately paged workflows and files without network a
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
   await page.goto('/desktop-library.html')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Installations',
+  )
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toContainText('Local studio')
@@ -96,6 +117,35 @@ test('browse projects and separately paged workflows and files without network a
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Local studio',
   )
+  const projectList = page.getByRole('list', { name: 'Projects', exact: true })
+  await expect(projectList).toHaveCount(0)
+  await expect(page.getByText('No projects yet', { exact: true })).toHaveCount(
+    0,
+  )
+  const projectLoading = page
+    .getByRole('status')
+    .filter({ hasText: 'Loading projects' })
+  await expect(projectLoading).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(projectLoading).toBeVisible()
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { projectFrames: frames })
+    const record = () => {
+      const list = document.querySelector('[aria-label="Projects"]')
+      if (list) frames.push(list.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(window as unknown as { releaseProjects(): void }).releaseProjects()
+  })
+  await page.clock.runFor(332)
+  await expect(projectList).toContainText('Film grain tests')
+  const projectFrames = await page.evaluate(
+    () => (window as unknown as { projectFrames: string[] }).projectFrames,
+  )
+  expect(projectFrames.length).toBeGreaterThan(0)
+  expect([...new Set(projectFrames)]).toEqual([await projectList.textContent()])
   await page
     .getByRole('button', { name: 'Show more projects', exact: true })
     .click()
@@ -126,10 +176,68 @@ test('browse projects and separately paged workflows and files without network a
   await expect(
     page.getByRole('list', { name: 'Files', exact: true }),
   ).toContainText('Portrait.png')
+  await page
+    .getByRole('list', { name: 'Saved workflows' })
+    .getByRole('listitem')
+    .evaluate((row) => Object.assign(window, { retainedWorkflowRow: row }))
+  const firstWorkflow = page
+    .getByRole('list', { name: 'Saved workflows' })
+    .getByRole('listitem')
+    .first()
+  const firstWorkflowBounds = await firstWorkflow.boundingBox()
   await page.getByRole('button', { name: 'Show more saved workflows' }).click()
+  await page.clock.runFor(1000)
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }),
+  ).toContainText('Portrait workflow')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading saved workflows' }),
+  ).toHaveCount(0)
+  await page.evaluate(() =>
+    (window as unknown as { rejectWorkflowPage(): void }).rejectWorkflowPage(),
+  )
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load more workflows Try again',
+  )
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
+  const workflowListBounds = await page
+    .getByRole('list', { name: 'Saved workflows' })
+    .boundingBox()
+  expect(
+    (await page.getByRole('alert').boundingBox())!.y,
+  ).toBeGreaterThanOrEqual(workflowListBounds!.y + workflowListBounds!.height)
+  await expect(
+    page.getByRole('button', { name: 'Show more saved workflows' }),
+  ).toHaveCount(0)
+  await expect(page.getByText('Private workflow page details')).toHaveCount(0)
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }),
+  ).toContainText('Portrait workflow')
+  await page.evaluate(() =>
+    (
+      window as unknown as { recoverWorkflowPage(): void }
+    ).recoverWorkflowPage(),
+  )
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(
     page.getByRole('list', { name: 'Saved workflows' }),
   ).toContainText('Landscape workflow')
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }).getByRole('listitem'),
+  ).toHaveCount(2)
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
+  expect(
+    await page
+      .getByRole('list', { name: 'Saved workflows' })
+      .getByRole('listitem')
+      .first()
+      .evaluate(
+        (row) =>
+          row ===
+          (window as unknown as { retainedWorkflowRow: Element })
+            .retainedWorkflowRow,
+      ),
+  ).toBe(true)
   await expect(
     page.getByRole('list', { name: 'Files', exact: true }),
   ).not.toContainText('Soundscape.flac')
@@ -179,9 +287,22 @@ test('browse projects and separately paged workflows and files without network a
 test('software history keeps snapshot identity, compatibility notices and empty/error states separate', async ({
   page,
 }) => {
+  const now = new Date('2026-12-01T08:45:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
     let mode = 'ready'
+    let release: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let releaseWorkflows: () => void
+    const workflows = new Promise<void>((resolve) => {
+      releaseWorkflows = resolve
+    })
     Object.assign(window, {
+      releaseHistory: () => release(),
+      releaseWorkflows: () => releaseWorkflows(),
       setHistoryMode: (value: string) => {
         mode = value
       },
@@ -191,11 +312,15 @@ test('software history keeps snapshot identity, compatibility notices and empty/
           items: [{ id: 'grain', name: 'Film grain tests' }],
           cursor: null,
         }),
-        workflows: async () => ({ items: [], cursor: null }),
+        workflows: async () => {
+          await workflows
+          return { items: [], cursor: null }
+        },
         assets: async () => ({ items: [], cursor: null }),
         history: async (installation: string, project: string) => {
           if (installation !== 'studio' || project !== 'grain')
             throw new Error('Wrong selection')
+          await gate
           if (mode === 'error')
             throw new Error('private recovery path must not be displayed')
           return {
@@ -243,6 +368,39 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     name: 'Environment software history',
     exact: true,
   })
+  await expect(history).toHaveCount(0)
+  await expect(
+    page.getByRole('region', { name: 'Saved workflows', exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading project' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading project' }),
+  ).toBeVisible()
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { historyFrames: frames })
+    const record = () => {
+      const region = [...document.querySelectorAll('section')].find(
+        (section) =>
+          section.querySelector('h2')?.textContent ===
+          'Environment software history',
+      )
+      const answer = region?.querySelector('.dinkster-page-load-answer')
+      if (answer) frames.push(answer.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(window as unknown as { releaseHistory(): void }).releaseHistory()
+  })
+  await page.clock.runFor(300)
+  await expect(history).toHaveCount(0)
+  await page.evaluate(() =>
+    (window as unknown as { releaseWorkflows(): void }).releaseWorkflows(),
+  )
+  await page.clock.runFor(32)
   await expect(history).toContainText('Resolved studio: active snapshot 3.')
   await expect(history).toContainText(
     'Snapshot 12 cannot open the migrated library without library-helper/1.',
@@ -263,6 +421,13 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   await expect(entries.nth(1)).toContainText(
     'Recorded with software substitutions.',
   )
+  const frames = await page.evaluate(
+    () => (window as unknown as { historyFrames: string[] }).historyFrames,
+  )
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual([
+    await history.locator('.dinkster-page-load-answer').textContent(),
+  ])
   await expect(history.getByRole('button')).toHaveCount(0)
   await page.screenshot({
     path: 'test-results/captures/software-history-wide.png',
@@ -315,6 +480,14 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     path: 'test-results/captures/software-history-error.png',
     fullPage: true,
   })
+  await page.evaluate(() =>
+    (
+      window as unknown as { setHistoryMode(mode: string): void }
+    ).setHistoryMode('ready'),
+  )
+  await history.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(history.getByRole('listitem')).toHaveCount(2)
+  await expect(history.getByRole('alert')).toHaveCount(0)
 })
 
 for (const scope of ['every-project', 'only-project']) {
@@ -674,7 +847,7 @@ test('leaving software history ignores its late rejection', async ({
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading software history' }),
+    page.getByRole('status').filter({ hasText: 'Loading project' }),
   ).toBeVisible()
   await page.screenshot({
     path: 'test-results/captures/software-history-loading.png',
@@ -731,7 +904,9 @@ test('an unreadable library offers a plain load failure, not an empty library or
     })
   })
   await page.goto('/desktop-library.html')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Installations',
+  )
   await expect(
     page.getByRole('status').filter({ hasText: 'Loading installations' }),
   ).toHaveCount(0)
@@ -762,7 +937,9 @@ test('an unreadable library offers a plain load failure, not an empty library or
     const frames: string[] = []
     Object.assign(window, { installationFrames: frames })
     const record = () => {
-      const answer = document.querySelector('[aria-label="Local installations"]')
+      const answer = document.querySelector(
+        '[aria-label="Local installations"]',
+      )
       if (answer) frames.push(answer.textContent ?? '')
       requestAnimationFrame(record)
     }

@@ -33,10 +33,10 @@
 
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { generatedBoundaryLabel, regionBoundaryLabels } from './boundary-labels.js'
-import { isNodeBoundaryBinding, type BoundaryBinding, type BoundaryItem, type ConstructBoundaryBinding, type DynamicPortState, type GraphDef, type NodeData, type RegionContract, type RouteBoundaryBinding } from '../format/document.js'
+import { isNodeBoundaryBinding, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type ConstructBoundaryBinding, type DynamicPortState, type GraphDef, type NodeData, type RegionContract, type RouteBoundaryBinding } from '../format/document.js'
 import { asPortId, isPortEndpoint, portAddressKey, type DynamicMemberId } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { rerouteInputTargets } from '../reroute.js'
+import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
 import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
 import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
@@ -712,12 +712,21 @@ export function deriveBoundarySchema(
     const { alsoBinds: _also, ...single } = item
     return { ...single, binds: expanded[0] ?? item.binds, ...(expanded.length > 1 ? { alsoBinds: expanded.slice(1) } : {}) }
   })
-  for (const item of boundaryItems(graph.boundary, 'outputs')) {
+  const outputs = boundaryItems(graph.boundary, 'outputs').map((item): BoundaryItem => {
     currentItem = item
-    if (item.binds.viaReroute !== undefined) fail('boundary.rerouteSide', 'junction attachments are input-side only')
-  }
+    if (item.binds.viaReroute === undefined) return item
+    const source = rerouteOutputSource(graph, item.binds.viaReroute)
+    if (source === undefined) {
+      fail('boundary.reroute', `boundary output '${item.id}' has no producing endpoint behind its junction attachment`)
+      return item
+    }
+    return { ...item, binds: 'tap' in source
+      ? { kind: 'widgetTap', ...source, viaReroute: item.binds.viaReroute }
+      : { kind: 'port', ...source, viaReroute: item.binds.viaReroute } }
+  })
   currentItem = undefined
-  const def = { ...graph, boundary: { ...graph.boundary, inputs } }
+  const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
+    (side === 'inputs' ? inputs : outputs)[index]) }
 
 
   const items: BodyRow[] = []

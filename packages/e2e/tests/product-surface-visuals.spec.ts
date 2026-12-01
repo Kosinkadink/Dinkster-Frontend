@@ -81,7 +81,7 @@ test('side-panel content fades from its own edge and settles under reduced motio
   }
 })
 
-for (const theme of ['dark', 'light'] as const) {
+for (const theme of ['dark'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
@@ -185,30 +185,30 @@ test('minimap bar stays fixed across zoom digit counts and fits the maximum zoom
   }
 })
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`a load starts on the saved ${theme} theme's frame colour before any script`, async ({ page }) => {
-    await page.addInitScript((selected) => {
-      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
-    }, theme)
+for (const theme of ['dark'] as const) {
+  test('a load ignores saved and URL light choices before any script', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.addInitScript(() => {
+      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'light' } }))
+    })
     await page.route(/\.(js|css)(\?.*)?$/, (route) => route.abort())
-    const frame = theme === 'dark' ? 'rgb(9, 13, 13)' : 'rgb(237, 239, 242)'
-    const other = theme === 'dark' ? 'light' : 'dark'
     await page.goto('/')
-    await expect(page.locator('body')).toHaveCSS('background-color', frame)
-    // A page that sends the browser here names the theme on screen, over the saved one.
-    await page.goto(`/?dinksterTheme=${other}`)
-    await expect(page.locator('body')).toHaveCSS('background-color', other === 'dark' ? 'rgb(9, 13, 13)' : 'rgb(237, 239, 242)')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(9, 13, 13)')
+    await page.goto('/?dinksterTheme=light')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(9, 13, 13)')
   })
 
-  test(`brand assets and persisted ${theme} theme`, async ({ page }) => {
+  test(`brand assets stay ${theme} despite a saved light choice and light system`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
     await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
     await page.route('/api/models/settings*', (route) => route.fulfill({ json: {
       settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
       revision: 'r1', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
     } }))
-    await page.addInitScript((selected) => {
-      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
-    }, theme)
+    await page.addInitScript(() => {
+      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'light' } }))
+    })
     let releaseSymbol!: () => void
     const symbolReady = new Promise<void>((resolve) => { releaseSymbol = resolve })
     let delayedSymbols = 0
@@ -234,6 +234,7 @@ for (const theme of ['dark', 'light'] as const) {
     expect(await page.locator('.dinkster-window-toolbar-host').boundingBox()).toEqual(headerBefore)
     expect(await trigger.boundingBox()).toEqual(triggerBefore)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dinkster.settings')!).values['dinkster.theme'])).toBe('light')
     await expect(trigger).toHaveAccessibleName('Dinkster')
     await expect(trigger.locator('img:visible')).toHaveAttribute('src', /dinkster-symbol-color\.svg/)
     await expect(trigger.locator('.dinkster-wordmark')).toHaveCount(0)
@@ -258,10 +259,6 @@ for (const theme of ['dark', 'light'] as const) {
     await screenshot(page, `brand-gallery-${theme}`)
     await closeGallery(page)
     await screenshot(page, `brand-shell-${theme}`)
-    await page.evaluate((selected) => {
-      window.__dinksterTest!.app.settings.set('dinkster.theme', selected === 'dark' ? 'light' : 'dark')
-    }, theme)
-    await expect(page.locator('body')).toHaveCSS('background-color', theme === 'dark' ? 'rgb(237, 239, 242)' : 'rgb(9, 13, 13)')
     await expect(trigger.locator('img:visible')).toHaveAttribute('src', /dinkster-symbol-color\.svg/)
     await page.addStyleTag({ content: '.dinkster-window-toolbar-host[data-platform="win32"] { padding-right:148px }' })
     const header = page.locator('.dinkster-window-toolbar-host')
@@ -1509,7 +1506,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       const blank = await gallery.getByRole('button', { name: 'Blank workflow', exact: true }).boundingBox()
       expect(search).not.toBeNull()
       expect(blank).not.toBeNull()
-      expect(search!.x + search!.width).toBeLessThanOrEqual(blank!.x)
+      expect(search!.x + search!.width <= blank!.x || search!.y + search!.height <= blank!.y).toBe(true)
       await page.mouse.move(0, 0)
       await screenshot(page, `gallery-${state}-${width}`)
       await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })

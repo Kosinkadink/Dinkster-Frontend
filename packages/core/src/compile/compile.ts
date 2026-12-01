@@ -98,8 +98,11 @@ import {
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
   DINKSTER_GRAPH_FEATURE_DECIMAL_INT,
   DINKSTER_GRAPH_FEATURE_REGIONS,
+  DINKSTER_GRAPH_FEATURE_SEED_FIELDS,
   DINKSTER_GRAPH_FEATURE_TYPED_LITERAL,
   DINKSTER_REGION_PSEUDO_NODE,
+  DINKSTER_SEEDS_PSEUDO_NODE,
+  asDinksterLink,
   parseDecimalIntegerWire,
   parseTypedLiteralWire,
   typeExprToDinksterWire,
@@ -459,6 +462,9 @@ const isDynamicScopedValueKey = (key: string): boolean => key.includes('.')
 
 interface ResolvedNodeInput {
   readonly runtimeId: string
+  readonly occ: Occurrence
+  readonly graphId: GraphDefId
+  readonly promotedValue?: Json
   /** The input's flattened id (= spec.id): the FlatNode.inputs staging key. */
   readonly inputId: string
   readonly input: ElaboratedInput
@@ -580,6 +586,19 @@ function compileImpl(
     readonly stateOutputAliases: ReadonlyMap<string, string>
   }
   const regions = new Map<string, RegionLowering>()
+  const regionOfPath = (path: readonly NodeId[]): RegionLowering | undefined => {
+    let owner: RegionLowering | undefined
+    for (const region of regions.values()) {
+      if (path.length < region.childPath.length || !region.childPath.every((segment, i) => path[i] === segment)) continue
+      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
+    }
+    return owner
+  }
+  const seedFields = new Map<string, {
+    readonly region: RegionLowering
+    readonly field: NonNullable<DinksterGraphWire['seedFields']>[string]
+  }>()
+  const regionInputs = new Map<string, Map<string, Json>>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
   interface ControllerSource {
@@ -1059,6 +1078,7 @@ function compileImpl(
     delivery?: ParentDeliveryIdentity,
     boundaryRoute: readonly BoundaryRouteLeg[] = [],
     openRegion?: string,
+    readField = false,
   ): readonly ResolvedNodeInput[] | 'muted' | 'bypassed' | undefined {
     const def = graphOf(defId)
     const node = def?.nodes[ref.node]
@@ -1067,7 +1087,9 @@ function compileImpl(
       return undefined
     }
     if ((node.mode ?? 'active') === 'muted') return markMuted(defId, node)
-    if (node.mode === 'bypassed') return 'bypassed'
+    // A field read keeps descending to its declaration even when execution
+    // bypasses that occurrence. Connections still use bypass passthrough.
+    if (node.mode === 'bypassed' && !readField) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
@@ -1085,7 +1107,7 @@ function compileImpl(
           return undefined
         }
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-        return [{ runtimeId: regionRuntimeId, inputId: input.spec.id, input }]
+        return [{ runtimeId: regionRuntimeId, occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
       }
       const child = graphOf(childId)
       // Boundary item selection goes through the ONE matcher (crossing.ts).
@@ -1143,10 +1165,13 @@ function compileImpl(
           }
           inner = { node: b.node, port: asPortId(port) }
         }
-        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion)
+        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion, readField)
         if (r === 'muted') sawMuted = true
         else if (r === 'bypassed') sawBypassed = true
-        else if (r !== undefined) targets.push(...r)
+        else if (r !== undefined) {
+          const promotedValue = readField ? node.values[item.id] : undefined
+          targets.push(...(promotedValue === undefined ? r : r.map((target) => ({ ...target, promotedValue }))))
+        }
       }
       if (targets.length > 0) return targets
       if (sawMuted) return 'muted'
@@ -1188,7 +1213,7 @@ function compileImpl(
       return undefined
     }
     if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), inputId: input.spec.id, input }]
+    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
   }
 
   function resolveOutputPort(
@@ -1258,6 +1283,11 @@ function compileImpl(
         return undefined
       }
       if (item.binds.kind === 'unbound') return undefined
+      if (item.binds.viaReroute !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path: [...path, node.id], defId: childId, endpoint: { reroute: item.binds.viaReroute } } }
+      }
       if (item.binds.kind === 'widgetTap') {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
@@ -1403,6 +1433,8 @@ function compileImpl(
    * bound by one of this definition's boundary INPUT items ('port' kind),
    * climb to the parent occurrence and look for a driver of the instance's
    * corresponding port - repeatedly, so chained boundary bindings resolve.
+   * A region boundary supplies its body-local input, not its parent's driver:
+   * element and state ports can have a different value on each round.
    */
   function driverOfInput(
     path: readonly NodeId[],
@@ -1435,6 +1467,13 @@ function compileImpl(
       const parentPath = curPath.slice(0, -1)
       const parentCtx = occCtxByPath.get(pathKey(parentPath))
       if (!parentCtx) return undefined
+      if (graphOf(parentCtx.defId)?.nodes[instanceNode]?.region !== undefined) {
+        return {
+          endpoint: { node: DINKSTER_REGION_PSEUDO_NODE as NodeId, port: asPortId(outerPort) },
+          path: curPath,
+          defId: curDefId,
+        }
+      }
       curPath = parentPath
       curDefId = parentCtx.defId
       curNode = instanceNode
@@ -1444,6 +1483,7 @@ function compileImpl(
 
   type BypassTrace =
     | { readonly kind: 'output'; readonly src: ResolvedOutput }
+    | { readonly kind: 'region-input'; readonly inputId: string }
     /**
      * A baked literal. `typeId` is the source's canonical runtime type when
      * one is known (tap fallbacks always carry it), feeding the $typed
@@ -1537,6 +1577,9 @@ function compileImpl(
           if (!def) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `graph definition '${at.defId}' is unavailable` } }] }
           const index = rerouteIndexFor(at.path, at.defId as GraphDefId)
           const endpoint = at.endpoint
+          if (isPortEndpoint(endpoint) && endpoint.node === DINKSTER_REGION_PSEUDO_NODE) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'region-input', inputId: endpoint.port } }] }
+          }
           if (isRerouteRef(endpoint)) {
             viaFor?.(at.defId).reroutes.add(endpoint.reroute)
             const driver = rerouteDriverOf(def, endpoint.reroute, index)
@@ -1547,11 +1590,15 @@ function compileImpl(
             return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `reroute '${endpoint.reroute}' is undriven` } }] }
           }
           if (isWidgetTapRef(endpoint)) {
-            const ref: PortRef = { node: endpoint.node, port: endpoint.tap }
-            const driver = index.inputDriverOf.get(portRefKey(ref))
-            const netSource = index.netSourceOf.get(portRefKey(ref))
-            if (driver || netSource) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
+            const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
+            // A frame input is already a per-round body-local read. Following
+            // its outer driver would leak a parent-graph link into the body.
+            const driver = inputs !== 'muted' && !(source && regionInputs.get(source.runtimeId)?.has(source.inputId)) && (
+              (source && driverOfInput(source.occ.instancePath, source.graphId, source.occ.node, source.input.address))
+              ?? driverOfInput(at.path, at.defId, endpoint.node, { port: endpoint.tap })
+            )
+            if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver } }] }
             const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }
@@ -1563,6 +1610,9 @@ function compileImpl(
             }
             return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped.value, typeId: tapped.typeId,
               ...(tapped.passedAutomatic !== undefined ? { passedAutomatic: tapped.passedAutomatic } : {}) } }] }
+          }
+          if (endpoint.node === DINKSTER_REGION_PSEUDO_NODE && endpoint.port === 'index' && regionOfPath(at.path)) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }, typeId: 'INT' } }] }
           }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
           if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
@@ -2078,19 +2128,8 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): readonly ResolvedNodeInput[] | 'muted' | undefined => {
     const ref: PortRef = { node: nodeId, port: inputId as PortRef['port'] }
-    const resolved = resolveInputPort(path, defId, ref, sink)
-    if (resolved !== 'bypassed') return resolved
-    // Bypass changes dataflow only. The bypassed node itself is absent from
-    // `flat`, so recover its occurrence-aware elaborated input directly and
-    // use the same staged-value precedence below.
-    const node = graphOf(defId)?.nodes[nodeId]
-    const schema = node && resolveNode(defId, node)
-    const ctx = occCtxByPath.get(pathKey(path))
-    const input = node && schema
-      ? (ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)).inputsByAddr.get(portAddressKey(ref.port))
-      : undefined
-    if (!node || !input) return undefined
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: nodeId }), inputId: input.spec.id, input }]
+    const resolved = resolveInputPort(path, defId, ref, sink, undefined, [], undefined, true)
+    return resolved === 'bypassed' ? undefined : resolved
   }
 
   /**
@@ -2113,6 +2152,46 @@ function compileImpl(
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
+    const sourcePath = input.occ.instancePath
+    const sourceGraph = input.graphId
+    const node = flat.get(input.runtimeId)?.node ?? graphOf(sourceGraph)!.nodes[input.occ.node]!
+    const regionInput = regionInputs.get(input.runtimeId)?.get(input.inputId)
+    if (regionInput !== undefined) return { value: regionInput, typeId }
+    const bindSeed = (value: Json): Json => {
+      const origin = flat.get(input.runtimeId)
+      const region = regionOfPath(sourcePath)
+      if (input.input.spec.seed !== true || !region || queryingSources) return value
+      if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        return value
+      }
+      const key = JSON.stringify([input.runtimeId, input.inputId])
+      const sourceId = occurrenceKey({ instancePath: sourcePath.slice(region.childPath.length), node: node.id })
+      const apiName = input.input.apiName ?? input.inputId
+      const ctx = occCtxByPath.get(pathKey(sourcePath))
+      const sourceElab = apiName.includes('.')
+        ? origin?.elab ?? (ctx ? elabAt(ctx, node, resolveNode(sourceGraph, node)!) : elabOf(sourceGraph, node, resolveNode(sourceGraph, node)!))
+        : undefined
+      seedFields.set(key, {
+        region,
+        field: {
+          node: sourceId,
+          nodeType: node.type,
+          input: apiName,
+          value: isCanonicalUnsafeInteger(value) ? decimalIntegerWire(value) : value,
+          ...(sourceElab ? { context: { [sourceId]: {
+            nodeType: node.type,
+            inputs: Object.fromEntries([
+              ...sourceElab.inputs.flatMap((item) => item.apiName === undefined ? [] : [[item.apiName, null] as const]),
+              ...sourceElab.submissionValues.map((item) => [item.apiPath, item.value] as const),
+            ]),
+            ...(sourceElab.outputMembers ? { outputMembers: sourceElab.outputMembers } : {}),
+            ...(sourceElab.choices ? { slotVariants: sourceElab.choices } : {}),
+          } } } : {}),
+        },
+      })
+      return { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } }
+    }
     // The value's TRUE runtime type, not blindly the tapped input's declared
     // type: a staged value may already carry an asset-source stamp (the
     // scalar-T decode/merge arms lower through lowerWidgetLiteral before
@@ -2120,16 +2199,16 @@ function compileImpl(
     // fallback refs on those inputs re-derive the same source type.
     const staged = flat.get(input.runtimeId)?.inputs[input.inputId]
       ?? overrides.get(input.runtimeId)?.get(input.inputId)
+      ?? input.promotedValue
     if (staged !== undefined) {
       const decimalInteger = parseDecimalIntegerWire(staged)
-      if (decimalInteger !== undefined) return { value: decimalInteger, typeId: 'INT' }
+      if (decimalInteger !== undefined) return { value: bindSeed(decimalInteger), typeId: 'INT' }
       const stamped = parseTypedLiteralWire(staged)
-      if (stamped !== undefined) return { value: stamped.value, typeId: stamped.type }
-      return { value: staged, typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
+      if (stamped !== undefined) return { value: bindSeed(stamped.value), typeId: stamped.type }
+      return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
     }
-    const node = graphOf(defId)?.nodes[nodeId]
-    const stored = node?.values?.[valueKeyOf(input.input)]
-    if (stored !== undefined) return { value: stored, typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
+    const stored = (occCtxByPath.get(pathKey(sourcePath))?.values.get(node.id) ?? node.values)[valueKeyOf(input.input)]
+    if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
     // Schema default, then the widget kind's intrinsic value - a tapped INT
     // widget showing 0 taps as 0; only kinds with no intrinsic value (ASSET,
     // remote COMBO, ...) leave the tap valueless.
@@ -2149,7 +2228,33 @@ function compileImpl(
       anchor: { occurrence: { instancePath: path, node: nodeId }, port: { node: nodeId, port: input.input.address.port as PortRef['port'] } },
       ref: { graphId: defId, nodeId, valueKey: valueKeyOf(input.input), direction: 'input' },
     }
-    return { value: fallback, typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+    return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+  }
+
+  for (const region of regions.values()) {
+    const child = graphOf(region.childId)
+    if (!child?.boundary) continue
+    for (const item of boundaryItems(child.boundary, 'inputs')) {
+      const targets = resolveInputPort(
+        region.occ.instancePath,
+        region.parentDefId,
+        { node: region.node.id, port: item.id as PortRef['port'] },
+        diags,
+        undefined,
+        [],
+        region.runtimeId,
+      )
+      const recovered = item.binds.kind === 'port'
+        ? tappedInputs(region.childPath, region.childId, item.binds.node, item.binds.port, [])
+        : undefined
+      const readers = targets && targets !== 'muted' && targets !== 'bypassed' ? targets
+        : recovered && recovered !== 'muted' ? recovered : []
+      for (const target of readers) {
+        let inputs = regionInputs.get(target.runtimeId)
+        if (!inputs) regionInputs.set(target.runtimeId, (inputs = new Map()))
+        inputs.set(target.inputId, { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id } })
+      }
+    }
   }
 
   for (const { defId, path } of graphOccurrences) {
@@ -2183,9 +2288,9 @@ function compileImpl(
         else wouldRunVia.set(destination.runtimeId, [record])
         let anyCandidateDelivers = false
         for (const terminal of all) {
-          if (terminal.kind === 'value') {
+          if (terminal.kind === 'value' || terminal.kind === 'region-input') {
             anyCandidateDelivers = true
-            if (queryingSources && terminal.controllerSources !== undefined) {
+            if (queryingSources && terminal.kind === 'value' && terminal.controllerSources !== undefined) {
               const consumer = flat.get(destination.runtimeId)!
               // A Switch's Pick that takes names offers its branch names, so
               // a Choice that feeds it lists them.
@@ -2366,6 +2471,16 @@ function compileImpl(
             }
             continue
           }
+          if (trace.kind === 'region-input') {
+            diags.push(...routeDiagnostics)
+            const consumer = flat.get(dst.runtimeId)
+            if (consumer) {
+              consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+              consumer.linkedInputs.add(dst.inputId)
+              recordSuccessfulDelivery(dst)
+            }
+            continue
+          }
           if (trace.kind === 'value') {
             baked = { value: trace.value, ...(trace.typeId !== undefined ? { typeId: trace.typeId } : {}),
               ...(trace.passedAutomatic !== undefined ? { passedAutomatic: trace.passedAutomatic } : {}) }
@@ -2399,6 +2514,12 @@ function compileImpl(
             { anchor: passed.anchor, refs: [passed.ref], data: { input: passed.ref.valueKey } }))
         }
         if (baked !== undefined) {
+          if (asDinksterLink(baked.value) !== undefined) {
+            consumer.inputs[dst.inputId] = baked.value
+            consumer.linkedInputs.add(dst.inputId)
+            recordSuccessfulDelivery(dst)
+            continue
+          }
           // Passthrough traced to a known value or tap value: bake, same
           // precedence as a connection through one delivery path with no
           // write-through). Same typed-literal lowering as the direct
@@ -2462,33 +2583,14 @@ function compileImpl(
     }
   }
 
-  // Region boundary inputs are body-local reads from the reserved pseudo
-  // node. Resolve each boundary item through the same matcher and fan-out
-  // machinery as ordinary parent deliveries, but open only this region so a
-  // nested region remains an opaque entry in its enclosing body.
-  for (const region of regions.values()) {
-    const child = graphOf(region.childId)
-    if (!child?.boundary) continue
-    for (const item of boundaryItems(child.boundary, 'inputs')) {
-      const targets = resolveInputPort(
-        region.occ.instancePath,
-        region.parentDefId,
-        { node: region.node.id, port: item.id as PortRef['port'] },
-        diags,
-        undefined,
-        [],
-        region.runtimeId,
-      )
-      if (!targets || targets === 'muted' || targets === 'bypassed') continue
-      for (const target of targets) {
-        const bodyNode = flat.get(target.runtimeId)
-        if (!bodyNode) continue
-        bodyNode.inputs[target.inputId] = {
-          $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id },
-        }
-        bodyNode.linkedInputs.add(target.inputId)
-        recordSuccessfulDelivery(target)
-      }
+  for (const [runtimeId, inputs] of regionInputs) {
+    const bodyNode = flat.get(runtimeId)
+    if (!bodyNode) continue
+    for (const [inputId, value] of inputs) {
+      bodyNode.inputs[inputId] = value
+      bodyNode.linkedInputs.add(inputId)
+      const input = bodyNode.elab.inputs.find((candidate) => candidate.spec.id === inputId)!
+      recordSuccessfulDelivery({ runtimeId, occ: bodyNode.occ, graphId: bodyNode.graphId, inputId, input })
     }
   }
 
@@ -2998,15 +3100,7 @@ function compileImpl(
       'Nothing would run: every output this run asks for is skipped, because an input it needs receives nothing. The warning on the first skipped node says why.'))
   }
 
-  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => {
-    let owner: RegionLowering | undefined
-    for (const region of regions.values()) {
-      if (fn.occ.instancePath.length < region.childPath.length) continue
-      if (!region.childPath.every((segment, index) => fn.occ.instancePath[index] === segment)) continue
-      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
-    }
-    return owner
-  }
+  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => regionOfPath(fn.occ.instancePath)
   const localRuntimeId = (runtimeId: string, scopeRegion?: RegionLowering): string => {
     if (scopeRegion === undefined) return runtimeId
     const fn = flat.get(runtimeId)
@@ -3063,6 +3157,14 @@ function compileImpl(
         : 'knownValue' in source
           ? projectRoute({ kind: 'known', known: source.knownValue }, 'exact', diags)
           : [{ kind: 'output' as const, src: source }]
+    if (resolved.some((terminal) => terminal.kind === 'muted')) return fail('is driven by a muted occurrence')
+    if (resolved.length === 1 && resolved[0]?.kind === 'value') {
+      const link = asDinksterLink(resolved[0].value)
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE || link?.node === DINKSTER_REGION_PSEUDO_NODE) return link
+    }
+    if (resolved.length === 1 && resolved[0]!.kind === 'region-input') {
+      return { node: DINKSTER_REGION_PSEUDO_NODE, output: resolved[0]!.inputId }
+    }
     const outputs = resolved.filter((terminal): terminal is Extract<BypassTrace, { readonly kind: 'output' }> => terminal.kind === 'output')
     if (outputs.length !== 1 || resolved.length !== 1) return fail('does not resolve to exactly one body output')
     const output = outputIdOf(outputs[0]!.src)
@@ -3083,6 +3185,7 @@ function compileImpl(
     const port = typeof value === 'object' && value !== null && !Array.isArray(value)
       ? (value as { $link?: { node?: string; output?: string } }).$link
       : undefined
+    if (port?.node === DINKSTER_SEEDS_PSEUDO_NODE) return { kind: 'concrete', name: 'INT' }
     if (port?.node === DINKSTER_REGION_PSEUDO_NODE && port.output !== undefined) {
       if (port.output === 'index') return { kind: 'concrete', name: 'INT' }
       const owner = ownerRegionOf(fn)
@@ -3182,7 +3285,7 @@ function compileImpl(
         ? { residentAffinity: resolveNode(fn.graphId, fn.node)!.residentAffinity } : {}),
     }
   }
-  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = ''): DinksterGraphWire => {
+  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = []): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
       if (!included.has(fn.runtimeId) || ownerRegionOf(fn)?.runtimeId !== scopeRegion?.runtimeId) continue
@@ -3241,7 +3344,7 @@ function compileImpl(
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path),
+          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])]),
           outputs,
           ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
           ...(continueSource !== undefined ? { continueSource } : {}),
@@ -3249,7 +3352,23 @@ function compileImpl(
         },
       }
     }
-    return { nodes }
+    const bindings: Record<string, NonNullable<DinksterGraphWire['seedFields']>[string]> = {}
+    const used = new Set([
+      ...exports,
+      ...Object.values(nodes).flatMap((node) => Object.values('region' in node ? node.region.inputs : node.inputs).flatMap((value) => {
+        const link = asDinksterLink(value)
+        return link ? [link] : []
+      })),
+    ].filter((link) => link.node === DINKSTER_SEEDS_PSEUDO_NODE).map((link) => link.output))
+    for (const [key, binding] of seedFields) {
+      if (binding.region.runtimeId !== scopeRegion?.runtimeId || !used.has(key)) continue
+      bindings[key] = binding.field
+      const source = nodes[binding.field.node]
+      if (source && !('region' in source)) {
+        nodes[binding.field.node] = { ...source, inputs: { ...source.inputs, [binding.field.input]: { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } } } }
+      }
+    }
+    return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
   if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))
@@ -3259,8 +3378,8 @@ function compileImpl(
     if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
     if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
     for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
-      if (conflict.code === 'solve.linkMismatch' && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
-        diags.push(diag('error', 'compile', 'compile.inputTypeMismatch', conflict.message, {
+      if ((conflict.code === 'solve.linkMismatch' || conflict.code === 'solve.listIntoScalar' || conflict.code === 'solve.scalarIntoList') && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
+        diags.push(diag('error', 'compile', conflict.code === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : conflict.code, conflict.message, {
           ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
           anchor: { occurrence: fn.occ, port: conflict.anchor.port },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),

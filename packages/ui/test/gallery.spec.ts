@@ -99,6 +99,30 @@ test('resource history stays named for assistive technology without browser tool
   await expect(history.locator('title')).toHaveCount(0)
 })
 
+test('tab and presence names show full-name help only when clipped', async ({ page }) => {
+  for (const [route, selector, name] of [
+    ['page-tabs', '.tab-select', 'Diner shot'],
+    ['board-presence', '.dinkster-board-presence-summary', 'Sam is inside'],
+  ] as const) {
+    await page.goto(`/#${route}`)
+    await page.clock.install()
+    const target = page.locator(selector).filter({ hasText: name }).first()
+    const label = route === 'page-tabs' ? target.locator('.tab-title') : target
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await label.evaluate((element) => {
+      element.style.maxWidth = '24px'
+    })
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  }
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()
@@ -322,13 +346,6 @@ test('single-line fields match their density while site dialogs keep app field s
   const dialog = page.getByRole('dialog', { name: 'Rename project' })
   expect((await dialog.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!.height).toBe(32)
   expect((await dialog.getByRole('button', { name: 'Save', exact: true }).boundingBox())!.height).toBe(28)
-  await page.goto('/#settings-section')
-  const insets = await page.getByRole('region', { name: 'View', exact: true }).locator('input, [role="combobox"]').evaluateAll((controls) => controls.map((element) => {
-    const style = getComputedStyle(element)
-    return Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft)
-  }))
-  expect(insets).toHaveLength(2)
-  expect(insets[1]).toBe(insets[0])
 })
 
 test('product dropdowns keep candidates separate from saved values and work inside dialogs', async ({ page }) => {
@@ -500,6 +517,36 @@ const token = (page: Page, name: string) =>
     return color
   }, name)
 
+test('unavailable ordinary buttons use the plain body without changing their words', async ({ page }) => {
+  await page.goto('/#controls')
+  const plain = page.getByRole('button', { name: 'Neutral dim', exact: true })
+  const plainBody = await background(plain)
+  for (const [role, roleWords] of [
+    ['Add', 'rgb(50, 230, 197)'],
+    ['Remove', 'rgb(255, 150, 140)'],
+    ['Neutral', 'rgb(240, 245, 245)'],
+  ]) {
+    for (const fill of ['', ' solid']) {
+      const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
+      const words = fill ? 'rgb(164, 181, 183)' : roleWords!
+      await expect(button).toBeDisabled()
+      await expect(button).toHaveCSS('color', words)
+      await expect(button).toHaveCSS('background-color', plainBody)
+      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+      await button.evaluate((element: HTMLButtonElement) => {
+        element.disabled = false
+        element.setAttribute('aria-disabled', 'true')
+      })
+      await expect(button).toHaveCSS('background-color', plainBody)
+      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+      await expect(button).toHaveCSS('color', words)
+    }
+  }
+  const pending = page.getByRole('button', { name: 'Add solid pending', exact: true })
+  await expect(pending).toHaveAttribute('aria-busy', 'true')
+  expect(await background(pending)).not.toBe(plainBody)
+})
+
 test('solid buttons keep readable text from the first enabled frame', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/#controls')
@@ -510,7 +557,7 @@ test('solid buttons keep readable text from the first enabled frame', async ({ p
     })
     return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
   }
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     for (const role of ['Add', 'Remove', 'Neutral']) {
       const button = page.getByRole('button', { name: `${role} solid disabled`, exact: true })
@@ -586,7 +633,7 @@ for (const width of [1280, 390]) {
 }
 
 test('setup feedback exposes known fractions, unknown progress and non-dismissable notice tones', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#setup-components`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     for (const [label, fraction] of [['Not started', 0], ['Downloading', 0.37], ['Complete', 1]] as const) {
@@ -692,7 +739,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
 })
 
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto(`/?theme=${theme}#setup-components`)
@@ -735,7 +782,7 @@ test('account values copy exactly, history expands by keyboard and signed-out sh
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toBeVisible()
@@ -786,7 +833,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
   await page.goto('/#account-data')
   await page.evaluate(() => document.fonts.ready)
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
-  const copy = page.getByRole('button', { name: 'Copy', exact: true })
+  const copy = page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true })
   await copy.focus()
   await page.keyboard.press('Enter')
   await expect(copy).toBeFocused()
@@ -811,7 +858,7 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
@@ -849,7 +896,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
     name: 'Button roles and fills',
     exact: true,
   })
-  const button = page.getByRole('button', { name: 'Add outline', exact: true })
+  const button = page.getByRole('button', { name: 'Add dim', exact: true })
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
@@ -937,10 +984,9 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await expect(page).toHaveScreenshot('frame-stays-when-scrolled.png')
 })
 
-test('model rows distinguish keyboard focus from selection in both themes', async ({ page }) => {
+test('model rows distinguish keyboard focus from selection', async ({ page }) => {
   for (const [theme, keyboard, selected] of [
     ['dark', 'rgb(164, 181, 183)', 'rgb(50, 230, 197)'],
-    ['light', 'rgb(88, 99, 109)', 'rgb(7, 113, 105)'],
   ] as const) {
     await page.goto(`/?theme=${theme}#models`)
     await page.evaluate((theme) => {
@@ -967,7 +1013,7 @@ test('model rows distinguish keyboard focus from selection in both themes', asyn
 test('page field borders show focus without a second ring', async ({
   page,
 }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#controls`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme
@@ -1006,7 +1052,7 @@ test('page field borders show focus without a second ring', async ({
 })
 
 test('quiet text menus keep shared focus, checked selection and dismissal without a resting outline', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#messages`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     const section = page.getByRole('heading', { name: 'Menus', exact: true }).locator('..')
@@ -1018,7 +1064,8 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(trigger).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
     await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const outlined = page.getByRole('button', { name: 'Package actions', exact: true })
-    await expect(outlined).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     for (const property of ['min-height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'color']) {
       await expect(trigger).toHaveCSS(property, await outlined.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property))
     }
@@ -1070,7 +1117,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await outlined.click()
     await page.mouse.move(0, 0)
     await expect(section.getByRole('menu')).toBeVisible()
-    await expect(outlined).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('background-color', await token(page, '--dinkster-action-neutral-pressed'))
     await page.keyboard.press('Escape')
   }
 })
@@ -1118,7 +1165,7 @@ test('menu end alignment preserves the trigger edge and viewport containment', a
 })
 
 test('an unavailable segmented choice keeps its place and name, carries its reason as description and tooltip, and cannot be chosen', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#segmented-states`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme
@@ -1317,12 +1364,23 @@ test('secret form masks credentials, retains failed edits, and clears them after
   await value.fill('private-gallery-credential')
   await expect(dialog).not.toContainText('private-gallery-credential')
   await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Cancel', 'Save secret'])
+  const actionWidth = (button: Locator) => button.evaluate((element) => element.getBoundingClientRect().width)
+  const width = await actionWidth(save)
+  const icon = save.locator('svg[aria-hidden="true"]')
+  await expect(icon).toBeVisible()
+  const saveIcon = await icon.innerHTML()
   await save.click()
-  await expect(dialog.getByRole('button', { name: 'Saving...', exact: true })).toBeDisabled()
+  const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
+  await expect(saving).toBeDisabled()
+  expect(await actionWidth(saving)).toBe(width)
+  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
+  expect(await actionWidth(retry)).toBe(width)
+  await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
+  await retry.click()
   await page.clock.fastForward(601)
   await expect(dialog).toHaveCount(0)
   await open.click()

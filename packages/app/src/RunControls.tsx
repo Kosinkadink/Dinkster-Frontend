@@ -7,6 +7,9 @@ import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Clock from 'lucide-solid/icons/clock'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Pin from 'lucide-solid/icons/pin'
+import Play from 'lucide-solid/icons/play'
+import Workflow from 'lucide-solid/icons/workflow'
 import { executionActivity } from './execution-activity.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel, type ExecutionProgress } from './ExecutionActivityCard.js'
 import { Icon } from './Icon.js'
@@ -259,7 +262,7 @@ export function RunDetails(props: {
     <Show when={props.onCopyDetails || props.onPin}>
       <div class="run-details-actions">
         <Show when={props.onCopyDetails}>{(copy) => <ProductTextButton label={message('library.detail.copy')} onClick={() => copy()()} />}</Show>
-        <Show when={props.onPin}>{(pin) => <ProductButton size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
+        <Show when={props.onPin}>{(pin) => <ProductButton icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
       </div>
     </Show>
   </div>
@@ -308,10 +311,10 @@ export function ChosenRun(props: {
       <Show when={props.reason}>{(reason) => <p class="run-chosen-reason" role="status"><Icon icon={CircleAlert} />{reason()}</p>}</Show>
       <Show when={props.menuMount === undefined || hasButtons()}><div class="run-chosen-actions">
         <Show when={props.onRunAgain}>{(runAgain) =>
-          <ProductButton type="button" size="compact" data-testid="chosen-run-again" onClick={() => runAgain()()}>{message('runs.chosen.runAgain')}</ProductButton>
+          <ProductButton icon={Play} type="button" size="compact" data-testid="chosen-run-again" onClick={() => runAgain()()}>{message('runs.chosen.runAgain')}</ProductButton>
         }</Show>
         <Show when={props.onOpenWorkflow}>{(open) =>
-          <ProductButton type="button" size="compact" data-testid="chosen-run-open" onClick={() => open()()}>{message('runs.chosen.openWorkflow')}</ProductButton>
+          <ProductButton icon={Workflow} type="button" size="compact" data-testid="chosen-run-open" onClick={() => open()()}>{message('runs.chosen.openWorkflow')}</ProductButton>
         }</Show>
         <span class="run-chosen-menu">{menu()}</span>
       </div></Show>

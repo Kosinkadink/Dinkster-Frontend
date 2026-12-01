@@ -1,16 +1,18 @@
-import { documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
+import { diag, documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type CommandOutcome, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductBoardPresence, ProductButton } from '@dinkster/ui'
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
+import { For, Show, batch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
+import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor, type ExposedWidgetEditorSession } from './ExposedWidgetEditorField.js'
+import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
-import { buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
-import { applyCardInputs, type BoardEntry } from './board-workspace.js'
+import { appViewWidgetPresentation, buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
+import { applyCardInputs, cardEditorWrites, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
@@ -29,6 +31,7 @@ function BoardCardInput(props: {
   readonly backend: Backend
   readonly app: AppState
   readonly commit: (row: LiveRow, value: Json) => boolean
+  readonly openEditor: (row: LiveRow) => ExposedWidgetEditorSession
   readonly onMode: (row: LiveRow, mode: ControllerMode) => boolean
 }) {
   const labelId = `board-input-${createUniqueId()}`
@@ -112,6 +115,7 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
+    editor={<ExposedWidgetEditorField app={props.app} backend={props.backend} row={props.row} labelId={labelId} open={() => props.openEditor(props.row)} />}
     multiCombo={<ExposedMultiChoiceField app={props.app} row={props.row} backend={props.backend} labelId={labelId}
       captureCurrent={() => {
         const backend = props.backend
@@ -278,8 +282,58 @@ export function BoardCard(props: {
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const supported = (row: LiveRow) => row.spec !== undefined &&
-    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType)
+    (exposedEditorField(row.spec.widgetType) || ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType))
   const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
+  const openEditor = (row: LiveRow): ExposedWidgetEditorSession => {
+    const owner = backend()!
+    const schemas = registry()!
+    const document = source()!
+    const cardId = props.card.id
+    const cardSource = JSON.stringify(props.card.source)
+    let values = props.card.values
+    let controllers = props.card.controllers
+    const authority = owner.scopedClient.remoteChoiceAuthority()
+    const snapshot = applyCardInputs(document, values, schemas.resolve, props.card.controllers)
+    const tab = props.app.createBoardCardEditorTab(props.entry, cardId, snapshot)
+    const current = () => live && source() === document && registry() === schemas && backend() === owner &&
+      props.app.backends.get().includes(owner) && props.app.boards.entries.get().includes(props.entry) &&
+      board().items[cardId] === props.card && props.card.id === cardId && props.card.controllers === controllers &&
+      owner.scopedClient.remoteChoiceAuthority() === authority && JSON.stringify(props.card.source) === cardSource &&
+      props.card.values === values && editable(row)
+    return { tab, current, dispatchEdit: (invocation): CommandOutcome => batch(() => {
+      const refused = (): CommandOutcome => ({ ok: false, diagnostics: [diag('error', 'command', 'board.editor.changed', 'This card field changed. Reopen its editor.')] })
+      if (!current()) return refused()
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (!prepared) return refused()
+      if (!prepared.ok) return prepared
+      const latest = rows().get(exposedKey(row.entry))
+      if (latest?.kind !== 'live' || !editable(latest)) return refused()
+      const allowed = cardEditorWrites(latest, tab.store.doc, schemas.resolve)
+      const next = { ...values }
+      for (const patch of prepared.forward) {
+        const path = patch.path
+        // Materialization is accepted only when replaying these card values reproduces it below.
+        if (path.length === 5 && path[0] === 'graphs' && path[1] === row.entry.graphId &&
+          path[2] === 'nodes' && path[3] === row.entry.nodeId && path[4] === 'dynamic' && patch.op !== 'remove') continue
+        const input = path.length === 6 && path[0] === 'graphs' && path[1] === row.entry.graphId &&
+          path[2] === 'nodes' && path[3] === row.entry.nodeId && path[4] === 'values' && typeof path[5] === 'string'
+          ? allowed.get(path[5]) : undefined
+        if (!input || patch.op === 'remove') return refused()
+        next[exposedKey(input)] = prepared.document.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.values[path[5] as string]!
+      }
+      const replay = applyCardInputs(document, next, schemas.resolve, controllers)
+      if (!jsonSameValue(replay.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.dynamic as unknown as Json,
+        prepared.document.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.dynamic as unknown as Json)) return refused()
+      if (!jsonSameValue(values, next)) {
+        const result = props.entry.session.dispatch({ command: 'board.card.inputs', params: { id: cardId, values: next } })
+        if (!result.ok) return { ok: false, diagnostics: result.diagnostics }
+        const stored = props.entry.session.doc.items[cardId] as BoardCardItem
+        values = stored.values
+        controllers = stored.controllers
+      }
+      return prepared.commit()
+    }) }
+  }
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||
@@ -327,18 +381,31 @@ export function BoardCard(props: {
       const row = () => rows().get(key)!
       const readable = () => typeof (row() as LiveRow).value === 'string' || typeof (row() as LiveRow).value === 'number'
       const missing = () => (row() as LiveRow).value === undefined && supported(row() as LiveRow)
+      const summaryOnly = () => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(row() as LiveRow, props.app.widgetRegistry)?.view.id ?? '')
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
+          <Show when={exposedInlineEditor((row() as LiveRow).spec?.widgetType)} fallback={<>
+          <Show when={summaryOnly()} fallback={<>
+          <Show when={(row() as LiveRow).item.spec.secret === true}>
+            <ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
+              open={() => openEditor(row() as LiveRow)} />
+          </Show>
           <Show when={isAssetWidgetInput((row() as LiveRow).item.spec)}>
             <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
               captureCurrent={() => () => false} onCommit={async () => false} />
           </Show>
-          <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
+          <Show when={(row() as LiveRow).item.spec.secret !== true}>
+          <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={supported(row() as LiveRow) && (isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing()) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
             {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
-              : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
+              : !supported(row() as LiveRow) ? t('appView.readOnly.unsupported')
+                : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
+          </Show>
+          </>}><AppWidgetPreview row={row() as LiveRow} registry={props.app.widgetRegistry} /></Show>
+          </>}><ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
+            open={() => openEditor(row() as LiveRow)} /></Show>
         </ExposedParameterRow>}>
-          <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} onMode={chooseMode} />
+          <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
         </Show>
       </Show>
     }}</For>

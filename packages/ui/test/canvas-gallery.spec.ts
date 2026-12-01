@@ -27,9 +27,9 @@ async function choosePage(page: Page, id: string) {
   await expect(link).toHaveAttribute('aria-current', 'page')
 }
 
-/** Opens a page by its own link; the light theme is reached by `theme=light`. */
-const openPage = (page: Page, id: string, theme: 'dark' | 'light' = 'dark') =>
-  page.goto(`/?page=${id}${theme === 'light' ? '&theme=light' : ''}#canvas`)
+/** Opens a page by its own link. */
+const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
+  page.goto(`/?page=${id}#canvas`)
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
   const bundle = await build({
@@ -396,7 +396,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
     reducedMotion: 'reduce',
   })
   try {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       await openPage(page, 'save-target-box', theme)
       const section = page
         .getByRole('heading', { name: 'Shared fold-out editor', exact: true })
@@ -858,7 +858,7 @@ test('Step curves draw exact horizontal holds and vertical jumps without a histo
 }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await page.setViewportSize({ width: 1280, height: 1000 })
     await openPage(page, 'in-node-editors', theme)
     const canvas = page.getByTestId('in-node-editor-hook-keyframes-curve')
@@ -1189,7 +1189,7 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
   expect(await key.evaluate((element) => getComputedStyle(element).color)).toBe(
     await palette('--dinkster-text-secondary'),
   )
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await openPage(page, 'row-editing', theme)
     await cardsReady(page, 'row-editing', theme)
     for (const id of ['number-right', 'text-right', 'focus-number']) {
@@ -1288,7 +1288,7 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
 })
 
-for (const theme of ['dark', 'light'] as const) {
+for (const theme of ['dark'] as const) {
   test(`Solver problems name their node once on each surface, ${theme}`, async ({
     page,
   }) => {
@@ -1305,7 +1305,13 @@ for (const theme of ['dark', 'light'] as const) {
       [
         'type-list-error',
         'Blur image',
-        'Image needs one image, but Load images sends a list of images.',
+        'This input takes one value and a list is wired to it.',
+        'error',
+      ],
+      [
+        'type-list-needed',
+        'Combine images',
+        'This input takes a list and one value is wired to it.',
         'error',
       ],
       [
@@ -1476,6 +1482,18 @@ for (const theme of ['dark', 'light'] as const) {
       }) => {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
+        if (id === 'row-file-previews') {
+          // Cellular connections can reduce auto preloading to metadata without decoding a frame.
+          const session = await page.context().newCDPSession(page)
+          await session.send('Network.enable')
+          await session.send('Network.emulateNetworkConditions', {
+            offline: false,
+            latency: 1,
+            downloadThroughput: 10_000_000,
+            uploadThroughput: 10_000_000,
+            connectionType: 'cellular3g',
+          })
+        }
         await page.setViewportSize({ width: 1440, height: 1000 })
         await openPage(page, id, theme)
         await expect(

@@ -257,9 +257,10 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         {...(shown === undefined ? {} : { problem: shown, problemId })}
         pending={props.commitPending()}
         droppedOpacity={result.droppedOpacity}
-        enter={{ verb: result.invalid || result.enter === storedCode ? 'keeps' : 'stores', color: result.enter }}
+        enter={{ verb: shown !== undefined || result.enter === storedCode ? 'keeps' : 'stores', color: shown === undefined ? result.enter : storedCode ?? result.enter }}
         {...(result.invalid ? { preview: result.live } : {})}
-        {...(showsSaved() ? { saved: storedCode!, onSaved: () => { choose(storedCode!); input?.focus() } } : {})}
+        {...(storedCode === undefined ? {} : { saved: storedCode, onSaved: () => { choose(storedCode); input?.focus() } })}
+        savedHidden={!showsSaved()}
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       >

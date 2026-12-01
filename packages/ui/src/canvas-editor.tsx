@@ -10,7 +10,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
-import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
+import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
 import { useProductStrings } from './strings.js'
@@ -427,16 +427,32 @@ export function CanvasEditorNumber(props: {
   step?: number
   /** Digits after the point the value shows. */
   precision?: number
+  format?: (value: number | undefined, editing: boolean) => string
+  parse?: (text: string) => number | undefined
+  draggable?: boolean
+  invalidMessage?: string
   onChange?: (value: number) => void
 }) {
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [width, setWidth] = createSignal(0)
+  const [invalid, setInvalid] = createSignal(false)
+  const errorId = createUniqueId()
+  const error = () => invalid() ? props.invalidMessage : undefined
   let slot!: HTMLDivElement
-  const format = (value: number | undefined) => value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const format = (value: number | undefined, editing = false) => props.format ? props.format(value, editing) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
   const store = (value: number) => {
     if (Number.isFinite(value)) props.onChange?.(clamp(value))
+  }
+  const finish = () => {
+    if (text() === format(props.value, true)) { setOpen(false); return }
+    const value = parse(text())
+    if (value === undefined || !Number.isFinite(value)) { setInvalid(true); return }
+    setInvalid(false)
+    store(value)
+    setOpen(false)
   }
   const stepped = (from: number, direction: -1 | 1, fast: boolean) =>
     clamp(from + direction * (props.step ?? 1) * (fast ? 10 : 1))
@@ -445,21 +461,24 @@ export function CanvasEditorNumber(props: {
   }
   // While open, a step changes the typed text; Enter or leaving stores it.
   const stepText = (direction: -1 | 1, fast: boolean) => {
-    const next = stepped(Number(text()), direction, fast)
-    if (Number.isFinite(next)) setText(format(next))
+    const next = stepped(parse(text()) ?? props.value ?? 0, direction, fast)
+    if (Number.isFinite(next)) setText(format(next, true))
   }
   const begin = () => {
     // The open field is the row's field grown by one pixel on every side.
     setWidth(slot.offsetWidth + 2)
-    setText(format(props.value))
+    setText(format(props.value, true))
     setOpen(true)
   }
   return (
     <div class="dinkster-canvas-editor-field-slot" ref={slot}
       onFocusOut={(event) => {
-        if (open() && !slot.contains(event.relatedTarget as Node | null)) { store(Number(text())); setOpen(false) }
+        if (open() && !slot.contains(event.relatedTarget as Node | null)) {
+          finish()
+        }
       }}>
-      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step} />
+      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
+        {...(props.draggable ? { onDrag: (steps: number) => store((props.value ?? 0) + steps * (props.step ?? 1)) } : {})} />
       <Show when={open()}>
         <CanvasRowField
           look="flat-title"
@@ -468,12 +487,16 @@ export function CanvasEditorNumber(props: {
           label={props.label}
           value={text()}
           inputLabel={props.label}
-          onInput={setText}
+          inputInvalid={!!error()}
+          inputDescribedBy={error() ? errorId : undefined}
+          onInput={(text) => { setText(text); setInvalid(false) }}
           onStep={stepText}
           inputRef={(element) => queueMicrotask(() => { element.focus(); element.select() })}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') { store(Number(text())); setOpen(false) }
-            else if (event.key === 'Escape') setOpen(false)
+            if (event.key === 'Enter') {
+              finish()
+            }
+            else if (event.key === 'Escape') { setInvalid(false); setOpen(false) }
             else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()
               stepText(event.key === 'ArrowUp' ? 1 : -1, event.shiftKey)
@@ -481,6 +504,7 @@ export function CanvasEditorNumber(props: {
           }}
         />
       </Show>
+      <Show when={error()}><ProductFieldError id={errorId}>{error()}</ProductFieldError></Show>
     </div>
   )
 }
@@ -559,7 +583,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
       document.removeEventListener('focusin', outside)
     })
   })
-  return <Portal><div ref={popup} class="dinkster-canvas-editor-choice-list">
+  return <Portal mount={local.anchor.closest('dialog') ?? document.body}><div ref={popup} class="dinkster-canvas-editor-choice-list">
     <CanvasRowList {...list} rowWidth={position().width} place="right"
       onHeadingSize={setHeadingSize}
       listPlace={position().listPlace} listMaxHeight={position().listMaxHeight} onListSize={setHeight}

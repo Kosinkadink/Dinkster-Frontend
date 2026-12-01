@@ -268,6 +268,16 @@ function resolveOccurrenceEndpoint(
       return undefined
     }
     const match = matches[0]!
+    if (match.binding.viaReroute !== undefined) {
+      if (legIndex !== endpoint.route.length - 1 || !at.bodyGraph.reroutes[match.binding.viaReroute]) {
+        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `junction route leg '${leg.boundaryId}' must terminate a boundary route`))
+        return undefined
+      }
+      finalGraph = at.bodyGraph
+      finalPath = at.bodyPath
+      finalEndpoint = { reroute: match.binding.viaReroute }
+      continue
+    }
     if (match.binding.kind === 'widgetTap') {
       if (side !== 'from' || legIndex !== endpoint.route.length - 1) {
         diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `widget tap route leg '${leg.boundaryId}' must terminate an output route`))
@@ -276,16 +286,6 @@ function resolveOccurrenceEndpoint(
       finalGraph = at.bodyGraph
       finalPath = at.bodyPath
       finalEndpoint = { node: match.binding.node, tap: match.binding.tap }
-      continue
-    }
-    if (match.binding.viaReroute !== undefined) {
-      if (side !== 'to' || legIndex !== endpoint.route.length - 1 || !at.bodyGraph.reroutes[match.binding.viaReroute]) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `junction route leg '${leg.boundaryId}' must terminate an input route`))
-        return undefined
-      }
-      finalGraph = at.bodyGraph
-      finalPath = at.bodyPath
-      finalEndpoint = { reroute: match.binding.viaReroute }
       continue
     }
     if (!isNodeBoundaryBinding(match.binding)) return undefined
@@ -375,9 +375,6 @@ function buildEffectiveOccurrenceTopology(
     diagnostics.push(diag('error', 'compile', 'occurrence.topology.bodyMismatch', `occurrence '${occurrenceKey(owner)}' records body '${topology.bodyGraph}', but resolves to '${at.bodyGraph.id}'`))
     return { bodyGraph: at.bodyGraph, links: [], projectedParentLinks: [], diagnostics, projectable: [] }
   }
-
-  // Elaborate body nodes from the same occurrence-local state as the drilled view.
-  const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
 
   const suppressions = new Set((topology?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
   const links: EffectiveLink[] = []
@@ -483,6 +480,8 @@ function buildEffectiveOccurrenceTopology(
     else drivers.set(key, link)
   }
   if (topology) {
+    // Local endpoint validation needs the same state as the drilled view.
+    const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
     const occupied = new Set([
       ...Object.keys(at.bodyGraph.nodes),
       ...Object.keys(at.bodyGraph.reroutes),

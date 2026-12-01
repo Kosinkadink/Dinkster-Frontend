@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { canvasPaintTokens, defaultTokens, drawMinimapGraph } from '@dinkster/canvas'
 import {
   attachDomTooltips,
   ProductButton,
@@ -22,8 +23,22 @@ export function TooltipsGallery() {
     id: 'gallery.dom',
     resolve(target, options) {
       const dom = target as Partial<DomTooltipTarget>
-      return dom.kind === 'dom' && dom.label ? {
-        lines: [dom.label],
+      if (dom.kind !== 'dom') return undefined
+      const picture = dom.element?.hasAttribute('data-tooltip-picture') ? (() => {
+        const canvas = document.createElement('canvas')
+        const width = canvasPaintTokens.minimap.fallbackWidth * 1.25
+        const height = canvasPaintTokens.minimap.fallbackHeight * 1.25
+        canvas.width = width
+        canvas.height = height
+        drawMinimapGraph(canvas.getContext('2d')!, { width, height, tokens: defaultTokens, nodes: [
+          { x: 0, y: 0, width: 180, height: 100 },
+          { x: 260, y: 100, width: 180, height: 160 },
+        ] })
+        return { src: canvas.toDataURL(), width, height }
+      })() : undefined
+      return dom.label || picture ? {
+        lines: dom.label ? [dom.label] : [],
+        ...(picture === undefined ? {} : { picture }),
         ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
         ...(options.detailed && dom.detail ? { detail: dom.detail } : {}),
       } : undefined
@@ -42,6 +57,7 @@ export function TooltipsGallery() {
           <ProductButton data-tooltip-label="Open the selected workflow" data-tooltip-shortcut="Ctrl+O">Workflow</ProductButton>
           <ProductButton data-tooltip-label="This description wraps to the available width without covering the control it describes. The same tooltip renderer serves DOM controls and painted canvas targets.">Long description</ProductButton>
           <ProductButton data-tooltip-label="Memory currently in use" data-tooltip-detail="Includes loaded models and the current execution.|Values refresh as execution changes.">Memory details</ProductButton>
+          <ProductButton data-tooltip-label="Workflow overview" data-tooltip-picture=""><span data-tooltip-visible-label>Workflow overview</span></ProductButton>
         </div>
       </ProductSection>
       <ProductSection title="Folder paths">

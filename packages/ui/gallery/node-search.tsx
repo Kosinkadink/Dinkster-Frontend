@@ -1,9 +1,9 @@
 import { For, Show, createSignal } from 'solid-js'
-import { ArrowLeft, Download, Folder, PanelTop, Wrench } from 'lucide-solid'
+import { Download, PanelTop, Wrench } from 'lucide-solid'
 import { autoConnectTarget, cardinalityOf, schemaMatchesPortFilters, typeExprFromTypeId, type NodeSchema, type WidgetRegistry } from '@dinkster/core'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { BlueprintIcon, ProductButton, ProductIcon, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, ProductToast, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup, type ProductToastNotification } from '../src/index.js'
+import { BlueprintIcon, ProductButton, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, ProductToast, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup, type ProductToastNotification } from '../src/index.js'
 import { NodeDrawing, node } from './search.js'
 
 type Kind = 'node' | 'blueprint' | 'utility'
@@ -71,19 +71,14 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
     detail: item.notInstalled ? 'Not installed' : wire() ? `into ${target(item)!.port}` : 'dev / image',
     ...(item.notInstalled ? { detailIcon: Download } : {}),
   })
-  const browsing = () => query().trim() === '' && !wire() && category() === undefined && requirements().length === 0
   const groups = (): readonly ProductSearchGroup[] => {
-    if (browsing()) {
-      const recent = RECENT.flatMap((id) => corpus().filter((item) => item.schema.type === id))
-      const categories = [...new Set(corpus().map((item) => item.category))]
-      return [
-        { key: 'recent', label: 'Recent', rows: recent.map(row) },
-        { key: 'categories', label: 'Categories', rows: categories.map((name) => ({
-          key: `category:${name}`, title: name, icon: Folder, kind: 'folder', count: corpus().filter((item) => item.category === name).length,
-        })) },
-      ]
-    }
-    return [{ key: 'entries', label: wire() ? `Nodes that can take an ${wireName()}` : category() ?? 'Nodes', count: found().length, rows: found().map(row) }]
+    const recent = query().trim() === '' ? RECENT.flatMap((id) => found().filter((item) => item.schema.type === id)).slice(0, 8) : []
+    const remaining = found().filter((item) => !recent.includes(item))
+    if (query().trim() === '') remaining.sort((a, b) => a.schema.displayName.localeCompare(b.schema.displayName))
+    return [
+      { key: 'recent', label: 'Recent', rows: recent.map(row) },
+      { key: 'entries', label: 'Nodes', count: remaining.length, rows: remaining.map(row) },
+    ]
   }
   const key = () => {
     const keys = groups().flatMap((group) => group.rows.map((item) => item.key))
@@ -91,11 +86,6 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   }
   const selected = () => ENTRIES.find((item) => item.schema.type === key())
   const choose = (id: string) => {
-    if (id.startsWith('category:')) {
-      setCategory(id.slice(9))
-      setCurrent(undefined)
-      return
-    }
     const item = ENTRIES.find((candidate) => candidate.schema.type === id)
     if (item === undefined) return
     setChosen(item.notInstalled ? `Install ${item.schema.displayName}` : `Place ${item.schema.displayName}${wire() ? ` connected into ${target(item)!.port}` : ''}`)
@@ -127,9 +117,6 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
   }
   return (
     <div class="dinkster-node-search-example">
-      <Show when={category()}>
-        <ProductButton onClick={() => { setCategory(undefined); setCurrent(undefined) }}><ProductIcon icon={ArrowLeft} />All categories</ProductButton>
-      </Show>
       <ProductSearch
         testId={props.id}
         label="Search nodes"
@@ -141,6 +128,7 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         kind={kind()}
         onKind={setKind}
         chips={[
+          ...(category() === undefined ? [] : [{ label: category()!, name: 'Category', removeLabel: `Remove category: ${category()}`, onRemove: () => { setCategory(undefined); setCurrent(undefined) } }]),
           ...(wire() ? [{ label: wireName(), name: `Input: ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
           ...requirements().map((item) => {
             const label = productSearchTypeName(item.type.toLowerCase())
@@ -149,7 +137,16 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
               removeLabel: `Remove ${name}`, onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
           }),
         ]}
-        filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}</>}
+        filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}
+          <ProductMenu fill="quiet" align="end" label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
+            items={[
+              { label: 'All categories', checked: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
+              ...[...new Set(ENTRIES.map((item) => item.category))].sort().map((name) => ({
+                label: `${name} (${ENTRIES.filter((item) => item.category === name).length})`, checked: category() === name,
+                onSelect: () => { setCategory(name); setCurrent(undefined); searchInput.focus({ preventScroll: true }) },
+              })),
+            ]} />
+        </>}
         groups={groups()}
         {...(key() === undefined ? {} : { current: key()! })}
         onCurrent={setCurrent}
@@ -165,7 +162,7 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         empty={{ title: 'No matches', detail: 'Try another name or type.' }}
         hints={[
           { keys: ['Up', 'Down'], label: 'move' },
-          { keys: ['Enter'], label: selected()?.notInstalled ? 'install' : key()?.startsWith('category:') ? 'open category' : wire() ? 'place and connect' : 'place' },
+          { keys: ['Enter'], label: selected()?.notInstalled ? 'install' : wire() ? 'place and connect' : 'place' },
           { keys: ['Tab'], label: 'filters' },
           { keys: ['Esc'], label: 'close' },
         ]}
@@ -292,7 +289,7 @@ export function NodeSearchGallery() {
     { title: 'After typing', text: 'The shared search surface with the node drawn beside the list. Packs are named in the preview, not on every row.', id: 'node-search-typed', query: 'image' },
     { title: 'From a dropped wire', text: 'Only installed entries that can take the wire are offered. The row names the input; Enter places and connects.', id: 'node-search-wire', wire: true },
     { title: 'From a dropped list wire', text: 'A list wire finds list inputs and inputs that take either one value or a whole list. A scalar-only input is not offered.', id: 'node-search-list-wire', wire: true, list: true },
-    { title: 'Before you type', text: 'What was placed last and the categories to walk through. Opening a category keeps the same search surface.', id: 'node-search-before' },
+    { title: 'Before you type', text: 'Recently placed nodes, then nodes by name. Category narrows the list without opening another level.', id: 'node-search-before' },
     { title: 'No packs enabled', text: 'Recovery leaves the query in place and brings installed nodes into the same search.', id: 'node-search-disabled', query: 'image', recovery: 'disabled' as const },
     { title: 'Pack-less utilities remain', text: 'The recovery is above utilities that do not need a pack.', id: 'node-search-utilities', query: 'reroute', recovery: 'disabled' as const },
     { title: 'No node packs installed', text: 'Set up opens the existing setup flow.', id: 'node-search-uninstalled', query: 'image', recovery: 'uninstalled' as const },

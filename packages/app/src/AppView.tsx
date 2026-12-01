@@ -18,7 +18,7 @@
  * COLOR, ASSET, and static/remote COMBO, including a node's own selector.
  */
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
+import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import {
   appLayout,
@@ -53,6 +53,7 @@ import type { LookupClient, RefreshableScopedClient } from '@dinkster/client'
 import {
   buildParamRows,
   buildPreviewRows,
+  appViewWidgetPresentation,
   appViewQueueScope,
   appViewQueueTargetOptions,
   comboOptions,
@@ -82,10 +83,10 @@ import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
+import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
-import { WidgetEditor, type WidgetEditorState } from './WidgetEditor.js'
 import { liveExactnessFor } from './companion-display.js'
 import { retainProvenExecution } from './scene-overlays.js'
 import {
@@ -100,6 +101,7 @@ import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
+import { Check, ChevronLeft, ChevronRight, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -313,7 +315,7 @@ function AppViewColorPicker(props: {
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
               <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} style={{ background: color }} onClick={() => void commit(color)} />}</For>
             </div>
-            <ProductButton type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
+            <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>
           </div>
         </Portal>
@@ -332,10 +334,6 @@ export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): bo
 
 function isListParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
   return row.spec?.widgetType === 'LIST'
-}
-
-function isVideoParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'VIDEO_EDIT'
 }
 
 export function ExposedParameterRow(props: {
@@ -362,7 +360,7 @@ export function ExposedParameterInput(props: {
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
   readonly multiCombo?: JSX.Element
-  readonly video?: JSX.Element
+  readonly editor?: JSX.Element
   readonly asset?: JSX.Element
 }) {
   const message = useAppMessage()
@@ -412,7 +410,7 @@ export function ExposedParameterInput(props: {
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
-    <Match when={isVideoParameter(props.row)}>{props.video}</Match>
+    <Match when={exposedEditorField(spec().widgetType)}>{props.editor}</Match>
     <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
 }
@@ -1374,37 +1372,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     />
   }
 
-  const [videoEditor, setVideoEditor] = createSolidSignal<WidgetEditorState>()
-  const videoEditorOwner = createMemo(
-    () => {
-      const tab = activeTab()
-      return tab === undefined ? undefined : { id: tab.id, store: tab.store }
-    },
-    undefined,
-    { equals: (a, b) => a?.id === b?.id && a?.store === b?.store },
-  )
-  createEffect(() => {
-    docTick()
-    backendsTick()
-    videoEditorOwner()
-    setVideoEditor(undefined)
-  })
-  const openVideoEditor = (row: Extract<ParamRow, { kind: 'live' }>): void => {
-    const tab = activeTab()
-    if (!tab || !editable(row)) return
-    setVideoEditor({
-      tab, graphId: row.entry.graphId, label: row.label,
-      target: { kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey, ...(row.item.parts !== undefined ? { parts: row.item.parts } : {}) },
-      spec: row.spec!, initial: row.value, multiline: false,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-    })
-  }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'ASSET'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
     parameterValueEditable(row) &&
     row.spec !== undefined &&
-    editableKinds.has(row.spec.widgetType)
+    (editableKinds.has(row.spec.widgetType) || exposedEditorField(row.spec.widgetType))
 
   const readOnlyHint = (row: Extract<ParamRow, { kind: 'live' }>): string =>
     row.linked
@@ -1825,7 +1798,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-format-toolbar" aria-label={message('appView.text.formatting')}>
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.bold')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('**', '**', message('appView.text.boldPlaceholder'))}>B</ProductButton>
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.italic')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('*', '*', message('appView.text.italicPlaceholder'))}><em>I</em></ProductButton>
-            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
+            <ProductButton icon={Link} size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
             <span>{message('appView.text.formattingHint')}</span>
           </div>
           <div onFocusOut={(event) => {
@@ -1863,10 +1836,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const row = () => controlProps.flow.row
     const liveRow = (): Extract<ParamRow, { kind: 'live' }> => row() as Extract<ParamRow, { kind: 'live' }>
     const comboControl = (): boolean => isComboParameter(liveRow())
-    const videoControl = (): boolean => isVideoParameter(liveRow())
+    const editorControl = (): boolean => exposedEditorField(liveRow().spec?.widgetType)
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
-    const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !videoControl()
+    const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
+    const summaryOnly = (): boolean => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.id ?? '')
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
       return value === undefined ? message('appView.value.unset')
@@ -1906,6 +1880,29 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         const owner = commitOwner
         return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
       }} onCommit={(value, current) => commit(liveRow(), value, current)} />
+    const EditorControl = () => <ExposedWidgetEditorField app={props.app} backend={props.app.backendForTab(activeTab()!)} row={liveRow()} labelId={accessibleLabelId}
+      disabled={!editable(liveRow())}
+      open={() => {
+        const tab = activeTab()!
+        const store = tab.store
+        let document = store.doc
+        const schemas = registry()
+        const backend = props.app.backendForTab(tab)
+        const authority = backend.scopedClient.remoteChoiceAuthority()
+        const owner = commitOwner
+        const current = () => {
+          docTick()
+          return live && activeTab() === tab && tab.store === store && store.doc === document && registry() === schemas &&
+            props.app.backendForTab(tab) === backend && backend.scopedClient.remoteChoiceAuthority() === authority &&
+            owner === commitOwner && editable(liveRow())
+        }
+        return { tab, current, dispatchEdit: (invocation) => batch(() => {
+          if (!current()) return { ok: false as const, diagnostics: [] }
+          const outcome = props.app.dispatchEditTo(tab, invocation)
+          if (!('then' in outcome) && outcome.ok) document = store.doc
+          return outcome
+        }) }
+      }} />
     const InlineControl = () => {
       return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
         onCommit={(value, current) => commit(liveRow(), value, current)}
@@ -1920,8 +1917,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
           }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
         asset={<AssetControl />}
-        video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
-          onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
+        editor={<EditorControl />} />
     }
     return (
       <ExposedParameterRow
@@ -2035,23 +2031,22 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           <>
             <Show when={!productControl()}>
-              <Show when={videoControl() && editable(liveRow())} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
-                <ProductButton class="app-view-widget-action" type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })} onClick={() => openVideoEditor(liveRow())}>
-                  <AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />
-                </ProductButton>
+              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true || exposedInlineEditor(liveRow().spec?.widgetType))} fallback={
+                <Show when={summaryOnly() || editorControl()}><AppWidgetPreview row={liveRow()} registry={widgetRegistry()} /></Show>}>
+                <EditorControl />
               </Show>
             </Show>
             <Show
               when={editable(liveRow())}
               fallback={
                 <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
-                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
                   <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
-                </p></>
+                </p></Show></>
               }
             >
-              <Show when={!booleanControl() && !videoControl()}><InlineControl /></Show>
+              <Show when={!booleanControl() && !editorControl()}><InlineControl /></Show>
             </Show>
             <Show when={optionProblem()}>
               {(problem) => <ProductFieldMessage id={optionProblemId} tone="warning" testId="app-view-option-problem">{problem().message}</ProductFieldMessage>}
@@ -2218,10 +2213,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
             }
           }}>
-            <ProductButton size="compact" type="button" aria-label={message('appView.images.previous')} disabled={selected().index === 0} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={message('appView.images.previous')} disabled={selected().index === 0} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
             <span aria-live="polite">{selected().index + 1} / {selected().count}</span>
-            <ProductButton size="compact" type="button" aria-label={message('appView.images.next')} disabled={selected().index >= selected().count - 1} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
-            <ProductButton size="compact" type="button" onClick={openImages}>{message('appView.images.openViewer')}</ProductButton>
+            <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={message('appView.images.next')} disabled={selected().index >= selected().count - 1} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
+            <ProductButton icon={Images} size="compact" type="button" onClick={openImages}>{message('appView.images.openViewer')}</ProductButton>
           </div>
         }</Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
@@ -2453,8 +2448,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       <div
         classList={{
           'app-layout-mobile-placement': true,
-          dragging: mobileDragged()?.id === id(),
-          pending: mobileKeyboardGesture()?.id === id(),
+          dragging: id() !== undefined && mobileDragged()?.id === id(),
+          pending: id() !== undefined && mobileKeyboardGesture()?.id === id(),
         }}
         data-testid="app-layout-mobile-placement"
         role="listitem"
@@ -2636,7 +2631,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.mobile')}</ProductButton>
           </div>
           <Show when={documentLayout()?.mobile.customized === true}>
-            <ProductButton size="compact"
+            <ProductButton icon={RotateCcw} size="compact"
               type="button"
               class="app-layout-reset-mobile"
               data-testid="app-layout-reset-mobile"
@@ -2736,7 +2731,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                           >
                             <Show when={arrange() && topLevel()}>
                               <div class="app-layout-flow-toolbar">
-                                <ProductButton size="compact"
+                                <ProductButton icon={LayoutGrid} size="compact"
                                   type="button"
                                   data-testid="app-layout-grid-place"
                                   aria-label={message('appView.grid.place', { label: flowLabel(item()) })}
@@ -2768,7 +2763,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </Show>
         </div>
       </Show>
-      <Show when={videoEditor()} keyed>{(ed) => <WidgetEditor app={props.app} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => setVideoEditor(undefined)} />}</Show>
     </div>
   )
 }

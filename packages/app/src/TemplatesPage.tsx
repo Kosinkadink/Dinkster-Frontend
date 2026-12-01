@@ -1,4 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import Workflow from 'lucide-solid/icons/workflow'
+import Download from 'lucide-solid/icons/download'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { CollectionEntry, WorkflowDocument } from '@dinkster/core'
 import type { ModelDownloadRequirement } from '@dinkster/client'
 import {
@@ -344,7 +348,7 @@ export function TemplatesPage(props: {
         if (value.trim() !== '' && search().trim() === '') setGroup('all')
         setSearch(value)
       }}
-      leave={<ProductButton disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
+      leave={<ProductButton icon={Workflow} intent="add" disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
       templates={load().page.value() === undefined ? undefined : shown().map(tile)}
       selected={current()?.id}
       onSelect={(id) => { setSelected(id); setView('result') }}
@@ -379,14 +383,14 @@ export function TemplatesPage(props: {
           actions={<>
             <Show when={missing(entry()).length > 0}>
               <Show when={progress(entry()) !== undefined} fallback={<Show when={noFolders()} fallback={
-                <ProductButton disabled={opening() || noFolders() === undefined} onClick={() => { void download(entry()) }}>
+                <ProductButton icon={Download} disabled={opening() || noFolders() === undefined} onClick={() => { void download(entry()) }}>
                   {message('templatesPage.downloadCount', { count: missing(entry()).length })}
                   <Show when={amount(entry())}>{(size) => <span class="dinkster-template-fact-detail">{size()}</span>}</Show>
                 </ProductButton>
               }>
                 <span class="dinkster-template-folder">
                   <span class="dinkster-description">{message('templatesPage.noFolder')}</span>
-                  <ProductTextButton label={message('templatesPage.openStorage')} onClick={props.onOpenStorage} />
+                  <ProductTextButton icon={FolderOpen} label={message('templatesPage.openStorage')} onClick={props.onOpenStorage} />
                 </span>
               </Show>}>
                 <ProductTemplateDownload
@@ -396,7 +400,7 @@ export function TemplatesPage(props: {
                 />
               </Show>
             </Show>
-            <ProductButton fill="solid" pending={opening()} onClick={() => { void open(entry().id) }}>{message('templatesPage.use')}</ProductButton>
+            <ProductButton icon={LayoutTemplate} fill="solid" pending={opening()} onClick={() => { void open(entry().id) }}>{message('templatesPage.use')}</ProductButton>
           </>}
         />}
       </Show>
