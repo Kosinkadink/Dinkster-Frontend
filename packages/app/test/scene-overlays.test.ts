@@ -1794,6 +1794,24 @@ describe('glsl image estimate overlay', () => {
     loader: upstreamLoader,
   })
 
+  it('shows a recorded upstream image when the downstream node has not run', () => {
+    const source: PreviewSource = { key: 'peek:src', runtimeId: 'src', outputId: 'out', load: async () => decodedUpstream }
+    const model = deriveSceneOverlays({
+      ...mirrorBase(),
+      mirrorPreviews: false,
+      exec: exec({ nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
+      exactProducer: (id) => id === 'src',
+      values: {} as never,
+      loader: {
+        ...noLoader,
+        peekSource: (_values, _exec, candidates) => candidates.some((candidate) => candidate.node === 'src' && candidate.output === 'out') ? source : undefined,
+        resolve: () => decodedUpstream,
+      },
+    })
+    expect(model.previews.a1).toBe(decodedUpstream)
+    expect(model.previewSources.a1).toBe(source)
+  })
+
   it('propagates estimates in dependency order regardless of scene and document order', () => {
     const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
     const unordered = mirrorBase()

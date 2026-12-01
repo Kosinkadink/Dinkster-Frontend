@@ -1083,7 +1083,7 @@ export function deriveSceneOverlays(args: {
   const outputTexts: Record<string, NodeOutputText> = {}
   const previewOccurrences = new Map<string, NonNullable<typeof occ>>()
   if (occ !== undefined) previewOccurrences.set(JSON.stringify(instancePath), occ)
-  const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean): readonly string[] => {
+  const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean, id = node.source?.nodeId ?? node.id): readonly string[] => {
     const path = node.source?.instancePath ?? instancePath
     if (path === undefined || exec === undefined) return []
     const key = JSON.stringify(path)
@@ -1092,7 +1092,6 @@ export function deriveSceneOverlays(args: {
       view = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(exec.nodes), toSource: executionToSource })
       previewOccurrences.set(key, view)
     }
-    const id = node.source?.nodeId ?? node.id
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
     const rounds = ids.map((runtimeId) => {
       const path = parseDinksterRuntimePath(runtimeId)
@@ -1129,12 +1128,13 @@ export function deriveSceneOverlays(args: {
   }
   for (const n of scene.nodes) {
     const runtimeIds = previewRuntimeIds(n, false)
-    const ownPreviewRuntimeIds = previewRuntimeIds(n, true)
+    const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
+      previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
     const previewProducerValue = (outputId: string): Json | undefined => {
       if (draftAffected.has(n.id)) return undefined
       const display = recordedProducerDisplay({
         ...recordedProducerArgs,
-        runtimeIdsOf: () => ownPreviewRuntimeIds,
+        runtimeIdsOf: previewRuntimeIdsOf,
         exactProducer: exactPreviewProducer,
       }, n.id, outputId, true)
       return display?.stale === true ? undefined : display?.value
@@ -1149,7 +1149,7 @@ export function deriveSceneOverlays(args: {
       schema,
       exec,
       runtimeIds,
-      runtimeIdsOf: () => ownPreviewRuntimeIds,
+      runtimeIdsOf: previewRuntimeIdsOf,
       running: states[n.id]?.state === 'running',
       frozen: args.frozen,
       exactProducer: exactPreviewProducer,
