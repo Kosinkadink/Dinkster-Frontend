@@ -85,7 +85,7 @@ describe('subgraph lifecycle app plans', () => {
     expect(isFlattenSelection(doc, 'root', ['inside', 'outside'], 0)).toBe(false)
   })
 
-  it('surfaces the real region flatten refusal with its anchored occurrence', async () => {
+  it.each(['map', 'repeat'])('surfaces the %s flatten refusal without changing the workflow', async (kind) => {
     const app = createWorkflowApp([schema])
     const backend = app.backends.get()[0]!
     backend.registry.set({
@@ -128,10 +128,13 @@ describe('subgraph lifecycle app plans', () => {
     } as any)
     expect(added.ok).toBe(true)
     const occurrenceId = Object.keys(tab.store.doc.graphs.root!.nodes).find((id) => tab.store.doc.graphs.root!.nodes[id]!.region !== undefined)!
+    const bridgeDocument = structuredClone(tab.store.doc)
+    ;(bridgeDocument.graphs.root!.nodes[occurrenceId]!.region as { kind: string }).kind = kind
+    const before = JSON.stringify(bridgeDocument)
     const selected: string[][] = []
 
     expect(await flattenSubgraphThroughBridge({
-      document: tab.store.doc,
+      document: bridgeDocument,
       graphId: 'root',
       instancePath: [],
       nodeId: occurrenceId,
@@ -144,12 +147,16 @@ describe('subgraph lifecycle app plans', () => {
       dispatch: (invocation) => app.dispatchTo(tab, invocation),
       selectNodes: (ids) => selected.push([...ids]),
     })).toBe(false)
+    expect(JSON.stringify(bridgeDocument)).toBe(before)
     expect(selected).toEqual([])
-    const refusal = app.problems.get().find((problem) => problem.code === 'subgraph.flatten.regionUnsupported')!
+    const code = kind === 'repeat' ? 'subgraph.flatten.repeatUnsupported' : 'subgraph.flatten.regionUnsupported'
+    const refusal = app.problems.get().find((problem) => problem.code === code)!
     expect(refusal).toMatchObject({
       owner: tab.id,
-      code: 'subgraph.flatten.regionUnsupported',
-      message: 'A subgraph with a region cannot be flattened.',
+      code,
+      message: kind === 'repeat'
+        ? 'A repeating subgraph cannot be flattened. Turn Repeat off first.'
+        : 'A subgraph with a region cannot be flattened.',
       refs: [{ graphId: 'root', nodeId: occurrenceId }],
       anchor: { occurrence: { instancePath: [], node: occurrenceId } },
     })

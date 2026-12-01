@@ -1540,9 +1540,12 @@ export function checkProspectiveFlattenDag(
 
 export type FlattenShellRefusal =
   | 'subgraph.flatten.modeUnsupported'
+  | 'subgraph.flatten.repeatUnsupported'
   | 'subgraph.flatten.regionUnsupported'
 
 export function flattenShellRefusal(node: Pick<NodeData, 'mode' | 'region'>): FlattenShellRefusal | undefined {
+  const kind: string | undefined = node.region?.kind
+  if (kind === 'repeat') return 'subgraph.flatten.repeatUnsupported'
   if (node.region !== undefined) return 'subgraph.flatten.regionUnsupported'
   // A muted subgraph node flattens to muted nodes; a bypassed one has no plain equivalent.
   if (node.mode === 'bypassed') return 'subgraph.flatten.modeUnsupported'
@@ -1560,7 +1563,9 @@ export function flattenShellRefusalDiagnostic(
     'error',
     'command',
     code,
-    node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
+    code === 'subgraph.flatten.repeatUnsupported'
+      ? 'A repeating subgraph cannot be flattened. Turn Repeat off first.'
+      : node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
       anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(nodeId) } },
