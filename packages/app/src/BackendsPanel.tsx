@@ -41,6 +41,7 @@ function BackendRow(props: {
   readonly onCancelRemove: () => void
 }) {
   const message = useAppMessage()
+  const problems = useSignal(props.app.problems)
   const [busy, setBusy] = createSignal(false)
   const [editingToken, setEditingToken] = createSignal(false)
   const [error, setError] = createSignal('')
@@ -95,6 +96,17 @@ function BackendRow(props: {
     return registry() ? `${kind}, ${message('backendsPanel.schema.available', { count: registry()!.schemas.size })}` : kind
   }
   const problem = () => status() === 'reconnecting' || schemaState()?.status === 'error'
+  const schemaFailure = () => {
+    const state = schemaState()
+    return state?.status === 'error' ? state : undefined
+  }
+  const detailedProblem = () => {
+    const failure = schemaFailure()
+    const diagnostic = failure?.diagnostic
+    return diagnostic && ['server', 'unreadable', 'packs'].includes(failure.reason ?? 'unreadable') &&
+      problems().some((entry) => entry.origin === diagnostic.origin && entry.code === diagnostic.code && entry.message === diagnostic.message)
+      ? diagnostic : undefined
+  }
   return <ProductListRow testId="backend-row" dataAttributes={{ 'data-connection': props.backend?.id ?? props.url, 'data-status': status() }}
     title={<span class="backend-row-identity"><strong>{props.name}</strong><span class="backend-row-summary" data-problem={problem() || undefined}>{summary()}</span></span>}
     leading={<span class="backend-state-dot" role="img" aria-label={message(`backendsPanel.connection.${status()}`)} data-status={status()} data-problem={problem() || undefined} />}
@@ -109,8 +121,9 @@ function BackendRow(props: {
   >
     <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? message('connectionProfiles.error.connect', { name: props.name }) : error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
-          <Show when={connectionStatus() === 'connected' && schemaState()?.status === 'error'}><ProductPanelMessage tone="error" message={message('panel.backendLoadFailed')} action={
-            <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
+          <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} action={
+            <><ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
+              <Show when={detailedProblem()}>{(diagnostic) => <><span class="dinkster-panel-message-gap">{' '}</span><ProductTextButton onClick={() => props.app.showProblem(diagnostic())} label={message('backendsPanel.action.showProblem')} /></>}</Show></>
           } /></Show>
           <ProductFacts label={props.name} items={[
             { label: message('backendsPanel.fact.address'), value: props.url ? <BackendAddress value={props.url} /> : message('backendsPanel.sameOrigin') },

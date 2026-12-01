@@ -1,6 +1,24 @@
-import { PrincipalsError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
+import { PackSnapshotError, PrincipalsError, RequestFailure, RuntimeSettingsError, SchemaVersionMismatchError, requestFailureReason } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { PageLoadError } from '@dinkster/ui'
+
+export type SchemaFailureReason = 'older' | 'newer' | 'incompatible' | 'access' | 'unanswered' | 'server' | 'unreadable' | 'packs'
+
+export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFailureReason; readonly message: string } {
+  let reason: SchemaFailureReason = 'unreadable'
+  if (error instanceof PackSnapshotError) reason = 'packs'
+  else if (error instanceof SchemaVersionMismatchError) {
+    reason = error.serverVersion === undefined || typeof error.serverWire !== 'number' || !Number.isFinite(error.serverWire)
+      ? 'incompatible' : error.serverWire < error.clientWire ? 'older' : 'newer'
+  } else if (error instanceof RequestFailure) {
+    reason = error.status === undefined ? 'unanswered' : error.status === 401 || error.status === 403 ? 'access' : 'server'
+  } else if (error instanceof Error && error.name === 'TimeoutError') reason = 'unanswered'
+  const detail = error instanceof PackSnapshotError ? error.cause : error
+  const message = detail instanceof RequestFailure
+    ? `${detail.message}${detail.serverMessage ? `: ${detail.serverMessage}` : ''}`
+    : detail instanceof Error ? detail.message : 'Node definitions could not be loaded.'
+  return { reason, message }
+}
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
   const accessDenied = (error instanceof RequestFailure || error instanceof PrincipalsError || error instanceof RuntimeSettingsError) && (error.status === 401 || error.status === 403)

@@ -606,8 +606,15 @@ export class SchemaVersionMismatchError extends Error {
   readonly clientWire = DINKSTER_SCHEMA_WIRE_VERSION
 
   constructor(readonly serverWire: unknown, readonly serverVersion?: string) {
-    super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}`)
+    super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? 'unknown'}`)
     this.name = 'SchemaVersionMismatchError'
+  }
+}
+
+export class PackSnapshotError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'Pack snapshot could not be loaded', { cause })
+    this.name = 'PackSnapshotError'
   }
 }
 
@@ -2501,31 +2508,35 @@ export class DinksterConnection {
     }
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
-      if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
-        throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
-      }
-      const extensionSnapshotDigest = payload.extensionSnapshotDigest
-      const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
-      if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse)
-      const snapshotBuffer = await snapshotResponse.arrayBuffer()
-      const snapshotBytes = new Uint8Array(snapshotBuffer)
-      const actualDigest = await sha256Digest(snapshotBuffer)
-      if (actualDigest !== extensionSnapshotDigest) {
-        if (pairingAttempts > 1) {
-          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
-        }
-        throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
-      }
-      let snapshotValue: unknown
       try {
-        const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
-        snapshotValue = JSON.parse(snapshotText)
-      } catch {
-        throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
+          throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
+        }
+        const extensionSnapshotDigest = payload.extensionSnapshotDigest
+        const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
+        if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse)
+        const snapshotBuffer = await snapshotResponse.arrayBuffer()
+        const snapshotBytes = new Uint8Array(snapshotBuffer)
+        const actualDigest = await sha256Digest(snapshotBuffer)
+        if (actualDigest !== extensionSnapshotDigest) {
+          if (pairingAttempts > 1) {
+            return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
+          }
+          throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
+        }
+        let snapshotValue: unknown
+        try {
+          const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
+          snapshotValue = JSON.parse(snapshotText)
+        } catch {
+          throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        }
+        const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
+        if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
+        extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
+      } catch (error) {
+        throw new PackSnapshotError(error)
       }
-      const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
-      if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
-      extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
     }
     const registry = buildDinksterRegistry(
       this.id,

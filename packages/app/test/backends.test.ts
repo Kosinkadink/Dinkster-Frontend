@@ -150,9 +150,9 @@ describe('default backend', () => {
     })
     const backend = app.backends.get()[0]!
     await app.refreshBackendSchemas(backend)
-    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1'
+    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
     expect(backend.registry.get()).toBeUndefined()
-    expect(backend.schemaState.get()).toEqual({ status: 'error', message: `Node definitions could not be loaded. ${detail}` })
+    expect(backend.schemaState.get()).toEqual(expect.objectContaining({ status: 'error', reason: 'older', message: detail }))
     expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(detail) }))
   })
 

@@ -84,7 +84,7 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', message: '502 Bad Gateway' })
+    backend.schemaState.set({ status: 'error', reason: 'server', message: '502 Bad Gateway' })
     vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async () => {
       backend.schemaState.set({ status: 'ready' })
     })
@@ -95,18 +95,18 @@ describe('BackendsPanel', () => {
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     const toggle = row.querySelector<HTMLButtonElement>('button[aria-controls]')!
     expect(toggle.textContent).toContain('Studio')
-    expect(toggle.textContent).toContain('node types not read')
+    expect(toggle.textContent).toContain('nodes not loaded')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     toggle.click()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(row.textContent).toContain('http://studio.test:8188')
-    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Could not load the backend')
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain('The server at Studio reported an error.')
     expect(row.textContent).not.toContain('502 Bad Gateway')
     expect(button(row, 'Connect')).toBeUndefined()
     button(row, 'Try again').click()
     await flush()
     expect(row.textContent).not.toContain('502 Bad Gateway')
-    expect(toggle.textContent).not.toContain('node types not read')
+    expect(toggle.textContent).not.toContain('nodes not loaded')
     expect(root.querySelector('[data-connection="local"]')?.textContent).toContain('This computer')
   })
 
