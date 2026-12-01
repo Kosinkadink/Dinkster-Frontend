@@ -155,7 +155,7 @@ describe('subgraph lifecycle app plans', () => {
       owner: tab.id,
       code,
       message: kind === 'repeat'
-        ? 'A repeating subgraph cannot be flattened. Turn Repeat off first.'
+        ? 'A repeating subgraph cannot be flattened.'
         : 'A subgraph with a region cannot be flattened.',
       refs: [{ graphId: 'root', nodeId: occurrenceId }],
       anchor: { occurrence: { instancePath: [], node: occurrenceId } },

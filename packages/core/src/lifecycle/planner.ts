@@ -1564,7 +1564,7 @@ export function flattenShellRefusalDiagnostic(
     'command',
     code,
     code === 'subgraph.flatten.repeatUnsupported'
-      ? 'A repeating subgraph cannot be flattened. Turn Repeat off first.'
+      ? 'A repeating subgraph cannot be flattened.'
       : node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
