@@ -257,7 +257,8 @@ function ColorEditingExampleCard(props: {
         droppedOpacity={result.droppedOpacity}
         enter={{ verb: result.invalid || result.enter === current.stored ? 'keeps' : 'stores', color: result.enter }}
         {...(result.invalid ? { preview: result.live } : {})}
-        {...(result.live === current.stored ? {} : { saved: current.stored })}
+        saved={current.stored}
+        savedHidden={result.live === current.stored}
         {...(defaultColor() === undefined ? {} : { defaultColor: defaultColor()! })}
         {...(help === undefined ? {} : { help })}
       >

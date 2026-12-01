@@ -333,8 +333,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const keptNote = line === undefined ? note() : undefined
     const lines = numeric ? 1 : draft().split(/\r\n|[\r\n]/u).length
     const result = numeric
-      ? blocked !== undefined || resolved?.kind === 'keep'
-        ? message(unfixed ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { reason: '', value: formatWidgetValue(base(), spec) }).trim()
+      ? blocked !== undefined
+        ? message(unfixed ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(base(), spec) })
+        : resolved?.kind === 'keep' ? resolved.result
         : resolved?.kind === 'store'
           ? resolved.result ?? `= ${formatWidgetValue(resolved.value, spec)}`
           : `= ${formatWidgetValue(base(), spec)}`
@@ -365,13 +366,16 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ),
         })}
         messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
-          ? <CanvasSidePart problem={<>
-              {noteLine}{' '}
-              {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
-                : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
-            </>} />
+          ? <CanvasSidePart problem={noteLine} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}
-        facts={facts}
+        facts={[
+          ...facts,
+          ...(inRow.retryAutomatic === undefined ? [] : [{
+            key: '',
+            hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
+            value: <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>,
+          }]),
+        ]}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
         {...(keptNote === undefined ? {} : { note: keptNote })}

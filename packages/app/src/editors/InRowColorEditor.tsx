@@ -231,7 +231,6 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   const problemId = createUniqueId()
   const message = useAppMessage()
   const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? message('fieldSide.notColor') : undefined)
-  const savedAtOpen = showsSaved()
   const side = createMemo(() => {
     const result = draft()
     const shown = problem()
@@ -260,8 +259,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         droppedOpacity={result.droppedOpacity}
         enter={{ verb: shown !== undefined || result.enter === storedCode ? 'keeps' : 'stores', color: shown === undefined ? result.enter : storedCode ?? result.enter }}
         {...(result.invalid ? { preview: result.live } : {})}
-        {...(showsSaved() ? { saved: storedCode!, onSaved: () => { choose(storedCode!); input?.focus() } } : {})}
-        savedAtOpen={savedAtOpen}
+        {...(storedCode === undefined ? {} : { saved: storedCode, onSaved: () => { choose(storedCode); input?.focus() } })}
+        savedHidden={!showsSaved()}
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       >

@@ -1162,7 +1162,7 @@ test('an automatic field retries its retained lookup without fixing the value or
   await expect(field(page)).toHaveAttribute('placeholder', '26')
   fail = false
   const answer = page.waitForResponse((response) => response.url().endsWith('/api/lookups') && response.request().method() === 'POST' && response.ok())
-  await warning.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.locator('.dinkster-canvas-field-side').getByRole('button', { name: 'Try again', exact: true }).click()
   await answer
   await expect(warning).toHaveCount(0)
   await expect(field(page)).toBeVisible()

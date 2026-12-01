@@ -453,7 +453,22 @@ export function CanvasColorLine(props: { children: JSX.Element }) {
 }
 
 /** Keeps a color's swatch and code together wherever a translation places it. */
-function ColorMessage(props: { message: string; color: string }) {
+function ColorMessage(props: { message: string; color: string; reading?: boolean }) {
+  const strings = useProductStrings()
+  if (props.reading) return (
+    <span class="dinkster-canvas-color-reading">
+      <CanvasSideAlternatives alternatives={[
+        strings.fieldColorKeeps.split('{color}')[0],
+        strings.fieldColorStores.split('{color}')[0],
+      ]}>
+        {props.message.split('{color}')[0]}
+      </CanvasSideAlternatives>
+      <span class="dinkster-canvas-color-reading-value">
+        <CanvasColorCode color={props.color} />
+        {props.message.split('{color}')[1]}
+      </span>
+    </span>
+  )
   return <For each={props.message.split('{color}')}>
     {(part, index) => <>{index() > 0 ? <CanvasColorCode color={props.color} /> : null}{part}</>}
   </For>
@@ -527,7 +542,7 @@ export function CanvasColorKeys(props: { control?: CanvasColorControl; point: Ca
 /**
  * An open color field's reading, picker help and value controls, followed
  * by changing messages. A saved-color control arriving later follows the
- * controls that were present when the field opened.
+ * default control, with its space reserved even while hidden.
  */
 export function CanvasColorSide(props: {
   problem?: string
@@ -542,7 +557,7 @@ export function CanvasColorSide(props: {
   preview?: string
   /** The stored color, shown while the draft differs from it, as a link that puts it back in the field. */
   saved?: string
-  savedAtOpen?: boolean
+  savedHidden?: boolean
   onSaved?: () => void
   defaultColor?: string
   onDefault?: () => void
@@ -552,11 +567,10 @@ export function CanvasColorSide(props: {
   children?: JSX.Element
 }) {
   const strings = useProductStrings()
-  const savedAtOpen = props.savedAtOpen ?? props.saved !== undefined
   return (
     <CanvasSidePart
       result={<Show when={props.enter}>{(enter) => (
-        <ColorMessage message={enter().verb === 'keeps' ? strings.fieldColorKeeps : strings.fieldColorStores} color={enter().color} />
+        <ColorMessage reading message={enter().verb === 'keeps' ? strings.fieldColorKeeps : strings.fieldColorStores} color={enter().color} />
       )}</Show>}
       {...(props.problem === undefined ? {} : { problem: props.problem })}
       {...(props.problemId === undefined ? {} : { problemId: props.problemId })}
@@ -581,7 +595,7 @@ export function CanvasColorSide(props: {
           : [
               {
                 key: strings.fieldSaved,
-                late: !savedAtOpen,
+                hidden: props.savedHidden === true,
                 value: (
                   <span data-color-link="saved">
                     <CanvasSideLink onClick={() => props.onSaved?.()}>

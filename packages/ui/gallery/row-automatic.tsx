@@ -486,7 +486,7 @@ function AutomaticExampleView(props: {
       <CanvasSidePart
         result={props.example.open?.text ? `= ${props.example.open.text}` : "Enter keeps it automatic."}
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
-        facts={numberFieldFacts(target.row.spec).map((fact) => ({
+        facts={[...numberFieldFacts(target.row.spec).map((fact) => ({
           key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
@@ -501,14 +501,15 @@ function AutomaticExampleView(props: {
             ) : (
               fact.text
             ),
-        }))}
+        })), {
+          key: "",
+          hidden: automatic.kept !== "stale",
+          value: <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>,
+        }]}
         help={RATE_HELP}
         messages={<>
           <Show when={automatic.kept === "stale"}>
-            <CanvasSidePart problem={<>
-              {automatic.note}{" "}
-              <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>
-            </>} />
+            <CanvasSidePart problem={automatic.note} />
           </Show>
           <Show when={automatic.kept !== "stale" && automatic.note}>
             <p class="dinkster-canvas-side-note">{automatic.note}</p>

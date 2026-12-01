@@ -266,8 +266,6 @@ export interface CanvasSideFact {
   readonly alternatives?: readonly string[]
   /** Keep the fact's space while nothing is being inspected. */
   readonly hidden?: boolean
-  /** A control that appeared after opening follows the opening controls. */
-  readonly late?: boolean
   /** A lookup's answer belongs with the changing messages, not the controls. */
   readonly transient?: boolean
 }
@@ -748,13 +746,13 @@ export function CanvasSidePart(props: {
   /** The field's switchable looks, shown last. */
   representation?: CanvasSideRepresentationProps
 }) {
-  const group = (fact: CanvasSideFact) => fact.transient ? 'messages' : fact.late ? 'late' : 'opening'
-  const facts = (name: 'opening' | 'late' | 'messages') => (
+  const group = (fact: CanvasSideFact) => fact.transient ? 'messages' : 'opening'
+  const facts = (name: 'opening' | 'messages') => (
     <Show when={props.facts?.some((fact) => group(fact) === name)}>
       <dl class="dinkster-canvas-side-facts">
         <For each={props.facts?.filter((fact) => group(fact) === name)}>
           {(fact) => (
-            <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined}>
+            <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined} inert={fact.hidden === true}>
               <dt>{fact.key}</dt>
               <dd>
                 <Show when={fact.alternatives} fallback={fact.value}>
@@ -771,7 +769,7 @@ export function CanvasSidePart(props: {
     <>
       <div class="dinkster-canvas-side-controls">
         <Show when={props.result}>
-          <p class="dinkster-canvas-side-reading">{props.result}</p>
+          <div class="dinkster-canvas-side-reading">{props.result}</div>
         </Show>
         {props.children}
         {facts('opening')}
@@ -781,7 +779,6 @@ export function CanvasSidePart(props: {
         <Show when={props.representation}>
           {(representation) => <CanvasSideRepresentation {...representation()} />}
         </Show>
-        {facts('late')}
       </div>
       <div class="dinkster-canvas-side-messages">
         <Show when={props.problem}>
