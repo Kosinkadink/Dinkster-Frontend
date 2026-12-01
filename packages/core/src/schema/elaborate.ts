@@ -1484,10 +1484,16 @@ function elaboratePass(
     }
   }
 
-  const evaluate = (text: string, scope: Scope): ReturnType<Formula['evaluate']> => {
+  const evaluate = (text: string, scope: Scope, onRead?: (path: string) => void): ReturnType<Formula['evaluate']> => {
     const context = contextOf(scope)
     try {
-      return Formula.parse(text, context.scope).evaluate(context.values)
+      return Formula.parse(text, context.scope).evaluate(onRead === undefined ? context.values : {
+        ...context.values,
+        onRead: (name, fact) => {
+          const path = context.paths.get(name)
+          if (fact === undefined && path !== undefined) onRead(path)
+        },
+      })
     } catch (error) {
       if (error instanceof FormulaRefused) return { kind: 'failed', reason: error.message }
       throw error
@@ -2091,13 +2097,16 @@ function elaboratePass(
     const grows = row.grows
     let keys: string[]
     let storedCount: number
+    let estimatedCount = false
     let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
     }
     if (typeof grows === 'object' && 'count' in grows) {
-      const outcome = evaluate(grows.count, scope)
+      const outcome = evaluate(grows.count, scope, path => {
+        if (options.listCountValues?.[path] !== undefined) estimatedCount = true
+      })
       const value = outcome.kind === 'value' ? outcome.value : undefined
       mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
       let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
@@ -2272,7 +2281,7 @@ function elaboratePass(
         else keep(() => { member(position, key, false, true) }, true)
       }
       if (!census && !scope.ghost && !scope.dormant && later.size > 0) {
-        const message = t('canvas.hover.kept.outsideCount')
+        const message = t(estimatedCount ? 'listCount.retained.estimated' : 'listCount.retained.known')
         report('elab.group.retainedOutputs', message, undefined, 'warning', { construct: path, nodeMessage: message })
       }
     }

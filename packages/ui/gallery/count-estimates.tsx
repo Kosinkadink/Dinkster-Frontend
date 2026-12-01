@@ -115,8 +115,8 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
         }} /></Show>
       <Show when={hasOffer()}><CountEstimateBox x={placement().x}
         y={placement().y + (isProblem() ? problemHeight() + 8 : 0)} width={placement().width}
-        message={message()} {...(props.state === 'reading' ? {} : { action: props.state === 'unavailable' ? 'Try again' : `Use ${count()}` })}
-        disabled={props.state === 'limit'} onAction={() => {
+        message={message()} {...(props.state === 'reading' || props.state === 'limit' ? {} : { action: props.state === 'unavailable' ? 'Try again' : `Use ${count()}` })}
+        onAction={() => {
           if (props.state === 'unavailable') return
           const current = offer()
           const invocation = current && useListCountEstimate('root', [], current)
@@ -132,7 +132,7 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
         : props.state === 'drop' ? shrinkLines().length > 0
           ? '1 estimated, 3 stored: the wired third output stays dimmed and gives nothing. Clear unused slots removes it and its wire.'
           : 'Unused output and wire cleared; 3 stays stored. This gallery does not run the downstream node.'
-        : props.state === 'limit' ? 'Above declared limit: Use is disabled.'
+        : props.state === 'limit' ? 'Above declared limit: the count is shown without an action.'
         : props.state === 'problem' ? 'Problem first, neutral offer 8px below.'
         : '3 stored, 85 estimated. Press Use 85 to add outputs.'}</figcaption>
   </figure>

@@ -882,6 +882,7 @@ function compileImpl(
       state,
       connectivity,
       { graphId: ctx.defId, nodeId: node.id, runtimeId },
+      countValuesFor(ctx.defId, ctx.path).get(node.id),
     )
     occElabCache.set(runtimeId, elab)
     return elab
@@ -912,6 +913,7 @@ function compileImpl(
     state: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
     connectivity: Connectivity,
     owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string },
+    listCountValues?: Readonly<Record<string, number>>,
   ): NodeElab {
     // promoteGhosts: false - promotion is a view affordance for the one
     // frame before normalization persists a just-connected ghost. A compile
@@ -921,6 +923,7 @@ function compileImpl(
     // shifts output wire indexes.
     const e = elaborateInterface(schema, state, connectivity, {
       promoteGhosts: false, nodeId,
+      ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
     })

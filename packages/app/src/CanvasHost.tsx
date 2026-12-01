@@ -9155,9 +9155,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? message(offer.sources.includes('asset') ? 'listCount.estimate.asset' : 'listCount.estimate.run', { count: offer.count })
             : message('listCount.estimate.limit', { count: offer.count, limit: offer.limit })
             : message(offer.state === 'reading' ? 'listCount.estimate.reading' : 'listCount.estimate.unavailable')}
-          {...('count' in offer ? { action: message('listCount.estimate.use', { count: offer.count }) }
+          {...('count' in offer ? offer.limit === undefined ? { action: message('listCount.estimate.use', { count: offer.count }) } : {}
             : offer.state === 'unavailable' ? { action: message('common.tryAgain') } : {})}
-          disabled={'count' in offer && offer.limit !== undefined}
           ref={(element) => {
             const observer = new ResizeObserver(() => setCountOfferHeights(previous => new Map(previous).set(offer, element.getBoundingClientRect().height)))
             observer.observe(element)

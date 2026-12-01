@@ -1799,6 +1799,25 @@ describe('rows kept for a wire on their output', () => {
     elabInputsOf(elaborateInterface(schema, node as never, connectivity))
       .map((input) => [input.spec.id, input.kept, input.apiName !== undefined] as const)
 
+  it('names the known or estimated count in node warnings without changing retained-row hover text', () => {
+    const counted = (id: string, count: string): GroupSpec => ({
+      kind: 'group', id, value: output('item'),
+      keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+      grows: { count }, minMembers: 0, maxMembers: 8,
+    })
+    const schema = schemaOf([intInput('count'), intInput('other'), counted('items', 'count'), counted('others', 'other')])
+    const result = elaborateInterface(schema, { values: { count: 3, other: 1 } }, taps('items.2', 'others.2'), {
+      listCountValues: { count: 1 },
+    })
+    expect(result.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      .map(diagnostic => diagnostic.data?.['nodeMessage'])).toEqual([
+      'Some outputs are outside the estimated list count. Their wires give nothing.',
+      'Some outputs are outside the list count. Their wires give nothing.',
+    ])
+    expect(elabOutputsOf(result).filter(item => item.kept !== undefined).map(item => item.kept))
+      .toEqual(['Outside the current count. Its wire gives nothing.', 'Outside the current count. Its wire gives nothing.'])
+  })
+
   it('keeps a wired row of an option not chosen after the chosen rows, and only that row', () => {
     const schema = schemaOf([{
       kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [],

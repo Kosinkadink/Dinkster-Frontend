@@ -9,7 +9,6 @@ export function CountEstimateBox(props: {
   readonly width: number
   readonly message: string
   readonly action?: string
-  readonly disabled?: boolean
   readonly onAction?: () => void
   readonly ref?: (element: HTMLDivElement) => void
 }) {
@@ -26,7 +25,7 @@ export function CountEstimateBox(props: {
       <div class="button-box-lines">
         <span>{props.message}</span>
         <Show when={props.action}>{(label) => <span class="count-estimate-action">
-          <ProductButton disabled={props.disabled} onClick={() => props.onAction?.()}>{label()}</ProductButton>
+          <ProductButton onClick={() => props.onAction?.()}>{label()}</ProductButton>
         </span>}</Show>
       </div>
     </div>
