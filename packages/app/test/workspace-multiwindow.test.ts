@@ -413,6 +413,21 @@ describe('AppState multi-window workspace', () => {
     expect(first.tabs.get().filter((tab) => tab.title === 'Contested title')).toHaveLength(1)
     expect(second.tabs.get().map((tab) => tab.title)).toEqual(first.tabs.get().map((tab) => tab.title))
 
+    const firstBoard = await first.boards.create(first.backends.get()[0]!.baseUrl)
+    const secondBoard = await second.boards.create(second.backends.get()[0]!.baseUrl)
+    expect([firstBoard.title, secondBoard.title]).toEqual(['Untitled board', 'Untitled board 2'])
+    await expect(second.boards.rename(secondBoard.id, firstBoard.title)).rejects.toThrow('A board with this name already exists.')
+    const boardRenames = await Promise.allSettled([
+      first.boards.rename(firstBoard.id, 'Board title'), second.boards.rename(secondBoard.id, 'Board title'),
+    ])
+    expect(boardRenames.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const moreBoards = await Promise.all([
+      first.boards.create(first.backends.get()[0]!.baseUrl), second.boards.create(second.backends.get()[0]!.baseUrl),
+    ])
+    expect(moreBoards.map((entry) => entry.title)).toEqual(['Untitled board', 'Untitled board 3'])
+    first.boards.close(moreBoards[0]!.id)
+    expect((await second.boards.create(second.backends.get()[0]!.baseUrl)).title).toBe('Untitled board')
+
     const created = await first.createWorkflow()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(second.tabs.get().map((tab) => tab.id)).toContain(created.id)

@@ -4023,6 +4023,7 @@ export class AppState {
       this.unsubscribeWorkspaceDisconnect = opened.connection.onDisconnect((error) => {
         if (this.workspaceTabConnection === opened.connection) void this.reconnectWorkspaceAuthority(error)
       })
+      await this.boards.connectNameAuthority(opened.connection)
       this.syncWorkspaceTabs()
       for (const operation of loadWorkspaceOperations()) {
         if ((opened.snapshot.operationWatermarks[operation.actorId] ?? -1) < operation.sequence) {
@@ -4266,6 +4267,7 @@ export class AppState {
   private disableWorkspaceAuthority(keepLocalTabs: boolean): void {
     if (!this.workspaceAuthorityEnabled) return
     this.workspaceAuthorityEnabled = false
+    void this.boards.connectNameAuthority(undefined)
     this.workspaceAuthorityGeneration += 1
     this.unsubscribeWorkspaceTabs?.()
     this.unsubscribeWorkspaceTabs = undefined

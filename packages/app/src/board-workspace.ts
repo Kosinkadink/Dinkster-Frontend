@@ -11,6 +11,7 @@ import { buildParamRows, parameterValueCommand, parameterValueEditable, type Par
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
 import { DUPLICATE_BOARD_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import type { SharedWorkerTabConnection } from './workspace-worker-connection.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
@@ -191,6 +192,8 @@ export class BoardWorkspace {
   private readonly saving = new Map<BoardEntry, Promise<void>>()
   private readonly opening = new Map<string, object>()
   private readonly titles = new Map<string, string>()
+  private nameAuthority: SharedWorkerTabConnection | undefined
+  private registeredNames = new Map<string, string>()
   private epoch = 0
   private disposed = false
 
@@ -228,7 +231,25 @@ export class BoardWorkspace {
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
       }
       this.changed.update((value) => value + 1)
+      void this.syncNames().catch((error: unknown) => {
+        this.options.onConflict(entries[0]?.id ?? '', error instanceof Error ? error.message : String(error))
+      })
     })
+  }
+
+  async connectNameAuthority(connection: SharedWorkerTabConnection | undefined): Promise<void> {
+    this.nameAuthority = connection
+    this.registeredNames.clear()
+    await this.syncNames()
+  }
+
+  private syncNames(): Promise<string | undefined> {
+    const current = new Map(this.entries.get().map((entry) => [entry.id, entry.title]))
+    const entries = [...current].filter(([id, title]) => this.registeredNames.get(id) !== title)
+      .map(([id, title]) => ({ id, title }))
+    const removals = [...this.registeredNames.keys()].filter((id) => !current.has(id))
+    this.registeredNames = current
+    return this.nameAuthority?.boardNames({ entries, removals }) ?? Promise.resolve(undefined)
   }
 
   isDirty(id: string): boolean {
@@ -314,9 +335,19 @@ export class BoardWorkspace {
     if (!connection) throw new Error('This Board\'s backend is unavailable')
     const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
     if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board backend changed')
-    const title = lowestFreeName('Untitled board', [...records.map((record) => record.name),
-      ...this.entries.get().map((entry) => entry.title)])
-    return this.open(emptyBoard(), title, baseUrl)
+    const document = emptyBoard()
+    const unavailable = [...records.map((record) => record.name), ...this.entries.get().map((entry) => entry.title)]
+    const authority = this.nameAuthority
+    const title = authority ? await authority.boardNames({ entries: [], removals: [],
+      claim: { id: document.lineage, title: 'Untitled board', allocate: true, unavailable } })
+      : lowestFreeName('Untitled board', unavailable)
+    try {
+      if (this.options.mediaConnection(baseUrl) !== connection || this.nameAuthority !== authority) throw new Error('Board backend changed')
+      return this.open(document, title, baseUrl)
+    } catch (error) {
+      await authority?.boardNames({ entries: [], removals: [document.lineage] })
+      throw error
+    }
   }
 
   private async assertNameAvailable(entry: BoardEntry, title: string): Promise<void> {
@@ -328,6 +359,15 @@ export class BoardWorkspace {
       !(link?.connection === connection && link.record.id === record.id)) ||
       this.entries.get().some((other) => other !== entry && other.title === title))
       throw new Error(DUPLICATE_BOARD_NAME)
+    if (!this.entries.get().includes(entry)) throw new Error('Board changed while checking its name')
+    const authority = this.nameAuthority
+    await authority?.boardNames({ entries: [], removals: [],
+      claim: { id: entry.id, title, unavailable: records.filter((record) =>
+        !(link?.connection === connection && link.record.id === record.id)).map((record) => record.name) } })
+    if (!this.entries.get().includes(entry)) {
+      await authority?.boardNames({ entries: [], removals: [entry.id] })
+      throw new Error('Board changed while checking its name')
+    }
   }
 
   open(document: BoardDocument, title: string | undefined, baseUrl: string): BoardEntry {
@@ -361,15 +401,21 @@ export class BoardWorkspace {
     if (!this.canRename(id)) throw new Error('This Board cannot be renamed')
     if (!isValidCollabTitle(title)) throw new Error('Board names must be non-blank and at most 200 characters')
     if (title === entry.title) return
-    await this.assertNameAvailable(entry, title)
-    if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
-    if (this.entries.get().some((other) => other !== entry && other.title === title))
-      throw new Error(DUPLICATE_BOARD_NAME)
-    if (entry.shared) {
-      await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
-    } else {
-      this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
-      this.entries.update((entries) => [...entries])
+    try {
+      await this.assertNameAvailable(entry, title)
+      if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
+      if (this.entries.get().some((other) => other !== entry && other.title === title))
+        throw new Error(DUPLICATE_BOARD_NAME)
+      if (entry.shared) {
+        await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
+      } else {
+        this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
+        this.entries.update((entries) => [...entries])
+      }
+    } catch (error) {
+      const current = this.entries.get().find((candidate) => candidate.id === id)
+      await this.nameAuthority?.boardNames({ entries: current ? [{ id, title: current.title }] : [], removals: current ? [] : [id] })
+      throw error
     }
   }
 
