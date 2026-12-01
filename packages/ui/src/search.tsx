@@ -710,6 +710,10 @@ export function ProductSearch(props: {
           ref={(element) => {
             floating = element
             floatingObserver?.observe(element)
+            onCleanup(() => {
+              floatingObserver?.unobserve(element)
+              if (floating === element) floating = undefined
+            })
             queueMicrotask(placeFloating)
           }}
           class="dinkster-search-preview"
