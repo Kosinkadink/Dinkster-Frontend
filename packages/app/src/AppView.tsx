@@ -82,10 +82,10 @@ import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
+import { ExposedWidgetEditorField, exposedModalEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
-import { WidgetEditor, type WidgetEditorState } from './WidgetEditor.js'
 import { liveExactnessFor } from './companion-display.js'
 import { retainProvenExecution } from './scene-overlays.js'
 import {
@@ -334,10 +334,6 @@ function isListParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
   return row.spec?.widgetType === 'LIST'
 }
 
-function isVideoParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'VIDEO_EDIT'
-}
-
 export function ExposedParameterRow(props: {
   readonly head: JSX.Element
   readonly children: JSX.Element
@@ -362,7 +358,7 @@ export function ExposedParameterInput(props: {
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
   readonly multiCombo?: JSX.Element
-  readonly video?: JSX.Element
+  readonly editor?: JSX.Element
   readonly asset?: JSX.Element
 }) {
   const message = useAppMessage()
@@ -412,7 +408,7 @@ export function ExposedParameterInput(props: {
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
-    <Match when={isVideoParameter(props.row)}>{props.video}</Match>
+    <Match when={exposedModalEditor(spec().widgetType)}>{props.editor}</Match>
     <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
 }
@@ -1374,32 +1370,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     />
   }
 
-  const [videoEditor, setVideoEditor] = createSolidSignal<WidgetEditorState>()
-  const videoEditorOwner = createMemo(
-    () => {
-      const tab = activeTab()
-      return tab === undefined ? undefined : { id: tab.id, store: tab.store }
-    },
-    undefined,
-    { equals: (a, b) => a?.id === b?.id && a?.store === b?.store },
-  )
-  createEffect(() => {
-    docTick()
-    backendsTick()
-    videoEditorOwner()
-    setVideoEditor(undefined)
-  })
-  const openVideoEditor = (row: Extract<ParamRow, { kind: 'live' }>): void => {
-    const tab = activeTab()
-    if (!tab || !editable(row)) return
-    setVideoEditor({
-      tab, graphId: row.entry.graphId, label: row.label,
-      target: { kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey, ...(row.item.parts !== undefined ? { parts: row.item.parts } : {}) },
-      spec: row.spec!, initial: row.value, multiline: false,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-    })
-  }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'ASSET'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'PAINTER', 'BOUNDING_BOX', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
     parameterValueEditable(row) &&
@@ -1863,10 +1834,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const row = () => controlProps.flow.row
     const liveRow = (): Extract<ParamRow, { kind: 'live' }> => row() as Extract<ParamRow, { kind: 'live' }>
     const comboControl = (): boolean => isComboParameter(liveRow())
-    const videoControl = (): boolean => isVideoParameter(liveRow())
+    const editorControl = (): boolean => exposedModalEditor(liveRow().spec?.widgetType)
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
-    const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !videoControl()
+    const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
       return value === undefined ? message('appView.value.unset')
@@ -1906,6 +1877,22 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         const owner = commitOwner
         return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
       }} onCommit={(value, current) => commit(liveRow(), value, current)} />
+    const EditorControl = () => <ExposedWidgetEditorField app={props.app} row={liveRow()} labelId={accessibleLabelId}
+      open={() => {
+        const tab = activeTab()!
+        const store = tab.store
+        const document = store.doc
+        const schemas = registry()
+        const backend = props.app.backendForTab(tab)
+        const authority = backend.scopedClient.remoteChoiceAuthority()
+        const owner = commitOwner
+        return { tab, current: () => {
+          docTick()
+          return live && activeTab() === tab && tab.store === store && store.doc === document && registry() === schemas &&
+            props.app.backendForTab(tab) === backend && backend.scopedClient.remoteChoiceAuthority() === authority &&
+            owner === commitOwner && editable(liveRow())
+        } }
+      }} />
     const InlineControl = () => {
       return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
         onCommit={(value, current) => commit(liveRow(), value, current)}
@@ -1920,8 +1907,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
           }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
         asset={<AssetControl />}
-        video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
-          onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
+        editor={<EditorControl />} />
     }
     return (
       <ExposedParameterRow
@@ -2035,10 +2021,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           <>
             <Show when={!productControl()}>
-              <Show when={videoControl() && editable(liveRow())} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
-                <ProductButton class="app-view-widget-action" type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })} onClick={() => openVideoEditor(liveRow())}>
-                  <AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />
-                </ProductButton>
+              <Show when={editorControl() && editable(liveRow())} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
+                <EditorControl />
               </Show>
             </Show>
             <Show
@@ -2051,7 +2035,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 </p></>
               }
             >
-              <Show when={!booleanControl() && !videoControl()}><InlineControl /></Show>
+              <Show when={!booleanControl() && !editorControl()}><InlineControl /></Show>
             </Show>
             <Show when={optionProblem()}>
               {(problem) => <ProductFieldMessage id={optionProblemId} tone="warning" testId="app-view-option-problem">{problem().message}</ProductFieldMessage>}
@@ -2768,7 +2752,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </Show>
         </div>
       </Show>
-      <Show when={videoEditor()} keyed>{(ed) => <WidgetEditor app={props.app} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => setVideoEditor(undefined)} />}</Show>
     </div>
   )
 }

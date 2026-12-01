@@ -11,7 +11,7 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('keeps declared editor companion overrides private and ignores protected or unrelated inputs', async () => {
+it('commits an exposed editor and its writable companions atomically without changing the saved source', async () => {
   const boolean = (id: string, readOnly = false) => ({ kind: 'input' as const, id, optional: false, readOnly,
     type: { kind: 'concrete' as const, name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: {}, default: false } })
   const schema: NodeSchema = { type: 'EditorCard', displayName: 'Editor', category: 'test', source: 'v3', isOutputNode: false,
@@ -24,6 +24,11 @@ it('keeps declared editor companion overrides private and ignores protected or u
     body: [{ kind: 'output', id: 'flag', type: { kind: 'concrete', name: 'BOOLEAN' } }],
   }
   const app = createWorkflowApp([schema, producer])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
+  vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
   const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'editor-source', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Editor', nodes: {
@@ -53,6 +58,44 @@ it('keeps declared editor companion overrides private and ignores protected or u
     expect(snapshot.graphs['g0']!.nodes['n0']!.values['strict']).toBe(true)
     expect(JSON.stringify(saved.store.doc)).toBe(before)
     expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+    vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'source', scope: 'local', name: 'Editor',
+      digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+    const root = document.createElement('div')
+    document.body.append(root)
+    let dispose = render(() => {
+      const doc = useSignal(board.session.document)
+      return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onRemove={() => undefined} />
+    }, root)
+    const edit = async () => {
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('[data-testid="exposed-widget-editor"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="video-edit-editor"]')).not.toBeNull())
+      const start = document.querySelector<HTMLInputElement>('[data-testid="video-trim-start-seconds"]')!
+      start.value = '1.75'
+      start.dispatchEvent(new Event('input', { bubbles: true }))
+      start.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      document.querySelector<HTMLButtonElement>('[data-testid="video-trim-strict"]')!.click()
+      document.querySelector<HTMLButtonElement>('[data-testid="video-edit-apply"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="video-edit-editor"]')).toBeNull())
+    }
+    try {
+      await edit()
+      const values = (board.session.doc.items[card.id] as BoardCardItem).values
+      expect(values[exposedKey(input('clip'))]).toEqual({ trim: { start_time: 1.75 } })
+      expect(values[exposedKey(input('strict'))]).toBe(true)
+      expect(JSON.stringify(saved.store.doc)).toBe(before)
+      expect(applyCardInputs(saved.store.doc, values, app.registryForTab(saved)!.resolve)
+        .graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true, locked: false, wired: false, unrelated: false })
+      board.session.undo()
+      expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+      dispose()
+      dispose = render(() => <AppView app={app} />, root)
+      await edit()
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true })
+      saved.store.undo()
+      expect(JSON.stringify(saved.store.doc)).toBe(before)
+    } finally { dispose() }
   } finally { app.dispose() }
 })
 
@@ -197,8 +240,8 @@ it('edits ordered duplicate choices on cards and App View without changing the s
 it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
   const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
   const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
-    body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PAINTER' },
-      widget: { widgetType: 'PAINTER', options: {} } })),
+    body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PACK_CONTROL' },
+      widget: { widgetType: 'PACK_CONTROL', options: {} } })),
   }
   const app = createWorkflowApp([schema])
   const backend = app.backends.get()[0]!

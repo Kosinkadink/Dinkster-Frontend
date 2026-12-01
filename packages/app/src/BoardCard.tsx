@@ -1,4 +1,4 @@
-import { documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
+import { diag, documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type CommandOutcome, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductButton } from '@dinkster/ui'
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
@@ -7,10 +7,11 @@ import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
+import { ExposedWidgetEditorField, exposedModalEditor, type ExposedWidgetEditorSession } from './ExposedWidgetEditorField.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
 import { buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
-import { applyCardInputs, type BoardEntry } from './board-workspace.js'
+import { applyCardInputs, cardEditorWrites, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
@@ -27,6 +28,7 @@ function BoardCardInput(props: {
   readonly backend: Backend
   readonly app: AppState
   readonly commit: (row: LiveRow, value: Json) => boolean
+  readonly openEditor: (row: LiveRow) => ExposedWidgetEditorSession
   readonly onMode: (row: LiveRow, mode: ControllerMode) => boolean
 }) {
   const labelId = `board-input-${createUniqueId()}`
@@ -110,6 +112,7 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
+    editor={<ExposedWidgetEditorField app={props.app} row={props.row} labelId={labelId} open={() => props.openEditor(props.row)} />}
     multiCombo={<ExposedMultiChoiceField app={props.app} row={props.row} backend={props.backend} labelId={labelId}
       captureCurrent={() => {
         const backend = props.backend
@@ -261,8 +264,47 @@ export function BoardCard(props: {
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const supported = (row: LiveRow) => row.spec !== undefined &&
-    ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType)
+    (exposedModalEditor(row.spec.widgetType) || ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType))
   const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
+  const openEditor = (row: LiveRow): ExposedWidgetEditorSession => {
+    const owner = backend()!
+    const schemas = registry()!
+    const document = source()!
+    const cardId = props.card.id
+    const cardSource = JSON.stringify(props.card.source)
+    const values = props.card.values
+    const controllers = props.card.controllers
+    const authority = owner.scopedClient.remoteChoiceAuthority()
+    const snapshot = applyCardInputs(document, values, schemas.resolve, props.card.controllers)
+    const tab = props.app.createBoardCardEditorTab(props.entry, cardId, snapshot)
+    const current = () => live && source() === document && registry() === schemas && backend() === owner &&
+      props.app.backends.get().includes(owner) && props.app.boards.entries.get().includes(props.entry) &&
+      board().items[cardId] === props.card && props.card.id === cardId && props.card.controllers === controllers &&
+      owner.scopedClient.remoteChoiceAuthority() === authority && JSON.stringify(props.card.source) === cardSource &&
+      props.card.values === values && editable(row)
+    return { tab, current, dispatchEdit: (invocation): CommandOutcome => {
+      const refused = (): CommandOutcome => ({ ok: false, diagnostics: [diag('error', 'command', 'board.editor.changed', 'This card field changed. Reopen its editor.')] })
+      if (!current()) return refused()
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (!prepared) return refused()
+      if (!prepared.ok) return prepared
+      const allowed = cardEditorWrites(row, snapshot, schemas.resolve)
+      const next = { ...values }
+      for (const patch of prepared.forward) {
+        const path = patch.path
+        const input = path.length === 6 && path[0] === 'graphs' && path[1] === row.entry.graphId &&
+          path[2] === 'nodes' && path[3] === row.entry.nodeId && path[4] === 'values' && typeof path[5] === 'string'
+          ? allowed.get(path[5]) : undefined
+        if (!input || patch.op === 'remove') return refused()
+        next[exposedKey(input)] = prepared.document.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.values[path[5] as string]!
+      }
+      if (!jsonSameValue(values, next)) {
+        const result = props.entry.session.dispatch({ command: 'board.card.inputs', params: { id: cardId, values: next } })
+        if (!result.ok) return { ok: false, diagnostics: result.diagnostics }
+      }
+      return prepared.commit()
+    } }
+  }
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||
@@ -318,7 +360,7 @@ export function BoardCard(props: {
               : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
         </ExposedParameterRow>}>
-          <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} onMode={chooseMode} />
+          <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
         </Show>
       </Show>
     }}</For>
