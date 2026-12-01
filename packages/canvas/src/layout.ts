@@ -545,6 +545,10 @@ export interface LayoutLine {
 
 export interface PinLayout extends DynamicAnnotations {
   readonly portId: string
+  /** Inside-frame control, not a port on the subgraph's outside interface. */
+  readonly repeatControl?: 'round'
+  /** Node-local horizontal position for an inside-frame pin. */
+  readonly x?: number
   readonly repeatChoice?: {
     readonly value: string
     readonly choices: readonly { readonly value: string; readonly label: string }[]

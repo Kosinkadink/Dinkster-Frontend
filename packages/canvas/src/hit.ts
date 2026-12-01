@@ -941,7 +941,7 @@ export function hitTestPin(
     for (const pin of node.layout.pins) {
       if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true || pin.kept !== undefined) continue
       if (pinRevealed && !pinRevealed(node, pin)) continue
-      const px = pin.direction === 'in' ? node.x : node.x + node.layout.width
+      const px = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
       const py = node.y + pin.y
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist && (best === undefined || d < bestDist)) {
@@ -992,5 +992,5 @@ export function pinPosition(
 ): { x: number; y: number } | undefined {
   const pin = node.layout.pins.find((p) => p.portId === portId && p.direction === direction && (p.widgetTap === true) === widgetTap)
   if (!pin) return undefined
-  return { x: direction === 'in' ? node.x : node.x + node.layout.width, y: node.y + pin.y }
+  return { x: node.x + (pin.x ?? (direction === 'in' ? 0 : node.layout.width)), y: node.y + pin.y }
 }

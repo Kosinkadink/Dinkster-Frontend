@@ -3210,13 +3210,14 @@ export class CanvasRenderer {
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
       ctx.textBaseline = 'middle'
       for (const pin of node.layout.pins) {
-        const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
+        const x = node.x + o.dx + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
         const y = node.y + o.dy + pin.y
         const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && !this.overlay.selection?.has(node.id) && this.overlay.hoveredNode !== node.id) continue
-        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale, count ? !connected : true, pin.direction)
+        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
+          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
         else {
           ctx.beginPath()
           ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
@@ -3228,8 +3229,9 @@ export class CanvasRenderer {
         }
         if (!contentDetail || pin.label === undefined || count) continue
         ctx.fillStyle = t.colors.label
-        ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
-        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX),
+        const left = pin.repeatControl === 'round' || pin.direction === 'in'
+        ctx.textAlign = left ? 'left' : 'right'
+        ctx.fillText(pin.label, x + (left ? t.padX : -t.padX),
           y - t.fontSize - (node.regionKind === 'repeat' ? t.rowGeometry.fieldInsetY * 2 : 0))
       }
       if (contentDetail) {

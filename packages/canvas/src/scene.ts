@@ -2493,6 +2493,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
+    if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
+      portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'round',
+      direction: 'out', repeatControl: 'round', x: input.tokens.padX,
+      y: node.layout.headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'INT' },
+    }]
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
       if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
       const width = choiceWidth(pin)
@@ -2530,10 +2536,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     })))
     for (const link of body.links) {
       const { from, to } = link
-      const fromPin = from.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === from.item) : undefined
+      const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === from.item &&
+        (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
       const toPin = to.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === to.item) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
-        x1: fromPin ? frame.x : link.x1 + offsetX,
+        x1: fromPin ? frame.x + (fromPin.x ?? 0) : link.x1 + offsetX,
         y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
         x2: toPin ? frame.x + width : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
@@ -2552,7 +2559,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const outPin = fromEnd.kind === 'port' && from?.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === fromEnd.port)
     const inPin = toEnd.kind === 'port' && to?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === toEnd.port)
     return { ...link,
-      ...(outPin && from ? { x1: from.x + from.layout.width, y1: from.y + outPin.y } : {}),
+      ...(outPin && from ? { x1: from.x + (outPin.x ?? from.layout.width), y1: from.y + outPin.y } : {}),
       ...(inPin && to ? { x2: to.x, y2: to.y + inPin.y } : {}),
     }
   }) }

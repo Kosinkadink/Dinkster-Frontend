@@ -44,6 +44,8 @@
  */
 
 import {
+  asGraphDefId,
+  asNodeId,
   admittedInputType,
   canonicalTypeIdOf,
   cardinalityOf,
@@ -2347,6 +2349,8 @@ export class InteractionController {
     }
     // From an output: seek inputs (or reroutes to drive, or the Outputs
     // boundary panel to expose the value).
+    const targets = this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false,
+      hit.pin.repeatControl === 'round' ? hit.node.id : undefined)
     return {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'out' },
@@ -2356,12 +2360,7 @@ export class InteractionController {
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       fromPort: pinEndpoint(hit.node.id, hit.pin),
       ...(fixedMaterialize !== undefined ? { fixedMaterialize } : {}),
-      dropTargets: this.withBoundaryTargets(
-        scene,
-        this.compatibleTargets(scene, hit.type, 'in', hit.node.id),
-        hit.type,
-        'in',
-      ),
+      dropTargets: hit.pin.repeatControl === 'round' ? targets : this.withBoundaryTargets(scene, targets, hit.type, 'in'),
       moved: false,
     }
   }
@@ -2604,7 +2603,9 @@ export class InteractionController {
         ? [{ node: link.to.node, port: link.to.port }]
         : [],
     )
-    const targets = this.compatibleTargets(scene, type, 'out', sourceNode)
+    const first = fanOut[0]?.from
+    const round = first?.kind === 'port' ? this.roundFrame(scene, { node: first.node, port: first.port }) : undefined
+    const targets = this.compatibleTargets(scene, type, 'out', sourceNode, undefined, false, round?.id)
     for (const key of [...targets]) {
       if (sinkNodes.has(key.slice(0, key.indexOf(':')))) targets.delete(key)
     }
@@ -2745,7 +2746,8 @@ export class InteractionController {
     }
     // 'boundary' ends never reach here: boundary noodles are excluded from
     // link hit-testing, so a rewire gesture cannot grab one.
-    const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute)
+    const round = this.roundFrame(scene, from.kind === 'port' ? { node: from.node, port: from.port } : {})
+    const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute, false, round?.id)
     if (fanOut) {
       // Fresh drag FROM the driver: the grabbed link stays; a drop creates
       // a NEW link via the same completion path as an output-pin drag.
@@ -2765,7 +2767,7 @@ export class InteractionController {
         anchorType,
         ...(canonicalTypeIdOf(anchorType) !== undefined ? { anchorTypeName: canonicalTypeIdOf(anchorType)! } : {}),
         ...source,
-        dropTargets: from.kind === 'port' || from.kind === 'widgetTap'
+        dropTargets: round === undefined && (from.kind === 'port' || from.kind === 'widgetTap')
           ? this.withBoundaryTargets(scene, targets, anchorType, 'in')
           : targets,
         moved: false,
@@ -2826,12 +2828,16 @@ export class InteractionController {
     excludeNode: string,
     excludeReroute?: string,
     acceptsList = false,
+    insideFrame?: string,
   ): Set<string> {
     const keys = new Set<string>()
+    const origin = scene.nodes.find((node) => node.id === excludeNode)
     for (const node of scene.nodes) {
       if (node.id === excludeNode) continue
+      if (insideFrame !== undefined && node.source?.frameId !== insideFrame) continue
       for (const pin of node.layout.pins) {
         if (pin.direction !== direction) continue
+        if (pin.repeatControl === 'round' && origin?.source?.frameId !== node.id) continue
         const ok = direction === 'in' ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList) : linkTypesCompatible(scene, pin.type, type, acceptsList)
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, direction, pin.widgetTap === true))
       }
@@ -2846,6 +2852,7 @@ export class InteractionController {
       }
     }
     for (const r of scene.reroutes) {
+      if (insideFrame !== undefined) continue
       if (r.id === excludeReroute) continue
       const rType: TypeExpr = r.typeName ? { kind: 'concrete', name: r.typeName } : { kind: 'wildcard' }
       const ok = direction === 'in' ? linkTypesCompatible(scene, type, rType) : linkTypesCompatible(scene, rType, type, acceptsList)
@@ -4234,6 +4241,20 @@ export class InteractionController {
     // link.rewireSource transaction. A committed empty-canvas drop disconnects
     // the whole fan-out in one batch; cancellation still snaps it back.
     if (g.moveSource !== undefined) {
+      const first = scene.links.find((link) => link.id === g.moveSource!.linkIds[0])
+      const round = first?.from.kind === 'port'
+        ? this.roundFrame(scene, { node: first.from.node, port: first.from.port }) : undefined
+      if (round?.frame !== undefined && g.moveSource.effectiveLinks !== undefined) {
+        const source = dropEnd && typeof dropEnd.node === 'string'
+          ? scene.nodes.find((node) => node.id === dropEnd.node)?.source : undefined
+        if (source?.frameId === round.id && dropEnd !== undefined) this.host.dispatchOccurrenceMutation?.({
+          kind: 'rewireSource', bodyGraph: asGraphDefId(round.frame.graphId), links: g.moveSource.effectiveLinks,
+          owner: { instancePath: round.frame.instancePath.slice(0, -1).map(asNodeId),
+            node: asNodeId(round.frame.instancePath.at(-1)!) },
+          from: this.occurrenceEndpoint({ ...dropEnd, node: source.nodeId }),
+        })
+        return
+      }
       if (dropEnd) {
         if (scene.occurrence !== undefined && g.moveSource.effectiveLinks !== undefined) {
           this.host.dispatchOccurrenceMutation?.({
@@ -4543,6 +4564,22 @@ export class InteractionController {
 
     if (g.rewireLinkId !== undefined) {
       const oldLink = scene.links.find((link) => link.id === g.rewireLinkId)
+      const round = oldLink?.from.kind === 'port'
+        ? this.roundFrame(scene, { node: oldLink.from.node, port: oldLink.from.port }) : undefined
+      if (round?.frame !== undefined && oldLink?.effectiveIdentity !== undefined) {
+        const source = dropEnd && typeof dropEnd.node === 'string'
+          ? scene.nodes.find((node) => node.id === dropEnd.node)?.source : undefined
+        const owner = { instancePath: round.frame.instancePath.slice(0, -1).map(asNodeId),
+          node: asNodeId(round.frame.instancePath.at(-1)!) }
+        if (source?.frameId === round.id && dropEnd !== undefined) this.host.dispatchOccurrenceMutation?.({
+          kind: 'rewire', owner, bodyGraph: asGraphDefId(round.frame.graphId), link: oldLink.effectiveIdentity,
+          to: this.occurrenceEndpoint({ ...dropEnd, node: source.nodeId }),
+        })
+        else if (g.moved && dropEnd === undefined) this.host.dispatchOccurrenceMutation?.({
+          kind: 'disconnect', owner, bodyGraph: asGraphDefId(round.frame.graphId), link: oldLink.effectiveIdentity,
+        })
+        return
+      }
       const freedNodes = oldLink !== undefined && oldLink.to.kind === 'port'
         ? [oldLink.to.node]
         : []
@@ -4665,6 +4702,19 @@ export class InteractionController {
     const from = g.seeking === 'in' ? fixedFrom : dropEnd
     const to = g.seeking === 'in' ? dropEnd : fixedInto
     if (!from || !to) return
+    const round = this.roundFrame(scene, from)
+    if (round?.frame !== undefined) {
+      const source = 'node' in to ? scene.nodes.find((node) => node.id === to.node)?.source : undefined
+      if (source?.frameId !== round.id) return
+      this.host.dispatchOccurrenceMutation?.({
+        kind: 'connect', bodyGraph: asGraphDefId(round.frame.graphId),
+        owner: { instancePath: round.frame.instancePath.slice(0, -1).map(asNodeId),
+          node: asNodeId(round.frame.instancePath.at(-1)!) },
+        from: this.occurrenceEndpoint({ node: '$region', port: 'index' }),
+        to: this.occurrenceEndpoint({ ...to, node: source.nodeId }),
+      })
+      return
+    }
     const occurrence = scene.occurrence
     if (occurrence !== undefined) {
       const occurrenceFrom = this.occurrenceEndpoint(from)
@@ -4693,6 +4743,11 @@ export class InteractionController {
 
   private occurrenceEndpoint(endpoint: JsonObject): OccurrenceLinkEndpoint {
     return { kind: 'body', endpoint: endpoint as unknown as LinkEndpoint }
+  }
+
+  private roundFrame(scene: Scene, endpoint: JsonObject): SceneNode | undefined {
+    return scene.nodes.find((node) => node.id === endpoint.node && node.frame !== undefined &&
+      node.layout.pins.some((pin) => pin.portId === endpoint.port && pin.repeatControl === 'round'))
   }
 
   /**
