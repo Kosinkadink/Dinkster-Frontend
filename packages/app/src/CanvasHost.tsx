@@ -4759,7 +4759,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.linkDrop !== undefined && connect.length === 0) return
       const target = captureLifecycleTarget(tab, graphId)
       const selectionVersion = selVersion()
-      if (wire !== undefined) renderer.setPlacementWire(expectedId, wire)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
