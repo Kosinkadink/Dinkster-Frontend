@@ -1,4 +1,4 @@
-import { allRowsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, type NodeSchema, type TypeExpr } from './model.js'
+import { allRowsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type TypeExpr } from './model.js'
 
 /** Presentation names never participate in type identity or compatibility. */
 export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freeze(
@@ -16,6 +16,44 @@ export interface TypeDisplayNames extends ReadonlyMap<string, string> {
 /** A record's declared identity is never a reader-facing name. */
 export const recordTypeLabel = (type: Extract<TypeExpr, { kind: 'record' }>): string =>
   type.displayName ? `${type.displayName} record` : 'record'
+
+/** Shared diagnostic words; canonical identities are not record display names. */
+export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
+  if (type.kind === 'concrete') {
+    const record = names?.records?.get(type.name)
+    if (record !== undefined) return typeProblemWords(record, form, names)
+    const parsed = typeExprFromTypeId(type.name)
+    if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form, names)
+    const words: Readonly<Record<string, readonly [string, string, string]>> = {
+      IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
+      STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
+      FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
+      BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],
+    }
+    const shown = typeAtomDisplayLabel(type.name, names)
+    const builtin = typeDisplayAliases[type.name] ?? type.name
+    const [name, value, plural] = Object.hasOwn(words, builtin) ? words[builtin]! : [shown, shown, `${shown} values`]
+    return form === 'name' ? name : form === 'plural' ? plural : form === 'one'
+      ? `one ${builtin === 'LATENT' ? 'latent value' : builtin === 'STRING' ? 'text value' : name}` : value
+  }
+  if (type.kind === 'union') return type.names.map((name) => typeProblemWords(typeExprFromTypeId(name), form, names)).join(' or ')
+  if (type.kind === 'variable') return type.allowedTypes?.length
+    ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form, names)).join(' or ')
+    : 'any type'
+  if (type.kind === 'wildcard') return 'any type'
+  if (type.kind === 'record') {
+    const label = recordTypeLabel(type)
+    return form === 'plural' ? `${label}s` : form === 'name' ? label : `${form === 'one' ? 'one' : 'a'} ${label}`
+  }
+  if (type.kind === 'record_field') return 'a record field'
+  if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form, names)
+  if (type.kind === 'tuple') return `${form === 'plural' ? 'groups' : form === 'name' ? 'group' : 'a group'} of ${type.elements.length} values`
+  if (type.kind === 'asset') {
+    const element = typeProblemWords(type.element, form === 'plural' ? 'plural' : 'name', names)
+    return `${form === 'plural' || form === 'name' || element === 'latent data' || element === 'text' ? 'stored' : 'a stored'} ${element}`
+  }
+  return `${form === 'plural' ? `${type.kind}s` : form === 'name' ? type.kind : `a ${type.kind}`} of ${typeProblemWords(type.element, 'plural', names)}`
+}
 
 /** Names and provenance belong to one catalog snapshot, never to storage providers. */
 export function typeDisplayNamesForCatalog(

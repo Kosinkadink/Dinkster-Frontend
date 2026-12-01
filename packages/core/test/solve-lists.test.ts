@@ -116,6 +116,21 @@ describe('declared record connections', () => {
     const result = solveGraphTypes(graph, (type) => type === 'Source' ? source : sink)
     expect(result.linkVerdicts.get('wrong' as never)).toBe('mismatch')
     expect(result.diagnostics.map((problem) => problem.message)).toEqual([`Int: Expected a whole number; got ${expected[0]}.`])
+    const target: TypeExpr = { kind: 'record', name: 'private.target', fields: [], displayName: 'Wanted' }
+    const outer = (name: string, value: TypeExpr): TypeExpr => ({ kind: 'record', name, fields: [
+      { id: `${name}.field`, name: 'value', type: value, optional: false },
+    ] })
+    for (const [from, to, message] of [
+      [list(record), list(list(target)), `Expected a list of Wanted records; got ${expected[0]}.`],
+      [outer('private.source', record), outer('private.sink', list(target)), `Record field 'value': Expected a list of Wanted records; got ${expected[0]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'Record field \'value\': Expected a list of Wanted records; got a group of 1 values.'],
+    ] as const) {
+      const producer = schemaOf('Source', [output('out', from)])
+      const consumer = schemaOf('Sink', [input('in', to)])
+      const solved = solveGraphTypes(graph, (type) => type === 'Source' ? producer : consumer)
+      expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+      expect(solved.diagnostics.map((problem) => problem.message)).toEqual([`Sink: ${message}`])
+    }
   })
 
   it.each([false, true])('binds a generated Change to its complete producer record through independent subgraph instances (catalog=%s)', (withAcceptance) => {
