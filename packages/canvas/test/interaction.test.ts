@@ -992,13 +992,18 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(routed.doc.graphs.body).toEqual(routedBefore.graphs.body)
   expect(routed.doc.graphs.root!.links).toEqual({})
   routedHarness.controller.dispose()
-  const inwardRoute = new DocumentStore(loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
+  const inwardDocument = loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
     leaf: { ...routedBefore.graphs.leaf!, nodes: { ...routedBefore.graphs.leaf!.nodes,
+      authority: { id: 'authority', type: 'Amount', values: {} },
       target: { id: 'target', type: 'Amount', values: {} } },
-      links: { ...routedBefore.graphs.leaf!.links,
+      links: {
+        branch: { id: 'branch', from: { reroute: 'first' }, to: { node: 'authority', port: 'amount' } },
+        ...routedBefore.graphs.leaf!.links,
         consume: { id: 'consume', from: { reroute: 'last' }, to: { node: 'target', port: 'amount' } },
       } },
-  } }).document!, coreCommandRegistry())
+  } })
+  expect(inwardDocument.diagnostics).toEqual([])
+  const inwardRoute = new DocumentStore(inwardDocument.document!, coreCommandRegistry())
   const inwardBefore = inwardRoute.doc
   const inwardScene = () => buildScene({ document: inwardRoute.doc, graphId: 'root',
     resolve: documentResolver(inwardRoute.doc, () => schema), tokens: defaultTokens,
@@ -1013,12 +1018,13 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   inwardHarness.fire('pointermove', firstBend.x, firstBend.y)
   inwardHarness.fire('pointerup', firstBend.x, firstBend.y)
   expect(boundaryItems(inwardRoute.doc.graphs.leaf!.boundary, 'inputs').map((item) => item.binds)).toEqual([
-    { kind: 'port', node: 'target', port: 'amount', viaReroute: 'first' },
+    { kind: 'port', node: 'authority', port: 'amount', viaReroute: 'first' },
   ])
   expect(Object.values(inwardRoute.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
     { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
   ])
   expect(inwardRoute.doc.graphs.leaf!.links).toEqual({
+    branch: inwardBefore.graphs.leaf!.links.branch,
     bend: inwardBefore.graphs.leaf!.links.bend, consume: inwardBefore.graphs.leaf!.links.consume,
   })
   expect(deriveBoundarySchema(inwardRoute.doc.graphs.leaf!, () => schema).diagnostics).toEqual([])
@@ -1026,8 +1032,9 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(loadDocument(JSON.parse(JSON.stringify(inwardRoute.doc))).document).toEqual(inwardRoute.doc)
   const beforePass = inwardRoute.doc
   const passScene = inwardScene()
+  const exitBend = passScene.reroutes.find((dot) => dot.source?.id === 'last')!
   const pass = inwardRoute.dispatch(commandForScene(passScene, { command: 'link.connect', params: {
-    graphId: 'root', from: { reroute: firstBend.id }, to: { node: 'sink', port: 'amount' },
+    graphId: 'root', from: { reroute: exitBend.id }, to: { node: 'sink', port: 'amount' },
   } }, inwardRoute.doc))
   expect(pass.ok).toBe(true)
   const passed = inwardRoute.doc
@@ -1072,6 +1079,25 @@ it('connects through nested frame edges atomically and reuses their boundary pin
     expect(passRun.artifact.prompt['frame.nested.target']!.inputs.amount).toEqual(['source', 0])
     expect(passRun.artifact.prompt).toEqual(directRun.artifact.prompt)
   }
+  const refed = new DocumentStore(forRun, coreCommandRegistry())
+  expect(refed.dispatch({ command: 'link.connect', params: {
+    graphId: 'leaf', from: { node: 'inner', port: 'out' }, to: { reroute: 'last' },
+  } }).ok).toBe(true)
+  expect(refed.doc.graphs.leaf!.boundary).toEqual(forRun.graphs.leaf!.boundary)
+  expect(refed.doc.graphs.leaf!.links.consume).toEqual(forRun.graphs.leaf!.links.consume)
+  expect(refed.doc.graphs.leaf!.links.bend).toBeUndefined()
+  expect(deriveBoundarySchema(refed.doc.graphs.leaf!, () => schema).diagnostics).toEqual([])
+  const refedRun = runPass(refed.doc)
+  expect(refedRun.ok).toBe(true)
+  if (refedRun.ok) {
+    expect(refedRun.artifact.prompt.sink!.inputs.amount).toEqual(['frame.nested.inner', 0])
+    expect(refedRun.artifact.prompt['frame.nested.target']!.inputs.amount).toEqual(['frame.nested.inner', 0])
+    expect(refedRun.artifact.prompt['frame.nested.authority']!.inputs.amount).toEqual(['source', 0])
+  }
+  expect(loadDocument(JSON.parse(JSON.stringify(refed.doc))).document).toEqual(refed.doc)
+  expect(refed.undo()).toBe(true)
+  expect(refed.doc.graphs.leaf!.boundary).toEqual(forRun.graphs.leaf!.boundary)
+  expect(refed.doc.graphs.leaf!.links).toEqual(forRun.graphs.leaf!.links)
   expect(inwardRoute.undo()).toBe(true)
   expect(inwardRoute.doc.graphs.leaf).toEqual(beforePass.graphs.leaf)
   expect(inwardRoute.doc.graphs.body).toEqual(beforePass.graphs.body)

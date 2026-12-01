@@ -716,8 +716,9 @@ export function deriveBoundarySchema(
     currentItem = item
     if (item.binds.viaReroute === undefined) return item
     if (item.binds.kind === 'unbound') {
-      if (rerouteBoundaryInput(graph, item.binds.viaReroute) === undefined)
-        fail('boundary.reroute', `boundary output '${item.id}' has no entering boundary value behind its junction attachment`)
+      if (rerouteBoundaryInput(graph, item.binds.viaReroute) === undefined &&
+          rerouteOutputSource(graph, item.binds.viaReroute) === undefined)
+        fail('boundary.reroute', `boundary output '${item.id}' has no value behind its junction attachment`)
       return item
     }
     const source = rerouteOutputSource(graph, item.binds.viaReroute)
