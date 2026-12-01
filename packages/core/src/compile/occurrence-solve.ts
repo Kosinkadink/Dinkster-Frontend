@@ -75,19 +75,21 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
         : cardinalityOf(projected) === 'scalar' ? 1 : undefined
       const fact = projected === type ? solved.result.listCountFactOf(source.node, source.side, source.port) : undefined
       const countFiles = projected === type ? solved.result.listCountFilesOf(source.node, source.side, source.port) : []
+      const countEstimateRead = projected === type && solved.result.listCountEstimateReadOf(source.node, source.side, source.port)
       types.set(link.identity, projected)
       return targets.map((to) => ({
         type: projected,
         ...(itemCount === undefined ? {} : { itemCount }),
         ...(fact?.kind === 'estimate' ? { itemCountEstimate: fact } : {}),
         countFiles,
+        countEstimateRead,
         to,
         label: `projected ${JSON.stringify(link.identity)}`,
         variableSource: solved.variableSources.get(source.node)!,
       }))
     })
   })
-  const outputListCountFactOf = (graph: GraphDef, path: readonly NodeId[], nodeId: NodeId, port: string, files?: Set<string>): ListCountFact | undefined => {
+  const outputListCountFactOf = (graph: GraphDef, path: readonly NodeId[], nodeId: NodeId, port: string, files?: Set<string>, estimate?: { read: boolean }): ListCountFact | undefined => {
     const node = graph.nodes[nodeId]
     const childId = node && subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : document.graphs[childId]
@@ -104,6 +106,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     if (isWidgetTapRef(resolved.endpoint)) {
       const count = producer.result.listCountFactOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)
       for (const digest of producer.result.listCountFilesOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)) files?.add(digest)
+      if (estimate !== undefined) estimate.read ||= producer.result.listCountEstimateReadOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)
       if (count !== undefined) return count
     }
     const counts = traceEndpointAll(producer.graph, resolved.endpoint, buildRerouteIndex(producer.graph)).map((trace) => {
@@ -112,6 +115,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       if (source === undefined) return undefined
       const count = producer.result.listCountFactOf(source.node, source.side, source.port)
       for (const digest of producer.result.listCountFilesOf(source.node, source.side, source.port)) files?.add(digest)
+      if (estimate !== undefined) estimate.read ||= producer.result.listCountEstimateReadOf(source.node, source.side, source.port)
       return count
     })
     return combineListCountFacts(counts)
@@ -129,6 +133,11 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     const files = new Set<string>()
     outputListCountFactOf(graph, path, node, port, files)
     return [...files]
+  }
+  const outputListCountEstimateReadOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountEstimateReadOf']> => (node, port) => {
+    const estimate = { read: false }
+    outputListCountFactOf(graph, path, node, port, undefined, estimate)
+    return estimate.read
   }
   const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
     const key = JSON.stringify([sourceGraphId, instancePath])
@@ -189,13 +198,14 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
       outputListCountFilesOf: outputListCountFilesOf(solveGraph, instancePath),
+      outputListCountEstimateReadOf: outputListCountEstimateReadOf(solveGraph, instancePath),
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = { graph: solveGraph, result, variableSources }
     cache.set(key, solved)
     return solved
   }
-  return { constraintsOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, types, solve: solveProjectionGraph }
+  return { constraintsOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
@@ -208,6 +218,7 @@ export function projectedParentTypes(document: WorkflowDocument, resolve: Schema
       outputListCountOf: solver.outputListCountOf(graph, instancePath),
       outputListCountEstimateOf: solver.outputListCountEstimateOf(graph, instancePath),
       outputListCountFilesOf: solver.outputListCountFilesOf(graph, instancePath),
+      outputListCountEstimateReadOf: solver.outputListCountEstimateReadOf(graph, instancePath),
     }),
   }
 }
@@ -230,12 +241,6 @@ export function estimatedListCountValues(
   if (graph === undefined) return result
   const view = occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
   let solved: SolveResult | undefined
-  let currentEstimateRead = false
-  const solveOptions: OccurrenceSolveOptions = { ...options, estimateOf: (...args) => {
-    const fact = options.estimateOf?.(...args)
-    if (fact !== undefined) currentEstimateRead = true
-    return fact
-  } }
   for (const node of Object.values(graph.nodes)) {
     const schema = resolve(node.type)
     if (schema === undefined) continue
@@ -250,10 +255,10 @@ export function estimatedListCountValues(
       const stored = values[field.id] ?? (field.widget && effectiveWidgetDefault(field.widget))
       let count = replay?.[field.id]
       if (recorded === undefined) {
-        solved ??= solveOccurrenceTypes(document, resolve, graphId, instancePath, solveOptions)
+        solved ??= solveOccurrenceTypes(document, resolve, graphId, instancePath, options)
         const fact = solved?.listCountFactOf(node.id, 'input', field.listCountOf!)
         // An unavailable file or disagreeing current estimates are not missing run summaries.
-        const canFallback = fact === undefined && !currentEstimateRead &&
+        const canFallback = fact === undefined && !solved?.listCountEstimateReadOf(node.id, 'input', field.listCountOf!) &&
           (solved?.listCountFilesOf(node.id, 'input', field.listCountOf!)?.length ?? 0) === 0
         count = fact?.kind === 'estimate' ? fact.count
           : canFallback ? options.fallbackCounts?.[occurrenceKey({ instancePath, node: node.id })]?.[field.id] : undefined

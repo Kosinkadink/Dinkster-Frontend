@@ -15,7 +15,7 @@ import type { Diagnostic } from '../src/diagnostics.js'
 import type { LookupAnswerState } from '../src/schema/elaborate.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asNodeId, occurrenceKey } from '../src/ids.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import { DINKSTER_GRAPH_FEATURE_ABSENT_INPUT, DINKSTER_GRAPH_FEATURE_DECIMAL_INT, DINKSTER_GRAPH_FEATURE_REGIONS } from '../src/compile/dinkster-graph.js'
@@ -1320,6 +1320,29 @@ describe('small flow nodes', () => {
       expect(result.artifact.snapshot).toEqual(document)
     }
     expect(JSON.stringify(document)).toBe(before)
+    for (const nested of [false, true]) {
+      const independent = dynDoc({
+        nodes: { source: { type: nested ? '#sourceBox' : source.type }, unpack: { type: unpack.type, values: { count: 3 } },
+          sink: { type: 'dinkster.utilities.has_value' },
+          otherSource: { type: nested ? '#sourceBox' : source.type }, otherUnpack: { type: unpack.type, values: { count: 4 } },
+          otherSink: { type: 'dinkster.utilities.has_value' } },
+        links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.2'], ['sink', 'value']],
+          [['otherSource', 'images'], ['otherUnpack', 'list']], [['otherUnpack', 'items.3'], ['otherSink', 'value']]],
+        ...(nested ? { subgraphs: { sourceBox: { nodes: { producer: { type: source.type } },
+          boundary: { outputs: [{ id: 'images', binds: { kind: 'port', node: 'producer', port: 'images' } }] } } } } : {}),
+      })
+      const fallback = { [occurrenceKey({ instancePath: [], node: asNodeId('otherUnpack') })]: { count: 1 } }
+      for (const count of [undefined, 2]) {
+        const result = compile({ ...input, document: independent, listCountFallback: fallback,
+          listCountEstimateOf: (path, node) => (nested ? path[0] === 'source' : node === 'source') && count !== undefined
+            ? { kind: 'estimate', count, sources: ['last-run'] } : undefined })
+        expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+        if (!result.ok) continue
+        expect(result.artifact.dinksterGraph?.nodes.otherSink).toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+        expect(result.artifact.dinksterGraph?.nodes.otherUnpack).toMatchObject({ inputs: { count: 1 }, outputMembers: { items: ['0'] } })
+        expect(result.artifact.snapshot).toEqual(independent)
+      }
+    }
   })
 
   it.each([

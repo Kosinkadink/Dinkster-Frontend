@@ -184,6 +184,8 @@ export interface SolveResult {
   listCountFactOf(node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined
   /** Selected files read by this count, including facts that are not available yet. */
   listCountFilesOf(node: NodeId, side: 'input' | 'output', port: string): readonly string[]
+  /** Current estimates read by this count, even when they disagree. */
+  listCountEstimateReadOf(node: NodeId, side: 'input' | 'output', port: string): boolean
   /** Verdicts for consumer-delivering links (structural feeds absent). */
   readonly linkVerdicts: ReadonlyMap<LinkId, EdgeVerdict>
   /** Verdicts per named-net sink, keyed by netSinkKey(). */
@@ -344,6 +346,7 @@ export interface SolveOptions extends ElaborateOptions {
   /** Held metadata for a list output, never a workflow fact. */
   readonly outputListCountEstimateOf?: (node: NodeId, port: string) => Extract<ListCountFact, { kind: 'estimate' }> | undefined
   readonly outputListCountFilesOf?: (node: NodeId, port: string) => readonly string[]
+  readonly outputListCountEstimateReadOf?: (node: NodeId, port: string) => boolean
   /** Producer types projected through a parent occurrence input. */
   readonly projectedInputs?: readonly {
     readonly type: TypeExpr
@@ -352,6 +355,7 @@ export interface SolveOptions extends ElaborateOptions {
     readonly itemCount?: number
     readonly itemCountEstimate?: Extract<ListCountFact, { kind: 'estimate' }>
     readonly countFiles?: readonly string[]
+    readonly countEstimateRead?: boolean
     readonly label?: string
     /** Shared identity for multiple edges from one projected producer node. */
     readonly variableSource?: symbol
@@ -1315,6 +1319,8 @@ export function solveGraphTypes(
   }
   const counts = new Map<string, ListCountFact | undefined>()
   const countFiles = new Map<string, Set<string>>()
+  const countEstimateReads = new Map<string, { read: boolean }>()
+  let activeCountEstimateRead: { read: boolean } | undefined
   const projectedCounts = new Map<string, (ListCountFact | undefined)[]>()
   for (const input of options.projectedInputs ?? []) {
     const key = JSON.stringify([input.to.node, input.to.port])
@@ -1331,11 +1337,14 @@ export function solveGraphTypes(
       return undefined
     }
     const parentFiles = activeCountFiles
+    const parentEstimateRead = activeCountEstimateRead
     let fact = counts.get(key)
     if (!counts.has(key)) {
       reading.add(key)
       activeCountFiles = new Set()
       countFiles.set(key, activeCountFiles)
+      activeCountEstimateRead = { read: false }
+      countEstimateReads.set(key, activeCountEstimateRead)
       const started = cycleVersion
       try {
         fact = readCount(node, side, port)
@@ -1344,10 +1353,12 @@ export function solveGraphTypes(
         if (started === cycleVersion) counts.set(key, fact)
       } finally {
         activeCountFiles = parentFiles
+        activeCountEstimateRead = parentEstimateRead
         reading.delete(key)
       }
     }
     for (const digest of countFiles.get(key) ?? []) parentFiles?.add(digest)
+    if (countEstimateReads.get(key)?.read && parentEstimateRead !== undefined) parentEstimateRead.read = true
     return fact
   }
   const readCount = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
@@ -1358,8 +1369,11 @@ export function solveGraphTypes(
       if (input === undefined) return undefined
       const projected = projectedCounts.get(JSON.stringify([node, port])) ?? []
       for (const input of options.projectedInputs ?? []) {
-        if (input.to.node === node && input.to.port === port)
+        if (input.to.node === node && input.to.port === port) {
           for (const digest of input.countFiles ?? []) activeCountFiles?.add(digest)
+          if ((input.countEstimateRead || input.itemCountEstimate !== undefined) && activeCountEstimateRead !== undefined)
+            activeCountEstimateRead.read = true
+        }
       }
       const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
       const results = [...projected, ...traces.flatMap((trace): (ListCountFact | undefined)[] => {
@@ -1387,15 +1401,22 @@ export function solveGraphTypes(
     if (cardinality === 'scalar') return knownCount(1)
     if (cardinality !== 'list') return undefined
     for (const digest of options.outputListCountFilesOf?.(node, port) ?? []) activeCountFiles?.add(digest)
+    if (options.outputListCountEstimateReadOf?.(node, port) && activeCountEstimateRead !== undefined)
+      activeCountEstimateRead.read = true
+    const heldEstimate = () => {
+      const held = options.outputListCountEstimateOf?.(node, port)
+      if (held !== undefined && activeCountEstimateRead !== undefined) activeCountEstimateRead.read = true
+      return held
+    }
     const source = output.listCount
     if (typeof source === 'number') return knownCount(source)
     if (source === undefined) {
       const exact = options.outputListCountOf?.(node, port)
-      return exact === undefined ? options.outputListCountEstimateOf?.(node, port) : knownCount(exact)
+      return exact === undefined ? heldEstimate() : knownCount(exact)
     }
     if ('formula' in source) {
       const formula = item?.countContext === undefined ? undefined : formulaCount(node, source.formula, item.countContext)
-      const held = options.outputListCountEstimateOf?.(node, port)
+      const held = heldEstimate()
       return formula === undefined ? held : held === undefined ? formula : combineListCountFacts([formula, held])
     }
     if (source.group === undefined) return countOf(node, 'input', source.input)
@@ -1445,6 +1466,11 @@ export function solveGraphTypes(
       if (!isListPort(node, side, port)) return []
       countOf(node, side, port)
       return [...countFiles.get(JSON.stringify([node, side, port])) ?? []]
+    },
+    listCountEstimateReadOf: (node, side, port) => {
+      if (!isListPort(node, side, port)) return false
+      countOf(node, side, port)
+      return countEstimateReads.get(JSON.stringify([node, side, port]))?.read ?? false
     },
     linkVerdicts,
     netSinkVerdicts,
