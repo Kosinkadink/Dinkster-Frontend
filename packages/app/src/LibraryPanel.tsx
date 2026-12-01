@@ -16,6 +16,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
 import { activeProjectId } from './projects.js'
 import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
+import { isDinksterPack } from './pack-display.js'
 
 const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
@@ -158,11 +159,13 @@ function LibraryDetailRail(props: {
         {(entry) => (
           <>
             <header class="library-detail-header">
+              <Show when={props.sourceId !== 'packs' || !isDinksterPack(entry.id)}>
               <span class="library-detail-initials" aria-hidden="true">
-                <Show when={props.sourceId === 'blueprints'} fallback={initialsOf(entry.title)}>
+                <Show when={props.sourceId === 'blueprints'} fallback={props.sourceId === 'packs' ? entry.title.charAt(0).toUpperCase() : initialsOf(entry.title)}>
                   <ProductIcon icon={BlueprintIcon} />
                 </Show>
               </span>
+              </Show>
               <span>
                 <strong>{entry.title}</strong>
                 <Show when={entry.subtitle}>{(subtitle) => <small>{subtitle()}</small>}</Show>
@@ -493,6 +496,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
           return onImport ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={onImport} /> : undefined
         }}
         modeKey="dinkster.library.view.v1"
+        groupPacks={sourceId() === 'packs'}
+        pageSize={sourceId() === 'packs' ? Number.MAX_SAFE_INTEGER : 24}
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         searchPlaceholder={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
         renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
@@ -543,7 +548,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
             event.dataTransfer.effectAllowed = 'copy'
           },
         }}
-        entryFallback={() => sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
+        entryFallback={(entry) => sourceId() === 'packs' ? <span class="collection-initials" aria-hidden="true">{entry.title.charAt(0).toUpperCase()}</span>
+          : sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
           : sourceId() === 'workflows' ? <ProductIcon icon={Workflow} /> : undefined}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
