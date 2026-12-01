@@ -32,6 +32,8 @@ import type { BodyRow, GroupSpec, InputSpec, NodeSchema } from '../src/schema/mo
 import { boundaryItems, boundaryOf } from '../src/format/document.js'
 import { coreMenuContributions } from '../src/menus/core-items.js'
 import { createMenuRegistry } from '../src/menus/contract.js'
+import { planClearUnusedSlots } from '../src/commands/occurrence-planner.js'
+import { effectiveOccurrenceTopology } from '../src/compile/effective-topology.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -486,6 +488,56 @@ describe('dynamic.labelMember', () => {
 
 describe('dynamic.compact', () => {
   const state = { images: { members: ['m0', 'm1', 'm2'], seq: 3 } }
+
+  it('clears estimated tails in one undo without changing counts or sibling occurrences', () => {
+    const image = { kind: 'concrete' as const, name: 'IMAGE' }
+    const schema = schemaOf([socketInput('list', 'IMAGE', { type: { kind: 'list', element: image } }),
+      socketInput('count', 'INT', { listCountOf: 'list' }), {
+        kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+        grows: { count: 'count' }, minMembers: 0, maxMembers: 5,
+        value: { kind: 'output', id: 'item', type: image },
+      }])
+    const source = { ...schemaOf([{ kind: 'output', id: 'out', type: { kind: 'list', element: image } }]), type: 'Source' }
+    const sink = { ...schemaOf(['a', 'b', 'c', 'd'].map(id => socketInput(id))), type: 'Sink' }
+    const resolve = (type: string) => type === 'Batch' ? schema : type === 'Source' ? source : type === 'Sink' ? sink : undefined
+    const inner = graph({ id: 'g0', nodes: {
+      source: node('source', { type: 'Source' }), n1: node('n1', { values: { count: 3 } }), sink: node('sink', { type: 'Sink' }),
+    }, links: {
+      input: { id: asLinkId('input'), from: port('source', 'out'), to: port('n1', 'list') },
+      live: { id: asLinkId('live'), from: port('n1', 'items.0'), to: port('sink', 'a') },
+      dead: { id: asLinkId('dead'), from: port('n1', 'items.2'), to: port('sink', 'b') },
+      feed: { id: asLinkId('feed'), from: port('n1', 'items.2'), to: { reroute: asRerouteId('r') } },
+      tail: { id: asLinkId('tail'), from: { reroute: asRerouteId('r') }, to: port('sink', 'c') },
+    }, nets: { deadNet: { id: asNetId('deadNet'), name: 'dead', source: port('n1', 'items.2'), sinks: [port('sink', 'd')] } },
+    reroutes: { r: { id: asRerouteId('r') } }, boundary: boundaryOf([], []) })
+    for (const nested of [false, true]) for (const count of [0, 1, 3, 5, undefined]) {
+      const initial = doc({ g0: inner, ...(nested ? { root: graph({ id: 'root', nodes: {
+        left: node('left', { type: '#g0' }), right: node('right', { type: '#g0' }),
+      } }) } : {}) }, nested ? 'root' : 'g0')
+      const options = { estimateOf: () => count === undefined ? undefined : { kind: 'estimate' as const, count, sources: ['last-run' as const] } }
+      const planned = planClearUnusedSlots(initial, resolve, 'g0', ['n1'], nested ? ['left'] : [], options)
+      expect(planned.ok, JSON.stringify(planned)).toBe(true)
+      if (!planned.ok) continue
+      const shrink = count !== undefined && count < 3
+      expect(planned.invocation !== undefined).toBe(shrink)
+      if (!planned.invocation) continue
+      const store = new DocumentStore(initial, coreCommandRegistry([], resolve))
+      const outcome = store.dispatch(planned.invocation)
+      expect(outcome.ok, JSON.stringify({ nested, count, diagnostics: outcome.diagnostics })).toBe(true)
+      const links = nested ? effectiveOccurrenceTopology(store.doc, resolve, { instancePath: [], node: asNodeId('left') }).links
+        .map(link => link.identity.kind === 'definition' ? link.identity.linkId : link.identity.kind) : Object.keys(store.doc.graphs.g0!.links)
+      expect(links.sort()).toEqual(count === 0 ? ['input'] : ['input', 'live'])
+      expect(store.doc.graphs.g0!.nodes).toEqual(initial.graphs.g0!.nodes)
+      if (nested) {
+        expect(store.doc.graphs).toEqual(initial.graphs)
+        expect(effectiveOccurrenceTopology(store.doc, resolve, { instancePath: [], node: asNodeId('right') }).links)
+          .toEqual(effectiveOccurrenceTopology(initial, resolve, { instancePath: [], node: asNodeId('right') }).links)
+      } else expect(store.doc.graphs.g0!.nets).toEqual({})
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(initial)
+      expect(store.redo()).toBe(true)
+    }
+  })
 
   it('clears dead count-grown output wires and nets without moving live positions, in one undo step', () => {
     const schema = schemaOf([socketInput('count', 'INT'), {

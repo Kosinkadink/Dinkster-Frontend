@@ -264,6 +264,7 @@ export function canvasMenuContext(input: {
   readonly previewCapable?: (nodeType: string) => boolean
   /** Node schemas by type, for items that read a node's rows. */
   readonly resolve?: (nodeType: string) => NodeSchema | undefined
+  readonly retainedOutputNodeIds?: readonly string[]
   readonly shortcuts?: Readonly<Record<string, string>>
 }): MenuContext {
   return {
@@ -273,6 +274,7 @@ export function canvasMenuContext(input: {
     ...(input.nodeHasDocs !== undefined ? { nodeHasDocs: input.nodeHasDocs } : {}),
     ...(input.previewCapable !== undefined ? { previewCapable: input.previewCapable } : {}),
     ...(input.resolve !== undefined ? { resolve: input.resolve } : {}),
+    ...(input.retainedOutputNodeIds !== undefined ? { retainedOutputNodeIds: input.retainedOutputNodeIds } : {}),
     ...(input.shortcuts !== undefined ? { shortcuts: input.shortcuts } : {}),
     graphId: input.graphId,
     target: input.target,

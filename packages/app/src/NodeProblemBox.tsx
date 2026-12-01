@@ -19,6 +19,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'model-storage' ? message('problems.action.modelStorage')
     : action === 'show-log' ? message('problemBox.showLog')
     : action === 'dismiss-run' ? message('problemBox.dismiss')
+    : action === 'clear-unused-slots' ? message('node.clearUnusedSlots')
     : message('problems.action.locateAsset')
   return lines.map((line) => ({
     key: line.key,

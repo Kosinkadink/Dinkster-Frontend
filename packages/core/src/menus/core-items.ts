@@ -327,6 +327,7 @@ const nodeCompactDynamic: MenuContribution = {
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((nodeId) => {
       const node = def.nodes[nodeId]
       if (node === undefined) return false
+      if (ctx.retainedOutputNodeIds?.includes(nodeId)) return true
       if (Object.values(node.dynamic ?? {}).some((state) => (state.members?.length ?? 0) > 0)) return true
       const schema = ctx.resolve?.(node.type)
       return schema !== undefined && [...elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))]

@@ -131,6 +131,8 @@ export interface MenuContext {
    * consumers; items that need a node's rows then offer nothing.
    */
   readonly resolve?: (nodeType: string) => NodeSchema | undefined
+  /** Nodes whose current occurrence has wired outputs outside its count. */
+  readonly retainedOutputNodeIds?: readonly string[]
   /** Graph definition being edited (root or a drilled-in subgraph). */
   readonly graphId: string
   readonly target: MenuTarget

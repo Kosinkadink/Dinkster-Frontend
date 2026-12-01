@@ -50,6 +50,8 @@ import {
   createSearchRegistry,
   createSignal,
   effectiveOccurrenceTopology,
+  planClearUnusedSlots,
+  type OccurrenceSolveOptions,
   resolveOccurrenceLinkEndpoint,
   effectiveTopologyDrivesPort,
   effectiveWidgetDefault,
@@ -7082,16 +7084,30 @@ export class AppState {
   private withListCountAnswers(tab: Tab, invocation: CommandInvocation): CommandInvocation {
     const registry = this.registryForTab(tab)
     if (registry === undefined || tab.execution) return invocation
-    return answerListCountValueEdits(tab.store.doc, documentResolver(tab.store.doc, registry.resolve), () => {
-      const execution = this.executionForTab(tab)
-      const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
-        Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
-      const live = hasListCounts ? this.previewComparisonCompile(tab) : undefined
-      const counts = lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
-      return { fileFacts: this.backendForTab(tab).fileFacts.read,
-        ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
-      }
-    }, invocation)
+    return answerListCountValueEdits(tab.store.doc, documentResolver(tab.store.doc, registry.resolve),
+      () => this.listCountSolveOptions(tab), invocation)
+  }
+
+  private listCountSolveOptions(tab: Tab): OccurrenceSolveOptions {
+    const execution = this.executionForTab(tab)
+    const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
+    const live = hasListCounts ? this.previewComparisonCompile(tab) : undefined
+    const counts = lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
+    return { fileFacts: this.backendForTab(tab).fileFacts.read,
+      ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
+    }
+  }
+
+  /** The menu and problem box recheck held count facts at the time of the edit. */
+  clearUnusedSlots(tab: Tab, graphId: string, nodeIds: readonly string[], instancePath: readonly string[] | undefined): void {
+    if (tab.execution) { this.refuseFrozenEdit(tab); return }
+    const registry = this.registryForTab(tab)
+    if (registry === undefined) return
+    const planned = planClearUnusedSlots(tab.store.doc, documentResolver(tab.store.doc, registry.resolve),
+      graphId, nodeIds, instancePath, this.listCountSolveOptions(tab))
+    if (!planned.ok) this.reportProblems(tab.id, planned.diagnostics)
+    else if (planned.invocation !== undefined) void this.dispatchTo(tab, planned.invocation)
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */

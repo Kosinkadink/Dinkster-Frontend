@@ -3557,6 +3557,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(targetSchema?.hasDocs === true ? { nodeHasDocs: true } : {}),
         ...(previewCapable !== undefined ? { previewCapable } : {}),
         ...(menuResolve !== undefined ? { resolve: menuResolve } : {}),
+        retainedOutputNodeIds: renderer.getScene().nodes.filter((node) =>
+          node.elaborated !== undefined && [...elabOutputsOf(node.elaborated)]
+            .some((output) => output.kept !== undefined)).map((node) => node.id),
         shortcuts: Object.fromEntries([
           'edit.delete',
           'node.mute',
@@ -4805,6 +4808,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
       if (item.action.kind === 'command') {
+        if (item.id === 'core.node.compactDynamic') {
+          if ((viewInstancePath(m.tab) ?? []).join('/') !== m.pathKey) return
+          const invocation = item.action.invocation
+          const invocations = invocation.command === 'batch'
+            ? (invocation.params as unknown as { invocations: readonly CommandInvocation[] }).invocations : [invocation]
+          const nodeIds = invocations.map((command) => (command.params as JsonObject)['nodeId'])
+            .filter((id): id is string => typeof id === 'string')
+          props.app.clearUnusedSlots(m.tab, m.graphId, nodeIds, viewInstancePath(m.tab))
+          return
+        }
         props.app.dispatchTo(m.tab, item.action.invocation)
       } else {
         hostActions[item.action.action]?.(item.action.params, m)
@@ -9088,7 +9101,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   onAction={(line, action) => {
                     const open = problemBox()
                     if (!open) return
-                    if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
+                    if (action === 'clear-unused-slots') {
+                      const tab = activeTab()
+                      if (tab === undefined || open.owner !== problemBoxHost?.owner()) return
+                      props.app.clearUnusedSlots(tab, currentGraphId(tab), [open.nodeId], viewInstancePath(tab))
+                    } else if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
                       const tab = activeTab()
                       if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.fix === undefined) return
                       if (action === 'check-problem-fix') props.app.problemFixes.recheck(tab, line.fix.key)
