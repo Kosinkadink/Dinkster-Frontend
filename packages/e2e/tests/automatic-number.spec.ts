@@ -56,7 +56,7 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
         const renderer = bridge.renderer! as NonNullable<typeof bridge.renderer> & { invalidate(): void; renderNow(): void }
         const node = renderer.getScene().nodes.find((node) => node.id === 'source')!
         const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')!
-        if (row.kind !== 'widget') throw new Error('Missing fps field')
+        if (row.kind !== 'widget' || row.inset === undefined) throw new Error('Missing fps field')
         const texts: Array<{ text: string; left: number; right: number; clipLeft: number; clipRight: number }> = []
         const dots: number[] = []
         const restores = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
