@@ -397,7 +397,7 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'recovery'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
 }) {
   useFieldFocus()
   const app = props.app
@@ -2933,6 +2933,7 @@ export function App(props: {
     observer.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] })
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
+  createEffect(() => props.shell?.setEditorProjectName(projectName()))
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]

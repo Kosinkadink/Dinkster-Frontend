@@ -817,9 +817,8 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
               <div class="dinkster-canvas-popup-example" ref={(element) => {
                 element.style.left = `${row.x}px`
                 element.style.top = `${row.y}px`
-                element.style.scale = String(example.scale)
               }}>
-                <CanvasRowField rowWidth={140} place="right" label="File" value={query()} onInput={setQuery} inputLabel="Find a file" />
+                <CanvasRowField rowWidth={row.width} rowScale={example.scale} place="right" label="File" value={query()} onInput={setQuery} inputLabel="Find a file" />
                 <CanvasRowPopup row={row} bounds={{ x: 0, y: 0, width: 360, height: 280 }} scale={example.scale}>
                   <div class="dinkster-canvas-list-entries">
                     <For each={['portrait-reference.png', 'portrait_00013.png', 'portrait_00012.png']}>{(name) => <div class="dinkster-canvas-list-option"><span class="dinkster-canvas-list-label">{name}</span></div>}</For>

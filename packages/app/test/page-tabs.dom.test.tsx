@@ -467,7 +467,7 @@ describe('app page tabs', () => {
       const id = entry.session.doc.order.find((id) => id !== 'picture')!
       const card = entry.session.doc.items[id]!
       expect(card).toMatchObject({ kind: 'workflow', values: { [exposedKey(input('b'))]: asset },
-        continuedFrom: { itemId: 'picture', inputKey: exposedKey(input('b')) }, rect: { x: 344, y: 80 } })
+        continuedFrom: [{ itemId: 'picture', inputKey: exposedKey(input('b')) }], rect: { x: 344, y: 80 } })
       expect(root.querySelector(`[data-board-item="${id}"]`)?.getAttribute('data-selected')).toBe('true')
       expect(submit).not.toHaveBeenCalled()
       expect(entry.session.undo()).toBe(true)
@@ -487,7 +487,7 @@ describe('app page tabs', () => {
       expect(root.querySelector('[data-testid="board-card-picker"]')).toBeNull()
       expect(entry.session.doc.items[entry.session.doc.order[1]!]).toMatchObject({
         kind: 'workflow', values: { [exposedKey(input('b'))]: asset },
-        continuedFrom: { itemId: 'picture', inputKey: exposedKey(input('b')) },
+        continuedFrom: [{ itemId: 'picture', inputKey: exposedKey(input('b')) }],
       })
       expect(submit).not.toHaveBeenCalled()
       expect(entry.session.undo()).toBe(true)

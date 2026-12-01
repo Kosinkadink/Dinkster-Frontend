@@ -201,7 +201,7 @@ describe('Board card sources', () => {
     const inputKey = exposedKey({ graphId: kind === 'workflow' ? 'g0' : 'board-root', nodeId: 'n0', inputId: kind === 'workflow' ? 'b' : 'first' })
     expect(rows.map((row) => row.kind === 'live' && row.value)).toEqual([firstValue, saved])
     expect(board.session.doc.items[id]).toMatchObject({ rect: { x: 924, y: 80, width: 340, height: 188 }, sectionId: 'section',
-      values: { [inputKey]: firstValue }, continuedFrom: { itemId: 'picture', inputKey } })
+      values: { [inputKey]: firstValue }, continuedFrom: [{ itemId: 'picture', inputKey }] })
     expect(board.session.doc.items[existing]).toEqual(before.items[existing])
     for (const item of before.order) expect(board.session.doc.items[item]).toEqual(before.items[item])
     expect(loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document).toEqual(board.session.doc)
@@ -212,6 +212,29 @@ describe('Board card sources', () => {
     expect(submit).not.toHaveBeenCalled()
     expect(tab.store.doc).toBe(originalTab)
     expect(JSON.parse(bytes)).toEqual(source)
+
+    vi.spyOn(connection, 'listLocalAssets').mockResolvedValue({ assets: [{ asset: selected, aliases: [], observations: [] }] })
+    const resolve = backend.registry.get()!.resolve
+    const existingBefore = board.session.doc
+    await app.boards.wireResult(board.id, 'picture', existing, inputKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue },
+      continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(existingBefore)
+    expect(board.session.redo()).toBe(true)
+    const wired = board.session.doc
+    const secondInput = rows[1]!.entry
+    const secondKey = exposedKey(secondInput)
+    await app.boards.wireResult(board.id, 'picture', existing, secondKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue, [secondKey]: selected },
+      continuedFrom: [{ itemId: 'picture', inputKey }, { itemId: 'picture', inputKey: secondKey }] })
+    const cleared = board.session.dispatch({ command: 'board.card.input', params: { id: existing, input: secondInput, value: null } })
+    expect(cleared.ok).toBe(true)
+    expect(board.session.doc.items[existing]).toMatchObject({ continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(wired)
+    expect(tab.store.doc).toBe(originalTab)
 
     await expect(app.boards.cardAcceptsMedia(board.id, selection.kind, selection.source, selected,
       backend.registry.get()!.resolve)).resolves.toBe(true)

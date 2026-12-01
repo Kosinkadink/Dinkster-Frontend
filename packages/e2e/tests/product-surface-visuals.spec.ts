@@ -1847,6 +1847,16 @@ test('Backend destinations stay reachable when the connection notice and actions
       const box = (await action.boundingBox())!
       expect(box.x).toBeGreaterThanOrEqual(bounds.x)
       expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await expect(action.locator('svg')).toBeVisible()
+      if (name === 'Settings') expect(await action.locator('svg').innerHTML()).toBe(await page.getByTestId('settings-button').locator('svg').innerHTML())
+      const spacing = await action.evaluate((button) => ({
+        iconGap: parseFloat(getComputedStyle(button).gap),
+        actionGap: parseFloat(getComputedStyle(button.closest('.backend-row-destinations')!).gap),
+        color: getComputedStyle(button).color,
+        iconColor: getComputedStyle(button.querySelector('svg')!).color,
+      }))
+      expect(spacing.actionGap).toBeGreaterThan(spacing.iconGap)
+      expect(spacing.iconColor).toBe(spacing.color)
       await action.click()
       await expect(fixture).toHaveAttribute('data-opened', name)
     }
