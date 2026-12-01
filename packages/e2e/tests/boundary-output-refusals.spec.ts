@@ -115,7 +115,7 @@ test('a reroute refuses a direct boundary output at the pin without changing the
   })
   await dragReroute(page)
   await expect(page.getByTestId('gesture-refusal-toast')).toHaveText('This wire cannot go here.')
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.toastNotifications.get())).toEqual([])
+  await expect(page.locator('.dinkster-toast-message')).toHaveCount(0)
   const after = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const outputs = window.__dinksterTest!.renderer!.getScene().boundaryNodes
