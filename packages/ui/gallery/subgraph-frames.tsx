@@ -7,7 +7,6 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
-  paintToolboxIcon,
   pinPosition,
   subgraphBadge,
   type DesignTokens,
@@ -38,13 +37,13 @@ const examples: readonly { id: Example; title: string; caption: string }[] = [
   { id: 'wires', title: 'Wires cross at boundary pins', caption: 'The image enters and leaves through a pin on each edge. The wire inside continues from that same pin to the inner node.' },
   { id: 'nested', title: 'A frame inside a frame', caption: 'Sharpen is a second subgraph opened inside Upscale pass. Each frame keeps its own name, mark, Close control and boundary pins.' },
   { id: 'selection', title: 'Select, move and resize', caption: 'Selection outlines the frame. Moving carries the contents; resizing changes the room around them, not the node sizes.' },
-  { id: 'field', title: 'A field shown without a wire', caption: 'Scale is shown on this placed subgraph without a wire. It stays on the frame below its title; the Upscale row inside is the same field, with the subgraph mark.' },
+  { id: 'field', title: 'A field shown without a wire', caption: 'The inner Scale row is the only field. It shows this use\'s value and the same subgraph mark as the entered subgraph; there is no second row under the frame title.' },
 ]
 
 /** Gallery-only frame drawing; the product still draws subgraphs as nodes. */
-function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
+function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'dark' | 'light'; open?: boolean }) {
   let canvas!: HTMLCanvasElement
-  const [opened, setOpened] = createSignal(props.id !== 'view')
+  const [opened, setOpened] = createSignal(props.open ?? props.id !== 'view')
   const [selected, setSelected] = createSignal(props.id === 'selection')
   const [moved, setMoved] = createSignal(false)
   const [resized, setResized] = createSignal(false)
@@ -59,8 +58,8 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
     const frame = { x: 225 + dx, y: 25 + dy, width: (nested ? 600 : 520) + (resized() ? 70 : 0), height: (nested ? 290 : 220) + (resized() ? 45 : 0) }
     const tokens: DesignTokens = {
       ...defaultTokens,
-      ...canvasTypePaintForTheme('dark'),
-      colors: canvasColorsForTheme('dark'),
+      ...canvasTypePaintForTheme(props.theme),
+      colors: canvasColorsForTheme(props.theme),
     }
     const context = document.createElement('canvas').getContext('2d')!
     const measure: TextMeasurer = (text, role) => {
@@ -85,8 +84,8 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
     const graph: Graph = open ? {
       nodes: {
         load: { type: load, x: 15, y: 120, width: 165 },
-        up: { type: upscale, x: frame.x + 45, y: frame.y + (field ? 95 : 65), width: 180 },
-        sharp: { type: sharpen, x: frame.x + 295, y: frame.y + (nested ? 120 : field ? 95 : 65), width: 180 },
+        up: { type: upscale, x: frame.x + 45, y: frame.y + 65, width: 180 },
+        sharp: { type: sharpen, x: frame.x + 295, y: frame.y + (nested ? 120 : 65), width: 180 },
         save: { type: save, x: 870, y: 120, width: 165 },
       },
       links: [['load', 'image', 'up', 'image'], ['up', 'image', 'sharp', 'image'], ['sharp', 'image', 'save', 'image']],
@@ -122,6 +121,23 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
           ? { ...row, subgraphMark: { item: 'scale', label: 'Scale' } } : row) },
       }),
     }
+    const headerScene = sceneOf(tokens, measure, widgetMeasure, { root: {
+      nodes: { pass: { type: upscale, instanceOf: 'body', x: frame.x, y: frame.y } },
+    }, body }, { graph: 'root' })
+    const header = headerScene.nodes[0]!
+    const inner = { x: frame.x + 270, y: frame.y + 65, width: 225, height: 190 }
+    const frameHeader = (id: string, bounds: typeof frame, title: string) => ({
+      ...header, id, x: bounds.x, y: bounds.y,
+      layout: { ...header.layout, title, width: bounds.width, height: header.layout.headerHeight,
+        minHeight: header.layout.headerHeight, rows: [], pins: [] },
+    })
+    if (open) scene = { ...scene, nodes: [
+      frameHeader('frame', frame, 'Upscale pass'),
+      ...(nested ? [frameHeader('nested-frame', inner, 'Sharpen')] : []),
+      ...(props.id === 'view' ? [{ ...header, id: 'closed-comparison', x: 15, y: frame.y,
+        layout: { ...header.layout, width: 165 } }] : []),
+      ...scene.nodes,
+    ] }
     canvas.style.width = '940px'
     canvas.style.height = `${nested ? 350 : 315}px`
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
@@ -129,23 +145,36 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
     renderer.setGridVisible(false)
     renderer.setViewport({ x: 0, y: 0, scale: 0.9 })
     renderer.setScene(scene)
-    renderer.setBadges(open ? {} : { pass: [subgraphBadge(1)] })
+    const marks = [subgraphBadge(1), { id: 'gallery.close', glyph: 'Close', icon: 'panel-top-close' as const,
+      placement: 'title' as const, color: tokens.colors.label }]
+    renderer.setBadges(open ? { frame: marks, 'closed-comparison': [subgraphBadge(1)],
+      ...(nested ? { 'nested-frame': marks } : {}) } : { pass: [subgraphBadge(1)] })
     if (open) renderer.setCanvasLayers([{
+      id: 'gallery.subgraphSurface', position: 'background',
+      draw: ({ context: ctx }) => {
+        const surface = (bounds: typeof frame, share: number) => {
+          ctx.beginPath()
+          ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, tokens.cornerRadius)
+          ctx.fillStyle = tokens.colors.canvasBackground
+          ctx.fill()
+          ctx.fillStyle = tokens.colors.nodeBody
+          ctx.globalAlpha = share
+          ctx.fill()
+          ctx.globalAlpha = 1
+        }
+        surface(frame, 1 / 3)
+        if (nested) surface(inner, 2 / 3)
+      },
+    }, {
       id: 'gallery.subgraphFrame', position: 'foreground',
       draw: ({ context: ctx }) => {
-        const box = (bounds: typeof frame, title: string, selection = false) => {
+        const box = (bounds: typeof frame, selection = false) => {
           ctx.strokeStyle = selection ? tokens.colors.nodeSelectedBorder : tokens.colors.nodeOutline
           ctx.lineWidth = selection ? canvasPaintTokens.group.selectedStroke : canvasPaintTokens.group.stroke
           ctx.beginPath()
           ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, tokens.cornerRadius)
           ctx.stroke()
-          ctx.fillStyle = tokens.colors.title
-          ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${tokens.titleFontSize}px ${tokens.fontFamily}`
           ctx.textBaseline = 'middle'
-          ctx.fillText(title, bounds.x + tokens.padX, bounds.y + 20)
-          paintToolboxIcon(ctx, 'subgraph', bounds.x + bounds.width - 100, bounds.y + 13, 14, tokens.colors.title)
-          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          ctx.fillText('Close', bounds.x + bounds.width - 58, bounds.y + 20)
           if (selection) {
             ctx.beginPath()
             ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + bounds.height - 4)
@@ -155,7 +184,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
             ctx.stroke()
           }
         }
-        box(frame, 'Upscale pass', picked)
+        box(frame, picked)
         const up = scene.nodes.find((node) => node.id === 'up')!
         const sharp = scene.nodes.find((node) => node.id === 'sharp')!
         const entry = pinPosition(up, 'image', 'in')!
@@ -177,28 +206,19 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
         pin(frame.x, entry.y, 'image', true)
         pin(frame.x + frame.width, exit.y, 'image', false)
         if (nested) {
-          const inner = { x: frame.x + 270, y: frame.y + 65, width: 225, height: 190 }
-          box(inner, 'Sharpen')
+          box(inner)
           const inside = pinPosition(sharp, 'image', 'in')!
           pin(inner.x, inside.y, 'image', true)
           pin(inner.x + inner.width, exit.y, 'image', false)
         }
-        if (field) {
-          ctx.fillStyle = tokens.colors.label
-          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          paintToolboxIcon(ctx, 'subgraph', frame.x + tokens.padX, frame.y + 48, 14, tokens.colors.valueMark)
-          ctx.fillText('Scale', frame.x + tokens.padX + 24, frame.y + 55)
-          ctx.fillStyle = tokens.colors.value
-          ctx.fillText('2', frame.x + 145, frame.y + 55)
-        }
       },
     }])
     renderer.renderNow()
-    canvas.dataset.ready = 'true'
+    canvas.dataset.ready = `subgraph-frames-${props.theme}`
     onCleanup(() => { renderer.dispose(); delete canvas.dataset.ready })
   })
 
-  return <div class="dinkster-canvas-comparison">
+  return <figure class="dinkster-canvas-example">
     <div class="dinkster-actions">
       <ProductButton onClick={() => setOpened(!opened())}>{opened() ? 'Close' : 'Open in place'}</ProductButton>
       {props.id === 'selection' && <>
@@ -210,13 +230,16 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
     <div class="dinkster-canvas-example-stage">
       <canvas ref={canvas} role="img" aria-label={examples.find((example) => example.id === props.id)!.title} data-example={props.id} />
     </div>
-  </div>
+    <figcaption class="dinkster-metadata">{opened() ? props.id === 'view' ? 'Closed node beside its opened frame' : 'Opened frame' : 'Closed node'}</figcaption>
+  </figure>
 }
 
-export function SubgraphFramesGallery(props: { registry: WidgetRegistry }) {
-  return <For each={examples}>{(example) => <div class="dinkster-canvas-comparison">
+export function SubgraphFramesGallery(props: { registry: WidgetRegistry; theme: 'dark' | 'light' }) {
+  return <For each={examples}>{(example) => <div>
     <h3>{example.title}</h3>
     <p class="dinkster-description">{example.caption}</p>
-    <FrameExample id={example.id} registry={props.registry} />
+    <div class="dinkster-canvas-examples">
+      <FrameExample id={example.id} registry={props.registry} theme={props.theme} open />
+    </div>
   </div>}</For>
 }

@@ -843,7 +843,7 @@ export function CanvasGallery() {
           <BoundaryTreeGallery />
         </Show>
         <Show when={fontsReady() && page() === 'subgraph-frames'}>
-          <SubgraphFramesGallery registry={registry} />
+          <SubgraphFramesGallery registry={registry} theme={theme()} />
         </Show>
         <Show when={fontsReady() && page() === 'save-target-box'}>
           <SaveTargetBoxGallery theme={theme()} />
