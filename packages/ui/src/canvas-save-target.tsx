@@ -289,38 +289,32 @@ export function CanvasTargetSide(props: {
   naming: string
 }) {
   return (
-    <>
-      <CanvasSidePart
-        {...(props.problem === undefined ? {} : { problem: props.problem })}
-        facts={[{
-          key: props.defaultLabel,
-          value: props.onDefault === undefined
-            ? props.defaultText
-            : <CanvasSideLink onClick={() => props.onDefault?.()}>{props.defaultText}</CanvasSideLink>,
-        }]}
-      >
-        <Show when={props.error}>
-          <p class="dinkster-canvas-target-error" role="alert">
-            {props.error}
-          </p>
-        </Show>
-        <p class="dinkster-canvas-target-enter">
-          {props.enter.verb} <span class="dinkster-canvas-target-enter-value">{props.enter.target}</span>
-        </p>
-        <Show when={props.action}>
-          {(action) => (
-            <p class="dinkster-canvas-target-enter">
-              <CanvasSideLink onClick={() => action().onClick()}>{action().label}</CanvasSideLink>
-            </p>
-          )}
-        </Show>
-      </CanvasSidePart>
-      <div class="dinkster-canvas-side-help">
+    <CanvasSidePart
+      result={<>{props.enter.verb} <span class="dinkster-canvas-target-enter-value">{props.enter.target}</span></>}
+      {...(props.problem === undefined ? {} : { problem: props.problem })}
+      facts={[{
+        key: props.defaultLabel,
+        value: props.onDefault === undefined
+          ? props.defaultText
+          : <CanvasSideLink onClick={() => props.onDefault?.()}>{props.defaultText}</CanvasSideLink>,
+      }]}
+      messages={<Show when={props.error}>
+        <p class="dinkster-canvas-target-error" role="alert">{props.error}</p>
+      </Show>}
+      help={<>
         <Show when={props.tooltip}>
           <p class="dinkster-canvas-target-help">{props.tooltip}</p>
         </Show>
         <p class="dinkster-canvas-target-help">{props.naming}</p>
-      </div>
-    </>
+      </>}
+    >
+      <Show when={props.action}>
+        {(action) => (
+          <p class="dinkster-canvas-target-enter">
+            <CanvasSideLink onClick={() => action().onClick()}>{action().label}</CanvasSideLink>
+          </p>
+        )}
+      </Show>
+    </CanvasSidePart>
   )
 }

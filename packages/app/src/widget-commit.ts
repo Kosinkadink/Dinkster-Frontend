@@ -57,8 +57,8 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
 
 /**
  * What Enter would store for the text typed into an in-row number field.
- * `result` is the outcome of typed arithmetic ("= 48"); `problem` says what
- * Enter corrects or keeps. Typing is never refused: a number past a limit or
+ * `result` reads what Enter uses or keeps; `problem` says only what is wrong.
+ * Typing is never refused: a number past a limit or
  * off a whole-number step is corrected, and anything that is not a number
  * keeps the stored value, or leaves an automatic field automatic. Text
  * today's parser accepts is read by it, so exact 64-bit integers and forms
@@ -66,13 +66,13 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
  */
 export type TypedNumber =
   | { readonly kind: 'store'; readonly value: IntegerWidgetValue; readonly result?: string; readonly problem?: string }
-  | { readonly kind: 'keep'; readonly problem: string }
+  | { readonly kind: 'keep'; readonly result: string; readonly problem: string }
 
 export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: IntegerWidgetValue, automatic = false, message = t): TypedNumber {
   const constraints = numericStepConstraints(spec)
   const widgetType = constraints.integer ? 'INT' : 'FLOAT'
   const keep = (reason: string): TypedNumber =>
-    ({ kind: 'keep', problem: message(automatic ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { reason, value: formatWidgetValue(stored, spec) }) })
+    ({ kind: 'keep', problem: reason, result: message(automatic ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(stored, spec) }) })
   const trimmed = raw.trim()
   const direct = parseNumericCommit(trimmed, widgetType, spec.options['round'], spec.options['precision'])
   let typed: bigint | number
@@ -105,7 +105,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
   const store = (value: IntegerWidgetValue, problem?: string): TypedNumber => ({
     kind: 'store',
     value,
-    ...(result !== undefined ? { result } : {}),
+    ...(problem !== undefined ? { result: `= ${show(value)}` } : result !== undefined ? { result } : {}),
     ...(problem !== undefined ? { problem } : {}),
   })
   // A declared special value is allowed outside the limits and off the step, so it is stored as typed.
