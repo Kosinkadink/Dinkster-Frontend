@@ -2418,7 +2418,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
     })
-    const pad = input.tokens.padX * 2
+    const pad = Math.max(input.tokens.padX * 2,
+      ...node.layout.pins.map((pin) => input.measure(pin.label ?? '', 'label') + input.tokens.padX * 2))
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
     const left = Math.min(0, ...geometry.map((item) => item.x))
