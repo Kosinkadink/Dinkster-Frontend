@@ -3235,22 +3235,10 @@ export class CanvasRenderer {
             ctx.stroke()
           }
         }
-        if (pin.repeatControl === 'round' && contentDetail) {
-          ctx.save()
-          ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-          paintToolboxIcon(ctx, 'repeat', node.x + o.dx + (canvasPaintTokens.region.wallWidth - t.fontSize) / 2, y - t.fontSize / 2,
-            t.fontSize, t.colors.label)
-          ctx.restore()
-        }
-        if (pin.repeatControl === 'until' && contentDetail) {
-          ctx.save()
-          ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-          ctx.strokeStyle = t.colors.label
-          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
-          const size = t.fontSize / 2
-          ctx.strokeRect(node.x + o.dx + node.layout.width - (canvasPaintTokens.region.wallWidth + size) / 2,
-            y - size / 2, size, size)
-          ctx.restore()
+        if (pin.repeatControl !== undefined && contentDetail) {
+          this.drawRepeatControlIcon(ctx, pin.repeatControl,
+            node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
+              : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
         if (!contentDetail || pin.label === undefined || count) continue
         ctx.fillStyle = t.colors.label
@@ -5857,6 +5845,21 @@ export class CanvasRenderer {
     }
   }
 
+  private drawRepeatControlIcon(ctx: CanvasRenderingContext2D, control: 'round' | 'until', x: number, y: number): void {
+    const t = this.tokens
+    ctx.save()
+    ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+    if (control === 'round') {
+      paintToolboxIcon(ctx, 'repeat', x - t.fontSize / 2, y - t.fontSize / 2, t.fontSize, t.colors.label)
+    } else {
+      ctx.strokeStyle = t.colors.label
+      ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+      const size = t.fontSize / 2
+      ctx.strokeRect(x - size / 2, y - size / 2, size, size)
+    }
+    ctx.restore()
+  }
+
   private drawBoundaryNode(
     ctx: CanvasRenderingContext2D,
     bnode: SceneBoundaryNode,
@@ -5947,6 +5950,12 @@ export class CanvasRenderer {
           ctx.strokeStyle = t.colors.selection
           ctx.lineWidth = screenAwareStroke(paint.focusStroke, scale, paint.focusStroke)
           ctx.stroke()
+        }
+        if (slot?.regionUntil || slot?.regionIndex && this.scene.boundaryNodes.some((node) =>
+          node.layout.pins.some((pin) => pin.regionUntil))) {
+          this.drawRepeatControlIcon(ctx, slot.regionIndex ? 'round' : 'until',
+            bnode.side === 'inputs' ? x + t.padX + t.fontSize / 2 : x + l.width - t.padX - t.fontSize / 2,
+            rowY + row.height / 2)
         }
         if (face !== undefined) continue
         const dim = slot?.ghost === true
