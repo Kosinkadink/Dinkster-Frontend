@@ -2906,7 +2906,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       if (cornerOpen) {
-        if (!isInside(event, '.minimap-menu, .canvas-zoom-menu')) dismiss(event, closeCornerMenu)
+        // Keep the bar inside dismissal so its click can toggle the open menu.
+        const insideCorner = event.composedPath().some((item) => item instanceof Element &&
+          cornerControlsEl.contains(item) && item.matches('.minimap-menu, .canvas-zoom-menu, .canvas-corner-bar'))
+        if (!insideCorner) dismiss(event, closeCornerMenu)
       }
     }
     // Consuming pointerdown does not stop the browser's synthesized click,
