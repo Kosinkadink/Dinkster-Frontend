@@ -895,7 +895,8 @@ export function ProjectsView(props: {
               fallback={
                 <ProductPanelMessage
                   tone={workflows() === null ? 'error' : undefined}
-                  message={message(workflows() === null ? 'projects.workflows.unreadable' : 'projects.workflows.empty')}
+                  message={message(workflows() === null ? 'projects.workflows.unreadable'
+                    : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                   action={workflows() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
                     disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
                 />

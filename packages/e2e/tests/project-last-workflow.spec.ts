@@ -80,6 +80,7 @@ test('Projects counts only this browser and person recoverable unsaved workflows
     await expect(header).toContainText(name)
     if (count) await expect(header).toContainText(`${count} unsaved workflow${count === 1 ? '' : 's'}`)
     else await expect(header).not.toContainText('unsaved')
+    await expect(page.getByText(count ? 'No saved workflows yet' : 'No workflows yet', { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`unsaved-${count}.png`) })
   }
   await openProject(page, 'Bookshop diorama')

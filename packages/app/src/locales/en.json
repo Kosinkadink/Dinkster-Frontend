@@ -2647,6 +2647,7 @@
   "projects.facts.outputs": "{count, plural, one {# output} other {# outputs}}",
   "projects.workflows.title": "Workflows",
   "projects.workflows.empty": "No workflows yet",
+  "projects.workflows.noSaved": "No saved workflows yet",
   "projects.outputs.title": "Latest outputs",
   "projects.outputs.empty": "No outputs yet",
   "projects.outputs.hide": "Hide",
