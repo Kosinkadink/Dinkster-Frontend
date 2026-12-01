@@ -5805,9 +5805,7 @@ function paintHeaderRule(
 /** Alpha applied to nodes/links outside a partial-execution scope preview. */
 const SCOPE_DIM = canvasPaintTokens.opacity.scopeDim
 
-/** Fallback painter: label left, formatted value right. Label and value
- * share the row deficit-proportionally (text-fit.ts) so neither overlaps
- * nor starves the other. */
+/** Fallback painter: the value takes priority over the name beyond three letters. */
 export const defaultWidgetPainter: WidgetPainter = (args) => {
   const { ctx, row, value, x, y, width, rowHeight, tokens } = args
   const paint = canvasPaintTokens.widget
@@ -5823,16 +5821,13 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   if (args.companion !== undefined) {
     const words = companionWords(args.companion)
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-    const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
-      : formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? '')
     const field = widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
-    const companionZone = shareRowWidth(field.right - field.left, lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + paint.labelWidthPadding)
+    const valueLeft = paintCompanionValue(args) ?? x + field.right
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
     const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
-    paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, companionZone - lockReserve - paint.labelClipPadding)), labelLeft + lockReserve, y + rowHeight / 2, tokens.fontSize)
+    paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, valueLeft - paint.labelValueGap - labelLeft - lockReserve)), labelLeft + lockReserve, y + rowHeight / 2, tokens.fontSize)
     lock(labelLeft)
-    paintCompanionValue(args)
     return
   }
   const text = formatWidgetValue(value, row.spec).split('\n')[0] ?? ''
@@ -5841,20 +5836,15 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     : undefined
   const valueRight = controller === undefined ? width - paint.labelInset : controllerChipTextRight(width, rowHeight, tokens.rowGeometry)
   const usable = Math.max(0, valueRight - paint.labelInset)
-  const labelZone = shareRowWidth(
-    usable,
-    lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding,
-    measureWidth(ctx, text) + paint.fallbackValueWidthPadding,
-    true,
-  )
-  const valueWidth = Math.max(0, usable - labelZone)
+  const labelFloor = measureWidth(ctx, row.label.length > 3 ? row.label.slice(0, 3) + '...' : row.label)
+  const displayText = fitText(ctx, text, Math.max(0, usable - lockReserve - labelFloor - paint.labelValueGap))
+  const labelWidth = Math.max(0, usable - lockReserve - measureWidth(ctx, displayText) - paint.labelValueGap)
   ctx.fillStyle = tokens.colors.label
   ctx.textAlign = 'left'
-  paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, labelZone - lockReserve - paint.labelClipPadding)), x + paint.labelInset + lockReserve, y + rowHeight / 2, tokens.fontSize)
+  paintCenteredText(ctx, fitText(ctx, row.label, labelWidth), x + paint.labelInset + lockReserve, y + rowHeight / 2, tokens.fontSize)
   lock(x + paint.labelInset)
   ctx.fillStyle = tokens.colors.value
   ctx.textAlign = 'right'
-  const displayText = fitText(ctx, text, valueWidth)
   const textRight = x + valueRight
   const textY = y + rowHeight / 2
   paintCenteredText(ctx, displayText, textRight, textY, tokens.fontSize)
@@ -6105,7 +6095,7 @@ export interface CompanionSummary extends SummaryFit {
  * the state distinguishable without color. `summary`, when given, is the
  * text the row's own view shows for the value, used instead of its code.
  */
-export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): void {
+export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
@@ -6119,13 +6109,12 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   // The subgraph mark before the name widens the name's share, as the painter lays it out.
   const mark = (row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap)
     + (row.readOnly ? canvasPaintTokens.widget.readOnlyMark.size + canvasPaintTokens.widget.readOnlyMark.gap : 0)
-  const labelWidth = measureWidth(ctx, row.label)
+  const labelFloor = measureWidth(ctx, row.label.length > 3 ? row.label.slice(0, 3) + '...' : row.label)
   const valueFont = words === undefined && summary !== undefined && (row.viewId === 'core.color' || swatch !== undefined)
     ? `${tokens.fontSize}px ${tokens.fontMono}` : prevFont
   ctx.font = valueFont
-  const picturesWidth = summaryThumbnailReserve(ctx, summary?.thumbnails)
-  const labelZone = shareRowWidth(field.right - field.left, mark + labelWidth + canvasPaintTokens.widget.labelWidthPadding, measureWidth(ctx, text) + picturesWidth + canvasPaintTokens.widget.labelWidthPadding)
-  const availableWidth = Math.max(0, field.right - field.left - labelZone - swatchReserve)
+  const nameInset = numeric ? tokens.rowGeometry.stepperLabelInset : canvasPaintTokens.widget.labelInset
+  const availableWidth = Math.max(0, field.right - field.left - mark - nameInset - labelFloor - canvasPaintTokens.widget.labelValueGap - swatchReserve)
   const unproven = companion.state === 'stale' || (companion.state === undefined && companion.stale === true)
   // No value arrives: quiet upright words, never the italic of a value.
   const color = words !== undefined
@@ -6160,4 +6149,5 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   ctx.textAlign = 'left'
   ctx.font = prevFont
   ctx.globalAlpha = prevAlpha
+  return textRight - displayWidth - swatchReserve
 }
