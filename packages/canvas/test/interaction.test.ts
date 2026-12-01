@@ -669,9 +669,9 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
       first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
     } },
-    body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, boundary: { body: [] },
       nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
-    leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, nets: {}, links: {}, reroutes: { bend: { id: 'bend' } }, nodes: {
+    leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, nets: {}, links: {}, boundary: { body: [] }, reroutes: { bend: { id: 'bend' } }, nodes: {
       member: { id: 'member', type: 'Amount', values: {} }, covered: { id: 'covered', type: 'Amount', values: {} },
     } },
   }, view: { graphs: {
