@@ -1562,22 +1562,34 @@ describe('deriveSceneOverlays', () => {
     }
   })
 
-  it('derives linked occurrence counts from the document without storing them', () => {
+  it('counts stored subgraph uses only in root-reachable graphs, once per shared definition', () => {
     const doc = {
+      root: 'g0',
       graphs: {
-        g0: { nodes: { first: { type: '#shared' }, plain: { type: 'core.plain' } } },
-        other: { nodes: { second: { type: '#shared' } } },
+        g0: { nodes: {
+          first: { type: '#shared' },
+          leaf: { type: '#leaf' },
+          secondLeaf: { type: '#leaf' },
+          single: { type: '#single' },
+        } },
+        leaf: { nodes: { second: { type: '#shared' }, third: { type: '#shared' } } },
+        unused: { nodes: { fourth: { type: '#shared' }, fifth: { type: '#shared' } } },
         shared: { nodes: {} },
+        single: { nodes: {} },
       },
     } as unknown as WorkflowDocument
     const model = deriveSceneOverlays({
       ...base,
       doc,
-      scene: scene([{ id: 'first', isSubgraph: true, type: '#shared' }]),
+      scene: scene([
+        { id: 'first', isSubgraph: true, type: '#shared' },
+        { id: 'single', isSubgraph: true, type: '#single' },
+      ]),
     })
     expect(model.badges.first).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'core.subgraph', count: 2, icon: 'subgraph', placement: 'title' }),
+      expect.objectContaining({ id: 'core.subgraph', count: 3, icon: 'subgraph', placement: 'title' }),
     ]))
+    expect(model.badges.single).toEqual([SUBGRAPH_BADGE])
   })
 
   it('wraps a decoded retained preview as cached without mutating the shared decode', () => {
