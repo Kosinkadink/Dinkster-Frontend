@@ -493,3 +493,46 @@ nativeTest('Board minimap shares visibility and size with workflows and navigate
   })
   await expect(minimap).toBeVisible()
 })
+
+nativeTest('Board minimap keeps icons fixed-size, omits them below the fit boundary and outlines sections', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('features.board.enabled', true)
+    app.settings.set('canvas.minimap.size', 'small')
+    app.commands.get('board.new')!.run()
+    const entry = app.boards.entries.get().at(-1)!
+    entry.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'section', kind: 'section', name: 'Study', rect: { x: 0, y: 0, width: 400, height: 240 } },
+      { id: 'note', kind: 'note', text: 'Study note', rect: { x: 100, y: 70, width: 160, height: 100 } },
+    ] } })
+  })
+  const board = page.getByRole('region', { name: 'Board', exact: true })
+  const minimap = board.getByTestId('minimap')
+  await board.getByTestId('canvas-fit-view').click()
+  const centerPixels = () => minimap.evaluate((canvas: HTMLCanvasElement) => {
+    const dpr = canvas.width / canvas.clientWidth
+    return [...canvas.getContext('2d')!.getImageData(67 * dpr, 40 * dpr, 16 * dpr, 16 * dpr).data]
+  })
+  const colors = (pixels: number[]) => new Set(Array.from({ length: pixels.length / 4 }, (_, i) => pixels.slice(i * 4, i * 4 + 3).join(','))).size
+  await expect.poll(async () => colors(await centerPixels())).toBeGreaterThan(2)
+  const large = await centerPixels()
+  const resize = (height: number) => page.evaluate((height) => {
+    window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.dispatch({
+      command: 'board.item.resize', params: { id: 'note', rect: { x: 120, y: 120 - height / 2, width: 120, height } },
+    })
+  }, height)
+  // Fit remains 1:4 because the section bounds stay unchanged. Both boxes
+  // center on the same pixel; an 18 px box fits, a 17.75 px box does not.
+  await resize(72)
+  await expect.poll(centerPixels).toEqual(large)
+  await resize(71)
+  await expect.poll(async () => colors(await centerPixels())).toBe(1)
+  const section = await minimap.evaluate((canvas: HTMLCanvasElement) => {
+    const ctx = canvas.getContext('2d')!
+    const dpr = canvas.width / canvas.clientWidth
+    const pixel = (x: number) => [...ctx.getImageData(x * dpr, 48 * dpr, 1, 1).data]
+    return { outside: pixel(26), edge: pixel(30), inside: pixel(34) }
+  })
+  expect(section.inside).toEqual(section.outside)
+  expect(section.edge).not.toEqual(section.inside)
+})
