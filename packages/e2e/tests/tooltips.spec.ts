@@ -71,6 +71,7 @@ test('workflow tab help previews that document without activating it and preserv
   expect(await tooltip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none')
   await page.screenshot({ path: info.outputPath('tab-right-edge.png') })
   await page.getByTestId('settings-button').click()
+  await page.getByRole('button', { name: 'Open as tab', exact: true }).click()
   const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true })
   await settingsTab.hover()
   await expect(tooltip).toBeHidden()
