@@ -374,6 +374,12 @@ describe('NodePalette shared search', () => {
       expect(announcement()).toBe('[Results] 2 / 2: Another node')
       view.search('missing')
       expect(announcement()).toBe('[No matches] missing')
+      setLocale('zh')
+      expect(button(view.root, '\u8f93\u5165')).toBeTruthy()
+      expect(button(view.root, '\u8f93\u51fa')).toBeTruthy()
+      view.search('in:IMAGE out:LATENT ')
+      expect([...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label')))
+        .toEqual(['\u8f93\u5165\uff1aIMAGE', '\u8f93\u51fa\uff1aLATENT'])
     } finally { view.dispose() }
   })
 
