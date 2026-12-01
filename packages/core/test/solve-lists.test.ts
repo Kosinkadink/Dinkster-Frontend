@@ -328,6 +328,50 @@ describe('declared list counts', () => {
   }
   const resolveCounts: SchemaResolver = (type) => localSchemas[type]
 
+  it('does not make counts known through lookup-selected members or choices', () => {
+    for (const automatic of [{ lookup: 'pack.size', args: [] }, { formula: '1' }] as const) {
+      const size: InputSpec = { ...input('size', concrete('INT')),
+        widget: { widgetType: 'INT', options: {}, default: 1 }, automatic }
+      const source: NodeSchema = { ...schemaOf('Source', []), body: [size, {
+        kind: 'group', id: 'parts', grows: { count: 'size' },
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, minMembers: 0, maxMembers: 8,
+        member: [{ ...output('out', strings), listCount: 3 }],
+      }, {
+        kind: 'choice', id: 'pick', required: true, leader: '"yes" if size > 0 else "no"', shared: [],
+        options: [{ key: 'yes', rows: [{ ...output('out', strings), listCount: 5 }] }, { key: 'no', rows: [] }],
+      }, {
+        kind: 'group', id: 'joined', grows: { count: 'size' },
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, minMembers: 0, maxMembers: 8,
+        value: { ...input('value', strings),
+          widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['a', 'b'] } },
+      }, { ...output('joinedOut', strings), listCount: { input: 'value', group: 'joined' } }] }
+      for (const authored of [false, true]) {
+        const base = defOf({ nodes: { source: { type: 'Source' } } })
+        const graph: GraphDef = { ...base, nodes: { ...base.nodes,
+          source: { ...base.nodes.source!, values: authored ? { size: 1 } : {} } } }
+        const before = JSON.stringify(graph)
+        for (const held of [false, true]) {
+          const solved = solveGraphTypes(graph, () => source, held
+            ? { lookupAnswers: () => ({ state: 'ready', answer: 1 }) } : {})
+          for (const [port, count] of [['parts.part1.out', 3], ['pick.out', 5], ['joinedOut', 2]] as const) {
+            expect.soft(solved.listCountFactOf(n('source'), 'output', port))
+              .toEqual(authored || 'formula' in automatic ? { kind: 'known', count } : undefined)
+          }
+          const estimated = solveGraphTypes(graph, () => source, {
+            ...(held ? { lookupAnswers: () => ({ state: 'ready' as const, answer: 1 }) } : {}),
+            outputListCountEstimateOf: () => ({ kind: 'estimate', count: 7, sources: ['last-run'] }),
+          })
+          for (const [port, count] of [['pick.out', 5], ['joinedOut', 2]] as const) {
+            expect.soft(estimated.listCountFactOf(n('source'), 'output', port))
+              .toEqual(authored || 'formula' in automatic ? { kind: 'known', count }
+                : { kind: 'estimate', count: 7, sources: ['last-run'] })
+          }
+        }
+        expect(JSON.stringify(graph)).toBe(before)
+      }
+    }
+  })
+
   it('keeps count file dependencies independent of query order through a cycle', () => {
     const asset = { digest: `blake3:${'c'.repeat(64)}`, name: 'cycle.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const frames: NodeSchema = schemaOf('Frames', [input('file', concrete('ASSET')),

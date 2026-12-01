@@ -224,6 +224,8 @@ export interface DynamicAncestor {
 export interface ElaboratedInput {
   readonly kind: 'input'
   readonly address: PortAddress
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /**
    * The id the run receives (the flattened id). Absent on rows that never
    * reach the run: a member the document does not store, a choice's own
@@ -361,6 +363,8 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /** The declared scope of this output's presentation formula. */
   readonly mirrorContext?: FormulaContext
   /** The declared scope of this output's item-count formula. */
@@ -631,6 +635,8 @@ export interface ElaboratedInterface {
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
   readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
+  /** Membership dependencies, including counted groups with no current members. */
+  readonly countGroupConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -819,6 +825,11 @@ export interface FormulaContext {
   readonly ghost?: true
 }
 
+export interface ScopedFormula {
+  readonly formula: string
+  readonly context: FormulaContext
+}
+
 // ---------------------------------------------------------------------------
 // Materialization frames (the bridge from an offered member to commands)
 // ---------------------------------------------------------------------------
@@ -874,6 +885,7 @@ interface Scope {
   readonly inactiveOption?: true
   /** A parent count is unresolved or exceeds the visible member cap. */
   readonly mirrorUnavailable?: true
+  readonly countConditions?: readonly ScopedFormula[]
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1084,6 +1096,7 @@ function elaboratePass(
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
   const mirrorMembers: Record<string, string[]> = {}
+  const countGroupConditions: Record<string, readonly ScopedFormula[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1902,8 +1915,9 @@ function elaboratePass(
   const boxed = (scope: Scope): { readonly boxes?: readonly string[] } =>
     scope.boxes.length > 0 ? { boxes: scope.boxes } : {}
 
-  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes'> => ({
+  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes' | 'countConditions'> => ({
     origin: scope.origin,
+    ...(scope.countConditions === undefined ? {} : { countConditions: scope.countConditions }),
     ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),
     ...(scope.frames !== undefined ? { materialize: scope.frames } : {}),
     ...boxed(scope),
@@ -2311,6 +2325,10 @@ function elaboratePass(
   const groupBody = (row: GroupSpec, path: string, scope: Scope): number | undefined => {
     const limit = memberLimitOf(row)
     const grows = row.grows
+    const countConditions = typeof grows === 'object' && 'count' in grows
+      ? [...scope.countConditions ?? [], { formula: grows.count, context: contextOf(scope) }]
+      : scope.countConditions
+    if (countConditions !== undefined) countGroupConditions[path] = countConditions
     let keys: string[]
     let storedCount: number
     let estimatedCount = false
@@ -2408,6 +2426,7 @@ function elaboratePass(
       const label = memberLabelOf(row, path, key, position, scope)
       const memberScope: Scope = {
         ...scope,
+        ...(countConditions === undefined ? {} : { countConditions }),
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
@@ -2563,6 +2582,8 @@ function elaboratePass(
   }
 
   const choiceBody = (row: ChoiceSpec, path: string, scope: Scope): void => {
+    if (row.leader !== undefined) scope = { ...scope,
+      countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope) }] }
     const keys = row.options.map((option) => option.key)
     const storedKey = row.leader === undefined ? stateOf(path)?.selected : undefined
     let key: string | undefined
@@ -3219,6 +3240,7 @@ function elaboratePass(
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
     ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
+    ...(Object.keys(countGroupConditions).length > 0 ? { countGroupConditions } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

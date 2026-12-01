@@ -385,6 +385,7 @@ export function solveGraphTypes(
   const schemas = new Map<NodeId, NodeSchema>()
   const countInputs = new Map<NodeId, ReadonlyMap<string, ElaboratedInput>>()
   const countOutputs = new Map<NodeId, ReadonlyMap<string, ElaboratedOutput>>()
+  const countGroups = new Map<NodeId, NonNullable<ReturnType<typeof elaborateInterface>['countGroupConditions']>>()
   const nodeTitles = new Map<NodeId, string>()
   const knownOutputs = new Map<NodeId, Set<string>>()
   const selectors = new Map<NodeId, NodeSelectorSpec>()
@@ -397,6 +398,7 @@ export function solveGraphTypes(
     schemas.set(node.id, schema)
     nodeTitles.set(node.id, node.title ?? schema.displayName)
     const e = elaborateInterface(schema, node, connectivityOf(node.id), options)
+    if (e.countGroupConditions !== undefined) countGroups.set(node.id, e.countGroupConditions)
     countInputs.set(node.id, new Map([...elabInputsOf(e)].filter((item) => item.apiName !== undefined && item.kept === undefined).map((item) => [item.address.port, item])))
     countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter((item) => item.wireable !== false && item.kept === undefined).map((item) => [item.address.port, item])))
     const inputs = new Map<string, TypeExpr>()
@@ -1218,7 +1220,7 @@ export function solveGraphTypes(
   }
   const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
   let activeCountFiles: Set<string> | undefined
-  const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
+  const formulaFact = (node: NodeId, text: string, context: FormulaContext): { readonly value: FormulaValue; readonly asset: boolean } | undefined => {
     let asset = false
     let unresolved = false
     const reading = new Set<string>()
@@ -1287,15 +1289,21 @@ export function solveGraphTypes(
     }
     try {
       const result = evaluate(text, context)
-      if (unresolved || result.kind !== 'value' || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined
-      const count = Number(result.value)
-      if (!Number.isSafeInteger(count) || count < 0) return undefined
-      return asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
+      return unresolved || result.kind !== 'value' ? undefined : { value: result.value, asset }
     } catch (error) {
       if (error instanceof FormulaRefused) return undefined
       throw error
     }
   }
+  const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
+    const result = formulaFact(node, text, context)
+    if (result === undefined || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined
+    const count = Number(result.value)
+    if (!Number.isSafeInteger(count) || count < 0) return undefined
+    return result.asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
+  }
+  const membershipKnown = (node: NodeId, conditions: ElaboratedOutput['countConditions']): boolean =>
+    (conditions ?? []).every(({ formula, context }) => formulaFact(node, formula, context)?.asset === false)
   const counts = new Map<string, ListCountFact | undefined>()
   const countFiles = new Map<string, Set<string>>()
   const countEstimateReads = new Map<string, { read: boolean }>()
@@ -1345,7 +1353,7 @@ export function solveGraphTypes(
     if (data === undefined || (data.mode !== undefined && data.mode !== 'active')) return undefined
     if (side === 'input') {
       const input = countInputs.get(node)?.get(port)
-      if (input === undefined) return undefined
+      if (input === undefined || !membershipKnown(node, input.countConditions)) return undefined
       const projected = projectedCounts.get(JSON.stringify([node, port])) ?? []
       for (const input of options.projectedInputs ?? []) {
         if (input.to.node === node && input.to.port === port) {
@@ -1377,7 +1385,7 @@ export function solveGraphTypes(
     const type = portTypeOf(node, side, port)
     if (type === undefined) return undefined
     const cardinality = cardinalityOf(type)
-    if (cardinality === 'scalar') return knownCount(1)
+    if (cardinality === 'scalar') return membershipKnown(node, item?.countConditions) ? knownCount(1) : undefined
     if (cardinality !== 'list') return undefined
     for (const digest of options.outputListCountFilesOf?.(node, port) ?? []) activeCountFiles?.add(digest)
     if (options.outputListCountEstimateReadOf?.(node, port) && activeCountEstimateRead !== undefined)
@@ -1387,6 +1395,7 @@ export function solveGraphTypes(
       if (held !== undefined && activeCountEstimateRead !== undefined) activeCountEstimateRead.read = true
       return held
     }
+    if (!membershipKnown(node, item?.countConditions)) return heldEstimate()
     // A forwarded formula's captured defaults are not this occurrence's inputs.
     if (subgraphDefIdOf(data.type) !== undefined && options.outputListCountOf !== undefined) {
       const exact = options.outputListCountOf(node, port)
@@ -1404,6 +1413,7 @@ export function solveGraphTypes(
       return formula === undefined ? held : held === undefined ? formula : combineListCountFacts([formula, held])
     }
     if (source.group === undefined) return countOf(node, 'input', source.input)
+    if (!membershipKnown(node, countGroups.get(node)?.[source.group])) return heldEstimate()
     const group = [...scopeRowsOf(schemas.get(node)!.body)].find((row) => row.kind === 'group' && row.id === source.group)
     if (group?.kind !== 'group') return undefined
     let total = 0
