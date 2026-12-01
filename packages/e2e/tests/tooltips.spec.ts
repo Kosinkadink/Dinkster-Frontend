@@ -87,6 +87,90 @@ test('workflow tab help previews that document without activating it and preserv
   await expect(picture).toHaveCount(0)
 })
 
+test('Board tab help previews current content without activating the Board', async ({ page }, info) => {
+  await page.route('/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.reload()
+  await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
+  const ids = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.settings.set('features.board.enabled', true)
+    const open = (lineage: string, title: string, count: number) => {
+      const items = Array.from({ length: count }, (_, i) => ({
+        id: `note${i}`, kind: 'note' as const, text: `Note ${i + 1}`,
+        rect: { x: i * 400 - 200, y: i % 2 * 250, width: 260, height: 120 },
+      }))
+      const entry = app.boards.open({ format: 'dinkster-board', formatVersion: 1, lineage,
+        items: Object.fromEntries(items.map((item) => [item.id, item])), order: items.map((item) => item.id),
+      }, title, app.backends.get()[0]!.baseUrl)
+      app.pages.open(`board:${entry.id}`)
+      return `page:board:${entry.id}`
+    }
+    const whole = open('preview-whole', 'Portrait board', 2)
+    const cut = open('preview-cut', 'A Board with a title much longer than the tab can show', 5)
+    const empty = open('preview-empty', 'Empty board', 0)
+    app.activeTabId.set(whole)
+    return { whole, cut, empty }
+  })
+  const tab = (id: string) => page.locator(`[data-tab-id="${id}"]`).getByRole('tab')
+  const tooltip = page.getByTestId('app-tooltip')
+  const picture = tooltip.locator('img')
+  const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.boards.entries.get().map((entry) => entry.session.doc)))
+  await tab(ids.whole).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  const wholePicture = await picture.getAttribute('src')
+  await page.screenshot({ path: info.outputPath('board-tab-current.png') })
+  await page.mouse.move(600, 500)
+  await expect(tooltip).toBeHidden()
+  await tab(ids.cut).hover()
+  await expect(tooltip).toContainText('A Board with a title much longer than the tab can show')
+  await expect(picture).toBeVisible()
+  const cutPicture = await picture.getAttribute('src')
+  expect(cutPicture).not.toBe(wholePicture)
+  await expect(tab(ids.whole)).toHaveAttribute('aria-selected', 'true')
+  await page.screenshot({ path: info.outputPath('board-tab-cut.png') })
+  await page.mouse.move(600, 500)
+  await focusByTab(page, tab(ids.whole))
+  await expect(picture).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toBeHidden()
+  expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.boards.entries.get().map((entry) => entry.session.doc)))).toBe(before)
+  await tab(ids.empty).click()
+  await tab(ids.whole).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  await expect(tab(ids.empty)).toHaveAttribute('aria-selected', 'true')
+  await page.screenshot({ path: info.outputPath('board-tab-inactive.png') })
+  await tab(ids.empty).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  expect(await picture.getAttribute('src')).not.toBe(wholePicture)
+  await page.screenshot({ path: info.outputPath('board-tab-empty.png') })
+  await page.mouse.move(600, 500)
+  await page.evaluate(() => {
+    const entry = window.__dinksterTest!.app.boards.entries.get().find((entry) => entry.id === 'preview-cut')!
+    const result = entry.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'new-note', kind: 'note', text: 'New content', rect: { x: 3200, y: -700, width: 300, height: 200 } },
+    ] } })
+    if (!result.ok) throw new Error('Could not add Board content')
+  })
+  await page.setViewportSize({ width: 780, height: 800 })
+  await tab(ids.cut).hover()
+  await expect(picture).toBeVisible()
+  expect(await picture.getAttribute('src')).not.toBe(cutPicture)
+  await expect(tab(ids.empty)).toHaveAttribute('aria-selected', 'true')
+  const bounds = (await tooltip.boundingBox())!
+  expect(bounds.x).toBeGreaterThanOrEqual(8)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(772)
+  expect(await tooltip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none')
+  await page.screenshot({ path: info.outputPath('board-tab-right-edge.png') })
+  await page.mouse.move(600, 500)
+  await expect(tooltip).toBeHidden()
+})
+
 test('canvas hover sentences follow Chinese and English while retaining workflow names', async ({ page }, testInfo) => {
   await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
