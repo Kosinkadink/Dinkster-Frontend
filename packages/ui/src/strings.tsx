@@ -105,6 +105,7 @@ export const defaultProductStrings = {
   tryAgain: 'Try again',
   version: 'Version',
   copy: 'Copy',
+  copied: 'Copied',
   copyFailed: 'Could not copy. Select and copy the value instead.',
   statusSeparator: ', ',
   modelNotDownloaded: 'Not downloaded',

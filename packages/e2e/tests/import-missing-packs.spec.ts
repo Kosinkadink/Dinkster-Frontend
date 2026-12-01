@@ -39,7 +39,6 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('registry could not be reached')
   await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
-  await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'registry could not be reached' }).click()
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
     mkdirSync(evidence, { recursive: true })
@@ -175,17 +174,17 @@ test('reports missing packs and preserves edits as the active registry gains the
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
     configurable: true, value: async () => { throw new Error('Clipboard denied') },
   }))
-  await report.getByRole('button', { name: 'Copy commands', exact: true }).click()
+  await report.getByRole('button', { name: 'Copy', exact: true }).first().click()
   await expect(report).toContainText('Clipboard unavailable. Select and copy the commands above.')
   await expect(report.getByTestId('pack-install-review')).toContainText(commands[0]!)
   await report.getByRole('button', { name: 'Cancel', exact: true }).scrollIntoViewIfNeeded()
   await expect(report.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport()
   if (evidence) await page.screenshot({ path: resolve(evidence, 'install-terminal-copy-failed.png') })
   await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'))
-  await report.getByRole('button', { name: 'Copy commands', exact: true }).click()
-  await expect(report.getByRole('button', { name: 'Commands copied', exact: true })).toBeVisible()
+  await report.getByRole('button', { name: 'Copy', exact: true }).first().click()
+  await expect(report.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
   await expect(report).not.toContainText('Clipboard unavailable.')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(commands.join('\n'))
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(commands[0])
   expect(applyCount).toBe(0)
   await capture('install-terminal')
   await page.setViewportSize({ width: 780, height: 900 })

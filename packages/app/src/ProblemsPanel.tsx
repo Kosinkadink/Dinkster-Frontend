@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Eye from 'lucide-solid/icons/eye'
 import Download from 'lucide-solid/icons/download'
-import Copy from 'lucide-solid/icons/copy'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
@@ -23,7 +22,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
   editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
@@ -105,7 +104,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
   createEffect(() => {
     activeTabId()
     tabs()
@@ -130,7 +128,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const controller = new AbortController()
     preparationController = controller
     setProgress(undefined)
-    setCommandsCopied(false)
     setInstall(request)
     try {
       const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack).map(([pack, nodes]) => {
@@ -383,20 +380,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>
               <pre>{plan().review}</pre>
               <Show when={plan().commands}>{(commands) => <>
-                <pre>{commands().join('\n')}</pre>
-                <ProductButton icon={Copy} labels={[message('problems.importedPacks.copied'), message('problems.importedPacks.copyCommands')]} variant="secondary" size="compact" onClick={async () => {
+                <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
-                  setCommandsCopied(false)
+                  if (!review?.current()) throw new Error(message('projectNeeds.changed'))
                   try {
-                    await navigator.clipboard.writeText(commands().join('\n'))
-                    if (install() === review && review?.current()) {
-                      setInstall({ current: review.current, phase: 'review', plan: plan() })
-                      setCommandsCopied(true)
-                    }
-                  } catch {
+                    await navigator.clipboard.writeText(text)
+                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
+                  } catch (error) {
                     if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
+                    throw error
                   }
-                }}>{message(commandsCopied() ? 'problems.importedPacks.copied' : 'problems.importedPacks.copyCommands')}</ProductButton>
+                }} />}</For>
               </>}</Show>
             </div>
           )}</Show>
