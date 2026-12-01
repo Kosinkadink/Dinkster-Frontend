@@ -24,6 +24,7 @@ import {
   hitTest,
   InteractionController,
   commandForScene,
+  linkDropDestination,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -582,6 +583,11 @@ export function rerouteDropInvocations(
   ]
 }
 
+function placedSceneNodeId(frame: SceneNode | undefined, nodeId: string): string {
+  return frame?.frame === undefined ? nodeId : frame.frame.instancePath.slice(-frame.frame.depth - 1)
+    .reduceRight((id, parent) => JSON.stringify(['frame', parent, 'node', id]), nodeId)
+}
+
 /**
  * Finish a link-drop insertion against the fresh node's elaborated surface.
  * Materialization and connect stay in the caller's node.add batch so the
@@ -592,11 +598,16 @@ export function linkDropInvocations(
   graphId: string,
   nodeId: string,
   schema: NodeSchema | undefined,
+  scene?: Scene,
+  document?: WorkflowDocument,
 ): CommandInvocation[] {
   const target = schema ? autoConnectTarget(schema, drop.anchorType, drop.seeking) : undefined
   if (target === undefined) return []
+  const destination = drop.destination
+  const frame = destination?.frameId === undefined ? undefined : scene?.nodes.find((node) => node.id === destination.frameId)
+  const sceneNodeId = placedSceneNodeId(frame, nodeId)
   const newEnd = {
-    node: nodeId,
+    node: sceneNodeId,
     port: target.port,
   }
   const from = drop.seeking === 'in' ? drop.fixedFrom : newEnd
@@ -612,13 +623,22 @@ export function linkDropInvocations(
     },
   })
   if (drop.fixedMaterialize !== undefined) {
-    out.push(materializeOf(drop.fixedMaterialize.nodeId, drop.fixedMaterialize.frames))
+    const invocation = materializeOf(drop.fixedMaterialize.nodeId, drop.fixedMaterialize.frames)
+    out.push(scene === undefined ? invocation : { ...invocation, params: { ...(invocation.params as JsonObject), graphId: scene.graphId } })
   }
   if (target.materialize !== undefined) {
     out.push(materializeOf(nodeId, target.materialize))
   }
-  out.push({ command: 'link.connect', params: { graphId, from, to } })
-  return out
+  out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from, to } })
+  if (scene === undefined || document === undefined) return out
+  const addedSources = frame?.frame === undefined ? new Map() : new Map([[sceneNodeId, {
+    graphId, nodeId, frameId: frame.id, instancePath: frame.frame.instancePath,
+    offsetX: frame.frame.offsetX, offsetY: frame.frame.offsetY,
+  }]])
+  return out.flatMap((invocation) => {
+    const routed = commandForScene(scene, invocation, document, addedSources)
+    return routed.command === 'batch' ? (routed.params as unknown as { invocations: CommandInvocation[] }).invocations : [routed]
+  })
 }
 
 /** Presentation-only dangling noodle shown while a link-drop palette is open. */
@@ -2674,6 +2694,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let armPaletteEntry: (entry: PaletteEntry, anchor?: PaletteAnchor) => boolean = () => false
   let commitArmedPlacement: (event: PointerEvent) => void = () => {}
   let openSplicePalette: (context: LinkDoubleClickContext) => void = () => {}
+  let insertRerouteAt: (context: LinkDoubleClickContext) => void = () => {}
   /** Set in onMount; closing the palette clears its pending noodle ghost. */
   let clearPaletteGhost: () => void = () => {}
 
@@ -3304,12 +3325,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation), logGestureRefusal)
+        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
         target.dispose()
       }
+    }
+    insertRerouteAt = (context): void => {
+      const tab = activeTab()
+      if (tab) void dispatchGesture(tab, { command: 'reroute.insert', params: {
+        graphId: currentGraphId(tab), linkId: context.linkId, position: context.position,
+      } })
     }
     const enterSubgraph = (tab: Tab, node: SceneNode): void => {
       const defId = subgraphDefIdOf(node.node.type)
@@ -4947,10 +4974,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     ): Promise<void> => {
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
-      const graphId = owner?.graphId ?? currentGraphId(tab)
+      const visibleGraphId = owner?.graphId ?? currentGraphId(tab)
+      const destination = p.linkDrop?.destination
+      const frame = destination?.frameId === undefined ? undefined
+        : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
+      if (destination?.frameId !== undefined && frame?.frame?.graphId !== destination.graphId) return
+      const graphId = destination?.graphId ?? visibleGraphId
+      const position = { x: Math.round(p.worldX - (frame?.frame?.offsetX ?? 0)),
+        y: Math.round(p.worldY - (frame?.frame?.offsetY ?? 0)) }
       if (entry.type === '__dinkster.reroute') {
         if (p.splice) {
-          props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          insertRerouteAt(p.splice)
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
@@ -4984,7 +5018,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           type: entry.type,
           ...(virtualKind !== undefined ? { virtual: true } : {}),
-          position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
+          position,
           values,
           ...(Object.keys(dynamic).length > 0 ? { dynamic } : {}),
         },
@@ -4993,12 +5027,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // rejected connect rolls back the insert, never leaving half).
       const connect = p.splice !== undefined && schema !== undefined
         ? linkSpliceInvocations(graphId, expectedId, schema, p.splice)
-        : p.linkDrop !== undefined ? linkDropInvocations(p.linkDrop, graphId, expectedId, schema) : []
+        : p.linkDrop !== undefined ? linkDropInvocations(p.linkDrop, graphId, expectedId, schema, renderer.getScene(), tab.store.doc) : []
       if (p.linkDrop !== undefined && connect.length === 0) return
-      const target = captureLifecycleTarget(tab, graphId)
+      const target = captureLifecycleTarget(tab, visibleGraphId)
       const selectionVersion = selVersion()
-      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
-      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
+      const placedId = placedSceneNodeId(frame, expectedId)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(placedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(placedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -5008,13 +5043,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           logGestureRefusal,
         )
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
-          target.selectNodes([expectedId])
+          target.selectNodes([placedId])
         } else if (!outcome.ok && target.isCurrent()) {
           showGestureRefusal(outcome.diagnostics)
         }
-        if (!outcome.ok) renderer.setPlacementWire(expectedId, undefined)
+        if (!outcome.ok) renderer.setPlacementWire(placedId, undefined)
       } catch (error) {
-        renderer.setPlacementWire(expectedId, undefined)
+        renderer.setPlacementWire(placedId, undefined)
         throw error
       } finally {
         target.dispose()
@@ -7951,9 +7986,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
       const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
+      const drop = placement.anchor?.linkDrop
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
+        ...(drop === undefined ? {} : { linkDrop: { ...drop, destination: linkDropDestination(renderer.getScene(), pointer,
+          drop.seeking === 'in' ? drop.fixedFrom : drop.fixedInto) } }),
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
         worldX: topLeft.x,
@@ -9060,9 +9098,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <div class="link-menu-layer" data-testid="link-double-click-backdrop" tabIndex={-1} onPointerDown={(event) => { if (event.target === event.currentTarget && performance.now() - linkMenuOpenedAt > LINK_MENU_DISMISS_GRACE_MS) setLinkDoubleClickMenu(undefined) }} onKeyDown={(event) => { if (event.key === 'Escape') setLinkDoubleClickMenu(undefined) }} ref={(element) => queueMicrotask(() => element.focus())}>
             <div class="link-double-click-menu" data-testid="link-double-click-menu" style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}>
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
-                const tab = activeTab()
                 setLinkDoubleClickMenu(undefined)
-                if (tab) props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
+                insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)

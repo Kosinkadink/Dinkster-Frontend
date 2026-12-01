@@ -39,7 +39,8 @@ export const canvasPaintTokens = {
     },
   },
   grid: { spacing: 32, minScreenSpacing: 12, dotRadius: 1.5 },
-  frameGrid: { spacing: 10, minScreenSpacing: 5, dotRadius: 0.75 },
+  frameGrid: { spacing: 10, minScreenSpacing: 5, dotRadius: 0.94 },
+  frameResizeGrip: { inset: 4, length: 8, shortLength: 3 },
   hit: {
     pinRadius: 9,
     resizeSize: 10,

@@ -47,6 +47,9 @@ import {
   asGraphDefId,
   asNodeId,
   admittedInputType,
+  asPortId,
+  boundaryButtons,
+  boundaryItems,
   canonicalTypeIdOf,
   cardinalityOf,
   catalogTypesCompatible,
@@ -63,6 +66,7 @@ import {
   type IntegerWidgetValue,
   typesCompatible,
   type CommandInvocation,
+  type BoundaryItem,
   type Json,
   type JsonObject,
   type MaterializeFrame,
@@ -72,6 +76,7 @@ import {
   type OccurrenceLinkEndpoint,
   type TypeExpr,
   type WidgetSpec,
+  type WorkflowDocument,
 } from '@dinkster/core'
 import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeBadge } from './badges.js'
 import { controllerChipContains } from './controller-chip.js'
@@ -102,6 +107,7 @@ import {
   nodesInGroup,
   groupsInGroup,
   groupItemGeometry,
+  frameBoundsForMoves,
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
@@ -146,22 +152,70 @@ const rowValueCommand = (row: Extract<LayoutRow, { kind: 'widget' }>, graphId: s
   } })
 
 /** Resolve projected scene addresses before commands reach the document store. */
-export function commandForScene(scene: Scene, invocation: CommandInvocation): CommandInvocation {
-  if (!scene.nodes.some((node) => node.source !== undefined)) return invocation
+export function commandForScene(
+  scene: Scene,
+  invocation: CommandInvocation,
+  document?: WorkflowDocument,
+  addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+): CommandInvocation {
+  if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
+    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
   if (!object(params)) return invocation
   if (command === 'batch' && Array.isArray(params.invocations)) {
     const invocations = params.invocations.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
-      const routed = commandForScene(scene, item as unknown as CommandInvocation)
+      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
     })
     return { command, params: { ...params, invocations } }
   }
   if (params.graphId !== scene.graphId) return invocation
-  const sourceOf = (id: string) => scene.nodes.find((node) => node.id === id)?.source
+  const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
+  if ((command === 'link.disconnect' || command === 'reroute.insert') && typeof params.linkId === 'string') {
+    const source = scene.links.find((link) => link.id === params.linkId)?.source
+    if (source !== undefined) {
+      const position = params.position
+      return { command, params: { ...params, graphId: source.graphId, linkId: source.id,
+        ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
+      } }
+    }
+  }
+  if (command === 'graph.deleteItems') {
+    const graphs = new Map<string, JsonObject>()
+    const group = (graphId: string): JsonObject => {
+      let items = graphs.get(graphId)
+      if (items === undefined) {
+        items = { ...params, graphId, nodeIds: [], linkIds: [], rerouteIds: [], netSinks: [] }
+        graphs.set(graphId, items)
+      }
+      return items
+    }
+    for (const key of ['nodeIds', 'linkIds', 'rerouteIds'] as const) {
+      const ids = params[key]
+      if (!Array.isArray(ids)) continue
+      for (const id of ids) {
+        if (typeof id !== 'string') continue
+        const source = key === 'nodeIds' ? sourceOf(id) : key === 'linkIds'
+          ? scene.links.find((item) => item.id === id)?.source
+          : scene.reroutes.find((item) => item.id === id)?.source
+        const localId = source === undefined ? id : 'nodeId' in source ? source.nodeId : source.id
+        const items = group(source?.graphId ?? scene.graphId)[key] as Json[]
+        if (!items.includes(localId)) items.push(localId)
+      }
+    }
+    if (Array.isArray(params.netSinks)) for (const sink of params.netSinks) {
+      if (!object(sink) || typeof sink.node !== 'string') continue
+      const source = sourceOf(sink.node)
+      const sinks = group(source?.graphId ?? scene.graphId).netSinks as Json[]
+      sinks.push({ ...sink, node: source?.nodeId ?? sink.node })
+    }
+    const invocations = [...graphs.values()].map((params) => ({ command, params }))
+    return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
+  }
   if (command === 'link.connect' && object(params.from) && object(params.to) &&
     typeof params.from.node === 'string' && typeof params.to.node === 'string') {
     const from = sourceOf(params.from.node)
@@ -171,14 +225,84 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
         from: { ...params.from, node: from.nodeId }, to: { ...params.to, node: to.nodeId },
       } }
     }
+    if (document !== undefined && (from !== undefined || to !== undefined)) {
+      const ancestors = (frameId: string | undefined): string[] => {
+        const ids: string[] = []
+        while (frameId !== undefined) {
+          ids.push(frameId)
+          frameId = sourceOf(frameId)?.frameId
+        }
+        return ids
+      }
+      const fromFrames = ancestors(from?.frameId)
+      const toFrames = ancestors(to?.frameId)
+      const common = fromFrames.find((id) => toFrames.includes(id))
+      const invocations: CommandInvocation[] = []
+      const pending = new Map<string, BoundaryItem[]>()
+      const expose = (endpoint: JsonObject & { node: string }, source: typeof from, frames: string[], side: 'inputs' | 'outputs'): JsonObject => {
+        let end: JsonObject & { node: string } = { ...endpoint, node: source?.nodeId ?? endpoint.node }
+        for (const frameId of frames) {
+          if (frameId === common) break
+          const frame = scene.nodes.find((node) => node.id === frameId)!
+          const graphId = frame.frame!.graphId
+          const graph = document.graphs[graphId]!
+          const items = [...boundaryItems(graph.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]
+          let item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+            binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
+            binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap))
+          if (item === undefined || item.wireHidden === true) {
+            let id = item?.id
+            if (id === undefined) {
+              const base = String(end.port ?? end.tap).replaceAll('.', '_')
+              const taken = [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs'),
+                ...(pending.get(`${graphId}:inputs`) ?? []), ...(pending.get(`${graphId}:outputs`) ?? []), ...boundaryButtons(graph.boundary)]
+              id = base
+              for (let suffix = 2; taken.some((entry) => entry.id === id); suffix++) id = `${base}_${suffix}`
+            }
+            if (side === 'inputs') {
+              for (const link of Object.values(graph.links)) {
+                if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
+                  invocations.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } })
+              }
+              if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
+                invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
+            }
+            invocations.push({ command: 'boundary.addItem', params: { graphId, side, ...end,
+              ...(item?.wireHidden === true ? {} : { itemId: id }),
+            } })
+            if (item === undefined) {
+              item = { id: asPortId(id), binds: typeof end.tap === 'string'
+                ? { kind: 'widgetTap', node: asNodeId(end.node), tap: asPortId(end.tap) }
+                : { kind: 'port', node: asNodeId(end.node), port: asPortId(String(end.port)) } }
+              pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
+            }
+          }
+          end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+        }
+        return end
+      }
+      const fromEnd = expose({ ...params.from, node: params.from.node }, from, fromFrames, 'outputs')
+      const toEnd = expose({ ...params.to, node: params.to.node }, to, toFrames, 'inputs')
+      const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
+      invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
+    }
   }
   if (typeof params.nodeId === 'string') {
+    if (command === 'view.setNodeSize' && object(params.origin)) return invocation
     const source = sourceOf(params.nodeId)
-    if (source === undefined) return invocation
+    const frame = scene.nodes.find((node) => node.id === params.nodeId)?.frame
     const position = params.position
-    return { command, params: { ...params, graphId: source.graphId, nodeId: source.nodeId,
+    if (source === undefined && !(command === 'view.setNodeSize' && frame !== undefined)) return invocation
+    const stripHeight = command === 'view.setNodeSize' ? frame?.stripHeight ?? 0 : 0
+    return { command, params: { ...params, graphId: source?.graphId ?? scene.graphId, nodeId: source?.nodeId ?? params.nodeId,
+      ...(stripHeight > 0 && object(params.size) && typeof params.size.height === 'number'
+        ? { size: { ...params.size, height: params.size.height - stripHeight } } : {}),
       ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
-        ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
+        ? { position: { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) + stripHeight },
+          ...(command === 'view.setNodeSize' && frame !== undefined
+            ? { origin: { x: frame.offsetX - position.x, y: frame.offsetY - position.y - stripHeight } } : {}),
+        } : {}),
     } }
   }
   if (Array.isArray(params.nodeIds)) {
@@ -191,22 +315,18 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
       nodes.add(source?.nodeId ?? id)
       graphs.set(graphId, nodes)
     }
-    if (command === 'graph.deleteItems' && !graphs.has(scene.graphId) &&
-      ['linkIds', 'rerouteIds', 'netSinks'].some((key) => Array.isArray(params[key]) && params[key].length > 0))
-      graphs.set(scene.graphId, new Set())
     const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: {
-      ...params, ...(command === 'graph.deleteItems' && graphId !== scene.graphId ? { linkIds: [], rerouteIds: [], netSinks: [] } : {}),
-      graphId, nodeIds: [...nodes],
+      ...params, graphId, nodeIds: [...nodes],
     } }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
-  if (command === 'node.move' && object(params.positions)) {
+  if ((command === 'node.move' || command === 'reroute.move') && object(params.positions)) {
     const positions = params.positions
     const graphs = new Map<string, Record<string, Json>>()
     for (const [id, position] of Object.entries(positions)) {
       if (!object(position) || typeof position.x !== 'number' || typeof position.y !== 'number') continue
-      const source = sourceOf(id)
-      let parent = source?.frameId
+      const source = command === 'node.move' ? sourceOf(id) : scene.reroutes.find((item) => item.id === id)?.source
+      let parent = source !== undefined && 'frameId' in source ? source.frameId : undefined
       let carried = false
       while (parent !== undefined) {
         if (Object.hasOwn(positions, parent)) { carried = true; break }
@@ -215,10 +335,31 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
       if (carried) continue
       const graphId = source?.graphId ?? scene.graphId
       const group = graphs.get(graphId) ?? {}
-      group[source?.nodeId ?? id] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
+      const localId = source === undefined ? id : 'nodeId' in source ? source.nodeId : source.id
+      group[localId] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
       graphs.set(graphId, group)
     }
-    const invocations = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))
+    const invocations: { command: string; params: JsonObject }[] = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))
+    if (command === 'node.move') {
+      const moves = new Map<string, { dx: number; dy: number }>()
+      for (const node of scene.nodes) {
+        const position = positions[node.id]
+        if (object(position) && typeof position.x === 'number' && typeof position.y === 'number')
+          moves.set(node.id, { dx: position.x - node.x, dy: position.y - node.y })
+      }
+      const grown = frameBoundsForMoves(scene, moves)
+      for (const [id, bounds] of grown) {
+        const node = scene.nodes.find((node) => node.id === id)!
+        const offsetX = node.source?.offsetX ?? 0
+        const offsetY = node.source?.offsetY ?? 0
+        invocations.push({ command: 'view.setNodeSize', params: {
+          graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? id,
+          position: { x: bounds.x - offsetX, y: bounds.y - offsetY + node.frame!.stripHeight },
+          size: { width: bounds.width, height: bounds.height - node.frame!.stripHeight },
+          origin: { x: node.frame!.offsetX - bounds.x, y: node.frame!.offsetY - bounds.y - node.frame!.stripHeight },
+        } })
+      }
+    }
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
   return invocation
@@ -380,6 +521,11 @@ export interface LinkDropContext {
   readonly seeking: 'in' | 'out'
   readonly anchorType: TypeExpr
   readonly anchorTypeName?: string
+  /** The body receiving a search result; coordinates remain on the visible canvas. */
+  readonly destination?: {
+    readonly graphId: string
+    readonly frameId?: string
+  }
   /** Fixed endpoint's world position - lets the host keep the dropped
    * noodle rendered (via setPaletteGhost) while its palette is open. */
   readonly anchorX: number
@@ -389,6 +535,35 @@ export interface LinkDropContext {
   /** Destination end of the eventual link (present when seeking 'out'). */
   readonly fixedInto?: JsonObject
   readonly fixedMaterialize?: MaterializeStep
+}
+
+/** A blank-edge drop or placement belongs to the far side from its fixed end. */
+export function linkDropDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+  fixed: JsonObject | undefined,
+): NonNullable<LinkDropContext['destination']> {
+  const frames = scene.nodes.filter((node) => node.frame !== undefined &&
+    point.x >= node.x - PIN_HIT_RADIUS && point.x <= node.x + node.layout.width + PIN_HIT_RADIUS &&
+    point.y >= node.y + node.layout.headerHeight && point.y <= node.y + node.layout.height + PIN_HIT_RADIUS)
+    .sort((a, b) => b.frame!.depth - a.frame!.depth)
+  let frame = frames[0]
+  let fixedFrame = typeof fixed?.node === 'string'
+    ? scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId : undefined
+  let fromInside = false
+  while (fixedFrame !== undefined) {
+    if (fixedFrame === frame?.id) { fromInside = true; break }
+    fixedFrame = scene.nodes.find((node) => node.id === fixedFrame)?.source?.frameId
+  }
+  if (frame !== undefined && fromInside &&
+    Math.min(Math.abs(point.x - frame.x), Math.abs(point.x - frame.x - frame.layout.width),
+      Math.abs(point.y - frame.y - frame.layout.height)) <= PIN_HIT_RADIUS) {
+    const parent = frame.source?.frameId
+    frame = parent === undefined ? undefined : scene.nodes.find((node) => node.id === parent)
+  }
+  return frame?.frame === undefined
+    ? { graphId: scene.graphId }
+    : { graphId: frame.frame.graphId, frameId: frame.id }
 }
 
 /** Existing ordinary link double-clicked at a splice position. */
@@ -3023,6 +3198,7 @@ export class InteractionController {
     node: SceneNode,
     w: { x: number; y: number },
   ): boolean {
+    if (node.frame !== undefined) return false
     if (node.layout.minimized) return true
     const localX = w.x - node.x
     const localY = w.y - node.y
@@ -4677,9 +4853,15 @@ export class InteractionController {
       // A MOVED fresh drag released over truly empty canvas opens the
       // compatible-node search; any other miss (node body, incompatible
       // pin, unmoved click) stays a no-op. Rewires never reach here.
+      const frameSurface = (hit.kind === 'body' || hit.kind === 'resize') && hit.node.frame !== undefined
+      const empty = hit.kind === 'empty' || frameSurface
+      let destination: LinkDropContext['destination']
+      if (empty && scene.nodes.some((node) => node.frame !== undefined)) {
+        destination = linkDropDestination(scene, w, g.seeking === 'in' ? fixedFrom : fixedInto)
+      }
       if (
         g.moved &&
-        hit.kind === 'empty' &&
+        empty &&
         !g.preserveInputDriver &&
         (g.seeking === 'in' ? fixedFrom : fixedInto) !== undefined
       ) {
@@ -4687,6 +4869,7 @@ export class InteractionController {
           {
             seeking: g.seeking,
             anchorType: g.anchorType,
+            ...(destination === undefined ? {} : { destination }),
             ...(g.anchorTypeName !== undefined ? { anchorTypeName: g.anchorTypeName } : {}),
             anchorX: g.anchor.x,
             anchorY: g.anchor.y,

@@ -41,7 +41,7 @@ const examples: readonly { id: Example; title: string; caption: string }[] = [
   { id: 'field', title: 'A field shown without a wire', caption: 'The inner Scale row is the only field. It shows this use\'s value and the same subgraph mark as the entered subgraph; there is no second row under the frame title.' },
 ]
 
-/** Gallery-only frame drawing; the product still draws subgraphs as nodes. */
+/** Gallery-only frame drawing with interactive presentation controls. */
 function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'dark' | 'light'; open?: boolean }) {
   let canvas!: HTMLCanvasElement
   const [opened, setOpened] = createSignal(props.open ?? props.id !== 'view')
@@ -52,11 +52,11 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
   createEffect(() => {
     const open = opened()
     const picked = selected()
-    const dx = moved() ? 45 : 0
+    const dx = moved() ? 20 : 0
     const dy = moved() ? 35 : 0
     const nested = props.id === 'nested'
     const field = props.id === 'field'
-    const frame = { x: 225 + dx, y: 25 + dy, width: (nested ? 600 : 520) + (resized() ? 70 : 0), height: (nested ? 290 : 220) + (resized() ? 45 : 0) }
+    const frame = { x: 225 + dx, y: 25 + dy, width: (nested ? 600 : 540) + (resized() ? 70 : 0), height: (nested ? 290 : 220) + (resized() ? 45 : 0) }
     const tokens: DesignTokens = {
       ...defaultTokens,
       ...canvasTypePaintForTheme(props.theme),
@@ -85,8 +85,8 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
     const graph: Graph = open ? {
       nodes: {
         load: { type: load, x: 15, y: 120, width: 165 },
-        up: { type: upscale, x: frame.x + 45, y: frame.y + 65, width: 180 },
-        sharp: { type: sharpen, x: frame.x + 295, y: frame.y + (nested ? 120 : 65), width: 180 },
+        up: { type: upscale, x: frame.x + 60, y: frame.y + 65, width: 180 },
+        sharp: { type: sharpen, x: frame.x + (nested ? 336 : 295), y: frame.y + (nested ? 120 : 65), width: nested ? 148 : 180 },
         save: { type: save, x: 870, y: 120, width: 165 },
       },
       links: [['load', 'image', 'up', 'image'], ['up', 'image', 'sharp', 'image'], ['sharp', 'image', 'save', 'image']],
@@ -105,8 +105,8 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
         const crossings = link.from.kind === 'port' && link.from.node === 'load'
           ? [{ x: frame.x, y: link.y2 }]
           : link.to.kind === 'port' && link.to.node === 'save'
-            ? [...(nested ? [{ x: frame.x + 495, y: link.y1 }] : []), { x: frame.x + frame.width, y: link.y1 }]
-            : nested ? [{ x: frame.x + 270, y: link.y2 }] : []
+            ? [...(nested ? [{ x: frame.x + 544, y: link.y1 }] : []), { x: frame.x + frame.width, y: link.y1 }]
+            : nested ? [{ x: frame.x + 276, y: link.y2 }] : []
         const points = [{ x: link.x1, y: link.y1 }, ...crossings, { x: link.x2, y: link.y2 }]
         return points.slice(1).map((point, index) => ({
           ...link, id: `${link.id}:${index}`,
@@ -126,7 +126,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
       nodes: { pass: { type: upscale, instanceOf: 'body', x: frame.x, y: frame.y } },
     }, body }, { graph: 'root' })
     const header = headerScene.nodes[0]!
-    const inner = { x: frame.x + 270, y: frame.y + 65, width: 225, height: 190 }
+    const inner = { x: frame.x + 276, y: frame.y + 65, width: 268, height: 190 }
     const frameHeader = (id: string, bounds: typeof frame, title: string) => ({
       ...header, id, x: bounds.x, y: bounds.y,
       layout: { ...header.layout, title, width: bounds.width, height: header.layout.headerHeight,
@@ -184,11 +184,14 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
           ctx.stroke()
           ctx.textBaseline = 'middle'
           if (selection) {
+            const grip = canvasPaintTokens.frameResizeGrip
+            const right = bounds.x + bounds.width - grip.inset
+            const bottom = bounds.y + bounds.height - grip.inset
             ctx.beginPath()
-            ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + bounds.height - 4)
-            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 12)
-            ctx.moveTo(bounds.x + bounds.width - 7, bounds.y + bounds.height - 4)
-            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 7)
+            for (const length of [grip.length, grip.shortLength]) {
+              ctx.moveTo(right - length, bottom)
+              ctx.lineTo(right, bottom - length)
+            }
             ctx.stroke()
           }
         }

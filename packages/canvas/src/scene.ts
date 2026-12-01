@@ -295,6 +295,7 @@ export interface SceneNode {
     readonly offsetX: number
     readonly offsetY: number
     readonly stripHeight: number
+    readonly padding?: { readonly x: number; readonly y: number }
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -404,6 +405,7 @@ export const sceneEndId = (end: SceneLinkEnd): string =>
 
 export interface SceneLink {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly offsetX: number; readonly offsetY: number }
   readonly from: SceneLinkEnd
   readonly to: SceneLinkEnd
   /** Absolute endpoint coordinates (source pin -> target pin). */
@@ -491,6 +493,7 @@ export interface OccurrenceMutationPlanner {
  */
 export interface SceneReroute {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly offsetX: number; readonly offsetY: number }
   /** Center, world coords. */
   readonly x: number
   readonly y: number
@@ -2401,6 +2404,32 @@ export function buildScene(input: BuildSceneInput): Scene {
   return projectSubgraphFrames(input, result)
 }
 
+/** Grow edited frames around moving children without translating their other contents. */
+export function frameBoundsForMoves(
+  scene: Scene,
+  moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
+): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+  const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
+  const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
+  for (const frame of frames) {
+    if (moves.has(frame.id)) continue
+    const children = scene.nodes.filter((node) => node.source?.frameId === frame.id)
+    if (!children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
+    const padding = frame.frame!.padding!
+    const geometry = children.map((node) => {
+      const grown = bounds.get(node.id)
+      const move = moves.get(node.id)
+      return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.layout.width, height: node.layout.height }
+    })
+    const x = Math.min(frame.x, ...geometry.map((item) => item.x - padding.x))
+    const y = Math.min(frame.y, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
+    const right = Math.max(frame.x + frame.layout.width, ...geometry.map((item) => item.x + item.width + padding.x))
+    const bottom = Math.max(frame.y + frame.layout.height, ...geometry.map((item) => item.y + item.height + padding.y))
+    bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
+  }
+  return bounds
+}
+
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
   scene = { ...scene, nodes: scene.nodes.map((node) => {
@@ -2457,14 +2486,18 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const top = Math.min(0, ...geometry.map((item) => item.y))
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
-    const offsetX = node.x + edgePad - left
     const verticalPad = input.tokens.padX * 2
-    const offsetY = node.y + node.layout.headerHeight + verticalPad - top
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.height ?? 0
-    const minWidth = Math.max(node.layout.minWidth, right - left + edgePad * 2)
-    const minHeight = node.layout.headerHeight + bottom - top + verticalPad * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+    const origin = {
+      x: Math.max(view?.origin?.x ?? 0, edgePad - left),
+      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
+    }
+    const offsetX = node.x + origin.x
+    const offsetY = node.y + origin.y
+    const minWidth = Math.max(node.layout.minWidth, origin.x + right + edgePad)
+    const minHeight = origin.y + bottom + verticalPad
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
     const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
@@ -2483,7 +2516,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
     const frame: SceneNode = { ...node, y: node.y - stripHeight,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight },
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, padding: { x: edgePad, y: verticalPad } },
       layout: { ...node.layout, width, height: height + stripHeight, minWidth, minHeight: minHeight + stripHeight, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
           y: pin.direction === 'in' && pin.portId === countPort ? node.layout.headerHeight + stripHeight / 2
@@ -2540,13 +2573,18 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
       const toPin = to.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === to.item) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
+          offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
         x1: fromPin ? frame.x + (fromPin.x ?? 0) : link.x1 + offsetX,
         y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
         x2: toPin ? frame.x + width : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
     }
-    reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY })))
+    reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY,
+      source: { graphId: r.source?.graphId ?? graphId, id: r.source?.id ?? r.id,
+        offsetX: (r.source?.offsetX ?? 0) + offsetX, offsetY: (r.source?.offsetY ?? 0) + offsetY },
+    })))
     groups.push(...body.groups.map((g) => ({ ...g, id: scopedId('group', g.id), x: g.x + offsetX, y: g.y + offsetY })))
     netStubs.push(...body.netStubs.map((stub) => ({ ...stub, id: scopedId('netView', stub.id),
       nodeId: scopedId('node', stub.nodeId), pinX: stub.pinX + offsetX, pinY: stub.pinY + offsetY,
