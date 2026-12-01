@@ -199,15 +199,16 @@ for (const theme of ['dark'] as const) {
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(9, 13, 13)')
   })
 
-  test(`brand assets and persisted ${theme} theme`, async ({ page }) => {
+  test(`brand assets stay ${theme} despite a saved light choice and light system`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
     await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
     await page.route('/api/models/settings*', (route) => route.fulfill({ json: {
       settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
       revision: 'r1', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
     } }))
-    await page.addInitScript((selected) => {
-      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
-    }, theme)
+    await page.addInitScript(() => {
+      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'light' } }))
+    })
     let releaseSymbol!: () => void
     const symbolReady = new Promise<void>((resolve) => { releaseSymbol = resolve })
     let delayedSymbols = 0
@@ -233,6 +234,7 @@ for (const theme of ['dark'] as const) {
     expect(await page.locator('.dinkster-window-toolbar-host').boundingBox()).toEqual(headerBefore)
     expect(await trigger.boundingBox()).toEqual(triggerBefore)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dinkster.settings')!).values['dinkster.theme'])).toBe('light')
     await expect(trigger).toHaveAccessibleName('Dinkster')
     await expect(trigger.locator('img:visible')).toHaveAttribute('src', /dinkster-symbol-color\.svg/)
     await expect(trigger.locator('.dinkster-wordmark')).toHaveCount(0)

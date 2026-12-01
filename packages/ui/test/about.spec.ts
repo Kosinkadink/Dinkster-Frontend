@@ -913,7 +913,7 @@ for (const state of ['idle', 'running', 'pending'])
     })
     await chooseToolbar(page, 'Account state', 'signed-out')
     const sections = page.locator('section[aria-label]')
-    await expect(sections).toHaveCount(18)
+    await expect(sections).toHaveCount(9)
     await chooseToolbar(page, 'Execution state', state)
     for (const fixtureWidth of [1440, 929, 928, 873, 872, 793, 792, 390]) {
       for (const section of await sections.all()) {

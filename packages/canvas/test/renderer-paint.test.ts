@@ -1958,9 +1958,9 @@ describe('diagnostic paint on the live renderer', () => {
     expect(calls.filter((c) => c.method === 'createPattern')).toHaveLength(0)
     expect(dotXs(calls)).toHaveLength(0)
     expect(calls.filter((c) => c.method === 'fillRect' && c.fillStyle === 'checkerboard')).toHaveLength(1)
-    for (const [theme, color] of [['dark', '#324143']] as const) {
+    for (const color of ['#324144', '#324143']) {
       calls.length = 0
-      renderer.setColors(canvasColorsForTheme(theme))
+      renderer.setColors({ ...canvasColorsForTheme('dark'), gridDot: color })
       renderer.renderNow()
       const tileCalls = calls.filter((call) => call.method === 'createPattern').flatMap((call) =>
         (call.args[0] as { recording: { calls: PaintCall[] } }).recording.calls)
