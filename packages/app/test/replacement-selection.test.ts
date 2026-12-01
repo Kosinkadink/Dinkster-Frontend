@@ -199,6 +199,7 @@ describe('replace a node or selection', () => {
       direction === 'input' ? link('crossing', 'remote', 'out', 'old', 'value') : link('crossing', 'old', 'value', 'remote', 'in')
     const surviving =
       direction === 'input' ? link('surviving', 'fixed', 'out', 'remote', 'in') : link('surviving', 'remote', 'out', 'fixed', 'in')
+    if (transport === 'occurrence') surviving.id = 'images:0'
     const resolve = (type: string) => [remote, fixed, old, target].find((item) => item.type === type)
     const links =
       transport === 'direct'
@@ -211,13 +212,24 @@ describe('replace a node or selection', () => {
             ]
     const test = fixture(
       [remote, fixed, old, target],
-      { remote: 'remote', fixed: 'fixed', old: 'old' },
+      { remote: 'remote', fixed: 'fixed', old: 'old', ...(transport === 'occurrence' ? { netSink: 'fixed' } : {}) },
       [...links, ...(constrained ? [surviving] : [])],
       transport === 'net'
         ? { nets: { crossing: { id: 'crossing', name: 'Crossing', source: crossing.from, sinks: [crossing.to] } } }
         : transport === 'reroute'
           ? { reroutes: { r1: { id: 'r1' } } }
-          : {},
+          : transport === 'occurrence'
+            ? {
+                nets: {
+                  images: {
+                    id: 'images',
+                    name: 'Images',
+                    source: { node: 'fixed', port: 'out' },
+                    sinks: [{ node: 'netSink', port: 'in' }],
+                  },
+                },
+              }
+            : {},
       transport === 'occurrence'
         ? {
             root: 'parent',
@@ -281,7 +293,7 @@ describe('replace a node or selection', () => {
       const local = links.find((wire) => wire.id === before.id)!
       expect(after.links[before.id]).toEqual(constrained ? undefined : { ...local, [direction === 'input' ? 'to' : 'from']: end })
     }
-    expect(after.links.surviving).toEqual(constrained ? surviving : undefined)
+    expect(after.links[surviving.id]).toEqual(constrained ? surviving : undefined)
     const solved =
       transport === 'occurrence'
         ? solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
@@ -529,6 +541,59 @@ describe('replace a node or selection', () => {
       })
     test.undo()
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+  })
+
+  it('refuses occurrence type trials whose replacement can inherit stored boundary values', () => {
+    const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
+    const old = schema('old', [mode, output('value', 'IMAGE')])
+    const target = schema('target', [mode, { ...output('value', 'IMAGE'), type: { kind: 'variable', templateId: 'T' } }])
+    const sink = schema('sink', [input('image', 'IMAGE')])
+    const test = fixture(
+      [old, target, sink],
+      { old: 'old', sink: 'sink' },
+      [],
+      { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+        occurrenceTopologies: {
+          instance: {
+            owner: { instancePath: [], node: 'instance' },
+            bodyGraph: 'g0',
+            nextOrdinal: 0,
+            links: {
+              local: {
+                id: 'local',
+                from: { kind: 'body', endpoint: { node: 'old', port: 'value' } },
+                to: { kind: 'body', endpoint: { node: 'sink', port: 'image' } },
+              },
+            },
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const selection = new Set(['old'])
+    const plan = replacementSlotMappings(
+      test.scene(test.document),
+      selection,
+      target,
+      test.document.graphs.g0!,
+      (type) => [old, target, sink].find((item) => item.type === type),
+      test.document,
+    )
+    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
+    expect(test.store.doc).toEqual(test.document)
   })
 
   it('refuses routed internal occurrence work even when another use supplies matching external pins', () => {
