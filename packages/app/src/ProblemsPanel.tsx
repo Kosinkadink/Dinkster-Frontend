@@ -23,6 +23,7 @@ import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
   editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
@@ -309,6 +310,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
 
+  const missingPack = ([pack, nodes]: ReturnType<typeof missingPacks>[number]) => <section class="problem" data-pack={pack}>
+    <h3>{packDisplayName(pack)}</h3>
+    <ul><For each={nodes}>{(node) => <li>
+      <span>{node.sourceClass}</span>
+      <code>{node.graphId}/{node.nodeId}</code>
+      <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
+    </li>}</For></ul>
+    <ProductButton icon={Eye} variant="secondary" size="compact" disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
+      onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
+  </section>
+
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
       <ProductProblems label={message('shell.panel.problems.title')} scope={selectionOnly() ? 'selection' : 'workflow'}
@@ -358,23 +370,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <span class="problems-group-count">{missingPacks().length}</span>
           </div>
           <p>{message('problems.importedPacks.hint')}</p>
-          <For each={missingPacks()}>{([pack, nodes]) => (
-            <section class="problem" data-pack={pack}>
-              <h3>{pack}</h3>
-              <ul>
-                <For each={nodes}>{(node) => (
-                  <li>
-                    <span>{node.sourceClass}</span>
-                    <code>{node.graphId}/{node.nodeId}</code>
-                    <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
-                  </li>
-                )}</For>
-              </ul>
-              <ProductButton icon={Eye} variant="secondary" size="compact"
-                disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
-                onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
-            </section>
-          )}</For>
+          <Show when={missingPacks().some(([pack]) => isDinksterPack(pack))}>
+            <DinksterPackGroup count={missingPacks().filter(([pack]) => isDinksterPack(pack)).length} open={!missingPacks().some(([pack]) => !isDinksterPack(pack))}>
+              <For each={missingPacks().filter(([pack]) => isDinksterPack(pack))}>{missingPack}</For>
+            </DinksterPackGroup>
+          </Show>
+          <For each={missingPacks().filter(([pack]) => !isDinksterPack(pack))}>{missingPack}</For>
           <Show when={install()?.plan}>{(plan) => (
             <div class="problem-detail" data-testid="pack-install-review">
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>

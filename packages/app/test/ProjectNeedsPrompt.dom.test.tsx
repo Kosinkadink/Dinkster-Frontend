@@ -17,7 +17,7 @@ it.each(['native', 'browser', 'remote', 'other-project'] as const)('keeps %s ins
   const review = {
     project: { id: mode === 'other-project' ? 'other' : 'studio', name: 'Studio' },
     backend: { baseUrl: mode === 'remote' ? 'https://engine.example' : '' },
-    changes: [{ pack: 'image-tools', version: '1.2.0' }], enable: ['color-grade'], errors: [], needs: { installed: [{ pack: 'color-grade', version: '1.0' }] },
+    changes: [{ pack: 'image-tools', version: '1.2.0' }], enable: ['color-grade'], errors: [], unknownWorkflows: [], needs: { unknown: [], installed: [{ pack: 'color-grade', version: '1.0' }] },
   } as unknown as ProjectNeedsReview
   const prepare = vi.fn(async (_review, _signal, _progress, scope) => ({
     installation: { review: 'Retained software review', expiresInSeconds: 900, ...(mode === 'native' ? { confirmation: 'opaque' } : { commands: ['review only'] }) },

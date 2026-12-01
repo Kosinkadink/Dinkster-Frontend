@@ -53,7 +53,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   const online = await open()
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })
-  await expect(page.getByTestId('imported-packs-report')).toContainText('dinkster-missing')
+  await expect(page.getByTestId('imported-packs-report').getByRole('heading', { name: 'missing', exact: true })).toBeVisible()
   if (evidence) await page.screenshot({ path: resolve(evidence, 'registry-reachable.png') })
 })
 
