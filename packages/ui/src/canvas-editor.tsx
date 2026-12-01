@@ -560,7 +560,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
       document.removeEventListener('focusin', outside)
     })
   })
-  return <Portal><div ref={popup} class="dinkster-canvas-editor-choice-list">
+  return <Portal mount={local.anchor.closest('dialog') ?? document.body}><div ref={popup} class="dinkster-canvas-editor-choice-list">
     <CanvasRowList {...list} rowWidth={position().width} place="right"
       onHeadingSize={setHeadingSize}
       listPlace={position().listPlace} listMaxHeight={position().listMaxHeight} onListSize={setHeight}

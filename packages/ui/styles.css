@@ -1591,6 +1591,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-target-enter-value { color: var(--dinkster-text-primary); overflow-wrap: anywhere; }
 /* An editor shown in the node: its controls over the space the canvas leaves under its row, at the canvas's normal size. */
 .dinkster-canvas-editor { position: absolute; z-index: 1; display: flex; flex-direction: column; box-sizing: border-box; padding: calc(var(--dinkster-space-4) * 1.5); gap: 0; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
+.dinkster-dialog .dinkster-canvas-editor { position: relative; width: 100%; }
+.dinkster-dialog .dinkster-canvas-editor-picture { aspect-ratio: 2; }
 .dinkster-canvas-editor-picture { position: relative; flex: none; margin-bottom: calc(var(--dinkster-space-4) * 1.5); overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-canvas); }
 .dinkster-canvas-editor-picture > img, .dinkster-canvas-editor-picture > video, .dinkster-canvas-editor-picture > canvas, .dinkster-canvas-editor-picture > svg { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dinkster-canvas-editor-picture-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--dinkster-space-8); color: var(--dinkster-text-muted); text-align: center; }

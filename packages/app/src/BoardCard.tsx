@@ -1,7 +1,7 @@
 import { diag, documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type CommandOutcome, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductButton } from '@dinkster/ui'
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
+import { For, Show, batch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
@@ -272,8 +272,8 @@ export function BoardCard(props: {
     const document = source()!
     const cardId = props.card.id
     const cardSource = JSON.stringify(props.card.source)
-    const values = props.card.values
-    const controllers = props.card.controllers
+    let values = props.card.values
+    let controllers = props.card.controllers
     const authority = owner.scopedClient.remoteChoiceAuthority()
     const snapshot = applyCardInputs(document, values, schemas.resolve, props.card.controllers)
     const tab = props.app.createBoardCardEditorTab(props.entry, cardId, snapshot)
@@ -282,13 +282,15 @@ export function BoardCard(props: {
       board().items[cardId] === props.card && props.card.id === cardId && props.card.controllers === controllers &&
       owner.scopedClient.remoteChoiceAuthority() === authority && JSON.stringify(props.card.source) === cardSource &&
       props.card.values === values && editable(row)
-    return { tab, current, dispatchEdit: (invocation): CommandOutcome => {
+    return { tab, current, dispatchEdit: (invocation): CommandOutcome => batch(() => {
       const refused = (): CommandOutcome => ({ ok: false, diagnostics: [diag('error', 'command', 'board.editor.changed', 'This card field changed. Reopen its editor.')] })
       if (!current()) return refused()
       const prepared = tab.store.prepareDispatch?.(invocation)
       if (!prepared) return refused()
       if (!prepared.ok) return prepared
-      const allowed = cardEditorWrites(row, snapshot, schemas.resolve)
+      const latest = rows().get(exposedKey(row.entry))
+      if (latest?.kind !== 'live' || !editable(latest)) return refused()
+      const allowed = cardEditorWrites(latest, tab.store.doc, schemas.resolve)
       const next = { ...values }
       for (const patch of prepared.forward) {
         const path = patch.path
@@ -301,9 +303,12 @@ export function BoardCard(props: {
       if (!jsonSameValue(values, next)) {
         const result = props.entry.session.dispatch({ command: 'board.card.inputs', params: { id: cardId, values: next } })
         if (!result.ok) return { ok: false, diagnostics: result.diagnostics }
+        const stored = props.entry.session.doc.items[cardId] as BoardCardItem
+        values = stored.values
+        controllers = stored.controllers
       }
       return prepared.commit()
-    } }
+    }) }
   }
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))

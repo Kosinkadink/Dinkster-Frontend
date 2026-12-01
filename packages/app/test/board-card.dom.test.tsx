@@ -18,6 +18,8 @@ it('commits an exposed editor and its writable companions atomically without cha
     body: [{ kind: 'input', id: 'clip', optional: false, type: { kind: 'concrete', name: 'VIDEO_EDIT' },
       widget: { widgetType: 'VIDEO_EDIT', options: {}, default: {},
         writes: { strict_duration: 'strict', locked: 'locked', wired: 'wired' } } },
+    { kind: 'input', id: 'curve', displayName: 'Curve', optional: false, type: { kind: 'concrete', name: 'CURVE' },
+      widget: { widgetType: 'CURVE', options: {}, default: { interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }] } } },
     boolean('strict'), boolean('locked', true), boolean('wired'), boolean('unrelated')],
   }
   const producer: NodeSchema = { type: 'FlagSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
@@ -35,7 +37,7 @@ it('commits an exposed editor and its writable companions atomically without cha
       n0: { id: 'n0', type: schema.type, values: { strict: false, locked: false, wired: false, unrelated: false } },
       producer: { id: 'producer', type: producer.type, values: {} },
     }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'flag' }, to: { node: 'n0', port: 'wired' } } },
-    nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input('clip')] },
+    nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input('clip'), input('curve')] },
   }
   try {
     await app.openDocument(source, 'Saved source')
@@ -63,9 +65,10 @@ it('commits an exposed editor and its writable companions atomically without cha
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
     const root = document.createElement('div')
     document.body.append(root)
+    const openWorkflow = vi.fn()
     let dispose = render(() => {
       const doc = useSignal(board.session.document)
-      return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onRemove={() => undefined} />
+      return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onOpen={openWorkflow} onRemove={() => undefined} />
     }, root)
     const edit = async () => {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull())
@@ -79,6 +82,22 @@ it('commits an exposed editor and its writable companions atomically without cha
       document.querySelector<HTMLButtonElement>('[data-testid="video-edit-apply"]')!.click()
       await vi.waitFor(() => expect(document.querySelector('[data-testid="video-edit-editor"]')).toBeNull())
     }
+    const editCurve = async () => {
+      root.querySelector<HTMLButtonElement>('[aria-label="Edit Curve"]')!.click()
+      const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
+      await vi.waitFor(() => expect(dialog()).not.toBeNull())
+      dialog().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(openWorkflow).not.toHaveBeenCalled()
+      for (const chosen of ['Step', 'Linear']) {
+        const trigger = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('interpolation'))!
+        trigger.click()
+        await vi.waitFor(() => expect(document.querySelector('.dinkster-canvas-editor-choice-list')).not.toBeNull())
+        const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent?.trim() === chosen)!
+        option.click()
+        await vi.waitFor(() => expect(dialog()).not.toBeNull())
+      }
+      dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+    }
     try {
       await edit()
       const values = (board.session.doc.items[card.id] as BoardCardItem).values
@@ -89,12 +108,23 @@ it('commits an exposed editor and its writable companions atomically without cha
         .graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true, locked: false, wired: false, unrelated: false })
       board.session.undo()
       expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+      await editCurve()
+      expect((board.session.doc.items[card.id] as BoardCardItem).values[exposedKey(input('curve'))]).toEqual({
+        interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }],
+      })
+      board.session.undo()
+      expect((board.session.doc.items[card.id] as BoardCardItem).values[exposedKey(input('curve'))]).toMatchObject({ interpolation: 'step' })
+      expect(JSON.stringify(saved.store.doc)).toBe(before)
       dispose()
       dispose = render(() => <AppView app={app} />, root)
       await edit()
       expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true })
       saved.store.undo()
       expect(JSON.stringify(saved.store.doc)).toBe(before)
+      await editCurve()
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curve']).toMatchObject({ interpolation: 'linear' })
+      saved.store.undo()
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curve']).toMatchObject({ interpolation: 'step' })
     } finally { dispose() }
   } finally { app.dispose() }
 })

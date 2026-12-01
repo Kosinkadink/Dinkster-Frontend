@@ -18,7 +18,7 @@
  * COLOR, ASSET, and static/remote COMBO, including a node's own selector.
  */
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
+import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import {
   appLayout,
@@ -1370,12 +1370,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     />
   }
 
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'PAINTER', 'BOUNDING_BOX', 'ASSET'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
     parameterValueEditable(row) &&
     row.spec !== undefined &&
-    editableKinds.has(row.spec.widgetType)
+    (editableKinds.has(row.spec.widgetType) || exposedModalEditor(row.spec.widgetType))
 
   const readOnlyHint = (row: Extract<ParamRow, { kind: 'live' }>): string =>
     row.linked
@@ -1881,17 +1881,23 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       open={() => {
         const tab = activeTab()!
         const store = tab.store
-        const document = store.doc
+        let document = store.doc
         const schemas = registry()
         const backend = props.app.backendForTab(tab)
         const authority = backend.scopedClient.remoteChoiceAuthority()
         const owner = commitOwner
-        return { tab, current: () => {
+        const current = () => {
           docTick()
           return live && activeTab() === tab && tab.store === store && store.doc === document && registry() === schemas &&
             props.app.backendForTab(tab) === backend && backend.scopedClient.remoteChoiceAuthority() === authority &&
             owner === commitOwner && editable(liveRow())
-        } }
+        }
+        return { tab, current, dispatchEdit: (invocation) => batch(() => {
+          if (!current()) return { ok: false as const, diagnostics: [] }
+          const outcome = props.app.dispatchEditTo(tab, invocation)
+          if (!('then' in outcome) && outcome.ok) document = store.doc
+          return outcome
+        }) }
       }} />
     const InlineControl = () => {
       return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
