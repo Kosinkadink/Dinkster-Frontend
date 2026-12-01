@@ -61,15 +61,16 @@ import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
 
 export function ProductBoardPresence(props: {
-  readonly people: readonly { readonly id: string; readonly name: string }[]
+  readonly people: readonly { readonly id: string; readonly name: string; readonly initial?: string }[]
   readonly summary: string
   readonly followLabel: string
   readonly onFollow?: ((id: string) => void) | undefined
 }) {
-  const avatar = (name: string) => <span class="dinkster-avatar" data-initial={name.slice(0, 1).toUpperCase()} aria-hidden="true" />
+  const avatar = (person: { readonly name: string; readonly initial?: string }) =>
+    <span class="dinkster-avatar" data-initial={person.initial ?? person.name.slice(0, 1).toUpperCase()} aria-hidden="true" />
   return <Show when={props.people[0]}>{(first) =>
     <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
-      {avatar(first().name)}
+      {avatar(first())}
       <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary}>{props.summary}</span>
       <Show when={props.onFollow}>
         <Show when={props.people.length > 1} fallback={
@@ -77,7 +78,7 @@ export function ProductBoardPresence(props: {
         }>
           <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
             label: person.name,
-            labelContent: <span class="dinkster-board-presence-person">{avatar(person.name)}{person.name}</span>,
+            labelContent: <span class="dinkster-board-presence-person">{avatar(person)}{person.name}</span>,
             onSelect: () => props.onFollow?.(person.id),
           }))} />
         </Show>

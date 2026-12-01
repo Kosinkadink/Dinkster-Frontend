@@ -14,6 +14,7 @@ import { applyCardInputs, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
+import { useAppMessage } from './locale.js'
 import { actorLabel, type RemotePresence } from './collab-presence.js'
 import { widgetCommitError } from './widget-commit.js'
 import type { ExecutionState, HistoryRunRecord } from '@dinkster/client'
@@ -160,6 +161,7 @@ export function BoardCard(props: {
   readonly onInputPosition?: ((key: string, offset: number | undefined, value: () => unknown) => void) | undefined
   readonly onRemove: () => void
 }) {
+  const message = useAppMessage()
   const backends = useSignal(props.app.backends)
   const tick = useSignal(props.app.backendsTick)
   const backend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
@@ -169,12 +171,14 @@ export function BoardCard(props: {
     .filter((peer) => peer.actorId !== props.app.collabActorId && peer.identity?.kind === 'human' &&
       jsonSameValue(peer.workflow?.source as unknown as Json, props.card.source as unknown as Json))
     .sort((a, b) => a.enteredAt - b.enteredAt || a.actorId.localeCompare(b.actorId))
-    .map((peer) => ({ id: peer.actorId, name: peer.identity?.displayName ?? actorLabel(peer.actorId) })))
+    .map((peer) => ({ id: peer.actorId, name: actorLabel(peer.actorId, peer.identity, message),
+      initial: peer.identity?.displayName?.trim() ? peer.identity.displayName.slice(0, 1).toUpperCase() : 'G',
+    })))
   const presenceSummary = () => {
     const peers = people()
-    return peers.length === 1 ? t('board.presence.one', { name: peers[0]!.name })
-      : peers.length === 2 ? t('board.presence.two', { name: peers[0]!.name, other: peers[1]!.name })
-      : t('board.presence.many', { name: peers[0]?.name ?? '', count: peers.length - 1 })
+    return peers.length === 1 ? message('board.presence.one', { name: peers[0]!.name })
+      : peers.length === 2 ? message('board.presence.two', { name: peers[0]!.name, other: peers[1]!.name })
+      : message('board.presence.many', { name: peers[0]?.name ?? '', count: peers.length - 1 })
   }
   const identity = createMemo(() => JSON.stringify([props.entry.id, props.card.id, props.card.kind, props.card.source]))
   const [source, setSource] = createSignal<WorkflowDocument | undefined>(undefined, {
@@ -299,7 +303,7 @@ export function BoardCard(props: {
     return result.ok
   }
   return <>
-  <ProductBoardPresence people={people()} summary={presenceSummary()} followLabel={t('board.presence.follow')}
+  <ProductBoardPresence people={people()} summary={presenceSummary()} followLabel={message('board.presence.follow')}
     onFollow={source() && backend() ? (id) => { void props.app.followBoardWorkflow(props.entry, props.card.id, id) } : undefined} />
   <ProductBoardCard name={props.card.name} kind={props.card.kind}
     lastRun={status()}
