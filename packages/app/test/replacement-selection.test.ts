@@ -605,23 +605,104 @@ describe('replace a node or selection', () => {
     expect(test.store.canUndo).toBe(false)
   })
 
-  it.each([false, true])('keeps exposed input bindings only on compatible replacement pins, alternative=%s', (alternative) => {
-    const old = schema('old', [input('mode', 'BOOLEAN')])
-    const target = schema('target', [
+  it.each(['missing', 'boolean', 'list-accepted', 'list-refused', 'catalog-accepted', 'catalog-refused'])(
+    'keeps exposed input bindings only on compatible replacement pins, %s',
+    (variant) => {
+      const list = variant.startsWith('list-')
+      const catalog = variant.startsWith('catalog-')
+      const previous = input('mode', 'BOOLEAN')
+      const old = schema('old', [list ? { ...previous, type: { kind: 'list', element: previous.type } } : previous])
+      const alternative = {
+        ...input('flag', catalog ? 'FLAG' : 'BOOLEAN'),
+        ...(variant === 'list-accepted' ? { acceptsList: true as const } : {}),
+      }
+      const target = schema('target', [
+        {
+          kind: 'choice',
+          id: 'variant',
+          required: true,
+          shared: [],
+          leader: '"active"',
+          options: [{ key: 'active', rows: [input('image', 'IMAGE'), ...(variant === 'missing' ? [] : [alternative])] }],
+        },
+      ])
+      const test = fixture(
+        [old, target],
+        { old: 'old' },
+        [],
+        { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
+              links: {},
+              nets: {},
+              reroutes: {},
+            },
+          },
+        },
+        { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const resolve = Object.assign(
+        (type: string) => [old, target].find((item) => item.type === type),
+        catalog
+          ? {
+              typeAcceptance: () => ({
+                atoms: { FLAG: variant === 'catalog-accepted' ? ['BOOLEAN'] : [] },
+                assetDecoders: [],
+                batchMerges: [],
+              }),
+            }
+          : {},
+      )
+      const selection = new Set(['old'])
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
+      expect(invocation).toBeDefined()
+      expect(test.store.dispatch(invocation!).ok).toBe(true)
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual(
+        ['boolean', 'list-accepted', 'catalog-accepted'].includes(variant)
+          ? [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'variant.flag' } }]
+          : [],
+      )
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      test.undo()
+    },
+  )
+
+  it.each([false, true])('keeps caller-dependent exposed outputs in their own type context, occurrence=%s', (occurrence) => {
+    const body: BodyRow[] = [
+      { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
       {
         kind: 'choice',
         id: 'variant',
         required: true,
         shared: [],
-        leader: '"active"',
-        options: [{ key: 'active', rows: [input('image', 'IMAGE'), ...(alternative ? [input('flag', 'BOOLEAN')] : [])] }],
+        leader: '"mask" if mode else "image"',
+        options: [
+          { key: 'image', rows: [output('value', 'IMAGE')] },
+          { key: 'mask', rows: [output('value', 'MASK')] },
+        ],
       },
-    ])
+    ]
+    const old = schema('old', body)
+    const target = schema('target', body)
     const test = fixture(
       [old, target],
       { old: 'old' },
       [],
-      { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
+      {
+        boundary: {
+          body: [
+            { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'old', port: 'mode' } },
+            { kind: 'output', id: 'value', binds: { kind: 'port', node: 'old', port: 'variant.value' } },
+          ],
+        },
+      },
       {
         root: 'parent',
         graphs: {
@@ -636,12 +717,14 @@ describe('replace a node or selection', () => {
           },
         },
       },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      occurrence ? { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true } : undefined,
     )
-    test.replace(['old'], target)
-    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual(
-      alternative ? [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'variant.flag' } }] : [],
-    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toEqual([])
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'mode' } },
+      { kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'variant.value' } },
+    ])
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
     test.undo()
   })

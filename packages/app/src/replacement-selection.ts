@@ -4,6 +4,7 @@ import {
   asNodeId,
   asPortId,
   boundaryItems,
+  catalogTypesCompatible,
   canonicalJson,
   canonicalTypeIdOf,
   cardinalityOf,
@@ -457,7 +458,14 @@ export function replacementSlotMappings(
   const baselines = needsSolving
     ? [graph, ...occurrenceGraphs].map((source) => {
         const baselineGraph = trialGraph([], dynamic, source)
-        return { source, baselineGraph, baseline: solveGraphTypes(baselineGraph, trialResolve, { promoteGhosts: false }) }
+        return {
+          source,
+          baselineGraph,
+          baseline: solveGraphTypes(baselineGraph, trialResolve, { promoteGhosts: false }),
+          boundaryTypes: wires.some((wire) => wire.boundary === true)
+            ? solveGraphTypes(source, trialResolve, { promoteGhosts: false })
+            : undefined,
+        }
       })
     : []
   const solvableLinks = new Set([...Object.keys(graph.links), ...occurrenceWires.map((wire) => wire.id)])
@@ -505,7 +513,7 @@ export function replacementSlotMappings(
         return undefined
       prospective = tx.current
     }
-    for (const { source, baselineGraph, baseline } of baselines) {
+    for (const { source, baselineGraph, baseline, boundaryTypes } of baselines) {
       let trial = trialGraph(proposed, trialDynamic, source)
       const owner = occurrenceOwners.get(source)
       if (prospective !== undefined && owner !== undefined) {
@@ -542,22 +550,23 @@ export function replacementSlotMappings(
       if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.portMissing')) return undefined
       // Boundary bindings are not solver edges, so their types need a separate check.
       for (const item of proposed) {
+        if (!item.wires.some((wire) => wire.boundary === true)) continue
         const type = solved.portTypeOf(asNodeId([...selection][0]!), item.direction, item.target)
-        if (type === undefined) continue
+        const previousType = boundaryTypes?.portTypeOf(asNodeId(item.node), item.direction, item.port)
+        if (type === undefined || previousType === undefined) continue
         const pin = targetPins.get(`${item.direction}:${item.target}`)?.target
-        for (const wire of item.wires) {
-          if (wire.boundary !== true) continue
-          const remoteType = wire.fromType ?? { kind: 'wildcard' as const }
-          if (
-            !(item.direction === 'input'
-              ? typesCompatible(
-                  remoteType,
-                  admittedInputType(type, pin?.kind === 'input' && pin.spec.acceptsList === true, cardinalityOf(remoteType)),
-                )
-              : feeds(wire, type))
-          )
-            return false
-        }
+        const from = item.direction === 'input' ? previousType : type
+        const to =
+          item.direction === 'input'
+            ? admittedInputType(type, pin?.kind === 'input' && pin.spec.acceptsList === true, cardinalityOf(previousType))
+            : previousType
+        const acceptance = trialResolve.typeAcceptance?.()
+        if (
+          !(acceptance === undefined
+            ? typesCompatible(from, to)
+            : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)))
+        )
+          return false
       }
       if (
         !proposed
