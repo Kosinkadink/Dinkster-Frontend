@@ -19,6 +19,7 @@ const tab = { id: 'tab-a', store: { doc: document }, graphStack: createSignal<re
 const diagnosticFocus = createSignal<DiagnosticFocusRequest | undefined>(undefined)
 const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
+  problemReveal: createSignal(undefined),
   activeTab: () => tab, registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
 } as unknown as AppState
 
