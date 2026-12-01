@@ -397,6 +397,7 @@
 .asset-editor .asset-scope { grid-column: 1 / -1; }
 .asset-editor .asset-view-controls { margin: 0; }
 .asset-editor .asset-browser-navigation .asset-path { min-width: 0; }
+.asset-file-picker .asset-path:has(.asset-path-segments:empty) { gap: 0; }
 .asset-editor .asset-view-switch .dinkster-segmented { box-sizing: border-box; height: var(--dinkster-input-primary-height); flex-wrap: nowrap; }
 .asset-editor .asset-view-switch .dinkster-segment { min-height: 0; }
 .asset-editor .collection-toolbar .search-input-shell,

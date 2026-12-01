@@ -34,6 +34,7 @@ export function AssetModifiedTime(props: { readonly value: number }) {
 
 export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
   const [dimensions, setDimensions] = createSignal<string>()
+  const image = () => assetEntryKindOf(props.entry) === 'image' || assetEntryKindOf(props.entry)?.startsWith('media/image') === true
   return <>
     <CollectionImage entry={props.entry} class="collection-thumb" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
       onError={() => setDimensions(undefined)} onLoad={(event) => {
@@ -44,11 +45,11 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
       <div class="asset-entry-heading">
         <FileName class="collection-title" value={props.entry.title} />
       </div>
-      <div class="asset-entry-metadata">
+      <div class="asset-entry-metadata" classList={{ 'asset-image-metadata': image() }}>
         <Show when={dimensions() !== undefined || (props.entry.badges ?? []).length > 0}>
           <span class="collection-badges">
             <Show when={dimensions()}>{(value) => <span class="asset-entry-dimensions">{value()}</span>}</Show>
-            <For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For>
+            <Show when={!image()}><For each={props.entry.badges}>{(badge) => <span class="collection-badge">{badge}</span>}</For></Show>
           </span>
         </Show>
         <Show when={!!props.folder}><span class="asset-entry-folder"><FolderPath value={props.folder ?? ''} /></span></Show>

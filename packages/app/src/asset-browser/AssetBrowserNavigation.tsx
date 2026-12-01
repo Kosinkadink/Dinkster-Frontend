@@ -46,8 +46,8 @@ export function AssetBrowserNavigation(props: {
           options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
       </div></Show>
     </div>
-    <p class="asset-scope" data-testid="asset-scope">{message(props.recursive ? 'assets.scope.subfolders' : 'assets.scope.this', {
+    <Show when={props.selectedId !== 'all-mounts'}><p class="asset-scope" data-testid="asset-scope">{message(props.recursive ? 'assets.scope.subfolders' : 'assets.scope.this', {
       path: `${props.selectedId === 'all-mounts' ? message('assets.mounts.all') : props.selectedId.slice('mount:'.length)}${props.folder ? `/${props.folder}` : ''}`,
-    })}</p>
+    })}</p></Show>
   </div>
 }

@@ -214,7 +214,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   // The finished upload stages the canonical ref; Apply commits it.
   await expect(page.getByTestId('asset-selection-summary')).toContainText('c.png')
   expect(Object.fromEntries(new URL(uploads.at(-1)!.url).searchParams)).toEqual({
-    scope: 'local', project: 'default', kind: 'media/image', name: 'c.png', mount: 'plates', folder: 'scene-17',
+    scope: 'local', project: 'default', kind: 'media/image', name: 'c.png', folder: 'scene-17',
   })
   await page.getByTestId('asset-editor').getByText('Details', { exact: true }).click()
   await expect(page.getByText('mounts/plates/scene-17/canonical-c.png', { exact: true })).toBeVisible()
@@ -264,7 +264,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   expect(videoUpload.bytes.equals(videoBytes)).toBe(true)
   expect(videoUpload.contentType).toBe('video/webm')
   expect(Object.fromEntries(new URL(videoUpload.url).searchParams)).toEqual({
-    scope: 'local', project: 'default', kind: 'media/video', name: 'visible-2s.webm', mount: 'plates', folder: 'scene-17',
+    scope: 'local', project: 'default', kind: 'media/video', name: 'visible-2s.webm', folder: 'scene-17',
   })
   expect(await page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.video!.values.video)).toEqual(canonicalVideo)

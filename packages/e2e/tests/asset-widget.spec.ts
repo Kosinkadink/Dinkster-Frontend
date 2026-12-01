@@ -210,7 +210,9 @@ test.describe('native asset uploads', () => {
     await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
     const png = validPng()
     const name = `tiny-${crypto.randomUUID()}.png`
-    await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
+    const choosing = page.waitForEvent('filechooser')
+    await page.getByTestId('asset-editor').getByTestId('asset-upload-trigger').click()
+    await (await choosing).setFiles({
       name,
       mimeType: 'image/png',
       buffer: png,

@@ -934,7 +934,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     }}
                     initialSelection={matchesCurrentAsset}
                     modeKey={VIEW_PREFERENCE_KEY}
-                    defaultMode={assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
+                    defaultMode={assetBrowseKind() === 'media/audio' ? 'list' : assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
                     searchPriority="primary"
                     searchLabel={`Search ${assetVocabulary().plural}`}
                     searchPlaceholder={`Search ${assetVocabulary().plural}`}

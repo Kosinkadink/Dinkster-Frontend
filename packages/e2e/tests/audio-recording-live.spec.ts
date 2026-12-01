@@ -147,7 +147,7 @@ test(PHYSICAL_MICROPHONE
     if (await page.getByRole('option', { name: PHYSICAL_MICROPHONE, exact: true }).count() === 0) {
       await page.keyboard.press('Escape')
       await recorder.getByRole('button', { name: 'Record', exact: true }).click()
-      await expect(recorder).toContainText('Recording microphone')
+      await expect(recorder.getByTestId('audio-recording-time')).toBeVisible()
       await recorder.getByRole('button', { name: 'Discard recording' }).click()
       await expect(recorder).toContainText('Recording cancelled')
       await page.evaluate(() => {
@@ -160,8 +160,7 @@ test(PHYSICAL_MICROPHONE
     await testInfo.attach('physical-microphone-selected', { body: selectedDevice, contentType: 'image/png' })
   }
   await recorder.getByRole('button', { name: 'Record', exact: true }).click()
-  await expect(recorder).toContainText('Recording microphone')
-  await expect(recorder.getByTestId('audio-recorded-bytes')).toHaveText(/Recorded [1-9][0-9]* bytes/)
+  await expect(recorder.getByTestId('audio-recording-time')).toHaveText('0:01 / 1:00')
   if (PHYSICAL_MICROPHONE) {
     const track = await page.evaluate(() => {
       const state = window as unknown as {
