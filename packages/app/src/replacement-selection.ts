@@ -217,15 +217,17 @@ export function replacementSlotMappings(
   visit(document.graphs[document.root]!, [], new Set([document.root]))
   let occurrenceStable = true
   let occurrenceSolvingStable = true
+  let projectedOutputs = false
   for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
     if (
       effective === undefined ||
-      effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id || !isPortEndpoint(link.to.endpoint))
+      effective.projectedParentLinks.some((link) => link.to.graphId === graph.id && !isPortEndpoint(link.to.endpoint))
     )
       occurrenceSolvingStable = false
     if (effective !== undefined) {
+      projectedOutputs ||= effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id)
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
       occurrenceGraphs.push({
         ...graph,
@@ -420,18 +422,17 @@ export function replacementSlotMappings(
       .filter((node) => affected.has(node.id) && !selection.has(node.id))
       .map((node) => resolve(node.type)),
   ]
-  const needsSolving =
-    occurrenceInputTargets.length > 0 ||
-    affectedSchemas.some(
-      (item) =>
-        item !== undefined &&
-        allRowsOf(item.body).some(
-          (row) =>
-            row.kind === 'choice' ||
-            row.kind === 'typeChoice' ||
-            ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
-        ),
-    )
+  const typeDependent = affectedSchemas.some(
+    (item) =>
+      item !== undefined &&
+      allRowsOf(item.body).some(
+        (row) =>
+          row.kind === 'choice' ||
+          row.kind === 'typeChoice' ||
+          ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
+      ),
+  )
+  const needsSolving = occurrenceInputTargets.length > 0 || typeDependent
   const trialGraph = (proposed: readonly ReplacementSlotMapping[], trialDynamic = dynamic, source = graph): GraphDef => {
     const nodeId = asNodeId([...selection][0]!)
     const endpoint = (end: PortRef, direction: 'input' | 'output'): PortRef | undefined => {
@@ -936,6 +937,7 @@ export function replacementSlotMappings(
       stable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
+      (!typeDependent || !projectedOutputs) &&
       !occurrenceInputTargets.some(
         (target) =>
           selection.has(target.node) &&
