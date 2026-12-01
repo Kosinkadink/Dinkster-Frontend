@@ -3551,7 +3551,9 @@ export class InteractionController {
       w.y >= hit.node.y + row.y && w.y < hit.node.y + row.y + row.height &&
       w.x >= hit.node.x + row.inset && w.x < hit.node.x + row.inset + (row.width ?? hit.node.layout.width - row.inset * 2)) : undefined
     let framePin: Extract<Hit, { kind: 'pin' }> | undefined
-    if (!overview && !toolboxInside && badge === undefined) {
+    if (!overview && !toolboxInside && badge === undefined && !scene.boundaryNodes.some((panel) =>
+      w.x >= panel.x && w.x <= panel.x + panel.layout.width &&
+      w.y >= panel.y && w.y <= panel.y + panel.layout.height)) {
       const tokens = this.renderer.getDesignTokens()
       for (let i = scene.nodes.length - 1; i >= 0 && framePin === undefined; i--) {
         const node = scene.nodes[i]!

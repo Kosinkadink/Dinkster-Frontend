@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asGraphDefId, asLinkId, asNodeId, asPortId, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
+import { asGraphDefId, asLinkId, asNodeId, asPortId, documentResolver, loadDocument, solveGraphTypes, typeDisplayNamesForCatalog, type GraphDef, type NodeSchema, type TypeExpr } from '@dinkster/core'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { renamedNodeHeaderOriginalTitle, resolveCanvasTooltip, TooltipController } from '../src/tooltips.js'
 import '../src/locale.js'
@@ -135,6 +135,18 @@ describe('canvas tooltip provider', () => {
       expect(resolveCanvasTooltip(boundary, { detailed: false }))
         .toEqual(resolveCanvasTooltip(ordinary, { detailed: false }))
     }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'field-pin-help', root: 'root',
+      graphs: { root: { id: 'root', name: 'Body', nextOrdinal: 1,
+        nodes: { sample: { id: 'sample', type: 'Sampler', values: {} } }, links: {}, nets: {}, reroutes: {},
+        boundary: { body: [{ kind: 'input', id: 'count', displayName: 'Iteration count', promoted: true,
+          binds: { kind: 'port', node: 'sample', port: 'steps' } }] } } }, view: { graphs: {} } }).document!
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document,
+      (type) => type === 'Sampler' ? schema as NodeSchema : undefined), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')!
+    const fieldPin = panel.layout.pins.find((pin) => pin.portId === 'count')!
+    expect(resolveCanvasTooltip({ kind: 'boundary-pin', hit: { item: 'count', direction: 'out', type: fieldPin.type,
+      bnode: panel } }, { detailed: false })).toMatchObject({ title: 'Iteration count', lines: ['INT'] })
   })
 
   it('names the owning pack only in pin provenance, never from storage or an unowned name', () => {

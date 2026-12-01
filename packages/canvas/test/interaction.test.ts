@@ -1106,6 +1106,14 @@ describe('canvas hover targets', () => {
         harness.fire('pointermove', x, panel.y + pin.y)
         expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'boundary-pin', hit: { item: pin.portId, type: pin.type } })
       }
+      const x = panel.x + panel.layout.width / 2
+      const y = panel.y + pin.y
+      const hiddenFrame = { ...frame, x: x - defaultTokens.padX - 30,
+        y: y - frame.layout.pins[0]!.y + defaultTokens.fontSize }
+      harness.replaceScene({ ...entered, nodes: [...entered.nodes, hiddenFrame] })
+      harness.fire('pointermove', x, y)
+      expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'boundary-pin', hit: { item: pin.portId } })
+      harness.replaceScene(entered)
     }
     harness.fire('pointermove', 5000, 5000)
     expect(hover.mock.lastCall?.[0]).toBeUndefined()
