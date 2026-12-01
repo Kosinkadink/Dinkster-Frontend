@@ -32,6 +32,43 @@ const editLimit = async (root: HTMLElement, name: string, value: string) => {
   await flush()
 }
 
+it('matches multi-card limit numbers to headings and applies edits to the matching device', async () => {
+  const card = payload.memoryGovernor!['vram:cuda:0']!
+  let push: ((next: MemoryStatus) => void) | undefined
+  const snapshot = (secondName: string): MemoryStatus => ({ ...payload, memoryGovernor: {
+    'vram:cuda:3': { ...card, measured: { ...card.measured!, gpuName: 'NVIDIA RTX PRO 6000' } },
+    'vram:cuda:0': { ...card, measured: { ...card.measured!, gpuName: secondName } },
+  } })
+  const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: async () => snapshot('NVIDIA RTX PRO 6000'),
+    onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
+    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: { 'vram:cuda:3': '7G' }, writable: true } } }),
+    updateRuntimeSetting,
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  await flush()
+  for (const secondName of ['NVIDIA RTX PRO 6000', 'Intel Arc B570 Graphics']) {
+    push!(snapshot(secondName)); await flush()
+    const headings = root.querySelectorAll('.dinkster-resource-card-heading')
+    expect(headings[0]!.textContent).toContain('NVIDIA RTX PRO 6000 Card 1 of 2')
+    expect(headings[1]!.textContent).toContain(`${secondName} Card 2 of 2`)
+    expect(root.querySelector('[aria-label="card 1: 7 GB"]')).not.toBeNull()
+    expect(root.querySelector('[aria-label="card 2: auto"]')).not.toBeNull()
+  }
+  await editLimit(root, 'card 2', '3 GB')
+  expect(action(root, 'Apply')).toBeDefined()
+  action(root, 'Reset').click(); await flush()
+  expect(root.querySelector('[aria-label="card 2: auto"]')).not.toBeNull()
+  await editLimit(root, 'card 2', '5 GB')
+  action(root, 'Apply').click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { 'vram:cuda:3': '7G', 'vram:cuda:0': 5 * 1024 ** 3 })
+  expect(action(root, 'Apply')).toBeUndefined()
+  unmount()
+})
+
 it('stages typed limits until Apply, resets without writing and keeps a rejected edit retryable', async () => {
   const section = (value: unknown) => ({ value, writable: true, source: 'persisted', mutability: 'on-worker-restart', persistence: { available: true, persisted: true } })
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => section(value))

@@ -192,7 +192,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={settings() && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)}>
           <ProductDisclosure title={message('resources.limits')}>
             <ResourceLimits connection={connection()} settings={settings()!} stale={stale()} onSaved={setSettings}
-              devices={cards().map((id, index) => ({ id, label: `${graphicsCardName(status()!.memoryGovernor![id]!.measured?.gpuName ?? id)}${cards().length > 1 ? ` ${message('resources.cardPosition', { number: index + 1, count: cards().length })}` : ''}` }))} />
+              devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>
         </div>

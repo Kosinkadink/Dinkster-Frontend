@@ -1532,6 +1532,18 @@ for (const theme of ['dark'] as const) {
       }) => {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
+        if (id === 'row-file-previews') {
+          // Cellular connections can reduce auto preloading to metadata without decoding a frame.
+          const session = await page.context().newCDPSession(page)
+          await session.send('Network.enable')
+          await session.send('Network.emulateNetworkConditions', {
+            offline: false,
+            latency: 1,
+            downloadThroughput: 10_000_000,
+            uploadThroughput: 10_000_000,
+            connectionType: 'cellular3g',
+          })
+        }
         await page.setViewportSize({ width: 1440, height: 1000 })
         await openPage(page, id, theme)
         await expect(
