@@ -1566,9 +1566,7 @@ export function ProductBoard(props: ProductBoardProps) {
         get width() { return gridBounds().width },
         get height() { return gridBounds().height },
         get items() {
-          const moving = preview()
-          return Object.values(document().items).map((item) =>
-            moving?.id === item.id ? { ...item, rect: moving.rect } : item)
+          return Object.values(document().items).map((item) => ({ ...item, rect: itemRect(item) }))
         },
         onViewportChange: setCamera,
         onFit: fit,
