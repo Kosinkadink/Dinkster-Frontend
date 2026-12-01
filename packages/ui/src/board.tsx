@@ -1366,8 +1366,8 @@ export function ProductBoard(props: ProductBoardProps) {
                         </div>
                       )}
                     </Show>
-                    <Show when={selected() === id}>
-                      <Show when={((item) => 'asset' in item && item)(item())}>
+                    <Show when={selected() === id || secondSelected() === id}>
+                      <Show when={selected() === id && ((item) => 'asset' in item && item)(item())}>
                         {(media) => (
                           <div class="dinkster-board-result-caption"
                             onPointerDown={(event) => event.stopPropagation()}
@@ -1391,7 +1391,7 @@ export function ProductBoard(props: ProductBoardProps) {
                               onCleanup(() => resize.disconnect())
                             }}>
                             <div class="dinkster-board-caption">
-                              {media().asset.name}
+                              <span class="dinkster-board-caption-name" data-tooltip-label={media().asset.name} data-tooltip-visible-label>{media().asset.name}</span>
                               <Show when={facts()}>
                                 {(value) => <span>{value()}</span>}
                               </Show>
