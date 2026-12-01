@@ -734,6 +734,13 @@ function StepGlyph(props: { path: string }) {
   )
 }
 
+/** Prefer a name's separators before falling back to breaking an oversized run. */
+export function canvasSideText(value: JSX.Element): JSX.Element {
+  return typeof value === 'string'
+    ? value.split(/(?<=[_./-])/u).map((part) => <>{part}<wbr /></>)
+    : value
+}
+
 /**
  * The side part's reading and controls stay together. Changing messages
  * follow them, or precede them when the part grows above its row.
@@ -760,7 +767,7 @@ export function CanvasSidePart(props: {
             <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined} inert={fact.hidden === true}>
               <dt>{fact.key}</dt>
               <dd>
-                <Show when={fact.alternatives} fallback={fact.value}>
+                <Show when={fact.alternatives} fallback={canvasSideText(fact.value)}>
                   {(alternatives) => <CanvasSideAlternatives alternatives={alternatives()}>{fact.value}</CanvasSideAlternatives>}
                 </Show>
               </dd>
@@ -774,12 +781,12 @@ export function CanvasSidePart(props: {
     <>
       <div class="dinkster-canvas-side-controls">
         <Show when={props.result}>
-          <div class="dinkster-canvas-side-reading">{props.result}</div>
+          <div class="dinkster-canvas-side-reading">{canvasSideText(props.result)}</div>
         </Show>
         {props.children}
         {facts('opening')}
         <Show when={props.help}>
-          <div class="dinkster-canvas-side-help">{props.help}</div>
+          <div class="dinkster-canvas-side-help">{canvasSideText(props.help)}</div>
         </Show>
         <Show when={props.representation}>
           {(representation) => <CanvasSideRepresentation {...representation()} />}
@@ -789,11 +796,11 @@ export function CanvasSidePart(props: {
         <Show when={props.problem}>
           <p class="dinkster-canvas-side-problem" role="alert" id={props.problemId}>
             <CircleAlert class="dinkster-canvas-side-problem-glyph" aria-hidden="true" />
-            <span>{props.problem}</span>
+            <span>{canvasSideText(props.problem)}</span>
           </p>
         </Show>
         <Show when={props.note}>
-          <p class="dinkster-canvas-side-kept">{props.note}</p>
+          <p class="dinkster-canvas-side-kept">{canvasSideText(props.note)}</p>
         </Show>
         {facts('messages')}
         {props.messages}
@@ -810,9 +817,9 @@ export function CanvasSideAlternatives(props: {
   return (
     <div class="dinkster-canvas-side-alternatives">
       <For each={props.alternatives}>
-        {(alternative) => <div class="dinkster-canvas-side-alternative" aria-hidden="true" inert>{alternative}</div>}
+        {(alternative) => <div class="dinkster-canvas-side-alternative" aria-hidden="true" inert>{canvasSideText(alternative)}</div>}
       </For>
-      <div class="dinkster-canvas-side-current">{props.children}</div>
+      <div class="dinkster-canvas-side-current">{canvasSideText(props.children)}</div>
     </div>
   )
 }
@@ -843,7 +850,7 @@ export function CanvasRowAbsence(props: { state: 'nothing' | 'unknown'; stored: 
           ? strings.fieldNothingArrives
           : strings.fieldUnknownArrival}
       </p>
-      <p class="dinkster-canvas-side-result">{strings.fieldStored.replace('{value}', () => props.stored)}</p>
+      <p class="dinkster-canvas-side-result">{canvasSideText(strings.fieldStored.replace('{value}', () => props.stored))}</p>
     </>
   )
 }

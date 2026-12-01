@@ -76,7 +76,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -6675,8 +6675,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const arriving = !driven ? undefined
         : unknown
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><p class="dinkster-canvas-side-result">{message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })}</p>
-            <p class="dinkster-canvas-side-result">{message('fieldSide.fieldStored', { value: stored })}</p></>
+          : <><p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) }))}</p>
+            <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.fieldStored', { value: stored }))}</p></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined

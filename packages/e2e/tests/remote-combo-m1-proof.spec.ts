@@ -16,6 +16,7 @@ async function rowPoint(page: Page, inputId: string) {
 
 test('engine-provided choices keep the saved value through loading, refresh failure and retry', async ({ page }, testInfo) => {
   for (const multi of [false, true]) {
+    const portrait = multi ? 'Portrait' : 'dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors'
     let releaseReady!: () => void
     const readyGate = new Promise<void>((resolve) => { releaseReady = resolve })
     let requests = 0
@@ -25,10 +26,10 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       requests += 1
       if (requests === 1) {
         await readyGate
-        return route.fulfill({ json: ['Landscape', 'Portrait'] })
+        return route.fulfill({ json: ['Landscape', portrait] })
       }
       if (requests === 2) return route.fulfill({ status: 400, body: 'refresh failed' })
-      return route.fulfill({ json: ['Portrait', 'Line art'] })
+      return route.fulfill({ json: [portrait, 'Line art'] })
     })
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'choice-lists', schemaWire: 2 }, nodes: {},
@@ -74,19 +75,38 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
     const fixed = !multi ? await defaultLink.boundingBox() : undefined
     releaseReady()
-    await expect(surface.getByRole('option')).toHaveText(['Landscape', 'Portrait'])
+    await expect(surface.getByRole('option')).toHaveText(['Landscape', portrait])
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+      await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 460, y: 40, scale: 1 }))
+      await surface.getByRole('option', { name: portrait, exact: true }).hover()
+      const name = side.locator('dd').filter({ hasText: portrait })
+      await expect(name).toHaveText(portrait)
+      const lines = await name.evaluate((element) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        const lines = new Map<number, string>()
+        while (walker.nextNode()) for (let index = 0; index < walker.currentNode.textContent!.length; index++) {
+          const range = document.createRange()
+          range.setStart(walker.currentNode, index)
+          range.setEnd(walker.currentNode, index + 1)
+          const top = range.getBoundingClientRect().top
+          lines.set(top, (lines.get(top) ?? '') + walker.currentNode.textContent![index])
+        }
+        return [...lines.values()]
+      })
+      expect(lines.length).toBeGreaterThan(1)
+      expect(lines.join('')).toBe(portrait)
+      for (const line of lines.slice(0, -1)) expect(line).toMatch(/[_./-]$/)
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(surface.getByText('Could not refresh', { exact: true })).toBeVisible()
-    await expect(surface.getByRole('option')).toHaveText(['Landscape', 'Portrait'])
+    await expect(surface.getByRole('option')).toHaveText(['Landscape', portrait])
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
     await surface.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(surface.getByRole('option')).toHaveText(['Portrait', 'Line art'])
+    await expect(surface.getByRole('option')).toHaveText([portrait, 'Line art'])
     if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
     else await page.keyboard.press('Escape')
     if (!multi) await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
