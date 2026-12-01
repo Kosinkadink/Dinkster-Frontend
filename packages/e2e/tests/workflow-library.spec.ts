@@ -451,6 +451,69 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
   expect(await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))).toEqual(saved.document)
 })
 
+test('row help disappears outside its list and returns with its still-current row', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.goto('/')
+  await targetNativeBackend(page)
+  const prefix = uniqueName('scroll-help')
+  await page.evaluate(async (prefix) => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backendForTab(app.activeTab()!)
+    if (backend.protocol !== 'dinkster') throw new Error('Native backend required')
+    const digest = await backend.connection.uploadAsset(JSON.stringify(app.activeTab()!.store.doc))
+    for (let index = 0; index < 28; index++) {
+      await backend.connection.createLibraryRecord({ scope: 'local', name: `${prefix}-${index}`, digest,
+        mediaType: 'application/vnd.dinkster.workflow+json', labels: ['workflow'] })
+    }
+  }, prefix)
+  await openWorkflows(page)
+  const library = page.getByTestId('library-overlay')
+  await library.getByTestId('collection-search').fill(prefix)
+  const rows = library.getByTestId('collection-entry')
+  await rows.first().focus()
+  await page.keyboard.press('ArrowDown')
+  const row = rows.nth(1)
+  const tooltip = page.getByTestId('app-tooltip')
+  await expect(tooltip).toBeVisible()
+  const title = await tooltip.textContent()
+  const list = library.getByTestId('collection-items')
+  const box = (await list.boundingBox())!
+  // Wheel on the list's gutter keeps the keyboard-focused row current.
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, 650)
+  await expect.poll(async () => (await row.boundingBox())!.y + (await row.boundingBox())!.height).toBeLessThan(box.y)
+  await expect(tooltip).toBeHidden()
+  await expect(library.getByTestId('library-detail-rail')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('library-row-out.png') })
+  await page.mouse.wheel(0, -650)
+  await expect(tooltip).toBeVisible()
+  await expect(tooltip).toHaveText(title!)
+  expect((await tooltip.boundingBox())!.y).toBeGreaterThanOrEqual(box.y)
+  await page.screenshot({ path: testInfo.outputPath('library-row-back.png') })
+  await page.keyboard.press('Escape')
+  await page.getByTestId('library-toggle').click()
+  const canvas = page.getByTestId('graph-canvas')
+  const canvasBox = (await canvas.boundingBox())!
+  await page.mouse.dblclick(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  const search = page.getByTestId('node-palette')
+  const current = search.locator('[role="option"][aria-selected="true"]')
+  const preview = search.getByTestId('search-preview')
+  await expect(preview).toBeVisible()
+  const nodeTitle = await preview.getByRole('heading').textContent()
+  const results = search.getByRole('listbox')
+  const resultsBox = (await results.boundingBox())!
+  await page.mouse.move(resultsBox.x + resultsBox.width / 2, resultsBox.y + 20)
+  await page.mouse.wheel(0, 650)
+  await expect.poll(async () => (await current.boundingBox())!.y + (await current.boundingBox())!.height).toBeLessThan(resultsBox.y)
+  await expect(preview).toBeHidden()
+  await page.screenshot({ path: testInfo.outputPath('node-row-out.png') })
+  await page.mouse.wheel(0, -650)
+  await expect(preview).toBeVisible()
+  await expect(preview.getByRole('heading')).toHaveText(nodeTitle!)
+  expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual((await search.boundingBox())!.y)
+  await page.screenshot({ path: testInfo.outputPath('node-row-back.png') })
+})
+
 test.describe('project of a saved workflow', () => {
   test.use({ seedWorkflows: false })
 
