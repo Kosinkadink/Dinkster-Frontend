@@ -735,6 +735,13 @@ const mountRegionPanel = async (occurrence = 'fold') => {
               continueOutput: 'continue', maxIterations: 10,
             },
           },
+          repeat: {
+            id: 'repeat', type: '#body', values: { $times: 3, state: 0 },
+            region: {
+              kind: 'repeat', countPort: '$times', statePorts: ['state'],
+              outputRoles: { stateResult: { kind: 'state', statePort: 'state' } },
+            },
+          },
         },
       },
       body: {
@@ -769,6 +776,25 @@ const mountRegionPanel = async (occurrence = 'fold') => {
 }
 
 describe('BoundaryPanel region occurrence context', () => {
+  it('keeps Repeat state editing without a second limit or continuation control', async () => {
+    const { tab, root, unmount } = await mountRegionPanel('repeat')
+    expect(root.querySelector('[data-testid="region-max-iterations"]')).toBeNull()
+    select(root, 'continue')
+    expect(root.querySelector('[data-role-choice="continue"]')).toBeNull()
+    select(root, 'capture')
+    expect(root.querySelector<HTMLButtonElement>('[data-role-choice="state"]')!.disabled).toBe(false)
+    select(root, 'gathered')
+    root.querySelector<HTMLButtonElement>('[data-state-port="state"]')!.click()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.gathered)
+      .toEqual({ kind: 'state', statePort: 'state' }))
+    truncateGraphStack(tab, 1)
+    pushGraph(tab, 'body', 'while')
+    expect(root.querySelector('[data-testid="region-max-iterations"]')).not.toBeNull()
+    select(root, 'continue')
+    expect(root.querySelector('[data-role-choice="continue"]')).not.toBeNull()
+    unmount()
+  })
+
   it('awaits occurrence edits and keeps stale refusal out of another occurrence', async () => {
     const { app, tab, root, unmount } = (await mountRegionPanel())
     const releases = delayDispatch(app)
