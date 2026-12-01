@@ -4306,7 +4306,7 @@ export class CanvasRenderer {
           ctx.arcTo(right, top, right, top + inner, inner)
           ctx.stroke()
         }
-        const color = pressed ? t.colors.label : t.colors.value
+        const color = t.colors.value
         if (content !== undefined) content(chrome, color)
         else {
           ctx.fillStyle = color
