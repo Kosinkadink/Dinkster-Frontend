@@ -230,7 +230,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.screenshot({ path: `${proofDir}/02-viewer-single-middle-1920.png`, animations: 'disabled' })
   await page.getByRole('button', { name: 'Show all images' }).click()
   await expect(page.getByTestId('output-viewer-grid').getByRole('button')).toHaveCount(3)
-  await expect(page.getByTestId('output-viewer-grid')).toContainText('Unavailable')
+  await expect(page.getByTestId('output-viewer-grid').getByRole('img', { name: 'Image unavailable' })).toBeVisible()
   await page.screenshot({ path: `${proofDir}/03-viewer-grid-1920.png`, animations: 'disabled' })
   await page.getByTestId('output-viewer-grid').getByRole('button', { name: /Image 1 of 3, node save, output images, descriptor 1, first.png/ }).click()
   await page.getByTestId('output-viewer').getByRole('button', { name: '100%' }).click()
