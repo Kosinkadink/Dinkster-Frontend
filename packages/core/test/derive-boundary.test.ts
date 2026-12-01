@@ -1948,22 +1948,22 @@ describe('Boundary sample acceptance compilation', () => {
       expect(store.doc).toEqual(selected)
     })
 
-    it(`boundary/counted-outputs/${context}`, () => {
+    it(`boundary/counted-outputs/${context} keeps wired positions through shrink and grow-back`, () => {
       const store = storeFor(boundarySample(level))
       edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'outputs.o2' }, to: { node: 'sink', port: 'number' } })
       expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       const wired = store.doc
       const result = store.dispatch({ command: 'node.setValue', params: { graphId: 'root', nodeId: 'first', inputId: 'count', value: 1 } })
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
-      expect(Object.values(store.doc.graphs.root!.links)).toEqual([])
+      expect(store.doc.graphs.root!.links).toEqual(wired.graphs.root!.links)
       expect(prompt(store.doc).sink!.inputs).not.toHaveProperty('number')
       expect(store.undo()).toBe(true)
       expect(store.doc).toEqual(wired)
       expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       expect(store.redo()).toBe(true)
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'first', inputId: 'count', value: 3 })
-      expect(Object.values(store.doc.graphs.root!.links)).toEqual([])
-      expect(prompt(store.doc).sink!.inputs).not.toHaveProperty('number')
+      expect(store.doc.graphs.root!.links).toEqual(wired.graphs.root!.links)
+      expect(prompt(store.doc).sink!.inputs.number).toEqual([path, 4])
       const second = level === 1 ? 'second.sample' : 'second.detail.sample'
       expect(prompt(store.doc)[second]!.inputs.count).toBe(2)
     })
