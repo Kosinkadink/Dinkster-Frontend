@@ -1813,7 +1813,7 @@ export class CanvasRenderer {
   }
 
   /** World title box shared by painting and the name editor. */
-  getNodeTitleRect(node: SceneNode) {
+  getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
     const t = this.tokens
     let x = node.x + TITLE_START
     if (node.regionKind !== undefined && this.getDetailLevel() !== 'overview') {
@@ -1824,7 +1824,7 @@ export class CanvasRenderer {
       x += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
       ctx.restore()
     }
-    const marks = this.getNodeBadgeLayout(node).filter((entry) => entry.badge.placement === 'title')
+    const marks = badges.filter((entry) => entry.badge.placement === 'title')
     const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x)) : node.x + node.layout.width - t.padX
     const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
     return { x, y: node.y + (node.layout.headerHeight - height) / 2,
@@ -4202,7 +4202,7 @@ export class CanvasRenderer {
         paintCenteredText(ctx, node.regionKind, titleX + paint.labelInset, glyphY, Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction))
         ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       }
-      const titleRect = this.getNodeTitleRect(node)
+      const titleRect = this.getNodeTitleRect(node, badgeLayout)
       titleX = titleRect.x
       const titleRoom = titleRect.width
       const titleWidth = measureWidth(ctx, title)
