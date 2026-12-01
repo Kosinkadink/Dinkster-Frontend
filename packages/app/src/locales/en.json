@@ -2121,6 +2121,7 @@
   "board.title": "Board",
   "board.chooseWorkflow": "Choose workflow",
   "board.chooseBlueprint": "Choose blueprint",
+  "board.addMedia.title": "Add to board",
   "board.addWorkflow": "Add workflow",
   "board.addBlueprint": "Add blueprint",
   "board.noWorkflows": "No workflows in this project",
