@@ -458,12 +458,20 @@ export function replacementSlotMappings(
   const baselines = needsSolving
     ? [graph, ...occurrenceGraphs].map((source) => {
         const baselineGraph = trialGraph([], dynamic, source)
+        const sourceDocument = { ...document, graphs: { ...document.graphs, [source.id]: source } }
         return {
           source,
           baselineGraph,
           baseline: solveGraphTypes(baselineGraph, trialResolve, { promoteGhosts: false }),
           boundaryTypes: wires.some((wire) => wire.boundary === true)
-            ? solveGraphTypes(source, trialResolve, { promoteGhosts: false })
+            ? buildScene({
+                document: sourceDocument,
+                graphId: source.id,
+                resolve: documentResolver(sourceDocument, trialResolve),
+                tokens: defaultTokens,
+                measure: (text) => text.length * 6,
+                widgetMeasure: () => undefined,
+              }).links
             : undefined,
         }
       })
@@ -552,21 +560,25 @@ export function replacementSlotMappings(
       for (const item of proposed) {
         if (!item.wires.some((wire) => wire.boundary === true)) continue
         const type = solved.portTypeOf(asNodeId([...selection][0]!), item.direction, item.target)
-        const previousType = boundaryTypes?.portTypeOf(asNodeId(item.node), item.direction, item.port)
-        if (type === undefined || previousType === undefined) continue
+        if (type === undefined) continue
         const pin = targetPins.get(`${item.direction}:${item.target}`)?.target
-        const from = item.direction === 'input' ? previousType : type
-        const to =
-          item.direction === 'input'
-            ? admittedInputType(type, pin?.kind === 'input' && pin.spec.acceptsList === true, cardinalityOf(previousType))
-            : previousType
-        const acceptance = trialResolve.typeAcceptance?.()
-        if (
-          !(acceptance === undefined
-            ? typesCompatible(from, to)
-            : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)))
-        )
-          return false
+        for (const wire of item.wires.filter((wire) => wire.boundary === true)) {
+          const original = boundaryTypes?.find((candidate) => candidate.id === wire.id)
+          const previousType = item.direction === 'input' ? original?.fromType : original?.toType
+          if (previousType === undefined) continue
+          const from = item.direction === 'input' ? previousType : type
+          const to =
+            item.direction === 'input'
+              ? admittedInputType(type, pin?.kind === 'input' && pin.spec.acceptsList === true, cardinalityOf(previousType))
+              : previousType
+          const acceptance = trialResolve.typeAcceptance?.()
+          if (
+            !(acceptance === undefined
+              ? typesCompatible(from, to)
+              : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)))
+          )
+            return false
+        }
       }
       if (
         !proposed

@@ -674,6 +674,60 @@ describe('replace a node or selection', () => {
     },
   )
 
+  it('drops an incompatible secondary input binding without changing the authoritative primary', () => {
+    const old = schema('old', [{ ...input('value', 'BOOLEAN'), type: { kind: 'wildcard' } }])
+    const keeper = schema('keeper', [input('flag', 'BOOLEAN')])
+    const target = schema('target', [
+      {
+        kind: 'choice',
+        id: 'variant',
+        required: true,
+        shared: [],
+        leader: '"active"',
+        options: [{ key: 'active', rows: [input('image', 'IMAGE')] }],
+      },
+    ])
+    const test = fixture(
+      [old, keeper, target],
+      { old: 'old', keeper: 'keeper' },
+      [],
+      {
+        boundary: {
+          body: [
+            {
+              kind: 'input',
+              id: 'mode',
+              binds: { kind: 'port', node: 'keeper', port: 'flag' },
+              alsoBinds: [{ kind: 'port', node: 'old', port: 'value' }],
+            },
+          ],
+        },
+      },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toHaveLength(1)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'keeper', port: 'flag' } },
+    ])
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    test.undo()
+  })
+
   it.each([false, true])('keeps caller-dependent exposed outputs in their own type context, occurrence=%s', (occurrence) => {
     const body: BodyRow[] = [
       { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
