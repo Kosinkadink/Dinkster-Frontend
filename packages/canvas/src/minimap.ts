@@ -41,6 +41,7 @@ export interface MinimapNode extends MinimapBox {
   readonly state?: NodeRunState
   readonly bypassed?: boolean
   readonly color?: string
+  readonly titleLine?: boolean
 }
 
 export interface MinimapGroup extends MinimapBox {
@@ -357,7 +358,7 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
   }
 
   if (linkColors) {
-    const titled = nodes.filter((box) => box.w >= paint.titleMinWidth && box.h >= paint.titleMinHeight)
+    const titled = nodes.filter((box) => box.n.titleLine !== false && box.w >= paint.titleMinWidth && box.h >= paint.titleMinHeight)
     if (titled.length > 0) {
       ctx.fillStyle = t.colors.valueMark
       ctx.beginPath()

@@ -447,21 +447,21 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                               </dl>
                               <Show when={proposal.note !== undefined}><p class="collab-proposal-note">{proposal.note}</p></Show>
                               <div class="collab-proposal-actions">
-                                <button
+                                <ProductButton
                                   type="button"
-                                  class="collab-primary-action"
+                                  variant="accent"
                                   data-testid="collab-proposal-apply"
                                   disabled={definition() === undefined || !valid() || applied()}
                                   onClick={() => {
                                     props.app.settings.set(proposal.settingId, proposal.value)
                                     updateProposalState(setAppliedProposals, key)
                                   }}
-                                >{applied() ? 'Applied' : 'Apply'}</button>
-                                <button
+                                >{applied() ? 'Applied' : 'Apply'}</ProductButton>
+                                <ProductButton
                                   type="button"
                                   data-testid="collab-proposal-dismiss"
                                   onClick={() => updateProposalState(setDismissedProposals, key)}
-                                >Dismiss</button>
+                                >Dismiss</ProductButton>
                               </div>
                             </li>
                           )
@@ -473,7 +473,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
 
                 <Show when={ending()} fallback={
                   <div class="collab-current-actions">
-                    <button
+                    <ProductButton
                       type="button"
                       data-testid="collab-leave"
                       data-action-state={isPending('leave') ? 'pending' : 'idle'}
@@ -483,16 +483,16 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                     >
                       <Show when={isPending('leave')}><span class="collab-spinner" aria-hidden="true" /></Show>
                       {isPending('leave') ? 'Leaving...' : 'Leave session'}
-                    </button>
-                    <button
+                    </ProductButton>
+                    <ProductButton
                       ref={endButton}
                       type="button"
-                      class="danger"
+                      variant="danger"
                       data-testid="collab-end"
                       onClick={() => askToEnd(entry.descriptor.sessionId)}
                     >
                       End for everyone
-                    </button>
+                    </ProductButton>
                   </div>
                 }>
                   <div class="collab-end-confirm" data-testid="collab-end-confirm" role="group" aria-label="Confirm ending session">

@@ -873,7 +873,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
     name: 'Button roles and fills',
     exact: true,
   })
-  const button = page.getByRole('button', { name: 'Add outline', exact: true })
+  const button = page.getByRole('button', { name: 'Add dim', exact: true })
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
@@ -1042,7 +1042,8 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(trigger).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
     await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const outlined = page.getByRole('button', { name: 'Package actions', exact: true })
-    await expect(outlined).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     for (const property of ['min-height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'color']) {
       await expect(trigger).toHaveCSS(property, await outlined.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property))
     }
@@ -1094,7 +1095,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await outlined.click()
     await page.mouse.move(0, 0)
     await expect(section.getByRole('menu')).toBeVisible()
-    await expect(outlined).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('background-color', await token(page, '--dinkster-action-neutral-pressed'))
     await page.keyboard.press('Escape')
   }
 })
