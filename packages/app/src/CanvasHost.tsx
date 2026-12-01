@@ -1870,6 +1870,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setSecretFacts({})
       setSecretRevision((revision) => revision + 1)
     }))
+    onCleanup(backend.connection.secretRevision.subscribe(() => setSecretRevision((revision) => revision + 1)))
   })
   // An in-row editor that handed its row to a popover, which leaves the row drawn.
   const [rowHandedOff, setRowHandedOff] = createSolidSignal<WidgetEditorState | undefined>(undefined)

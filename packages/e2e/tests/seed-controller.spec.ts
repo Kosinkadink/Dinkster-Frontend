@@ -110,7 +110,7 @@ test('an open field\'s side part selects a persistent after-run mode, and undo r
   await expect(modes.getByRole('button', { name: 'fixed' })).toHaveAttribute('aria-pressed', 'true')
   const randomize = modes.getByRole('button', { name: 'randomize' })
   await randomize.hover()
-  await expect(page.locator('.dinkster-canvas-side-mode-meaning')).toHaveText('randomize: a new seed after each run')
+  await expect(page.locator('.dinkster-canvas-side-mode-meaning').filter({ visible: true })).toHaveText('randomize: a new seed after each run')
   await randomize.click()
   await expect.poll(() => state(page)).toMatchObject({ controller: 'randomize', displayed: 'randomize' })
   await expect(randomize).toHaveAttribute('aria-pressed', 'true')

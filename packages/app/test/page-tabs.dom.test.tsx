@@ -808,19 +808,21 @@ describe('app page tabs', () => {
       const entry = app.boards.entries.get()[0]!
       const tab = app.pages.tabs().find((tab) => tab.id === `page:board:${entry.id}`) as PageTab
       dispose = render(() => <PageTabPanel host={app.pages} tab={tab} />, root)
-      const input = root.querySelector<HTMLInputElement>('[data-testid="board-media-files"]')!
-      const choose = () => {
-        Object.defineProperty(input, 'files', { configurable: true, value: [new File(['image'], 'Portrait.png', { type: 'image/png' })] })
-        input.dispatchEvent(new Event('change', { bubbles: true }))
+      const surface = root.querySelector('.dinkster-board')!
+      const drop = () => {
+        const event = new Event('drop', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'dataTransfer', { value: { files: [new File(['image'], 'Portrait.png', { type: 'image/png' })] } })
+        Object.defineProperties(event, { clientX: { value: 70 }, clientY: { value: 90 } })
+        surface.dispatchEvent(event)
       }
       const cancel = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="board-import-dialog"] button')]
         .find((button) => button.textContent === 'Cancel')!.click()
-      choose()
+      drop()
       expect(root.querySelector('[data-testid="board-import-dialog"]')?.textContent).toContain('Portrait.png')
       expect(upload).not.toHaveBeenCalled()
       cancel()
       expect(entry.session.doc.order).toEqual([])
-      choose()
+      drop()
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(uploadSignal).toBeDefined())
       cancel()
@@ -828,7 +830,7 @@ describe('app page tabs', () => {
       release()
       await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull())
       expect(entry.session.doc.order).toEqual([])
-      choose()
+      drop()
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(1))
       expect(entry.session.doc.items[entry.session.doc.order[0]!]!).toMatchObject({
