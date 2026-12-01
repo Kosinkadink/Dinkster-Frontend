@@ -327,7 +327,7 @@ it('keeps recorded facts with their selected installation through late replies, 
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
     }
     if (url.pathname.endsWith('/facts')) {
-      if (url.searchParams.get('root') === stable.root) return stableRead
+      if (url.searchParams.get('root') === stable.root) return stableRead.then((response) => response.clone())
       return nightlyUnavailable
         ? Response.json({ error: 'facts-unavailable', message: 'Selected snapshot cannot be read' }, { status: 503 })
         : Response.json({ root: nightly.root, host: { kind: 'wsl', distribution: 'Dinkster-Desktop' }, current: noBuild ? null : 7,
@@ -516,7 +516,7 @@ it('offers setup only after a failed installations read recovers to a known empt
 
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
-  let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
+  let detail = 'AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); Repair the sandbox tools, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
   let finishWrite: () => void = () => {}
   let writes = 0
@@ -541,10 +541,13 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   await settle()
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle()).toBeNull()
-  expect(document.body.textContent).toContain('Off: packs run with your own access')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
-  expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')?.textContent).not.toContain('bubblewrap is missing')
+  expect(document.body.textContent).not.toContain('Off: packs run with your own access')
+  expect(document.body.textContent).toContain('Not available on this computer')
+  expect(document.querySelector('[role="note"]')).toBeNull()
+  expect(document.querySelector('details')?.open).toBe(false)
+  expect(document.querySelector('summary')?.textContent).toBe('How to make it available')
+  expect(document.querySelector('details')?.textContent).toContain('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.textContent).toContain(detail)
   expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
@@ -563,15 +566,16 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   available = false
-  detail = 'bubblewrap is missing.'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
-  expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')).toBeNull()
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.open).toBe(false)
+  expect(document.querySelector('summary')?.textContent).toBe('Details')
+  expect(document.querySelector('details p')?.textContent).toBe(detail)
+  expect(document.body.textContent?.split(detail)).toHaveLength(2)
   toggle().click()
   expect(toggle()).toBeNull()
   finishWrite()
@@ -581,8 +585,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   detail = ''
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available.')
-  expect(document.querySelector('details')).toBeNull()
+  expect(document.querySelector('[role="note"]')).toBeNull()
+  expect(document.querySelector('details')?.textContent).toContain('The sandbox could not start on this computer.')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -1815,6 +1819,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   const failure = operation === 'stop' ? 'Could not confirm that the engine stopped.' : 'Could not confirm that the engine restarted.'
   let engine: EngineState = 'starting'
   let sandboxPacks = operation === 'stop'
+  let runningSandbox = false
   let posts = 0
   let finish: (response: Response) => void = () => {}
   let reply = new Promise<Response>((resolve) => { finish = resolve })
@@ -1830,6 +1835,11 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       { id: 2, generation: 2, kind: 'activation', reason: 'update', timestamp: '2026-11-21T12:00:00Z', snapshot: { engine: { version: '0.2' } } },
     ] })
     if (init?.method === 'PUT') sandboxPacks = JSON.parse(String(init.body)).sandboxPacks
+    if (String(input).includes('/installations/facts?')) return Response.json({
+      root: stable.root, host: { kind: 'local' }, current: 1,
+      build: { version: '0.0.19', variant: 'linux-cpu', label: 'CPU only' },
+      engines: [{ name: stable.engine, state: engine, sandboxPacks: runningSandbox }],
+    })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks, available: true, detail: '' })
   })
   const changes: EngineState[] = []
@@ -1838,7 +1848,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   try {
     await settle()
     if (operation === 'restart') {
-      expect(button(label)!.disabled).toBe(false)
+      expect(button(label)).toBeUndefined()
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
       expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
@@ -1873,6 +1883,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       && failure.serverMessage === 'DISTINCTIVE_STOP_RAW_DETAIL')).toBe(true)
     reply = new Promise<Response>((resolve) => { finish = resolve })
     button(label)!.click()
+    runningSandbox = sandboxPacks
     engine = operation === 'stop' ? 'stopped' : 'starting'
     finish(Response.json({ state: engine }))
     await settle()
@@ -1888,6 +1899,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     ])
     expect(changes.at(-1)).toBe(engine)
     if (operation === 'restart') {
+      expect(button(label)).toBeUndefined()
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
       expect(button(label)!.disabled).toBe(false)

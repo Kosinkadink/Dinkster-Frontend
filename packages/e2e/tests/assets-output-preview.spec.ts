@@ -437,16 +437,16 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   }
   let state = row.locator('.runs-output-thumbnails > [data-state]')
   await installState('queued')
-  await expect(state).toHaveText('Waiting for image outputs')
-  await expect(state).toHaveAttribute('title', 'The execution is queued.')
+  await expect(state).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/20-state-queued.png`, animations: 'disabled' })
 
   await installState('running')
-  await expect(state).toHaveAttribute('title', 'The execution is running.')
+  await expect(state).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/21-state-running.png`, animations: 'disabled' })
 
   await installState('loading')
-  await expect(state).toHaveText('Loading retained outputs')
+  await expect(state).toHaveText('Loading outputs')
+  await expect(state).not.toHaveAttribute('data-tooltip-label')
   await page.screenshot({ path: `${proofDir}/22-state-loading.png`, animations: 'disabled' })
 
   // A chosen finished run without pictures shows no strip line; a failed one says why on its reason line.
@@ -475,8 +475,8 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   await installState('disconnected-owner')
   const disconnected = page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
   const disconnectedState = disconnected.locator('.runs-output-thumbnails > [data-state]')
-  await expect(disconnectedState).toHaveText('Output backend unavailable')
-  await expect(disconnectedState).toHaveAttribute('title', /removed or disconnected/)
+  await expect(disconnectedState).toHaveText('Could not load outputs: the backend is not connected')
+  await expect(disconnectedState).not.toHaveAttribute('data-tooltip-label')
   await inspectRun(disconnected)
   await expect(disconnected).toContainText('Configured disconnected owner')
   await disconnected.scrollIntoViewIfNeeded()

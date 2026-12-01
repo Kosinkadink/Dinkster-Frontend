@@ -45,7 +45,7 @@ export function ProductProblems(props: {
             { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
-          <div class="dinkster-problem-block">
+          <div class="dinkster-problem-block" data-key={key}>
             <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span>{context()}</span>}</Show></div>
             <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>

@@ -15,7 +15,6 @@ test('Library keeps the pack empty state and does not duplicate Runs history', a
   await expect(library.getByTestId('collection-source').first()).toHaveAttribute('aria-pressed', 'true')
   const emptyPacks = library.getByTestId('collection-empty')
   await expect(emptyPacks).toContainText('No packs available')
-  await expect(emptyPacks).toContainText('Local has not published any pack descriptors.')
   await expect(library.locator('[data-testid=collection-source][data-source=history]')).toHaveCount(0)
   await expect(library.locator('[data-testid=collection-source][data-source=runs]')).toHaveCount(0)
   await page.getByTestId('library-toggle').click()
