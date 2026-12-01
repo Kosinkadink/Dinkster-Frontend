@@ -2928,7 +2928,6 @@
   "setup.python": "Python",
   "setup.pytorch": "PyTorch",
   "setup.cuda": "CUDA",
-  "setup.cudaNotUsed": "Not used",
   "setup.notChosen": "Not chosen",
   "setup.useCpu": "Use CPU only",
   "setup.graphics.unnamedVendor": "{vendor} graphics card",
