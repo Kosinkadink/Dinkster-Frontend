@@ -90,8 +90,9 @@ const boundaryBinding = {
         kind: { const: 'widgetTap' },
         node: { type: 'string', minLength: 1 },
         tap: { type: 'string', minLength: 1 },
+        viaReroute: { type: 'string', minLength: 1 },
       },
-      not: { anyOf: [{ required: ['port'] }, { required: ['viaReroute'] }] },
+      not: { required: ['port'] },
     },
   ],
 } as const
@@ -465,7 +466,6 @@ export const WORKFLOW_SCHEMA = {
         { not: { required: ['wireHidden'] } },
         { not: { required: ['limits'] } },
         { not: { required: ['visible'] } },
-        { properties: { binds: { not: { required: ['viaReroute'] } } } },
         { properties: { binds: { properties: { kind: { enum: ['port', 'construct', 'widgetTap', 'unbound'] } } } } },
       ],
     },

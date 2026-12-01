@@ -206,7 +206,7 @@ const groups: readonly {
       {
         id: "open-not-known",
         caption:
-          "Opened a row whose value cannot be worked out. The field is empty with the default, 24, as its hint. The first line of the side part is the warning; the default line reads automatic (not known).",
+          "Opened a row whose value cannot be worked out. The field is empty with the default, 24, as its hint. The reading stays first and the warning follows the controls; the default line reads automatic (not known).",
         automatic: NOT_KNOWN,
         open: { text: "" },
       },
@@ -484,8 +484,9 @@ function AutomaticExampleView(props: {
         : "automatic (not known)";
     return (
       <CanvasSidePart
+        result={props.example.open?.text ? `= ${props.example.open.text}` : "Enter keeps it automatic."}
         {...(automatic.state === "default" ? { problem: WARNING } : {})}
-        facts={numberFieldFacts(target.row.spec).map((fact) => ({
+        facts={[...numberFieldFacts(target.row.spec).map((fact) => ({
           key: t(fact.key === "default" ? "fieldSide.fieldDefault" : `fieldSide.${fact.key}`),
           value:
             fact.key === "default" ? (
@@ -500,19 +501,21 @@ function AutomaticExampleView(props: {
             ) : (
               fact.text
             ),
-        }))}
+        })), {
+          key: "",
+          hidden: automatic.kept !== "stale",
+          value: <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>,
+        }]}
         help={RATE_HELP}
-      >
-        <Show when={automatic.kept === "stale"}>
-          <CanvasSidePart problem={<>
-            {automatic.note}{" "}
-            <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>
-          </>} />
-        </Show>
-        <Show when={automatic.kept !== "stale" && automatic.note}>
-          <p class="dinkster-canvas-side-note">{automatic.note}</p>
-        </Show>
-      </CanvasSidePart>
+        messages={<>
+          <Show when={automatic.kept === "stale"}>
+            <CanvasSidePart problem={automatic.note} />
+          </Show>
+          <Show when={automatic.kept !== "stale" && automatic.note}>
+            <p class="dinkster-canvas-side-note">{automatic.note}</p>
+          </Show>
+        </>}
+      />
     );
   });
   createEffect(() => {
@@ -522,7 +525,7 @@ function AutomaticExampleView(props: {
     field.style.top = `${current.screen.y}px`;
     const sideBottom = Math.max(
       current.screen.height,
-      current.sideTop + (current.sideMaxHeight ?? sideSize().height),
+      current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height),
     );
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + sideBottom + MARGIN)}px`;
   });

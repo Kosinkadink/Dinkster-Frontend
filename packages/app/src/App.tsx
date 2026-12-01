@@ -37,7 +37,7 @@ import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-pro
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
 import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
-import { workflowTabPicture } from './workflow-tab-picture.js'
+import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
@@ -481,8 +481,7 @@ export function App(props: {
     const dom = target as Partial<DomTooltipTarget>
     if (dom.kind !== 'dom') return undefined
     const tabId = dom.element?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
-    const tab = dom.element?.hasAttribute('data-tooltip-picture') ? app.tabs.get().find((tab) => tab.id === tabId) : undefined
-    const picture = tab === undefined ? undefined : workflowTabPicture(app, tab)
+    const picture = tabId && dom.element?.hasAttribute('data-tooltip-picture') ? tabPicture(app, tabId) : undefined
     return dom.label || picture ? {
       lines: dom.label ? picture ? dom.label.split('\n') : [dom.label] : [],
       ...(picture === undefined ? {} : { picture }),
