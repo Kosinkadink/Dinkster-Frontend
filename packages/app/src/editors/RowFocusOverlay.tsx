@@ -29,6 +29,7 @@ interface RowFocusDetails extends RowBox {
   readonly help?: string
   readonly representation?: RowRepresentation
   readonly arriving?: JSX.Element
+  readonly sideFullWidth?: boolean
   readonly cancellation?: string
   readonly tooltipOnly?: boolean
   /**
@@ -129,6 +130,7 @@ export function RowFocusOverlay(props: {
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
+          {...(props.focus.sideFullWidth === undefined ? {} : { sideFullWidth: props.focus.sideFullWidth })}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           onSideSize={setSideSize}
           {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}

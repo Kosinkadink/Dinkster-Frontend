@@ -6661,8 +6661,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         storedValue !== undefined && storedValue !== null &&
         (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
         !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
+      const unknown = companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
       const arriving = !driven ? undefined
-        : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+        : unknown
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
           : <><p class="dinkster-canvas-side-result">{message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })}</p>
             <p class="dinkster-canvas-side-result">{message('fieldSide.fieldStored', { value: stored })}</p></>
@@ -6688,6 +6689,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
+        sideFullWidth: driven && unknown && (row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType)),
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),
       }
     }
