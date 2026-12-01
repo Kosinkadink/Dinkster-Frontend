@@ -681,38 +681,40 @@ function Entries(props: {
         loadingLabel={`Loading ${props.title.toLowerCase()}`}
         arrival="fade"
       >
-        <Show
-          when={page.value()?.items.length}
-          fallback={<ProductPanelMessage message={props.empty} />}
-        >
-          <ProductList label={props.title}>
-            <For each={page.value()?.items}>
-              {(entry) => (
-                <ProductListRow
-                  title={entry.name}
-                  description={entry.description ?? ''}
-                  action={
-                    props.onSelect ? (
-                      <ProductButton onClick={() => props.onSelect?.(entry)}>
-                        View assets
-                      </ProductButton>
-                    ) : undefined
-                  }
-                />
-              )}
-            </For>
-          </ProductList>
-        </Show>
-        <Show when={page.value()?.cursor && !page.error()}>
-          <div class="dinkster-actions">
-            <ProductButton
-              pending={page.pending()}
-              onClick={() => void page.load(read)}
-            >
-              Show more {props.title.toLowerCase()}
-            </ProductButton>
-          </div>
-        </Show>
+        <div class="dinkster-stack">
+          <Show
+            when={page.value()?.items.length}
+            fallback={<ProductPanelMessage message={props.empty} />}
+          >
+            <ProductList label={props.title}>
+              <For each={page.value()?.items}>
+                {(entry) => (
+                  <ProductListRow
+                    title={entry.name}
+                    description={entry.description ?? ''}
+                    action={
+                      props.onSelect ? (
+                        <ProductButton onClick={() => props.onSelect?.(entry)}>
+                          View assets
+                        </ProductButton>
+                      ) : undefined
+                    }
+                  />
+                )}
+              </For>
+            </ProductList>
+          </Show>
+          <Show when={page.value()?.cursor && !page.error()}>
+            <div class="dinkster-actions">
+              <ProductButton
+                pending={page.pending()}
+                onClick={() => void page.load(read)}
+              >
+                Show more {props.title.toLowerCase()}
+              </ProductButton>
+            </div>
+          </Show>
+        </div>
       </ProductPageLoad>
     </ProductSection>
   )
