@@ -46,6 +46,7 @@ import {
   ProductSignInControl,
   ProductBrandMark,
   ProductCodeBlock,
+  ProductCommandBlock,
   ProductCopyValue,
   ProductCountStrip,
   ProductDisclosure,
@@ -1526,6 +1527,12 @@ function Gallery() {
                   value="dk_sample_not_a_credential_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789"
                   onCopied={() => complete('Copied.')}
                 />
+              </Section>
+              <Section title="Terminal commands" components="ProductCommandBlock">
+                <p>Run these in a terminal, in order.</p>
+                <ProductCommandBlock value="sudo apt install apparmor-profiles" />
+                <ProductCommandBlock value="sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap" />
+                <ProductCommandBlock value="sudo apparmor_parser -r /etc/apparmor.d/bwrap" />
               </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">
                 <ProductCodeBlock
