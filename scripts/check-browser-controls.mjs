@@ -231,7 +231,15 @@ for (const file of sources) {
             .getProperty(property(node) ?? '')
         : checker.getSymbolAtLocation(node)
   const visit = (node) => {
-    if (ts.isStringLiteralLike(node) && nativeMarkup.test(node.text))
+    const markup = ts.isTemplateExpression(node)
+      ? [
+          node.head.text,
+          ...node.templateSpans.map((span) => span.literal.text),
+        ].join('')
+      : ts.isStringLiteralLike(node)
+        ? node.text
+        : undefined
+    if (markup !== undefined && nativeMarkup.test(markup))
       report(
         node,
         'Do not embed browser controls or hover titles in markup strings',
