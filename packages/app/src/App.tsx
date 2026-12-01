@@ -483,7 +483,7 @@ export function App(props: {
     const tabId = dom.element?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
     const picture = tabId && dom.element?.hasAttribute('data-tooltip-picture') ? tabPicture(app, tabId) : undefined
     return dom.label || picture ? {
-      lines: dom.label ? [dom.label] : [],
+      lines: dom.label ? picture ? dom.label.split('\n') : [dom.label] : [],
       ...(picture === undefined ? {} : { picture }),
       ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
       ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}),

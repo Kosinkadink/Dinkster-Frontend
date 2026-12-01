@@ -1387,7 +1387,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           ? row.item.kept
           : row.item.disabled || row.item.readOnly
             ? (row.item.disabled && row.item.disabledReason) || message('storagePanel.readOnly')
-            : `${row.spec?.widgetType ?? row.label} - ${message('appView.readOnly.unsupported')}`
+            : message('appView.readOnly.unsupported')
 
   const display = (value: Json | undefined): string => {
     return value === undefined ? message('appView.value.unset') : typeof value === 'string' ? value : JSON.stringify(value)
@@ -2447,8 +2447,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       <div
         classList={{
           'app-layout-mobile-placement': true,
-          dragging: mobileDragged()?.id === id(),
-          pending: mobileKeyboardGesture()?.id === id(),
+          dragging: id() !== undefined && mobileDragged()?.id === id(),
+          pending: id() !== undefined && mobileKeyboardGesture()?.id === id(),
         }}
         data-testid="app-layout-mobile-placement"
         role="listitem"
