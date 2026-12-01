@@ -1,10 +1,10 @@
 /**
- * Text fit utilities: memoized measurement, binary-search truncation, and
- * the deficit-proportional row split. The measure cache keys on the ctx
+ * Text fit utilities: memoized measurement and binary-search truncation.
+ * The measure cache keys on the ctx
  * OBJECT plus font, so contexts with different metrics never cross-poison.
  */
 import { describe, expect, it } from 'vitest'
-import { fitText, measureWidth, shareRowWidth, wrapText } from '../src/text-fit.js'
+import { fitText, measureWidth, wrapText } from '../src/text-fit.js'
 
 function countingCtx(pxPerChar = 6): { ctx: CanvasRenderingContext2D; calls: () => number } {
   let calls = 0
@@ -88,33 +88,4 @@ describe('wrapText', () => {
     const emoji = '\u{1f600}'
     expect(wrapText(ctx, emoji.repeat(3), 24)).toEqual([emoji.repeat(2), emoji])
   })
-})
-
-describe('shareRowWidth', () => {
-  it('when both fit, the label gets exactly its natural width', () => {
-    expect(shareRowWidth(300, 100, 150)).toBe(100)
-  })
-
-  it('under deficit both zones shrink; the label gives up more per px', () => {
-    const label = shareRowWidth(200, 150, 150)
-    const value = 200 - label
-    expect(label).toBeLessThan(150)
-    expect(value).toBeLessThan(150)
-    expect(150 - label).toBeGreaterThan(150 - value) // label bias
-  })
-
-  it('the label never drops below its floor while space allows', () => {
-    const label = shareRowWidth(200, 60, 500)
-    expect(label).toBeGreaterThanOrEqual(44)
-  })
-
-  it('the value never drops below its floor while space allows', () => {
-    const label = shareRowWidth(200, 500, 60)
-    expect(200 - label).toBeGreaterThanOrEqual(56)
-  })
-
-  it('preserves a short value and ellipsizes the label into the remainder', () => {
-    expect(shareRowWidth(120, 100, 40, true)).toBe(75)
-  })
-
 })

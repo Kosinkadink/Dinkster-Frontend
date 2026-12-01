@@ -13,7 +13,7 @@ import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDG
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitSummary, fitSummaryParts, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
-import { fitText, measureWidth, paintCenteredText, wrapText } from './text-fit.js'
+import { fitText, measureWidth, paintCenteredText, rowLabelFloor, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
@@ -364,7 +364,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // Values use the row up to a three-letter name. The name then takes
     // the space left by the value as actually drawn, not its padded zone.
     const labelFloor = args.labelHidden ? 0 : lead + nameInset
-      + measureWidth(ctx, row.label.length > 3 ? row.label.slice(0, 3) + '...' : row.label) + paint.labelValueGap
+      + rowLabelFloor(ctx, row.label) + paint.labelValueGap
     const labelWidth = multiline
       ? 0
       : labelFirst
@@ -579,12 +579,14 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 ? contentStart + TEXT_PAD + measureWidth(ctx, text)
                 : alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
               const drawnWidth = parts === undefined ? measureWidth(ctx, text) : summaryPartsWidth(ctx, parts)
-              if (text.length > 0 || iconReserve > 0 || drawnWidth > 0) {
-                labelRight = Math.min(labelRight, (alignRight ? textX - drawnWidth - iconReserve : textX - before) - paint.labelValueGap)
-              }
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
+              const partsLeft = parts === undefined && alignRight
+                ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens) : undefined
+              if (text.length > 0 || iconReserve > 0 || drawnWidth > 0) {
+                labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - iconReserve : textX - before) - paint.labelValueGap)
+              }
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
-              else if (!(alignRight && paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens))) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
+              else if (partsLeft === undefined) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
                 sketchLeft = textX - measureWidth(ctx, text) - paint.curve.gap - sketch.size
                 paintCurveSketch(ctx, { ...sketch, x: sketchLeft }, sketchStyle, tokens)
@@ -824,9 +826,9 @@ function paintValueParts(
   y: number,
   fitWidth: number,
   tokens: DesignTokens,
-): boolean {
+): number | undefined {
   const parts = valueParts(style)
-  if (parts === undefined) return false
+  if (parts === undefined) return undefined
   const baseFont = ctx.font
   const valueColor = ctx.fillStyle
   const fontOf = (part: ValuePart): string => (part.look === 'resolved' ? `italic ${baseFont}` : baseFont)
@@ -842,9 +844,9 @@ function paintValueParts(
   if (total > fitWidth) {
     // Keep marked facts intact; shorten the last plain value instead.
     const cut = parts.map((part) => part.look).lastIndexOf(undefined)
-    if (cut < 0) return false
+    if (cut < 0) return undefined
     const remaining = fitWidth - (total - widths[cut]!)
-    if (remaining < 0) return false
+    if (remaining < 0) return undefined
     text[cut] = remaining === 0 ? '' : fitText(ctx, text[cut]!, remaining)
     widths[cut] = measureWidth(ctx, text[cut]!)
   }
@@ -861,5 +863,5 @@ function paintValueParts(
   }
   ctx.font = baseFont
   ctx.fillStyle = valueColor
-  return true
+  return x
 }

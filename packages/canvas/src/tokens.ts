@@ -589,21 +589,13 @@ export const canvasPaintTokens = {
     valueSwatch: { size: 10, radius: 2, gap: 6, checkerCell: 3, edge: 1 },
     /** A folded editor's small picture before its value, such as the stored frame. */
     valueThumbnail: { size: 16, radius: 2, gap: 6, fileNameGap: 4, entryGap: 8 },
-    minLabelWidth: 44,
-    minValueWidth: 56,
     labelValueGap: 5,
-    labelWidthBias: 1.5,
     textPadding: 2,
     verticalInset: 2,
     radius: canvasSemanticTokens.space[4],
     labelWidthPadding: canvasSemanticTokens.space[12],
     labelClipPadding: canvasSemanticTokens.space[8],
     labelInset: 6,
-    colorValueReserve: 32,
-    structuredValueRatio: 0.55,
-    valueWidthPadding: canvasSemanticTokens.space[16],
-    swatchReserve: canvasSemanticTokens.space[16],
-    toggleReserve: canvasSemanticTokens.space[12],
     /** An automatic value's dot, drawn before "auto" when the default is used. */
     automaticDot: { radius: 3, gap: canvasSemanticTokens.space[4] },
     /** Room between a word about a value ("auto", "inactive") and the value: the open field's room between auto and its hint. */
