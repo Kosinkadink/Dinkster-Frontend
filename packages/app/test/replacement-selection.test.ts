@@ -889,35 +889,87 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it.each([false, true])('checks projected parent input constraints during replacement, conflict=%s', (conflict) => {
+  it.each(
+    [false, true].flatMap((conflict) =>
+      ['output', 'tap', 'driven-tap', 'nested-tap', 'generic-tap', 'allowlist-tap'].map((producer) => ({ conflict, producer })),
+    ),
+  )('checks projected parent input constraints during replacement, conflict=$conflict producer=$producer', ({ conflict, producer }) => {
+    const nested = producer === 'nested-tap' || producer === 'generic-tap' || producer === 'allowlist-tap'
     const variable = { kind: 'variable', templateId: 'T' } as const
-    const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }, output('out', 'IMAGE')])
+    const old = schema('old', [{ ...input('in', 'BOOLEAN'), type: { kind: 'wildcard' } }, output('out', 'BOOLEAN')])
     const target = schema('target', [
-      { ...input('in', 'IMAGE'), type: variable },
-      { ...output('out', 'IMAGE'), type: variable },
+      { ...input('in', 'BOOLEAN'), type: variable },
+      { ...output('out', 'BOOLEAN'), type: variable },
     ])
-    const source = schema('source', [output('value', conflict ? 'MASK' : 'IMAGE')])
-    const sink = schema('sink', [input('value', 'IMAGE')])
+    const type = conflict ? 'STRING' : 'BOOLEAN'
+    const sourceVariable = {
+      ...variable,
+      ...(producer === 'allowlist-tap' ? { allowedTypes: [{ kind: 'concrete' as const, name: type }] } : {}),
+    }
+    const source = schema('source', [
+      {
+        ...input('flag', type),
+        ...(producer === 'driven-tap' || producer === 'nested-tap' ? { type: { kind: 'wildcard' as const } } : {}),
+        ...(producer === 'generic-tap' || producer === 'allowlist-tap' ? { type: sourceVariable } : {}),
+        widget: { widgetType: type, options: {}, default: conflict ? 'text' : false },
+      },
+      { ...output('value', type), ...(producer === 'generic-tap' || producer === 'allowlist-tap' ? { type: sourceVariable } : {}) },
+    ])
+    const sink = schema('sink', [input('value', 'BOOLEAN')])
+    const sourceSink = schema('sourceSink', [input('value', type)])
+    const rootSource = schema('rootSource', [{ ...output('value', type), type: variable }])
     const test = fixture(
-      [old, target, source, sink],
+      [old, target, source, sink, sourceSink, rootSource],
       { old: 'old', sink: 'sink' },
       [link('outgoing', 'old', 'out', 'sink', 'value')],
       { boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in' } }] } },
       {
-        root: 'parent',
+        root: nested ? 'root' : 'parent',
         graphs: {
           parent: {
             id: 'parent',
             name: 'Parent',
             nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
-            links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {} },
+              source: { id: 'source', type: 'source', values: { flag: conflict ? 'text' : true } },
+              driver: { id: 'driver', type: 'source', values: {} },
+              ...(producer === 'generic-tap' ? { consumer: { id: 'consumer', type: 'sourceSink', values: {} } } : {}),
+            },
+            links: {
+              incoming: {
+                id: 'incoming',
+                from: producer === 'output' ? { node: 'source', port: 'value' } : { node: 'source', tap: 'flag' },
+                to: { node: 'instance', port: 'incoming' },
+              },
+              ...(producer === 'driven-tap' ? { feed: link('feed', 'driver', 'value', 'source', 'flag') } : {}),
+              ...(producer === 'generic-tap' ? { constrain: link('constrain', 'source', 'value', 'consumer', 'value') } : {}),
+            },
             nets: {},
             reroutes: {},
+            ...(nested
+              ? { boundary: { body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'source', port: 'flag' } }] } }
+              : {}),
           },
+          ...(nested
+            ? {
+                root: {
+                  id: 'root',
+                  name: 'Root',
+                  nextOrdinal: 0,
+                  nodes: {
+                    outer: { id: 'outer', type: '#parent', values: {} },
+                    driver: { id: 'driver', type: producer === 'allowlist-tap' ? 'rootSource' : 'source', values: {} },
+                  },
+                  links: { feed: link('feed', 'driver', 'value', 'outer', 'feed') },
+                  nets: {},
+                  reroutes: {},
+                },
+              }
+            : {}),
         },
       },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      { owner: { instancePath: nested ? ['outer' as never] : [], node: 'instance' as never }, plannerAvailable: true },
     )
     const plan = test.replace(['old'], target)
     expect(plan.losses).toHaveLength(conflict ? 1 : 0)
@@ -925,10 +977,12 @@ describe('replace a node or selection', () => {
       { kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'n100', port: 'in' } },
     ])
     expect(test.store.doc.graphs.g0!.links.outgoing).toEqual(conflict ? undefined : link('outgoing', 'n100', 'out', 'sink', 'value'))
-    const resolve = (type: string) => [old, target, source, sink].find((item) => item.type === type)
-    const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
+    const resolve = (type: string) => [old, target, source, sink, sourceSink, rootSource].find((item) => item.type === type)
+    const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', [...(nested ? ['outer' as never] : []), 'instance' as never])!
     expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
-    expect(solved.portTypeOf('n100' as never, 'input', 'in')).toEqual({ kind: 'concrete', name: conflict ? 'MASK' : 'IMAGE' })
+    expect(solved.portTypeOf('n100' as never, 'input', 'in')).toEqual(
+      producer === 'allowlist-tap' && conflict ? variable : { kind: 'concrete', name: type },
+    )
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
     test.undo()
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
@@ -1096,7 +1150,7 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it.each([false, true])('refuses unsupported parent widget-tap deliveries without removing their row, wildcard=%s', (wildcard) => {
+  it.each([false, true])('removes an incompatible parent widget-tap delivery and its row with one Undo, wildcard=%s', (wildcard) => {
     const old = schema('old', [{ ...input('in', 'BOOLEAN'), ...(wildcard ? { type: { kind: 'wildcard' as const } } : {}) }])
     const target = schema('target', [
       {
@@ -1142,8 +1196,16 @@ describe('replace a node or selection', () => {
       (type) => [old, target, source].find((item) => item.type === type),
       test.document,
     )
-    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-    expect(test.store.doc).toEqual(test.document)
+    expect(plan.rowLosses).toEqual([{ side: 'inputs', itemId: 'incoming', label: 'incoming' }])
+    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(['incoming'])
+    const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)
+    expect(invocation).toBeDefined()
+    expect(test.store.dispatch(invocation!).ok).toBe(true)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+    expect(test.store.doc.graphs.parent!.links).toEqual({})
+    expect(test.store.doc.graphs.parent!.nodes).toEqual(test.document.graphs.parent!.nodes)
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
 
   it('drops an incompatible secondary input binding without changing the authoritative primary', () => {

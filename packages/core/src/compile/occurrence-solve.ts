@@ -10,7 +10,7 @@ import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 
-type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number]
+type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number] & { readonly variableSource: symbol }
 
 function projectTypeThroughRegionInputs(document: WorkflowDocument, link: EffectiveLink, type: TypeExpr): TypeExpr {
   if (link.identity.kind !== 'parentLeg') return type
@@ -38,6 +38,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
   type ProjectionSolve = {
     readonly graph: GraphDef
     readonly result: SolveResult
+    readonly projectedInputs: readonly ProjectedTypeConstraint[]
     readonly variableSources: ReadonlyMap<NodeId, symbol>
   }
   const cache = new Map<string, ProjectionSolve>()
@@ -65,17 +66,23 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
         }
       }
       return traceEndpointAll(solved.graph, link.from.endpoint, buildRerouteIndex(solved.graph)).flatMap((trace) => {
-        if (trace.kind !== 'output') return []
-        const type = solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
-        if (type === undefined) return []
-        const projected = projectTypeThroughRegionInputs(document, link, type)
-        types.set(link.identity, projected)
-        return targets.map((to) => ({
-          type: projected,
-          to,
-          label: `projected ${JSON.stringify(link.identity)}`,
-          variableSource: solved.variableSources.get(trace.ref.node)!,
-        }))
+        if (trace.kind !== 'output' && trace.kind !== 'tapValue') return []
+        const ref = trace.kind === 'output' ? trace.ref : { node: trace.node, port: trace.input }
+        const drivers = trace.kind === 'tapValue'
+          ? solved.projectedInputs.filter((constraint) => constraint.to.node === ref.node && constraint.to.port === ref.port)
+          : []
+        const type = solved.result.portTypeOf(ref.node, trace.kind === 'output' ? 'output' : 'input', ref.port)
+        const producers = drivers.length > 0 ? drivers : type === undefined ? [] : [{ type, variableSource: solved.variableSources.get(ref.node)! }]
+        return producers.flatMap((producer) => {
+          const projected = projectTypeThroughRegionInputs(document, link, producer.type)
+          types.set(link.identity, projected)
+          return targets.map((to) => ({
+            type: projected,
+            to,
+            label: `projected ${JSON.stringify(link.identity)}`,
+            variableSource: producer.variableSource,
+          }))
+        })
       })
     })
   }
@@ -142,7 +149,12 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       projectedInputs,
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
-    const solved = { graph: solveGraph, result, variableSources }
+    const solved = {
+      graph: solveGraph,
+      result,
+      projectedInputs: projectedInputs.map((constraint, index) => ({ ...constraint, type: result.projectedInputTypeOf(index) ?? constraint.type })),
+      variableSources,
+    }
     cache.set(key, solved)
     return solved
   }

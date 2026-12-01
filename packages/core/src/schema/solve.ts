@@ -154,6 +154,8 @@ export interface SolveResult {
    * expression). Undefined when the node/port is not elaborated.
    */
   portTypeOf(node: NodeId, side: 'input' | 'output', port: string): TypeExpr | undefined
+  /** Type delivered by a projected input after this graph's constraints. */
+  projectedInputTypeOf(index: number): TypeExpr | undefined
   /** Verdicts for consumer-delivering links (structural feeds absent). */
   readonly linkVerdicts: ReadonlyMap<LinkId, EdgeVerdict>
   /** Verdicts per named-net sink, keyed by netSinkKey(). */
@@ -506,21 +508,28 @@ export function solveGraphTypes(
     return (side === 'input' ? entry.inputs : entry.outputs).get(key)
   }
 
-  const substitute = (type: TypeExpr, node: NodeId): TypeExpr => {
-    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node)) }
+  const substitute = (type: TypeExpr, node: NodeId, variableKeys?: ReadonlyMap<string, VarKey>): TypeExpr => {
+    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node, variableKeys)) }
     if (type.kind === 'tuple_element' && type.element !== undefined) {
-      const element = substitute(type.element, node)
+      const element = substitute(type.element, node, variableKeys)
       if (element.kind === 'tuple' && typeof type.index === 'number') {
         return element.elements[type.index < 0 ? element.elements.length + type.index : type.index] ?? { ...type, element }
       }
       return { ...type, element }
     }
-    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node) }
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node, variableKeys) }
     if (type.kind !== 'variable') return type
-    const key = varKeyOf(node, type.templateId)
+    const key = variableKeys === undefined ? varKeyOf(node, type.templateId) : variableKeys.get(type.templateId)
+    if (key === undefined) return type
     const resolution = vars.resolutionOf(key)
     if (resolution.kind === 'resolved') return vars.find(key).recordTypes.get(resolution.name) ?? (resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name))
     if (resolution.kind === 'ambiguous') return { kind: 'union', names: resolution.names }
+    if (variableKeys !== undefined && resolution.kind === 'unconstrained') {
+      const root = vars.find(key)
+      if (root.domain !== undefined) {
+        return { ...type, allowedTypes: [...root.domain].map((name) => root.recordTypes.get(name) ?? typeExprFromTypeId(name)) }
+      }
+    }
     return type
   }
   const dependentEdges: { fromType: TypeExpr; toType: TypeExpr; from: PortRef; to: PortRef; source: EdgeSource; signature?: string }[] = []
@@ -911,6 +920,7 @@ export function solveGraphTypes(
     })
   }
   const projectedVariablesBySource = new Map<symbol, Map<string, VarKey>>()
+  const projectedVariablesByIndex = new Map<number, Map<string, VarKey>>()
   for (const [index, projected] of (options.projectedInputs ?? []).entries()) {
     const toType = admittedTypeAt(
       projected.type,
@@ -935,6 +945,7 @@ export function solveGraphTypes(
       projectedVariableKeys = projectedVariablesBySource.get(projected.variableSource) ?? new Map()
       projectedVariablesBySource.set(projected.variableSource, projectedVariableKeys)
     }
+    projectedVariablesByIndex.set(index, projectedVariableKeys)
     for (const variable of nestedVariablesOf(projected.type)) {
       let key = projectedVariableKeys.get(variable.templateId)
       if (key === undefined) {
@@ -1172,6 +1183,11 @@ export function solveGraphTypes(
       const entry = portTypes.get(node)
       const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(port) : undefined
       return declared === undefined ? undefined : substitute(declared, node)
+    },
+    projectedInputTypeOf: (index) => {
+      const projected = options.projectedInputs?.[index]
+      const variableKeys = projectedVariablesByIndex.get(index)
+      return projected === undefined || variableKeys === undefined ? undefined : substitute(projected.type, projected.to.node, variableKeys)
     },
     linkVerdicts,
     netSinkVerdicts,
