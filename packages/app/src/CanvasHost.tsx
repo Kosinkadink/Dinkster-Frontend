@@ -7990,7 +7990,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       queuedAt: state?.queuedAt,
       sync: props.app.frozenSyncStatus(tab),
       boardRun: state?.artifact?.snapshot.ext?.['dinkster.boardCard'] !== undefined,
-      tooltip: message('frozen.runTooltip', { id: tab.execution.prompt.slice(0, 8),
+      tooltip: message('frozen.runTooltip', {
         state: state === undefined ? '' : executionStatusLabel(state.status).toLocaleLowerCase() }),
       live: props.app.liveTabFor(tab.store.doc.lineage),
       // The compile-time registry is gone (e.g. app restarted, backend
