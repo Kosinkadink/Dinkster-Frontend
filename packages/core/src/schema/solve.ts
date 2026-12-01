@@ -640,8 +640,12 @@ export function solveGraphTypes(
       ? catalogTypesCompatible(fromType, toType, typeAcceptance) : undefined
     if (accepted !== undefined) {
       setVerdict(source, accepted ? 'ok' : 'mismatch')
+      const cf = cardinalityOf(fromType)
+      const ct = cardinalityOf(toType)
+      const code = cf === 'list' && ct === 'scalar' ? 'solve.listIntoScalar'
+        : cf === 'scalar' && ct === 'list' ? 'solve.scalarIntoList' : 'solve.linkMismatch'
       if (!accepted) diagnostics.push(
-        problem('error', 'solve.linkMismatch', to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
+        problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
           data: { sourceNode: from.node, sourcePort: from.port },
