@@ -490,13 +490,17 @@ export function replacementSlotMappings(
       )
     )
       return true
+    const previous = resolve(graph.nodes[primary.node]!.type)
+    const route = previous && resolveBoundaryRoute(previous, primary, 'input')
+    const row = route?.ok ? constructRowOf(route.route) : undefined
+    // Manually grown scalar groups aggregate free names and capacity across
+    // all targets. Counted and structured groups can inherit primary state.
+    if (row?.kind === 'group' && typeof row.grows === 'string' && row.value !== undefined) return true
     const survivor =
       item.alsoBinds?.flatMap((binding) =>
         binding.kind === 'construct' && !selection.has(binding.node) ? [{ node: binding.node, port: binding.port }] : [],
       )[0] ?? constructs.find((mapping) => mapping.side === 'inputs' && mapping.itemId === item.id)
     if (survivor === undefined) return true
-    // The primary's interior members determine the public naming vocabulary
-    // and capacity. Promoting a different inventory can invalidate caller state.
     const inventory = (binding: { readonly node: string; readonly port: string }) =>
       Object.fromEntries(
         Object.entries(graph.nodes[binding.node]!.dynamic ?? {})
@@ -658,8 +662,8 @@ export function replacementSlotMappings(
     if (wire.boundary !== true) return true
     const boundary = wire.from.kind === 'boundary' ? wire.from : wire.to.kind === 'boundary' ? wire.to : undefined
     const local = wire.from.kind === 'boundary' ? wire.to : wire.from
-    // A whole-construct noodle is rebound by the construct mapping, not a
-    // scalar pin assignment. Its concrete member wires still match below.
+    // Boundary noodles, including projected members, follow the construct
+    // binding. Stored concrete member wires still need scalar matching.
     return (
       boundary === undefined ||
       local.kind !== 'port' ||
@@ -667,7 +671,10 @@ export function replacementSlotMappings(
         (item) =>
           item.id === boundary.item &&
           [item.binds, ...(item.alsoBinds ?? [])].some(
-            (binding) => binding.kind === 'construct' && binding.node === local.node && binding.port === local.port,
+            (binding) =>
+              binding.kind === 'construct' &&
+              binding.node === local.node &&
+              (binding.port === local.port || local.port.startsWith(`${binding.port}.`)),
           ),
       )
     )
