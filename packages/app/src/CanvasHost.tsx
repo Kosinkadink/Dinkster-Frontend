@@ -4055,8 +4055,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const removal = memberNode === undefined ? undefined : memberRemovalAt(memberNode.layout, worldY - memberNode.y)
         if (memberNode !== undefined && removal !== undefined) {
           additionalGroups.push({ group: '45-member-remove', items: [{
-            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab) || removal.disabledReason !== undefined,
-            ...(removal.disabledReason === undefined ? {} : { disabledReason: removal.disabledReason }),
+            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab),
             action: { kind: 'host', action: 'removeMember', params: { nodeId: memberNode.id, construct: removal.construct, member: removal.member } },
           }] })
         }

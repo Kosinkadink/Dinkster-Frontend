@@ -162,13 +162,13 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       title: titles[mode],
       lines: [descriptions[mode]],
       ...(opts.detailed ? { detail: [afterRefresh
-        ? translate('canvas.hover.controller.refresh.detail', { action: translate(t.connected ? 'canvas.hover.controller.connected' : 'canvas.hover.controller.choose') })
-        : translate('canvas.hover.controller.run.detail', { action: translate(t.connected ? 'canvas.hover.controller.connected' : 'canvas.hover.controller.choose') })] } : {}),
+        ? translate('canvas.hover.controller.refresh.detail', { action: translate('canvas.hover.controller.choose') })
+        : translate('canvas.hover.controller.run.detail', { action: translate('canvas.hover.controller.choose') })] } : {}),
     }
   }
   if (t.kind === 'button') return { lines: [t.hit.row.label, ...(t.hit.row.tooltip ? [t.hit.row.tooltip] : [])] }
   if (t.kind === 'note') return t.row.text === '' ? undefined : { lines: [t.row.text] }
-  if (t.kind === 'memberRemove') return { lines: [t.hit.remove.disabledReason ?? translate('canvas.hover.removeMember')] }
+  if (t.kind === 'memberRemove') return { lines: [translate('canvas.hover.removeMember')] }
   if (t.kind === 'reroute') {
     const rerouteTypeName: string | undefined = t.hit.reroute.typeName
     const type = rerouteTypeName === undefined ? undefined

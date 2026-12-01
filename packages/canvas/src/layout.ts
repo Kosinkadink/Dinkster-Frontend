@@ -191,7 +191,6 @@ export interface MemberGrip {
 export interface MemberRemoval {
   readonly construct: string
   readonly member: string
-  readonly disabledReason?: string
 }
 
 export type LayoutRow =
@@ -1367,7 +1366,8 @@ export function layoutNode(
     const spec = constructs.get(construct)
     const members = node.dynamic?.[construct]?.members ?? []
     if (spec?.kind !== 'group' || typeof spec.grows !== 'string' || !members.includes(member)) return undefined
-    return { construct, member, ...(members.length <= spec.minMembers ? { disabledReason: translate('canvas.hover.minimumMembers') } : {}) }
+    if (members.length <= spec.minMembers) return undefined
+    return { construct, member }
   }
   const rowRemoval = (item: ElaboratedInput | ElaboratedOutput, chain: readonly string[]): { remove?: MemberRemoval } => {
     if (item.kept !== undefined || item.origin.kind !== 'member' || item.origin.ghost === true || chain.at(-1) !== groupBoxKey(item.origin.construct)) return {}
@@ -1720,7 +1720,7 @@ export function layoutNode(
         ...(spec.sent === false ? { unsent: true as const } : {}),
         ...(spec.sourceFilename !== undefined ? { sourceFilename: spec.sourceFilename } : {}),
         ...(representation.id !== undefined ? { representationId: representation.id } : {}),
-        ...(options.seedControllerEnabled !== false && representation.spec.controller !== undefined
+        ...(options.seedControllerEnabled !== false && !isConnected('in', spec.id) && representation.spec.controller !== undefined
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }
           : {}),
         ...(spec.optional ? { optional: true } : {}),

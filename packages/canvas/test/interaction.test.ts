@@ -5127,9 +5127,9 @@ describe('moving a member by its grip', () => {
     expect(harness.dispatched).toEqual([])
 
     const least = sceneWith(['lora0'], undefined, boxed)
-    const leastRow = least.nodes[0]!.layout.rows.filter((row) => row.kind === 'widget' || row.kind === 'member').find((row) => row.remove?.member === 'lora0')!
+    const leastRow = least.nodes[0]!.layout.rows.find((row) => boxed ? row.kind === 'member' : row.kind === 'widget')!
     const disabled = interactionHarness(least, { onMemberRemove: remove })
-    const leastX = least.nodes[0]!.layout.width - leastRow.crossInset! - canvasPaintTokens.node.box.cross.size / 2
+    const leastX = least.nodes[0]!.layout.width - row.crossInset! - canvasPaintTokens.node.box.cross.size / 2
     const leastY = leastRow.y + defaultTokens.rowHeight / 2
     disabled.fire('pointerdown', leastX, leastY)
     disabled.fire('pointerup', leastX, leastY)

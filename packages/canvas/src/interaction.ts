@@ -3800,7 +3800,7 @@ export class InteractionController {
         return
       case 'memberRemove':
         this.pushOverlay()
-        if (!g.moved && g.hit.remove.disabledReason === undefined) this.host.onMemberRemove?.(g.hit)
+        if (!g.moved) this.host.onMemberRemove?.(g.hit)
         return
       case 'node': {
         if (!g.moved) {
