@@ -310,6 +310,8 @@ export interface WidgetParts {
 /** An editor row: a widget with no value of its own, drawn on its own line where it is written. */
 export interface ElaboratedEditor {
   readonly kind: 'editor'
+  /** Under an option not chosen; present only in a dormant census. */
+  readonly inactiveOption?: true
   /** Flattened layout id. */
   readonly id: string
   readonly widget: WidgetSpec
@@ -2161,10 +2163,11 @@ function elaboratePass(
         described(row, scope.prefix + row.id, scope)
         return
       case 'editor':
-        if (!scope.dormant && !scope.hidden) {
+        if ((!scope.dormant || census) && !scope.hidden) {
           push({
             kind: 'editor',
             id: scope.prefix + row.id,
+            ...(scope.dormant ? { inactiveOption: true as const } : {}),
             widget: row.widget,
             parts: partsAt(row.widget, scope) ?? { writes: {}, reads: {} },
             ...(row.visible !== undefined ? { visible: row.visible } : {}),

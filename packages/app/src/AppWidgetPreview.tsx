@@ -1,11 +1,12 @@
 import { Show, createEffect, onCleanup, onMount } from 'solid-js'
 import { canvasPaintTokens, createRegistryPainter, defaultTokens, multilineWidgetHeight, type LayoutRow } from '@dinkster/canvas'
-import type { WidgetRegistry } from '@dinkster/core'
+import type { Json, WidgetRegistry } from '@dinkster/core'
 import { appViewWidgetPresentation, type ParamRow } from './app-view-rows.js'
 
 export function AppWidgetPreview(props: {
   readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly registry: WidgetRegistry
+  readonly facts?: Readonly<Record<string, Json>>
 }) {
   const presentation = () => {
     const resolved = appViewWidgetPresentation(props.row, props.registry)
@@ -50,6 +51,8 @@ export function AppWidgetPreview(props: {
       rows: resolved.rows,
       spec,
       address: props.row.item.address,
+      ...(props.row.editor ? { editor: true, socketless: true } : {}),
+      ...(props.row.item.parts === undefined ? {} : { parts: props.row.item.parts }),
       ...(props.row.item.spec.optional ? { optional: true } : {}),
       ...(props.row.item.readOnly ? { readOnly: true } : {}),
       ...(props.row.item.disabled ? { disabled: true } : {}),
@@ -66,6 +69,7 @@ export function AppWidgetPreview(props: {
       rowHeight: defaultTokens.rowHeight,
       connected: props.row.linked,
       tokens: defaultTokens,
+      ...(props.facts === undefined ? {} : { facts: props.facts }),
     })
   }
 
@@ -73,6 +77,7 @@ export function AppWidgetPreview(props: {
     props.row.value
     props.row.label
     props.row.linked
+    props.facts
     presentation()
     queueMicrotask(paint)
   })

@@ -1386,6 +1386,8 @@ export interface Tab {
   readonly execution?: ExecutionRef
   /** A source document has no run and keeps the schemas it was opened with. */
   readonly readOnlyDocument?: { readonly backend: Backend; readonly registry: SchemaRegistry | undefined }
+  /** A private card editor follows its Board backend and runs, never an open source tab. */
+  readonly boardCard?: { readonly entry: BoardEntry; readonly cardId: string }
   /** Canvas ownership handoff when Open as copy replaces a frozen tab. */
   readonly replacesFrozenTabId?: string
 }
@@ -5867,6 +5869,11 @@ export class AppState {
    * connection; live tabs follow their target (default when unset or stale).
    */
   backendForTab(tab: Tab): Backend {
+    if (tab.boardCard) {
+      const backend = this.backends.get().find((candidate) => candidate.baseUrl === tab.boardCard!.entry.baseUrl)
+      if (!backend) throw new Error('This Board\'s backend is unavailable')
+      return backend
+    }
     const fallback = this.backends.get()[0]!
     if (tab.execution) return this.backendFor(tab.execution.connection) ?? fallback
     if (tab.readOnlyDocument) return tab.readOnlyDocument.backend
@@ -7017,6 +7024,15 @@ export class AppState {
     }
   }
 
+  /** Editors read a card's private snapshot; their host commits overrides to the Board. */
+  createBoardCardEditorTab(entry: BoardEntry, cardId: string, document: WorkflowDocument): Tab {
+    const card = entry.session.doc.items[cardId]
+    if (!this.boards.entries.get().includes(entry) || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint'))
+      throw new Error('Card is no longer on this Board')
+    const snapshot = { ...document, lineage: asLineageId(`board-card:${entry.id}:${cardId}`) }
+    return this.makeTab(snapshot, card.name, undefined, GRAPH_EDITOR_KIND, undefined, undefined, undefined, { entry, cardId })
+  }
+
   private makeTab(
     document: WorkflowDocument,
     title: string,
@@ -7025,8 +7041,10 @@ export class AppState {
     store?: DocumentSession,
     initialRegistry?: SchemaRegistry,
     readOnlyDocument?: Tab['readOnlyDocument'],
+    boardCard?: Tab['boardCard'],
   ): Tab {
     const registry = (): SchemaRegistry | undefined => {
+      if (boardCard) return this.backends.get().find((backend) => backend.baseUrl === boardCard.entry.baseUrl)?.registry.get()
       // Frozen tabs resolve with their execution's compile-time registry; a
       // lineage lookup would hand them the LIVE tab's current schemas.
       if (execution) return this.registryForExecution(execution)
@@ -7041,7 +7059,7 @@ export class AppState {
       }), 'typeDisplayNames', { get: () => registry()?.typeDisplayNames }),
     )
     return {
-      id: execution ? `frozen:${executionKey(execution)}` : readOnlyDocument ? `blueprint:${uuidv4()}` : document.lineage,
+      id: boardCard ? `board-card:${uuidv4()}` : execution ? `frozen:${executionKey(execution)}` : readOnlyDocument ? `blueprint:${uuidv4()}` : document.lineage,
       title,
       editorKind: this.availableEditorKind(editorKind),
       // A caller-provided store (shared session) replaces the local default.
@@ -7053,6 +7071,7 @@ export class AppState {
       instancePath: createSignal<readonly string[]>([]),
       ...(execution ? { execution } : {}),
       ...(readOnlyDocument ? { readOnlyDocument } : {}),
+      ...(boardCard ? { boardCard } : {}),
     }
   }
 
@@ -11790,6 +11809,7 @@ export class AppState {
    * still valid), otherwise the latest execution of their lineage.
    */
   executionForTab(tab: Tab): ExecutionState | undefined {
+    if (tab.boardCard) return this.executionsForBoardCard(tab.boardCard.entry, tab.boardCard.cardId)[0]
     if (tab.readOnlyDocument) return undefined
     if (tab.execution) return this.store.get(tab.execution)
     const execution = this.pinnedExecutionFor(tab) ?? this.latestExecutionFor(tab.store.doc.lineage)
