@@ -248,7 +248,7 @@ test('native trim derives its widget, requests lazy source selectors, preserves 
   await page.getByRole('img', { name: 'Selected source frame' }).evaluate((image) => (image as HTMLImageElement).decode())
   await page.getByTestId('widget-modal-surface').screenshot({ path: info.outputPath('trim-source-preview.png') })
   await page.getByRole('button', { name: 'Load bounded source preview' }).click()
-  await expect(page.getByTestId('video-edit-editor')).toContainText('406 unavailable-rendition: Bounded encoder unavailable')
+  await expect(page.getByTestId('video-edit-editor')).toContainText('Video preview unavailable. Bounded encoder unavailable')
   await page.getByTestId('video-edit-apply').click()
   expect(await valuesOf(page)).toEqual({ video_edit: { ...imported, trim: { start_time: 2, duration: 0, extra: true } }, strict_duration: true })
   await retainRoundTrip(page, info, 'trim-edited', beforeState, { video_edit: { ...imported, trim: { start_time: 2, duration: 0, extra: true } }, strict_duration: true }, ['trim'])
