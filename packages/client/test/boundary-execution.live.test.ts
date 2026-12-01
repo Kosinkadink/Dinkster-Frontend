@@ -2147,7 +2147,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       expect(loaded.document, JSON.stringify(loaded.diagnostics)).toBeDefined()
       expect((await run(loaded.document!)).first).toEqual(before.first)
       set('count', 1)
-      expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+      expect(store.doc.graphs.root!.links).toEqual(loaded.document!.graphs.root!.links)
       const shrunk = await run()
       expect(shrunk.value(path, 'outputs.o1')).toBeUndefined()
       expect(shrunk.value(path, 'outputs.o2')).toBeUndefined()
@@ -2159,7 +2159,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       set('count', 3)
       const regrown = await run()
       expect(regrown.value(path, 'outputs.o2')).toBe(30)
-      expect(regrown.value('sink', 'received')).toBe('null')
+      expect(regrown.value('sink', 'received')).toBe('30.0')
       set('count', 4)
       expect((await run()).value(path, 'outputs.o3')).toBe(40)
       const beforeRefusal = store.doc
