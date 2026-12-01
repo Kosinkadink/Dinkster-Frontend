@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
+import Circle from 'lucide-solid/icons/circle'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Images from 'lucide-solid/icons/images'
 import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
@@ -324,7 +325,9 @@ export interface ProductBoardProps {
     item: Accessor<BoardCardItem>,
     remove: () => void,
     inputPosition: (key: string, offset: number | undefined, value: () => unknown) => void,
+    draggedResult: Accessor<BoardMediaItem | undefined>,
   ) => JSX.Element
+  readonly onWireResult?: (itemId: string, cardId: string, inputKey: string) => void
   readonly result?: (
     item: Accessor<BoardMediaItem>,
     select: (id: string) => void,
@@ -644,6 +647,7 @@ export function ProductBoard(props: ProductBoardProps) {
   useFieldFocus()
   const [document, setDocument] = createSignal(props.store.doc)
   const [selected, setSelected] = createSignal<string>()
+  const [wire, setWire] = createSignal<{ item: BoardMediaItem; x: number; y: number }>()
   const [inputPositions, setInputPositions] = createSignal<ReadonlyMap<string, { offset: number; value: () => unknown }>>(new Map())
   const [editingSection, setEditingSection] = createSignal<string>()
   const [editingNote, setEditingNote] = createSignal<string>()
@@ -976,8 +980,7 @@ export function ProductBoard(props: ProductBoardProps) {
   })
   const continuations = createMemo(() => Object.values(document().items).flatMap((card) => {
     if (card.kind !== 'workflow' && card.kind !== 'blueprint') return []
-    const reference = card.continuedFrom
-    if (!reference) return []
+    return (card.continuedFrom ?? []).flatMap((reference) => {
     const origin = document().items[reference.itemId]
     if (!origin || !('asset' in origin)) return []
     const position = inputPositions().get(JSON.stringify([card.id, reference.inputKey]))
@@ -992,7 +995,8 @@ export function ProductBoard(props: ProductBoardProps) {
     const startY = from.y + from.height / 2
     const endY = to.y + position.offset
     const bend = (startX + to.x) / 2
-    return [{ id: card.id, path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+    return [{ id: JSON.stringify([card.id, reference.inputKey]), path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+    })
   }))
   let touches:
     | readonly [{ x: number; y: number }, { x: number; y: number }]
@@ -1218,8 +1222,38 @@ export function ProductBoard(props: ProductBoardProps) {
                             else next.set(positionKey, { offset, value })
                             return next
                           })
-                        })
+                        }, () => wire()?.item)
                       }
+                    </Show>
+                    <Show when={props.onWireResult && 'asset' in item()}>
+                      <div class="dinkster-board-result-handle">
+                        <ProductIconButton icon={Circle} label="Drag result to a field"
+                          onPointerDown={(event) => {
+                            if (event.button !== 0) return
+                            event.preventDefault()
+                            event.stopPropagation()
+                            const result = item() as BoardMediaItem
+                            setSelected(id)
+                            surface.focus({ preventScroll: true })
+                            setWire({ item: result, ...point(event.clientX, event.clientY) })
+                            let target: HTMLElement | undefined
+                            const update = (next: PointerEvent) => {
+                              target?.removeAttribute('data-board-result-over')
+                              target = globalThis.document.elementFromPoint(next.clientX, next.clientY)?.closest<HTMLElement>('[data-board-result-target]') ?? undefined
+                              if (!surface.contains(target ?? null)) target = undefined
+                              target?.setAttribute('data-board-result-over', 'true')
+                              setWire({ item: result, ...point(next.clientX, next.clientY) })
+                            }
+                            gesture(event, update, (commit) => {
+                              const cardId = target?.closest<HTMLElement>('[data-board-item]')?.dataset['boardItem']
+                              const inputKey = target?.dataset['boardResultTarget']
+                              target?.removeAttribute('data-board-result-over')
+                              setWire(undefined)
+                              if (commit && cardId && inputKey && props.store.doc.items[id] === result)
+                                props.onWireResult?.(id, cardId, inputKey)
+                            })
+                          }} />
+                      </div>
                     </Show>
                     <Show
                       when={((item) => item.kind === 'picture' && item)(item())}
@@ -1443,6 +1477,13 @@ export function ProductBoard(props: ProductBoardProps) {
           </For>
           <For each={continuations()}>{(line) => <path class="dinkster-board-history"
             data-board-continuation={line.id} d={line.path} />}</For>
+          <Show when={wire()}>{(drag) => {
+            const from = () => itemRect(drag().item)
+            const start = () => from().x + from().width
+            const middle = () => from().y + from().height / 2
+            const bend = () => (start() + drag().x) / 2
+            return <path class="dinkster-board-wire" d={`M ${start()} ${middle()} C ${bend()} ${middle()}, ${bend()} ${drag().y}, ${drag().x} ${drag().y}`} />
+          }}</Show>
           <For each={history()}>
             {(line) => (
               <path

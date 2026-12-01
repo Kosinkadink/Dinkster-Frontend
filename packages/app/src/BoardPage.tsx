@@ -383,7 +383,19 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     onAddCard={boardBackend() ? {
       workflow: (point) => chooseCard('workflow', point), blueprint: (point) => chooseCard('blueprint', point),
     } : {}}
-    card={(card, remove, inputPosition) => <BoardCard app={props.app} entry={props.entry} card={card()}
+    onWireResult={(itemId, cardId, inputKey) => {
+      const backend = boardBackend()
+      const registry = backend?.registry.get()
+      const entry = props.entry
+      const project = activeProjectId()
+      if (!backend || !registry) return
+      const current = () => live && props.entry === entry && activeProjectId() === project &&
+        props.app.backends.get().includes(backend) && backend.registry.get() === registry
+      void props.app.boards.wireResult(entry.id, itemId, cardId, inputKey, registry.resolve, current)
+        .catch((reason) => { if (current()) setError(reason instanceof Error ? reason.message : String(reason)) })
+    }}
+    card={(card, remove, inputPosition, draggedResult) => <BoardCard app={props.app} entry={props.entry} card={card()}
+      draggedResult={draggedResult()}
       onInputPosition={inputPosition}
       onOpen={card().source.kind === 'library'
         ? () => { const source = card().source; if (source.kind === 'library') void openWorkflow(source.recordId, false) }

@@ -52,6 +52,7 @@ export type BoardCommandInvocation =
       readonly input: Pick<ExposedParameter, 'graphId' | 'nodeId' | 'inputId'>
       /** Omit to restore the source's value and controller mode; null is an explicit value. */
       readonly value?: Json
+      readonly resultItemId?: string
     } }
 
 export type BoardDispatchOutcome =
@@ -237,7 +238,16 @@ export function planBoardCommand(
       if (item === undefined) return missing(id)
       if (item.kind !== 'workflow' && item.kind !== 'blueprint') return refuse('item.kind', `'${id}' is not a workflow or blueprint card`)
       if (jsonSameValue(item.values, values)) return refuse('edit.none', 'the card already has those input values')
-      return { ok: true, created: [], forward: [{ op: 'replace', path: ['items', id, 'values'], value: owned(values), oldValue: item.values }] }
+      const forward: PatchOp[] = [{ op: 'replace', path: ['items', id, 'values'], value: owned(values), oldValue: item.values }]
+      if (item.continuedFrom) {
+        const references = item.continuedFrom.filter((reference) => jsonSameValue(item.values[reference.inputKey], values[reference.inputKey]))
+        if (references.length !== item.continuedFrom.length) {
+          const path = ['items', id, 'continuedFrom']
+          forward.push(references.length ? { op: 'replace', path, value: owned(references), oldValue: owned(item.continuedFrom) }
+            : { op: 'remove', path, oldValue: owned(item.continuedFrom) })
+        }
+      }
+      return { ok: true, created: [], forward }
     }
     case 'board.card.controller': {
       const { id, key, mode } = invocation.params
@@ -255,7 +265,7 @@ export function planBoardCommand(
       return { ok: true, created: [], forward }
     }
     case 'board.card.input': {
-      const { id, input, value } = invocation.params
+      const { id, input, value, resultItemId } = invocation.params
       const item = board.items[id]
       if (item === undefined) return missing(id)
       if (item.kind !== 'workflow' && item.kind !== 'blueprint') return refuse('item.kind', `'${id}' is not a workflow or blueprint card`)
@@ -263,12 +273,29 @@ export function planBoardCommand(
       const key = exposedKey(input)
       const previous = item.values[key]
       const resetMode = value === undefined && item.controllers?.[key] !== undefined
-      if (jsonSameValue(previous, value) && !resetMode) return refuse('edit.none', 'the card already has that input value')
+      const references = item.continuedFrom?.filter((reference) => reference.inputKey !== key) ?? []
+      if (resultItemId !== undefined) {
+        const result = board.items[resultItemId]
+        if (!result || !('asset' in result)) return refuse('input.result', 'the result is no longer on this Board')
+        const files = Array.isArray(value) ? value : [value]
+        if (!files.some((file) => file !== null && typeof file === 'object' && !Array.isArray(file) && file['digest'] === result.asset.digest))
+          return refuse('input.result', 'the input must hold the selected result')
+        references.push({ itemId: resultItemId, inputKey: key })
+      }
+      const nextReferences = references.length ? references : undefined
+      const sameReferences = jsonSameValue(item.continuedFrom, nextReferences)
+      if (jsonSameValue(previous, value) && !resetMode && sameReferences) return refuse('edit.none', 'the card already has that input value')
       const path = ['items', id, 'values', key]
       const forward: PatchOp[] = jsonSameValue(previous, value) ? [] : [value === undefined
         ? { op: 'remove', path, oldValue: previous! } : previous === undefined
           ? { op: 'add', path, value: owned(value) } : { op: 'replace', path, value: owned(value), oldValue: previous }]
       if (resetMode) forward.push({ op: 'remove', path: ['items', id, 'controllers', key], oldValue: item.controllers![key]! })
+      if (!sameReferences) {
+        const path = ['items', id, 'continuedFrom']
+        forward.push(nextReferences === undefined ? { op: 'remove', path, oldValue: owned(item.continuedFrom) }
+          : item.continuedFrom === undefined ? { op: 'add', path, value: owned(nextReferences) }
+            : { op: 'replace', path, value: owned(nextReferences), oldValue: owned(item.continuedFrom) })
+      }
       return { ok: true, created: [], forward }
     }
     default:
