@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test'
 
 test.use({ hasTouch: true })
 
-test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({ page }) => {
+test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({
+  page,
+}) => {
   await page.goto('/#board')
   const surface = page.locator('.dinkster-board')
   const picture = page.locator('[data-board-item="picture-1"]')
@@ -11,7 +13,9 @@ test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms
   const before = (await picture.boundingBox())!
   await page.mouse.move(pointer.x, pointer.y)
   await page.mouse.wheel(0, -160)
-  await expect.poll(async () => (await picture.boundingBox())!.width).toBeGreaterThan(before.width)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeGreaterThan(before.width)
   const zoomed = (await picture.boundingBox())!
   const factor = zoomed.width / before.width
   expect(zoomed.x).toBeCloseTo(pointer.x + (before.x - pointer.x) * factor, 1)
@@ -20,20 +24,26 @@ test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms
   await page.getByRole('option', { name: 'Pan', exact: true }).click()
   await page.mouse.move(pointer.x, pointer.y)
   await page.mouse.wheel(35, 90)
-  await expect.poll(async () => (await picture.boundingBox())!.y).toBeCloseTo(zoomed.y - 90, 1)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.y)
+    .toBeCloseTo(zoomed.y - 90, 1)
   const panned = (await picture.boundingBox())!
   expect(panned.width).toBeCloseTo(zoomed.width, 1)
   expect(panned.x).toBeCloseTo(zoomed.x - 35, 1)
   await page.keyboard.down('Control')
   await page.mouse.wheel(0, -120)
   await page.keyboard.up('Control')
-  await expect.poll(async () => (await picture.boundingBox())!.width).toBeGreaterThan(panned.width)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeGreaterThan(panned.width)
   await page.getByRole('combobox', { name: 'Canvas scroll behavior' }).click()
   await page.getByRole('option', { name: 'Zoom', exact: true }).click()
   await page.mouse.move(pointer.x, pointer.y)
   const restored = (await picture.boundingBox())!
   await page.mouse.wheel(0, 120)
-  await expect.poll(async () => (await picture.boundingBox())!.width).toBeLessThan(restored.width)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeLessThan(restored.width)
   await page.getByRole('button', { name: 'Add note', exact: true }).click()
   await surface.click({ position: { x: bounds.width - 220, y: 300 } })
   const note = surface.locator('textarea')
@@ -155,14 +165,18 @@ test('card controls edit without dragging, menus dismiss, and removal is undoabl
   await name.hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveCount(0)
-  await name.evaluate((element) => { element.style.maxWidth = '80px' })
+  await name.evaluate((element) => {
+    element.style.maxWidth = '80px'
+  })
   await page.mouse.move(0, 0)
   await name.hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveText('Diner establishing shot')
   await page.keyboard.press('Escape')
   await expect(tooltip).toHaveCount(0)
-  await name.evaluate((element) => { element.style.whiteSpace = 'normal' })
+  await name.evaluate((element) => {
+    element.style.whiteSpace = 'normal'
+  })
   await page.mouse.move(0, 0)
   await name.hover()
   await page.clock.fastForward(1000)

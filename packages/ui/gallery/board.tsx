@@ -10,7 +10,8 @@ import { ProductBoard, ProductSection } from '../src/index.js'
 
 export function BoardGallery() {
   const [menu, setMenu] = createSignal<CanvasCornerMenu>()
-  const [wheelNavigationMode, setWheelNavigationMode] = createSignal<WheelNavigationMode>('zoom')
+  const [wheelNavigationMode, setWheelNavigationMode] =
+    createSignal<WheelNavigationMode>('zoom')
   let corner: HTMLDivElement | undefined
   const dismiss = (event: PointerEvent | KeyboardEvent) => {
     if (
