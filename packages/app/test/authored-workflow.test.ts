@@ -401,7 +401,8 @@ describe('authored workflows on a native backend', () => {
 describe('unresolved-type reporting', () => {
   it('reports an unreadable declaration only when the workflow uses it, without exposing the parser error', async () => {
     const backend = app.backends.get()[0]!
-    const payload = { ...nativePayload, nodes: { ...nativePayload.nodes, Broken: {
+    const nodes = nativePayload.nodes as Record<string, object>
+    const payload = { ...nativePayload, nodes: { ...nodes, Broken: {
       schemaVersion: 2,
       body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, unknownDeclarationField: true }],
     } } }
@@ -417,7 +418,7 @@ describe('unresolved-type reporting', () => {
     const tab = app.activeTab()!
     expect(app.problems.get()).toContainEqual(expect.objectContaining({ owner: tab.id, code: 'schema.unresolvedType' }))
     expect(app.problems.get().some((entry) => entry.message.includes('unknownDeclarationField') || entry.code === 'schema.parse.threw')).toBe(false)
-    backend.registry.set(buildDinksterRegistry(backend.id, { ...nativePayload, nodes: { ...nativePayload.nodes,
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...nativePayload, nodes: { ...nodes,
       Broken: { schemaVersion: 2, body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
     } }))
     expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.origin === 'schema')).toEqual([])
