@@ -5215,7 +5215,10 @@ export class AppState {
         registry.subscribe(() => {
           const beforeRegistry = previousRegistry
           previousRegistry = registry.get()
-          this.replaceProblems(schemaProblemsOwner, (registry.get()?.diagnostics ?? []).map((problem) => ({
+          // A catalog entry is not a workflow problem. Unavailable nodes used
+          // by a document are reported by reportUnresolvedTypes instead.
+          this.replaceProblems(schemaProblemsOwner, (registry.get()?.diagnostics ?? []).filter((problem) =>
+            problem.data?.['nodeType'] === undefined).map((problem) => ({
             ...problem, message: `[${label}] ${problem.message}`,
           })))
           for (const tab of this.tabs.get()) {
