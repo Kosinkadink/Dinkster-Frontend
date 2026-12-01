@@ -147,7 +147,7 @@ export function ExecutedImageViewer(props: {
   const imageAt = (index: number) => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
   const [rightIndex, setRightIndex] = createSolidSignal(clamp(props.initialIndex + 1, count()))
-  const [mode, setMode] = createSolidSignal<'single' | 'grid' | 'slider' | 'side-by-side'>(props.initialMode ?? 'single')
+  const [mode, setMode] = createSolidSignal<'single' | 'grid' | 'slider' | 'side-by-side'>(count() > 1 ? props.initialMode ?? 'single' : 'single')
   const [split, setSplit] = createSolidSignal(50)
   const [gridPage, setGridPage] = createSolidSignal(Math.floor(index() / 4))
   const gridImages = createMemo(() => Array.from({ length: Math.min(4, Math.max(0, count() - gridPage() * 4)) }, (_, slot) => {
@@ -263,10 +263,12 @@ export function ExecutedImageViewer(props: {
       }}
     >
       <div class="output-viewer-toolbar" role="toolbar" aria-label="Image viewer controls">
+        <Show when={count() > 1}>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'single'} onClick={() => setMode('single')}>Single</ProductButton>
         <ProductButton size="compact" type="button" aria-label="Show all images" aria-pressed={mode() === 'grid'} onClick={() => { setGridPage(Math.floor(index() / 4)); setMode('grid') }}>Grid</ProductButton>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'slider'} onClick={() => setMode('slider')}>Compare slider</ProductButton>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'side-by-side'} onClick={() => setMode('side-by-side')}>Side by side</ProductButton>
+        </Show>
         <Show when={mode() === 'single'}>
           <Show when={count() > 1}>
           <ProductButton size="compact" type="button" aria-label="Previous image" disabled={index() <= 0} onClick={() => page(-1)}>Previous</ProductButton>
@@ -278,10 +280,10 @@ export function ExecutedImageViewer(props: {
           <ProductIconButton label={message('canvas.corner.zoomOut')} icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
           <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
         </Show>
-        <Show when={mode() === 'grid'}>
-          <ProductButton size="compact" type="button" disabled={gridPage() === 0} onClick={() => setGridPage((page) => page - 1)}>Previous grid page</ProductButton>
+        <Show when={mode() === 'grid' && count() > 4}>
+          <Show when={gridPage() > 0}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>Previous</ProductButton></Show>
           <span>{gridPage() * 4 + 1}-{Math.min(count(), gridPage() * 4 + 4)} of {count()}</span>
-          <ProductButton size="compact" type="button" disabled={(gridPage() + 1) * 4 >= count()} onClick={() => setGridPage((page) => page + 1)}>Next grid page</ProductButton>
+          <Show when={(gridPage() + 1) * 4 < count()}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>Next</ProductButton></Show>
         </Show>
       </div>
       <Show when={mode() === 'slider' || mode() === 'side-by-side'}>
