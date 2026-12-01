@@ -337,7 +337,7 @@
 .assets-panel .collection-panel .collection-toolbar { flex-wrap: nowrap; align-items: center; }
 .assets-panel .collection-panel .collection-search-field { flex-basis: 0; }
 .assets-panel .collection-items { background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-card); padding: 0 var(--dinkster-space-8); }
-.assets-panel .collection-items.list { gap: 0; }
+.assets-panel .collection-items.list { display: block; gap: 0; }
 .assets-panel .collection-items.list > .collection-entry { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--dinkster-space-8); min-height: 38px; box-sizing: border-box; padding: var(--dinkster-space-4) 0; border-bottom: 1px solid var(--dinkster-border-subtle); border-radius: 0; }
 .assets-panel .collection-items.list > .collection-entry:last-child { border-bottom: 0; }
 .assets-panel .collection-items.list > .collection-entry::before { content: none; }

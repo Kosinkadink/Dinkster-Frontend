@@ -665,7 +665,7 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-window-toolbar .dinkster-window-action-label,
   .dinkster-window-toolbar-brand .dinkster-menu-trigger:not([data-project]) > .dinkster-menu-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
   .dinkster-window-toolbar .dinkster-window-action-icon { display: inline-flex; }
-  .dinkster-window-toolbar .dinkster-window-action:has([aria-busy='true']) .dinkster-window-action-icon { display: none; }
+  .dinkster-window-toolbar .dinkster-window-action > [aria-busy='true'] > .dinkster-window-action-icon { display: none; }
   .dinkster-window-toolbar .dinkster-window-action > [aria-busy='true']:has(.dinkster-window-action-label .dinkster-icon, .dinkster-wordmark) > .dinkster-spinner { left: 50%; }
 }
 .dinkster-window-toolbar-brand .dinkster-window-action > .dinkster-button,
