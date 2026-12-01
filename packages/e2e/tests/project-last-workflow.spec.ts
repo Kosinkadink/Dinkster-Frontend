@@ -97,12 +97,20 @@ test('Projects counts only this browser and person recoverable unsaved workflows
 test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
+  let reachable = true
+  let statusGate: Promise<void> | undefined
+  let submissions = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs') submissions++
+  })
   let availability: 'saved' | 'deleted' | 'moved' = 'saved'
   let installationRoot = '/installs/test'
   let openedRoot = installationRoot
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('**/supervisor/**', route => {
+  await page.route('**/supervisor/**', async route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/supervisor/status') await statusGate
+    if (!reachable) return route.abort('connectionrefused')
     const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
     if (project) return route.fulfill({ json: { root: installationRoot, project } })
     if (path === '/supervisor/engine' && route.request().method() === 'POST') {
@@ -114,6 +122,7 @@ test('Projects Open restores only this person and project selection without losi
         : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
   await page.route('**/api/**', route => {
+    if (!reachable) return route.abort('connectionrefused')
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
     if (path === '/api/projects') return route.fulfill({ json: { items: projects, cursor: null } })
@@ -263,6 +272,61 @@ test('Projects Open restores only this person and project selection without losi
     'Background unsaved contents', 'Selected unsaved contents',
   ])
   await page.screenshot({ path: testInfo.outputPath('dirty-preserved.png') })
+
+  // A failed focus read must not replace this editor or any of its unsaved tabs.
+  await page.evaluate(() => { (window as unknown as { retainedEditor: unknown }).retainedEditor = window.__dinksterTest!.app })
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
+  reachable = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
+  await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await page.getByTestId('queue-button').click()
+  const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
+  await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
+  expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(refusal).toHaveCount(0)
+  await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
+  await expect(page.getByRole('alert')).toContainText('Dinkster is not answering')
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Try again' })
+  let releaseStatus!: () => void
+  statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
+  await retry.click()
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
+  statusGate = undefined
+  releaseStatus()
+  await expect(retry).not.toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss error' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
+  await page.getByTestId('queue-button').click()
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
+  expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(refusal).toHaveCount(0)
+  reachable = true
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([
+    'Background unsaved contents', 'Selected unsaved contents',
+  ])
+
+  await home(page)
+  await expect(page.getByTestId('projects-open')).toBeVisible()
+  reachable = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('projects-page').getByText('Dinkster is restarting', { exact: true })).toBeVisible()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await expect(page.getByRole('option').filter({ hasText: 'Mountain lanterns' })).toBeVisible()
+  await page.getByTestId('projects-open').click()
+  reachable = true
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByText('Dinkster is restarting', { exact: true })).toHaveCount(0)
 })
 
 for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
