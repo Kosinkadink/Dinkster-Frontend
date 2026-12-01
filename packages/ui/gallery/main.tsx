@@ -92,6 +92,7 @@ import {
   ProductSwitch,
   ProductTable,
   ProductTextArea,
+  ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
   ProductToast,
@@ -1152,6 +1153,9 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#lists'}>
+              <Section title="Editable text rows" components="ProductTextListEditor">
+                <ProductTextListEditor initialValues={['Landscape', 'Portrait', 'Line art']} label="Options" addLabel="Add option" fieldLabel={(index) => `Option ${index + 1}`} moveLabel={(label) => `Move ${label}`} removeLabel={(label) => `Remove ${label}`} onChange={() => {}} />
+              </Section>
               <Section title="Grouped expandable rows" components="ProductList, ProductListRow, ProductFacts, ProductMenu">
                 <ProductList label="Backend servers" variant="grouped">
                   <ProductListRow

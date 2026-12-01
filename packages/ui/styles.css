@@ -2950,3 +2950,11 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-log-row { grid-template-columns: 8ch minmax(0, 1fr); }
   .dinkster-log-message { grid-column: 1 / -1; }
 }
+.dinkster-text-list-editor { display: flex; flex-direction: column; min-height: 0; }
+.dinkster-text-list-rows { min-height: 0; overflow-y: auto; }
+.dinkster-text-list-row { display: flex; align-items: center; gap: var(--dinkster-space-4); padding: var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); }
+.dinkster-text-list-row > .dinkster-input { flex: 1; min-width: 0; }
+.dinkster-text-list-row > :first-child { cursor: grab; touch-action: none; }
+.dinkster-text-list-row[data-dragging='true'] { background: var(--dinkster-surface-selected); }
+.dinkster-text-list-row[data-dragging='true'] > :first-child { cursor: grabbing; }
+.dinkster-text-list-add { flex: none; padding: var(--dinkster-space-4); }

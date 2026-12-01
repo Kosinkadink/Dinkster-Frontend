@@ -14,7 +14,8 @@ import {
 import { comboOptions } from '../app-view-rows.js'
 import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
-import { createComboImplementation, createRemoteCombo } from './ComboEditorImplementation.js'
+import { createRemoteCombo } from './ComboEditorImplementation.js'
+import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -68,8 +69,6 @@ export function provideRowListLookups(provider: LookupProvider | undefined): voi
   lookupProvider = provider
 }
 
-const ComboAuthoring = createComboImplementation(false)
-
 /** Where the keyboard is besides the filter: Alt+Down and Alt+Up walk these. */
 type Zone = { readonly kind: 'list' } | { readonly kind: 'action'; readonly id: string } | { readonly kind: 'default' } | { readonly kind: 'filter' }
 
@@ -113,6 +112,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   }
 
   const declared = comboOptions(spec)
+  const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
   // A press's Pick brings its list's state with it; Try again asks the
   // press's lookup again, which opens the list anew with its answer.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
@@ -148,7 +148,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       ]
     }
     const state = lookupState()
-    if (state === undefined) return declared
+    if (state === undefined) return authoredOptions() ?? declared
     if (state.kind === 'ready' || state.kind === 'stale') return state.options
     if (state.kind === 'paused') return state.options ?? []
     return []
@@ -340,10 +340,13 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     return current.kind === 'filter'
   }
 
-  host.bindClickAway?.(() => {
-    if (props.commitPending()) return false
-    props.close()
-    return true
+  createEffect(() => {
+    if (authoring()) return
+    host.bindClickAway?.(() => {
+      if (props.commitPending()) return false
+      props.close()
+      return true
+    })
   })
   onCleanup(() => host.bindClickAway?.(undefined))
 
@@ -479,7 +482,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   }, false)
 
   return (
-    <Show when={!authoring()} fallback={<ComboAuthoring {...props} />}>
+    <Show when={!authoring()} fallback={<ComboOptionsEditor {...props} options={options().map((option) => String(option.value))} onReturn={(values) => {
+      if (values !== undefined) setAuthoredOptions(values.map((value) => ({ value, label: value })))
+      setQuery('')
+      setFolder([])
+      setZone({ kind: 'list' })
+      setHighlight(savedIndex() ?? (count() > 0 ? 0 : undefined))
+      inRow.handOff?.(false)
+      setAuthoring(false)
+    }} />}>
       <div
         ref={frame}
         class="widget-in-row-field"
