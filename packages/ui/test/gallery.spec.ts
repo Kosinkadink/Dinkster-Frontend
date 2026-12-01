@@ -272,6 +272,27 @@ test('asset names keep both ends visible after the bundled font loads', async ({
   } finally { releaseFonts() }
 })
 
+test('search clearing updates results and returns focus to the editable query', async ({ page }) => {
+  await page.goto('/#search-field')
+  const query = page.getByRole('searchbox', { name: 'Search pictures', exact: true })
+  const clear = page.getByRole('button', { name: 'Clear picture search', exact: true })
+  await expect(query).toHaveValue('Portrait')
+  await query.fill('Landscape')
+  await expect(page.getByText('Matching: Landscape', { exact: true })).toBeVisible()
+  await query.press('Tab')
+  await expect(clear).toBeFocused()
+  await clear.press('Enter')
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+  await expect(clear).toBeHidden()
+  await query.fill('A second search')
+  await clear.click()
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+})
+
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
   await page.goto('/#controls')
   await page.getByRole('textbox', { name: 'Display name', exact: true }).waitFor()
