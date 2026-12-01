@@ -1574,7 +1574,9 @@ function compileImpl(
           if (isWidgetTapRef(endpoint)) {
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
             const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
-            const driver = inputs !== 'muted' && (
+            // A frame input is already a per-round body-local read. Following
+            // its outer driver would leak a parent-graph link into the body.
+            const driver = inputs !== 'muted' && !(source && regionInputs.get(source.runtimeId)?.has(source.inputId)) && (
               (source && driverOfInput(source.occ.instancePath, source.graphId, source.occ.node, source.input.address))
               ?? driverOfInput(at.path, at.defId, endpoint.node, { port: endpoint.tap })
             )
