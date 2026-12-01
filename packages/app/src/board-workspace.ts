@@ -6,7 +6,7 @@ import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '
 import type { CollabTransport } from './collab.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
 import { importAssetFile } from './asset-browser/import-file.js'
-import { buildParamRows, parameterValueCommand, parameterValueEditable } from './app-view-rows.js'
+import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
@@ -69,6 +69,27 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   return wrapped.document
 }
 
+/** Only the exposed editor's declared, writable node inputs belong to its card. */
+export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, document: WorkflowDocument,
+  resolve: (type: string) => NodeSchema | undefined,
+) {
+  const writes = new Map<string, typeof row.entry>()
+  if (!parameterValueEditable(row) || row.derived) return writes
+  writes.set(row.valueKey, row.entry)
+  const graph = document.graphs[row.entry.graphId]!
+  const connectivity = buildGraphConnectivity(graph)(row.node.id)
+  const schema = documentResolver(document, resolve)(row.node.type)
+  if (!schema) return writes
+  const inputs = elabInputsOf(elaborateInterface(schema, row.node, connectivity))
+  for (const valueKey of Object.values(row.item.parts?.writes ?? {})) {
+    const input = inputs.find((candidate) => valueKeyOf(candidate) === valueKey)
+    if (!input || input.derivedValue !== undefined || input.readOnly || input.disabled || input.inert ||
+      input.kept !== undefined || connectivity.isInputConnected(input.address.port as string)) continue
+    if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: valueKey })
+  }
+  return writes
+}
+
 /** Apply exposed overrides and private advancing controls without changing source bytes. */
 export function applyCardInputs(document: WorkflowDocument, values: Readonly<Record<string, Json>>,
   resolve: (type: string) => NodeSchema | undefined,
@@ -77,13 +98,23 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
   const store = new DocumentStore(document, coreCommandRegistry([], documentResolver(document, resolve)))
   const pending = new Set(Object.keys(values))
   while (pending.size > 0) {
-    const rows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
-      .filter((candidate) => pending.has(exposedKey(candidate.entry)))
+    const allRows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
+    const rows = allRows.filter((candidate) => pending.has(exposedKey(candidate.entry)))
     // Choose the branch before applying values belonging to that branch.
     const selectors = rows.filter((candidate) => candidate.kind === 'live' && candidate.item.origin.kind === 'selector')
       .sort((a, b) => a.entry.inputId.length - b.entry.inputId.length)
     const row = selectors[0] ?? rows[0]
     if (!row) {
+      const companion = allRows.filter((candidate): candidate is Extract<ParamRow, { kind: 'live' }> => candidate.kind === 'live')
+        .flatMap((candidate) => [...cardEditorWrites(candidate, store.doc, resolve).values()])
+        .find((input) => pending.has(exposedKey(input)))
+      if (companion) {
+        const key = exposedKey(companion)
+        pending.delete(key)
+        const result = store.dispatch({ command: 'node.setValue', params: { ...companion, value: values[key]! } })
+        if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+        continue
+      }
       const controller = cardControllerInputs(store.doc, resolve)
         .find((input) => !input.fixed && (pending.has(input.key) || pending.has(exposedKey(input))))
       if (!controller) break

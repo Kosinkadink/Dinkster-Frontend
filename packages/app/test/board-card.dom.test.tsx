@@ -11,6 +11,51 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('keeps declared editor companion overrides private and ignores protected or unrelated inputs', async () => {
+  const boolean = (id: string, readOnly = false) => ({ kind: 'input' as const, id, optional: false, readOnly,
+    type: { kind: 'concrete' as const, name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: {}, default: false } })
+  const schema: NodeSchema = { type: 'EditorCard', displayName: 'Editor', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'clip', optional: false, type: { kind: 'concrete', name: 'VIDEO_EDIT' },
+      widget: { widgetType: 'VIDEO_EDIT', options: {}, default: {},
+        writes: { strict_duration: 'strict', locked: 'locked', wired: 'wired' } } },
+    boolean('strict'), boolean('locked', true), boolean('wired'), boolean('unrelated')],
+  }
+  const producer: NodeSchema = { type: 'FlagSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'flag', type: { kind: 'concrete', name: 'BOOLEAN' } }],
+  }
+  const app = createWorkflowApp([schema, producer])
+  const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'editor-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Editor', nodes: {
+      n0: { id: 'n0', type: schema.type, values: { strict: false, locked: false, wired: false, unrelated: false } },
+      producer: { id: 'producer', type: producer.type, values: {} },
+    }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'flag' }, to: { node: 'n0', port: 'wired' } } },
+    nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input('clip')] },
+  }
+  try {
+    await app.openDocument(source, 'Saved source')
+    const saved = app.activeTab()!
+    const before = JSON.stringify(saved.store.doc)
+    const backend = app.backendForTab(saved)
+    const card: BoardCardItem = { id: 'editor', kind: 'workflow', name: 'Editor', source: { kind: 'library', recordId: 'source' },
+      rect: { x: 0, y: 0, width: 340, height: 188 }, values: {} }
+    const board = app.boards.open({ ...emptyBoard(), items: { editor: card }, order: ['editor'] }, 'Editors', backend.baseUrl)
+    const snapshot = applyCardInputs(saved.store.doc, Object.fromEntries(['strict', 'locked', 'wired', 'unrelated']
+      .map((key) => [exposedKey(input(key)), true])), app.registryForTab(saved)!.resolve)
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values).toMatchObject({ strict: true, locked: false, wired: false, unrelated: false })
+    const editor = app.createBoardCardEditorTab(board, card.id, snapshot)
+    expect(app.tabs.get()).not.toContain(editor)
+    expect(app.backendForTab(editor)).toBe(backend)
+    expect(app.registryForTab(editor)).toBe(app.registryForTab(saved))
+    expect(app.executionForTab(editor)).toBeUndefined()
+    expect((await app.dispatchEditTo(editor, { command: 'node.setValue', params: { ...input('strict'), value: false } })).ok).toBe(true)
+    expect(editor.store.doc.graphs['g0']!.nodes['n0']!.values['strict']).toBe(false)
+    expect(snapshot.graphs['g0']!.nodes['n0']!.values['strict']).toBe(true)
+    expect(JSON.stringify(saved.store.doc)).toBe(before)
+    expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+  } finally { app.dispose() }
+})
+
 it('edits a node choice and follows its branch on cards and in App View without changing the saved source', async () => {
   const amount = (id: string) => ({ kind: 'input' as const, id, optional: false,
     type: { kind: 'concrete' as const, name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: 5 } })
