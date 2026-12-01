@@ -3365,6 +3365,7 @@ export class AppState {
   private unsubscribeWorkspaceDisconnect: (() => void) | undefined
   private readonly workspaceAcknowledgedOperations = new Map<string, number>()
   private workspaceOperationSubmission: Promise<unknown> = Promise.resolve()
+  private readonly workflowTitleAllocations = new Map<string, { readonly base: string; readonly unavailable: readonly string[] }>()
   private readonly documentPersistenceRevisions = new Map<string, number>()
   private readonly documentPersistenceDirty = new Set<string>()
   private readonly workspaceActorId = randomWorkspaceId('window')
@@ -4070,6 +4071,10 @@ export class AppState {
       sequence: this.workspaceMutationSequence++,
       baseRevision: this.workspaceCausalRevision,
       additions,
+      allocateTitles: additions.flatMap((tab) => {
+        const allocation = this.workflowTitleAllocations.get(tab.id)
+        return allocation ? [{ id: tab.id, ...allocation }] : []
+      }),
       removals,
       updates,
       ...(order.length !== oldOrder.length || order.some((id, index) => oldOrder[index] !== id) ? { order } : {}),
@@ -6860,6 +6865,8 @@ export class AppState {
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
     this.markTabDirty(tab.id)
     this.tabs.update((list) => list.map((candidate) => candidate === tab ? { ...tab, title } : candidate))
+    await this.workspaceOperationSubmission
+    if (this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !== title) return DUPLICATE_WORKFLOW_NAME
   }
 
   async duplicateTab(tabId: string, replaceFrozen = false): Promise<Tab | undefined> {
@@ -7525,17 +7532,25 @@ export class AppState {
 
   /** Create and activate a structurally valid empty workflow. */
   async createWorkflow(): Promise<Tab> {
+    const project = activeProjectId()
     const backend = this.libraryBackend()
     const records = backend !== undefined
       ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
-    if (this.disposed) throw new Error('The project is closed')
+    if (this.disposed || activeProjectId() !== project) throw new Error('The project is closed')
     this.workflowOpenIntent += 1
     const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
       ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
     if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
     const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
-    return prepared.publish()
+    this.workflowTitleAllocations.set(prepared.document.lineage, { base: 'Untitled', unavailable: records.map((record) => record.name) })
+    try {
+      const tab = prepared.publish(backend)
+      await this.workspaceOperationSubmission
+      const current = this.tabs.get().find((candidate) => candidate.id === tab.id)
+      if (!current) throw new Error('The workflow was closed while creating it')
+      return current
+    } finally { this.workflowTitleAllocations.delete(prepared.document.lineage) }
   }
 
   // -- Collaboration (shared sessions; docs/collaboration.md) ---------------

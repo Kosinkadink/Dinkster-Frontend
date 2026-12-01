@@ -401,6 +401,18 @@ describe('AppState multi-window workspace', () => {
     expect(first.activeTabId.get()).toBe(page.id)
     expect(second.pages.tabs().every((tab) => tab.editorKind !== 'page')).toBe(true)
 
+    const concurrent = await Promise.all([first.createWorkflow(), second.createWorkflow()])
+    await drainTasks()
+    expect(concurrent.map((tab) => tab.title)).toEqual(['Untitled 2', 'Untitled 3'])
+    const renames = await Promise.all([
+      first.renameTab(concurrent[0]!.id, 'Contested title'),
+      second.renameTab(concurrent[1]!.id, 'Contested title'),
+    ])
+    await drainTasks()
+    expect(renames.filter((problem) => problem !== undefined)).toEqual(['A workflow with this name already exists.'])
+    expect(first.tabs.get().filter((tab) => tab.title === 'Contested title')).toHaveLength(1)
+    expect(second.tabs.get().map((tab) => tab.title)).toEqual(first.tabs.get().map((tab) => tab.title))
+
     const created = await first.createWorkflow()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(second.tabs.get().map((tab) => tab.id)).toContain(created.id)

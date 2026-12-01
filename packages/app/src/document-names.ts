@@ -14,9 +14,10 @@ export function lowestFreeName(base: string, names: Iterable<string>): string {
 export async function savedDocumentNames(connection: Pick<DinksterConnection, 'listLibrary'>,
   mediaType: string): Promise<readonly LibraryRecord[]> {
   const records: LibraryRecord[] = []
+  const project = activeProjectId()
   let cursor: string | undefined
   do {
-    const page = await connection.listLibrary({ scope: 'local', project: activeProjectId(), mediaType,
+    const page = await connection.listLibrary({ scope: 'local', project, mediaType,
       limit: 200, ...(cursor === undefined ? {} : { cursor }) })
     records.push(...page.records)
     cursor = page.cursor

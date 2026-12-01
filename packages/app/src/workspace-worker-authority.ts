@@ -1,4 +1,5 @@
 import { loadDocument, type WorkflowDocument } from '@dinkster/core'
+import { lowestFreeName } from './document-names.js'
 import type { WorkerPortLike } from './shared-worker-authority.js'
 
 interface LinkedWorkspaceWorkflow {
@@ -38,6 +39,7 @@ export interface WorkspaceTabMutation {
   readonly sequence: number
   readonly baseRevision: number
   readonly additions: readonly WorkspaceTabRecord[]
+  readonly allocateTitles?: readonly { readonly id: string; readonly base: string; readonly unavailable: readonly string[] }[]
   readonly removals: readonly string[]
   readonly updates: readonly {
     readonly id: string
@@ -205,10 +207,12 @@ export class SharedWorkerTabAuthority {
             saved!.revision! > current.savedWorkflow!.revision!)) &&
         (!sameRecord || saved!.revision! >= current.savedWorkflow!.revision!)
       const { editorKind: _editorKind, ...withoutEditorKind } = current
+      const title = typeof value.title === 'string' && ![...byId.values()].some((other) => other.id !== current.id && other.title === value.title)
+        ? value.title : current.title
       byId.set(value.id, {
         ...withoutEditorKind,
         id: current.id,
-        title: typeof value.title === 'string' ? value.title : current.title,
+        title,
         document: current.document,
         ...(acceptsSaved ? { savedWorkflow: saved, savedWorkflowRevision: this.revision + 1 } : {}),
         ...((value.editorKind === undefined ? current.editorKind : value.editorKind)
@@ -217,8 +221,12 @@ export class SharedWorkerTabAuthority {
     }
     for (const value of mutation.additions) {
       const record = decodeRecord(value)
+      const allocation = mutation.allocateTitles?.find((candidate) => candidate.id === record.id)
+      if (allocation && (typeof allocation.base !== 'string' || !Array.isArray(allocation.unavailable) ||
+        !allocation.unavailable.every((name) => typeof name === 'string'))) throw new Error('invalid title allocation')
       if (!byId.has(record.id)) byId.set(record.id, {
         ...record,
+        ...(allocation ? { title: lowestFreeName(allocation.base, [...allocation.unavailable, ...[...byId.values()].map((tab) => tab.title)]) } : {}),
         ...(record.savedWorkflow === undefined ? {} : { savedWorkflowRevision: this.revision + 1 }),
       })
     }
