@@ -1531,6 +1531,7 @@ export function App(props: {
       }}
     /> : undefined}}
   </Show>
+  const libraryModelsBody = createMemo(() => libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined)
   const LibraryBody = () => (
     <BackendMetadataState backend={libraryModelsBackend} inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
@@ -1540,7 +1541,7 @@ export function App(props: {
       onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
       onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
       onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
-      models={libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined}
+      models={libraryModelsBody()}
       backend={() => {
         const backend = libraryModelsBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }

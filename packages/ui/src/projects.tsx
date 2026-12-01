@@ -485,23 +485,27 @@ export interface ProductProjectFact {
   action?: JSX.Element
 }
 
+let pathTextContext: CanvasRenderingContext2D | null | undefined
+
 /** A selectable path keeps its final folder visible and reveals the full value when clipped. */
 export function ProductPath(props: { value: string; tooltip?: string }) {
   let path!: HTMLElement
-  let text!: HTMLSpanElement
+  let available = 0
   const [displayed, setDisplayed] = createSignal(props.value)
   const shortened = () => displayed() !== props.value
   const measure = () => {
-    if (!path.isConnected) return
+    if (!path.isConnected || !available) return
+    pathTextContext ??= document.createElement('canvas').getContext('2d')
+    if (!pathTextContext) return
+    const context = pathTextContext
+    const style = getComputedStyle(path)
+    context.font = style.font
+    context.letterSpacing = style.letterSpacing
+    const fits = (candidate: string) => context.measureText(candidate).width <= available
     const value = props.value
-    text.textContent = value
-    if (text.getBoundingClientRect().width <= path.clientWidth) {
+    if (fits(value)) {
       setDisplayed(value)
       return
-    }
-    const fits = (candidate: string) => {
-      text.textContent = candidate
-      return text.getBoundingClientRect().width <= path.clientWidth
     }
     const folders = Array.from(value.matchAll(/[^/\\]+/g))
     if (/^[a-z]:$/i.test(folders[0]?.[0] ?? '')) folders.shift()
@@ -551,7 +555,10 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
     queueMicrotask(measure)
   })
   onMount(() => {
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(([entry]) => {
+      available = entry?.contentRect.width ?? 0
+      measure()
+    })
     observer.observe(path)
     void document.fonts?.ready.then(measure)
     onCleanup(() => observer.disconnect())
@@ -569,7 +576,6 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
         event.preventDefault()
       }}
     >
-      <span class="dinkster-path-measure" aria-hidden="true" ref={text} />
       <span class="dinkster-visually-hidden">{props.value}</span>
       <span aria-hidden="true">{displayed()}</span>
     </code>

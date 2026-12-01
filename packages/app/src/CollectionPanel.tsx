@@ -22,7 +22,7 @@
  * - entry.ref stays OPAQUE: only the host's pick handler consumes it.
  */
 
-import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
@@ -279,12 +279,14 @@ export function CollectionPanel(props: {
     return children.length > 0 ? children : undefined
   }
 
-  const navigableItems = (): readonly CollectionEntry[] => visibleItems().flatMap((entry) => [
+  const entriesByKey = createMemo(() => new Map(visibleItems().map((entry) => [JSON.stringify([sourceId(), entry.owner, entry.id]), entry])))
+  const navigableItems = createMemo((): readonly CollectionEntry[] => visibleItems().flatMap((entry) => [
     ...(pickGroupChildren(entry) ?? [entry]),
     ...(pickGroupChildren(entry) === undefined && expandedIds().has(entry.id) ? visibleChildren(entry) : []),
-  ])
+  ]))
+  const entryIndices = createMemo(() => new Map(navigableItems().map((entry, index) => [entry.id, index])))
 
-  const mixedKinds = (): boolean => new Set(navigableItems().map((entry) => entry.kind).filter((kind) => kind !== undefined)).size > 1
+  const mixedKinds = createMemo(() => new Set(navigableItems().map((entry) => entry.kind).filter((kind) => kind !== undefined)).size > 1)
 
   const selectedEntry = (): CollectionEntry | undefined => navigableItems().find((e) => e.id === selectedId())
   const selectedElementId = (): string | undefined => {
@@ -623,7 +625,7 @@ export function CollectionPanel(props: {
 
   const Entry = (p: { entry: CollectionEntry; child?: boolean }) => (
     <div
-      id={`${resultsId}-entry-${navigableItems().findIndex((entry) => entry.id === p.entry.id)}`}
+      id={`${resultsId}-entry-${entryIndices().get(p.entry.id) ?? -1}`}
       classList={{
         'collection-entry': true,
         'dinkster-list-row': mode() === 'list',
@@ -976,10 +978,10 @@ export function CollectionPanel(props: {
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
-            <For each={visibleItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
+            <For each={[...entriesByKey().keys()]}>
               {(key) => {
-                const [, owner, id] = JSON.parse(key) as [string, string | null, string]
-                const entry = () => visibleItems().find((candidate) => candidate.id === id && (candidate.owner ?? null) === owner)!
+                const [, , id] = JSON.parse(key) as [string, string | null, string]
+                const entry = createMemo(() => entriesByKey().get(key)!)
                 return <Show when={pickGroupChildren(entry())} fallback={
                   <>
                     <Entry entry={entry()} />

@@ -1,5 +1,7 @@
 import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 
+let textContext: CanvasRenderingContext2D | null | undefined
+
 /** Keep the extension and its preceding six characters when a name is clipped. */
 export function FileName(props: {
   readonly value: string
@@ -7,13 +9,15 @@ export function FileName(props: {
 }) {
   const [visible, setVisible] = createSignal(props.value)
   let element!: HTMLSpanElement
+  let available = 0
   const measure = () => {
-    const available = element.getBoundingClientRect().width
+    if (!element.isConnected) return
     if (!available) {
       setVisible(props.value)
       return
     }
-    const context = document.createElement('canvas').getContext('2d')
+    textContext ??= document.createElement('canvas').getContext('2d')
+    const context = textContext
     if (!context) return
     context.font = getComputedStyle(element).font
     const width = (value: string) => context.measureText(value).width
@@ -51,7 +55,10 @@ export function FileName(props: {
     setVisible(text(low))
   }
   onMount(() => {
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(([entry]) => {
+      available = entry?.contentRect.width ?? 0
+      measure()
+    })
     observer.observe(element)
     void document.fonts?.ready.then(measure)
     onCleanup(() => observer.disconnect())

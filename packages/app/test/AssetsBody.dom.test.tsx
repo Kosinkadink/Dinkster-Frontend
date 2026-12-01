@@ -2,7 +2,7 @@
 
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
@@ -11,6 +11,16 @@ import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
 import '../src/locale.js'
+
+beforeEach(() => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+    }
+    disconnect() {}
+  })
+})
 
 afterEach(() => {
   delete window.dinksterDesktop
@@ -37,7 +47,13 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 
 describe('Assets dock body', () => {
   it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 180.5, 20))
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: new DOMRect(0, 0, 180.5, 20) } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      disconnect() {}
+    })
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       measureText: (text: string) => ({ width: text.length * 10 }),
     } as unknown as CanvasRenderingContext2D)

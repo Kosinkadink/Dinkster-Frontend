@@ -621,6 +621,8 @@
   flex-basis: auto;
 }
 
+.collection-image { display: contents; }
+
 .collection-thumb,
 .collection-initials {
   flex: none;

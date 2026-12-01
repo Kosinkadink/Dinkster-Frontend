@@ -32,7 +32,9 @@ export function LibraryModels(props: {
   const [settings, setSettings] = createSignal<ModelSettingsState>()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
   const [models, setModels] = createSignal<readonly LogicalModel[]>([])
-  const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([])
+  const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([], {
+    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+  })
   const [observed, setObserved] = createSignal<readonly AssetBrowserItem[]>([])
   const [query, setQuery] = createSignal('')
   const resultsId = createUniqueId()
