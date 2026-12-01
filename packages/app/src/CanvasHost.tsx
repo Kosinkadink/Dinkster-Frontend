@@ -198,7 +198,7 @@ import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkS
 import { Icon } from './Icon.js'
 import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
-import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
+import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
@@ -2907,7 +2907,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       if (cornerOpen) {
-        if (!isInside(event, '.minimap-menu, .canvas-zoom-menu')) dismiss(event, closeCornerMenu)
+        // Keep the bar inside dismissal so its click can toggle the open menu.
+        const insideCorner = event.composedPath().some((item) => item instanceof Element &&
+          cornerControlsEl.contains(item) && item.matches('.minimap-menu, .canvas-zoom-menu, .canvas-corner-bar'))
+        if (!insideCorner) dismiss(event, closeCornerMenu)
       }
     }
     // Consuming pointerdown does not stop the browser's synthesized click,
@@ -4821,6 +4824,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
           onInserted: (nodeId) => {
             if (activeTab() === tab) controller.setSelection([nodeId])
+            const type = 'packId' in bp ? `blueprint:${bp.packId}/${bp.descriptor.id}` : `blueprint:saved/${bp.recordId}`
+            setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 8))
           },
         })
         // A live gesture that failed on payload is surfaced; stale-* refusals
@@ -4866,16 +4871,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!tab) return
       const graphId = owner?.graphId ?? currentGraphId(tab)
       if (entry.type === '__dinkster.reroute') {
+        let outcome
         if (p.splice) {
-          props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
           const invocations = rerouteDropInvocations(graphId, expectedId, { x: Math.round(p.worldX), y: Math.round(p.worldY) }, p.linkDrop)
-          if (invocations.length > 0) props.app.dispatchTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
+          if (invocations.length > 0) outcome = await props.app.dispatchEditTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
         } else {
-          props.app.dispatchTo(tab, { command: 'reroute.add', params: { graphId, position: { x: Math.round(p.worldX), y: Math.round(p.worldY) } } })
+          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.add', params: { graphId, position: { x: Math.round(p.worldX), y: Math.round(p.worldY) } } })
         }
+        if (outcome?.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         return
       }
       if (entry?.blueprint !== undefined) {
@@ -4924,6 +4931,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
           logGestureRefusal,
         )
+        if (outcome.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
           target.selectNodes([expectedId])
         } else if (!outcome.ok && target.isCurrent()) {
@@ -4945,7 +4953,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       const type = entry.type
-      setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 10))
       closePalette()
       // Splices keep their exact position on an existing link. Fresh wire
       // drops share ordinary placement, retaining the connection until click.
@@ -5482,7 +5489,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openMenu.documentRevision = tab.store.revision
         }
       } else setMenu(undefined)
-      setLinkDoubleClickMenu(undefined) // its link id/endpoints are scene-owned too
+      if (replaced) setLinkDoubleClickMenu(undefined)
       const openController = untrack(controllerMenu)
       if (openController !== undefined) {
         const anchorAlive = openController.tab.id === tab.id && fieldNodes.some((node) =>
@@ -7947,7 +7954,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const breadcrumbName = (graphId: string): string => {
     const tab = activeTab()
-    return tab?.store.doc.graphs[graphId]?.name ?? graphId
+    if (graphId === tab?.store.doc.root) return tab.title
+    return tab?.store.doc.graphs[graphId]?.name?.trim() || message('canvas.path.unnamed')
   }
 
   /**
@@ -7964,7 +7972,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const area = stage.getBoundingClientRect()
         const half = line.offsetWidth / 2 + FROZEN_LINE_CLEARANCE
         const centre = area.left + area.width / 2
-        const controls = [...toolbar.children].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
+        const path = stage.querySelector<HTMLElement>('.breadcrumb[data-row="top"]')
+        const controls = [...toolbar.children, ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
         const firstRow = Math.min(...controls.map((box) => box.top))
         const touches = controls.some((box) => box.top === firstRow && box.left < centre + half && box.right > centre - half)
         line.dataset['row'] = touches || line.offsetWidth > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
@@ -7976,8 +7985,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         place()
       })
       children.observe(toolbar, { childList: true })
+      stage.addEventListener('canvas-chrome-layout', place)
       place()
-      onCleanup(() => { observer.disconnect(); children.disconnect() })
+      onCleanup(() => { observer.disconnect(); children.disconnect(); stage.removeEventListener('canvas-chrome-layout', place) })
     })
   }
 
@@ -8947,36 +8957,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={stack().length > 1}>
-        <nav class="breadcrumb" data-testid="graph-breadcrumb" ref={(breadcrumb) => {
-          onMount(() => {
-            const stage = breadcrumb.closest<HTMLElement>('.canvas-stage')!
-            const measure = (): void => {
-              stage.style.setProperty('--canvas-breadcrumb-height', `${breadcrumb.offsetHeight}px`)
-            }
-            const observer = new ResizeObserver(measure)
-            observer.observe(breadcrumb)
-            measure()
-            onCleanup(() => {
-              observer.disconnect()
-              stage.style.removeProperty('--canvas-breadcrumb-height')
-            })
-          })
-        }}>
-          <Index each={stack()}>
-            {(graphId, i) => (
-              <ProductButton variant="ghost" size="compact"
-                class="crumb"
-                disabled={i === stack().length - 1}
-                onClick={() => {
-                  const tab = activeTab()
-                  if (tab) truncateGraphStack(tab, i + 1)
-                }}
-              >
-                {breadcrumbName(graphId())}
-              </ProductButton>
-            )}
-          </Index>
-        </nav>
+        <CanvasGraphPath levels={stack().map(breadcrumbName)} onNavigate={(depth) => {
+          const tab = activeTab()
+          if (tab) truncateGraphStack(tab, depth)
+        }} />
       </Show>
 
       <Show when={palette()}>

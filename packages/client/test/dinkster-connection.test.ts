@@ -33,7 +33,7 @@ import {
 } from '@dinkster/core'
 import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
-import { requestFailureReason, subscribeRequestFailures } from '../src/request-failure.js'
+import { requestFailureReason, requestFetch, subscribeRequestFailures } from '../src/request-failure.js'
 
 const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
@@ -279,7 +279,18 @@ it('decodes and revalidates static registry import metadata without backend cred
     expect.objectContaining({ status: 'installable', pack: 'dinkster-text', version: '0.0.1' }),
   ])
   status = 304
-  expect(await connection.fetchComfyTranslations()).toEqual(first)
+  const failures: string[] = []
+  const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
+  try {
+    expect(await connection.fetchComfyTranslations()).toEqual(first)
+    expect(failures).toEqual([])
+    const missing = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'importer',
+      fetchFn: async () => new Response(null, { status: 404 }), webSocketFactory: () => ({}) as WebSocketLike })
+    expect(await missing.fetchJob('evicted')).toBeUndefined()
+    expect(failures).toEqual([])
+    await requestFetch(async () => new Response(null, { status: 500 }))('/api/jobs/importer/broken')
+    expect(failures).toEqual(['GET /api/jobs/importer/broken failed: 500'])
+  } finally { unsubscribe() }
   status = 200
   etag = '"second"'
   payload = { schemaVersion: 1, items: [indexRow('0.0.2')] }
@@ -3876,7 +3887,7 @@ describe('workflow library wire', () => {
       vi.unstubAllGlobals()
     }
   })
-  it.each([true, false])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
+  it.each([true, false, 400, 403])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
     const browser = { location: { origin: 'https://editor.example' } }
     Object.assign(browser, { top: browser, self: browser })
     vi.stubGlobal('window', browser)
@@ -3893,7 +3904,8 @@ describe('workflow library wire', () => {
     const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
       keepSchemas: (payload) => { kept = payload },
       fetchFn: async (url, init) => {
-        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-challenge')) return typeof local === 'number'
+          ? jsonResponse(local, {}) : jsonResponse(200, { challenge: 'challenge', port: 54321 })
         if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: 'upload-capability', expiresIn: 300 })
         if (url.endsWith('/api/nodes')) {
           const proved = new Headers(init?.headers).has('X-Dinkster-Local-Upload')
@@ -3904,13 +3916,17 @@ describe('workflow library wire', () => {
         return jsonResponse(201, { digest: DIGEST })
       },
     })
+    const failures: string[] = []
+    const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
     try {
-      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local ? {} : limits)
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local === true ? {} : limits)
       expect((kept?.dinkster as { uploadLimits?: unknown }).uploadLimits).toEqual(limits)
       await expect(conn.uploadAsset(file)).resolves.toBe(DIGEST)
       expect(received?.body).toBe(file)
-      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local ? 'upload-capability' : null)
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local === true ? 'upload-capability' : null)
+      expect(failures).toEqual([])
     } finally {
+      unsubscribe()
       conn.disconnect()
       vi.unstubAllGlobals()
     }

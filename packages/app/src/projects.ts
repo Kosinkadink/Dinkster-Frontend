@@ -140,14 +140,18 @@ export function projectIdFromSearch(search: string): string {
  * Person/project-scoped localStorage key. The local person's default
  * project retains the unprefixed legacy key.
  */
-export function scopedStorageKey(baseKey: string): string {
-  if (activePerson !== undefined) {
-    return `dinkster.person.${encodeURIComponent(activePerson)}.p.${activeProject}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
+export function scopedStorageKey(
+  baseKey: string,
+  scope = { projectId: activeProject, personId: activePerson },
+): string {
+  const { projectId, personId } = scope
+  if (personId !== undefined && personId !== 'local') {
+    return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
   }
-  if (activeProject === DEFAULT_PROJECT_ID) return baseKey
+  if (projectId === DEFAULT_PROJECT_ID) return baseKey
   return baseKey.startsWith('dinkster.')
-    ? `dinkster.p.${activeProject}.${baseKey.slice('dinkster.'.length)}`
-    : `dinkster.p.${activeProject}.${baseKey}`
+    ? `dinkster.p.${projectId}.${baseKey.slice('dinkster.'.length)}`
+    : `dinkster.p.${projectId}.${baseKey}`
 }
 
 /**
