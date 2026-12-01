@@ -2983,5 +2983,8 @@
   "videoPreview.frame": "第 {frame} 帧",
   "videoPreview.frames": "{count} 帧",
   "videoPreview.aboutFrames": "约 {count} 帧",
-  "videoPreview.fps": "{rate} 帧/秒"
+  "videoPreview.fps": "{rate} 帧/秒",
+  "typeProblem.group.value": "{count, plural, other {# 个值组成的一组}}",
+  "typeProblem.group.name": "{count, plural, other {# 个值组成的组}}",
+  "typeProblem.group.plural": "{count, plural, other {每组 # 个值的多个组}}"
 }

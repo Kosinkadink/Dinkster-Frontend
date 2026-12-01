@@ -20,8 +20,9 @@ import { solveGraphTypes, typeProblemWords } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
-import { registerCatalog } from '../src/i18n/index.js'
+import { registerCatalog, setLocale } from '../src/i18n/index.js'
 import english from '../../app/src/locales/en.json'
+import chinese from '../../app/src/locales/zh.json'
 
 registerCatalog('en', english)
 
@@ -96,6 +97,26 @@ const defOf = (parts: {
 const n = asNodeId
 
 describe('declared record connections', () => {
+  it('formats group counts through the active locale plural rules', () => {
+    registerCatalog('zh', chinese)
+    try {
+      for (const [count, value, name, plural] of [
+        [0, 'a group of 0 values', 'group of 0 values', 'groups of 0 values'],
+        [1, 'a group of 1 value', 'group of 1 value', 'groups of 1 value'],
+        [2, 'a group of 2 values', 'group of 2 values', 'groups of 2 values'],
+      ] as const) {
+        const tuple: TypeExpr = { kind: 'tuple', elements: Array.from({ length: count }, () => concrete('INT')) }
+        expect(['value', 'name', 'plural', 'one'].map((form) => typeProblemWords(tuple, form as 'value' | 'name' | 'plural' | 'one'))).toEqual([value, name, plural, value])
+      }
+      setLocale('zh')
+      expect([0, 1, 2].map((count) => typeProblemWords({ kind: 'tuple', elements: Array.from({ length: count }, () => concrete('INT')) }))).toEqual([
+        '0 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4', '1 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4', '2 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4',
+      ])
+    } finally {
+      setLocale('en')
+    }
+  })
+
   it.each([
     [undefined, ['a record', 'record', 'records', 'one record']],
     ['Generation settings', ['a Generation settings record', 'Generation settings record', 'Generation settings records', 'one Generation settings record']],
@@ -124,8 +145,8 @@ describe('declared record connections', () => {
       [list(record), list(list(target)), `In needs a list of Wanted records, but Source sends ${expected[0]}.`],
       [outer('private.source', record), outer('private.sink', list(target)), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
       [list(outer('private.source', record)), list(outer('private.sink', list(target))), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
-      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'In needs a list of Wanted records in its field Value, but Source sends a group of 1 values.'],
-      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `In needs a group of 1 values in its field Value, but Source sends a list of ${expected[2]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'In needs a list of Wanted records in its field Value, but Source sends a group of 1 value.'],
+      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `In needs a group of 1 value in its field Value, but Source sends a list of ${expected[2]}.`],
       [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', { kind: 'tuple', elements: [list(target)] }), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
     ] as const) {
       const producer = schemaOf('Source', [output('out', from)])
