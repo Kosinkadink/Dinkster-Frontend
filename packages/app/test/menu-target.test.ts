@@ -3,7 +3,7 @@ import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
 import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
 
 const item = (id: string): MenuItem => ({
   id,
@@ -348,6 +348,55 @@ describe('curve histogram menu', () => {
       expect(menu(store.doc, 1, false, occurrence).label).toBe('Show histogram input')
     })
   }
+})
+
+it('disconnects Until through its short menu without changing its body or sibling', () => {
+  const schema: NodeSchema = { type: 'Check', displayName: 'Check', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'until-menu', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+      second: { id: 'second', type: '#body', values: { $times: 5 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { check: { id: 'check', type: 'Check', values: {} } }, boundary: { body: [] } },
+  }, occurrenceTopologies: Object.fromEntries(['first', 'second'].map((node) => [node, {
+    owner: { instancePath: [], node }, bodyGraph: 'body', nextOrdinal: 1, links: { l0: { id: 'l0',
+      from: { kind: 'body', endpoint: { node: 'check', port: 'done' } },
+      to: { kind: 'body', endpoint: { node: '$region', port: 'until' } },
+    } },
+  }])), view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const registry = createMenuRegistry()
+  for (const contribution of coreMenuContributions()) registry.register(contribution)
+  const menu = (control: 'counter' | 'until', disabled = false) => {
+    const scene = buildScene({ document: store.doc, graphId: 'body', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } })
+    const bnode = scene.boundaryNodes.find((node) => node.side === (control === 'until' ? 'outputs' : 'inputs'))!
+    const pin = bnode.layout.pins.find((pin) => control === 'until' ? pin.regionUntil : pin.regionIndex)!
+    const hit: Extract<Hit, { kind: 'boundary-pin' }> = { kind: 'boundary-pin', bnode, item: pin.portId,
+      direction: pin.direction, x: 0, y: 0, type: pin.type, ...(control === 'until' ? { regionUntil: true } : { regionIndex: true }) }
+    const extra = regionControlMenuGroup({ document: store.doc, scene, hit, resolve, disabled, planner: { planOccurrenceLinkMutation } })
+    return [...registry.resolve(canvasMenuContext({ doc: store.doc, graphId: 'body', namedNets: true,
+      target: menuTargetOf(hit), selection: { nodes: [], links: [], reroutes: [] }, worldX: 0, worldY: 0 })),
+      ...(extra === undefined ? [] : [extra])].flatMap((group) => group.items)
+  }
+  expect(menu('counter')).toEqual([])
+  expect(menu('until', true)[0]!.disabled).toBe(true)
+  const items = menu('until')
+  expect(items.map((item) => item.label)).toEqual(['Disconnect'])
+  const item = items[0]!
+  if (item.action?.kind !== 'command') throw new Error('disconnect command missing')
+  expect(store.dispatch(item.action.invocation).ok).toBe(true)
+  expect(menu('until')).toEqual([])
+  expect(store.doc.graphs).toEqual(document.graphs)
+  expect(store.doc.occurrenceTopologies!.second).toEqual(document.occurrenceTopologies!.second)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(document)
 })
 
 describe('menuFlat', () => {

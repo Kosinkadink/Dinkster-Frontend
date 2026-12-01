@@ -208,6 +208,29 @@ export function widgetRepresentationAddress(
   }
 }
 
+/** Until disconnects only the entered occurrence, never its shared body. */
+export function regionControlMenuGroup(input: {
+  readonly document: WorkflowDocument
+  readonly scene: Scene
+  readonly hit: Extract<Hit, { kind: 'boundary-pin' }>
+  readonly resolve: SchemaResolver
+  readonly planner: OccurrenceMutationPlanner | undefined
+  readonly disabled: boolean
+}): ResolvedMenuGroup | undefined {
+  const { scene, hit } = input
+  if (!hit.regionUntil || scene.occurrence === undefined) return undefined
+  const link = scene.links.find((link) => link.to.kind === 'boundary' && link.to.item === hit.item && link.effectiveIdentity !== undefined)
+  if (link?.effectiveIdentity === undefined) return undefined
+  const planned = input.planner?.planOccurrenceLinkMutation(input.document, input.resolve, {
+    kind: 'disconnect', ...scene.occurrence, link: link.effectiveIdentity,
+  })
+  if (planned === undefined || !planned.ok) return undefined
+  return { group: '30-region-control', items: [{
+    id: 'core.region.until.disconnect', label: 'Disconnect', disabled: input.disabled,
+    action: { kind: 'command', invocation: planned.invocation },
+  }] }
+}
+
 /** A curve owns its histogram visibility, independently of its value's owner. */
 export function curveHistogramMenuGroup(input: {
   readonly document: WorkflowDocument
@@ -448,10 +471,11 @@ export function menuTargetOf(hit: Hit): MenuTarget {
     case 'group-resize':
       return { kind: 'group', groupId: hit.group.id }
     case 'boundary-pin':
+      if (hit.regionIndex || hit.regionUntil) return { kind: 'regionControl', control: hit.regionUntil ? 'until' : 'counter' }
+      return { kind: 'canvas' }
     case 'boundary-header':
     case 'boundary-body':
-      // Boundary pseudo-nodes are derived view affordances, not document
-      // nodes; there is no boundary menu contract yet.
+      // Ordinary boundary panels are view affordances without node actions.
       return { kind: 'canvas' }
     default:
       return { kind: 'node', nodeId: hit.node.id }
