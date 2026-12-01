@@ -251,11 +251,20 @@ export function commandForScene(
     ? { node: movingLink.from.node, port: movingLink.from.port }
     : movingLink?.from.kind === 'widgetTap'
       ? { node: movingLink.from.node, tap: movingLink.from.input } : params.from
-  if ((command === 'link.connect' || movingLink !== undefined) && object(fromEndpoint) && object(params.to) &&
-    typeof fromEndpoint.node === 'string' && typeof params.to.node === 'string') {
-    const from = sourceOf(fromEndpoint.node)
-    const to = sourceOf(params.to.node)
-    if (document !== undefined && (from !== undefined || to !== undefined)) {
+  const sourceLinks = command === 'link.rewireSource' && Array.isArray(params.linkIds)
+    ? params.linkIds.map((id) => scene.links.find((link) => link.id === id && !link.boundary && link.netId === undefined))
+    : undefined
+  const connections = sourceLinks !== undefined && sourceLinks.length > 0 && sourceLinks.every(
+    (link): link is SceneLink & { to: Extract<SceneLinkEnd, { kind: 'port' }> } => link?.to.kind === 'port',
+  )
+    ? sourceLinks.map((link) => ({ from: params.from, to: { node: link.to.node, port: link.to.port }, movingLink: link }))
+    : [{ from: fromEndpoint, to: params.to, movingLink }]
+  if ((command === 'link.connect' || movingLink !== undefined || sourceLinks !== undefined) &&
+    connections.every((connection) => object(connection.from) && object(connection.to) &&
+      typeof connection.from.node === 'string' && typeof connection.to.node === 'string')) {
+    if (document !== undefined && connections.some((connection) =>
+      sourceOf((connection.from as JsonObject).node as string) !== undefined ||
+      sourceOf((connection.to as JsonObject).node as string) !== undefined)) {
       const ancestors = (frameId: string | undefined): string[] => {
         const ids: string[] = []
         while (frameId !== undefined) {
@@ -264,12 +273,17 @@ export function commandForScene(
         }
         return ids
       }
-      const fromFrames = ancestors(from?.frameId)
-      const toFrames = ancestors(to?.frameId)
-      const common = fromFrames.find((id) => toFrames.includes(id))
       const invocations: CommandInvocation[] = []
       const pending = new Map<string, BoundaryItem[]>()
-      const expose = (endpoint: JsonObject & { node: string }, source: typeof from, frames: string[], side: 'inputs' | 'outputs'): JsonObject => {
+      const disconnected = new Set<string>()
+      const disconnect = (graphId: string, linkId: string): void => {
+        const key = JSON.stringify([graphId, linkId])
+        if (disconnected.has(key)) return
+        disconnected.add(key)
+        invocations.push({ command: 'link.disconnect', params: { graphId, linkId } })
+      }
+      const expose = (endpoint: JsonObject & { node: string }, source: ReturnType<typeof sourceOf>, frames: string[],
+        side: 'inputs' | 'outputs', common: string | undefined): JsonObject => {
         let end: JsonObject & { node: string } = { ...endpoint, node: source?.nodeId ?? endpoint.node }
         for (const frameId of frames) {
           if (frameId === common) break
@@ -292,7 +306,7 @@ export function commandForScene(
             if (side === 'inputs') {
               for (const link of Object.values(graph.links)) {
                 if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
-                  invocations.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } })
+                  disconnect(graphId, link.id)
               }
               if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
                 invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
@@ -311,18 +325,30 @@ export function commandForScene(
         }
         return end
       }
-      const fromEnd = expose({ ...fromEndpoint, node: fromEndpoint.node }, from, fromFrames, 'outputs')
-      const toEnd = expose({ ...params.to, node: params.to.node }, to, toFrames, 'inputs')
-      const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
-      if (movingLink !== undefined) {
-        const oldGraphId = movingLink.source?.graphId ?? scene.graphId
-        const linkId = movingLink.source?.id ?? movingLink.id
-        if (oldGraphId === graphId) invocations.push({ command, params: { graphId, linkId, to: toEnd } })
-        else invocations.push(
-          { command: 'link.disconnect', params: { graphId: oldGraphId, linkId } },
-          { command: 'link.connect', params: { graphId, from: fromEnd, to: toEnd } },
-        )
-      } else invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      for (const connection of connections) {
+        const fromEndpoint = connection.from as JsonObject & { node: string }
+        const toEndpoint = connection.to as JsonObject & { node: string }
+        const from = sourceOf(fromEndpoint.node)
+        const to = sourceOf(toEndpoint.node)
+        const fromFrames = ancestors(from?.frameId)
+        const toFrames = ancestors(to?.frameId)
+        const common = fromFrames.find((id) => toFrames.includes(id))
+        const fromEnd = expose(fromEndpoint, from, fromFrames, 'outputs', common)
+        const toEnd = expose(toEndpoint, to, toFrames, 'inputs', common)
+        const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
+        const moving = connection.movingLink
+        if (moving !== undefined) {
+          const oldGraphId = moving.source?.graphId ?? scene.graphId
+          const linkId = moving.source?.id ?? moving.id
+          if (oldGraphId === graphId) invocations.push(command === 'link.rewireSource'
+            ? { command, params: { graphId, linkIds: [linkId], from: fromEnd } }
+            : { command, params: { graphId, linkId, to: toEnd } })
+          else {
+            disconnect(oldGraphId, linkId)
+            invocations.push({ command: 'link.connect', params: { graphId, from: fromEnd, to: toEnd } })
+          }
+        } else invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      }
       if (pending.size > 0) {
         const graphs = { ...document.graphs }
         for (const frame of scene.nodes.filter((node) => node.frame !== undefined)) {

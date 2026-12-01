@@ -793,6 +793,65 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(rewired.doc.graphs.leaf!.links).toEqual(original.graphs.leaf!.links)
   expect(rewired.doc.graphs.leaf!.boundary).toBeUndefined()
   expect(rewired.doc.graphs.body!.boundary).toBeUndefined()
+  const fanout = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
+    root: { ...document.graphs.root!, nodes: { ...document.graphs.root!.nodes,
+      secondSink: { id: 'secondSink', type: 'Amount', values: {} } }, links: {
+      first: { id: 'first', from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'amount' } },
+      second: { id: 'second', from: { node: 'source', port: 'out' }, to: { node: 'secondSink', port: 'amount' } },
+    } },
+  } }).document!, coreCommandRegistry())
+  const fanoutBefore = fanout.doc
+  const fanoutScene = () => buildScene({ document: fanout.doc, graphId: 'root',
+    resolve: documentResolver(fanout.doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 6,
+    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const fanoutHarness = interactionHarness(fanoutScene(), {
+    dispatch: (invocation) => fanout.dispatch(commandForScene(fanoutScene(), invocation, fanout.doc)),
+  })
+  const fanoutInner = fanoutScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+  const innerOutput = fanoutInner.layout.pins.find((pin) => pin.direction === 'out')!
+  fanoutHarness.fire('pointerdown', source.x + source.layout.width, source.y + output.y, { shiftKey: true })
+  fanoutHarness.fire('pointermove', fanoutInner.x + fanoutInner.layout.width, fanoutInner.y + innerOutput.y, { shiftKey: true })
+  fanoutHarness.fire('pointerup', fanoutInner.x + fanoutInner.layout.width, fanoutInner.y + innerOutput.y, { shiftKey: true })
+  expect(fanout.doc.graphs.root!.links).toEqual({
+    first: { id: 'first', from: { node: 'frame', port: 'out' }, to: { node: 'sink', port: 'amount' } },
+    second: { id: 'second', from: { node: 'frame', port: 'out' }, to: { node: 'secondSink', port: 'amount' } },
+  })
+  expect(boundaryItems(fanout.doc.graphs.leaf!.boundary, 'outputs')).toHaveLength(1)
+  expect(boundaryItems(fanout.doc.graphs.body!.boundary, 'outputs')).toHaveLength(1)
+  expect(fanout.undo()).toBe(true)
+  expect(fanout.doc).toEqual(fanoutBefore)
+  fanoutHarness.controller.dispose()
+  const outward = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
+    leaf: { ...document.graphs.leaf!, nodes: { ...document.graphs.leaf!.nodes,
+      firstSink: { id: 'firstSink', type: 'Amount', values: {} }, secondSink: { id: 'secondSink', type: 'Amount', values: {} } },
+      links: {
+        first: { id: 'first', from: { node: 'inner', port: 'out' }, to: { node: 'firstSink', port: 'amount' } },
+        second: { id: 'second', from: { node: 'inner', port: 'out' }, to: { node: 'secondSink', port: 'amount' } },
+      } },
+  } }).document!, coreCommandRegistry())
+  const outwardBefore = outward.doc
+  const outwardScene = buildScene({ document: outward.doc, graphId: 'root', resolve: documentResolver(outward.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const movedLinks = outwardScene.links.filter((link) => link.source?.graphId === 'leaf').map((link) => link.id)
+  const moveFanout = (node: string) => outward.dispatch(commandForScene(outwardScene, { command: 'link.rewireSource',
+    params: { graphId: 'root', linkIds: movedLinks, from: { node, port: 'out' } },
+  }, outward.doc))
+  expect(moveFanout('source').ok).toBe(true)
+  expect(outward.doc.graphs.leaf!.links).toEqual({})
+  expect(Object.values(outward.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount_2' } },
+  ])
+  expect(boundaryItems(outward.doc.graphs.leaf!.boundary, 'inputs').map((item) => item.binds)).toEqual([
+    { kind: 'port', node: 'firstSink', port: 'amount' }, { kind: 'port', node: 'secondSink', port: 'amount' },
+  ])
+  expect(outward.undo()).toBe(true)
+  expect(outward.doc).toEqual({ ...outwardBefore, graphs: { ...outwardBefore.graphs,
+    root: { ...outwardBefore.graphs.root!, nextOrdinal: 3 },
+  } })
+  const outwardUndone = outward.doc
+  expect(moveFanout('missing').ok).toBe(false)
+  expect(outward.doc).toEqual(outwardUndone)
   const searches: LinkDropContext[] = []
   const searchScene = scene()
   const searchHarness = interactionHarness(searchScene, { onLinkDropOnEmpty: (drop) => searches.push(drop) })
