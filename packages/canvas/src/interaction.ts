@@ -5285,7 +5285,7 @@ export class InteractionController {
     hit: Hit | undefined,
     titleControl: { readonly minimize?: string; readonly badge?: { readonly nodeId: string; readonly badgeId: string } } = {},
   ): void {
-    if (this.host.frozen?.()) hit = undefined
+    if (this.host.frozen?.() && hit?.kind !== 'button' && hit?.kind !== 'growth') hit = undefined
     const pin = hit?.kind === 'pin' || hit?.kind === 'widgetTap' ? hit : undefined
     const widget = hit?.kind === 'widget' ? hit : undefined
     const boxNode = hit?.kind === 'section' ? hit.node.id : undefined
