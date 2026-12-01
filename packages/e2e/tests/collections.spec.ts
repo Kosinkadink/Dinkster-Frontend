@@ -1,5 +1,5 @@
 /** Library collections stay separate from execution history in Runs. */
-import { expect, test, waitForWorkspaceReady } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 test('Library keeps the pack empty state and does not duplicate Runs history', async ({ page }) => {
   await page.route('/api/nodes*', async (route) => {

@@ -204,7 +204,6 @@ export function CollectionPanel(props: {
   const [pageOwner, setPageOwner] = createSolidSignal<string | undefined>(undefined)
   const [selectedId, setSelectedId] = createSolidSignal<string | undefined>(undefined)
   const [expandedIds, setExpandedIds] = createSolidSignal<ReadonlySet<string>>(new Set())
-  const [itemsViewport, setItemsViewport] = createSolidSignal<HTMLDivElement>()
   const instanceId = createUniqueId()
   const resultsId = `collection-results-${instanceId}`
   const descriptionId = `collection-description-${instanceId}`
@@ -500,14 +499,6 @@ export function CollectionPanel(props: {
     else if (entryRect.top < viewportRect.top) viewport.scrollTop = Math.floor(viewport.scrollTop + entryRect.top - viewportRect.top)
   }
 
-  createEffect(() => {
-    if (!props.detailRail) return
-    const viewport = itemsViewport()
-    if (!viewport) return
-    const observer = new ResizeObserver(() => focusEntry(selectedId(), false))
-    observer.observe(viewport)
-    onCleanup(() => observer.disconnect())
-  })
   createEffect(() => {
     if (!props.detailRail) return
     const id = selectedId()
@@ -981,7 +972,6 @@ export function CollectionPanel(props: {
             id={resultsId}
             classList={{ 'collection-items': true, grid: mode() === 'grid', list: mode() === 'list', 'dinkster-list-rows': mode() === 'list' }}
             data-testid="collection-items"
-            ref={setItemsViewport}
             data-mode={mode()}
             role="listbox"
             onScroll={(event) => loadNearEnd(event.currentTarget)}
