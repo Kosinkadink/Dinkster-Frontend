@@ -6,7 +6,7 @@ import { compile } from '../src/compile/compile.js'
 import { boundaryOf, type GraphDef, type Json, type WorkflowDocument } from '../src/format/document.js'
 import { isDinksterRegionEntry } from '../src/compile/dinkster-graph.js'
 import { validateDocumentShape } from '../src/format/validate.js'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { buildRerouteIndex, traceEndpoint } from '../src/reroute.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes } from '../src/schema/dinkster-wire.js'
@@ -168,7 +168,7 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed', 'nested-internal-wire', 'nested-internal-wire-bypassed', 'nested-internal-net'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const nested = state.startsWith('nested')
   const origin = nested ? 'source.inner' : 'source'
@@ -176,6 +176,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
   const legacy = state.endsWith('legacy')
   const mutedExport = state.endsWith('muted-export')
   const wired = state.startsWith('wired')
+  const internalFeed = state.startsWith('nested-internal')
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
@@ -208,7 +209,14 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
   } })
   const seedBody: GraphDef = {
-    ...compileGraph({ nodes: { inner: { ...typedNode('inner', 'SeedSource', { value: 41 }), ...(state.startsWith('nested-bypassed') ? { mode: 'bypassed' as const } : {}) } } }),
+    ...compileGraph({
+      nodes: {
+        inner: { ...typedNode('inner', 'SeedSource', { value: 41 }), ...(state.startsWith('nested-bypassed') || state === 'nested-internal-wire-bypassed' ? { mode: 'bypassed' as const } : {}) },
+        upstream: typedNode('upstream', 'ValueNode', { value: 73 }),
+      },
+      links: internalFeed && state !== 'nested-internal-net' ? { incoming: link('incoming', port('upstream', 'out0'), port('inner', 'value')) } : {},
+    }),
+    ...(state === 'nested-internal-net' ? { nets: { incoming: { id: asNetId('incoming'), name: 'incoming', source: port('upstream', 'out0'), sinks: [port('inner', 'value')] } } } : {}),
     id: asGraphDefId('seed-body'),
     boundary: boundaryOf(
       [{ id: asPortId('value'), promoted: true, binds: { kind: 'port', ...port('inner', 'value') } }],
@@ -262,6 +270,8 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
   }
   const expected = wired
     ? { $link: { node: 'upstream', output: 'out0' } }
+    : internalFeed
+      ? { $link: { node: 'source.upstream', output: 'out0' } }
     : state === 'boundary' || state === 'index'
       ? { $link: { node: '$region', output: state === 'boundary' ? 'item' : 'index' } }
     : { $link: { node: '$seeds', output: JSON.stringify([`frame.${origin}`, seedInput]) } }
@@ -276,7 +286,12 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     expect(source).toBeDefined()
     if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
   }
-  expect(body.seedFields).toEqual(wired || ['boundary', 'index'].includes(state) ? undefined : {
+  if (state === 'nested-internal-wire') {
+    const source = body.nodes['source.inner']!
+    expect(source).toBeDefined()
+    if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
+  }
+  expect(body.seedFields).toEqual(wired || internalFeed || ['boundary', 'index'].includes(state) ? undefined : {
     [JSON.stringify([`frame.${origin}`, seedInput])]: state === 'grouped'
       ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
           context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }

@@ -1572,11 +1572,13 @@ function compileImpl(
             return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `reroute '${endpoint.reroute}' is undriven` } }] }
           }
           if (isWidgetTapRef(endpoint)) {
-            const ref: PortRef = { node: endpoint.node, port: endpoint.tap }
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
-            const driver = index.inputDriverOf.get(portRefKey(ref))
-            const netSource = index.netSourceOf.get(portRefKey(ref))
-            if (inputs !== 'muted' && (driver || netSource)) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
+            const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
+            const driver = inputs !== 'muted' && (
+              (source && driverOfInput(source.occ.instancePath, source.graphId, source.occ.node, source.input.address))
+              ?? driverOfInput(at.path, at.defId, endpoint.node, { port: endpoint.tap })
+            )
+            if (driver) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', ...driver } }] }
             const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }
