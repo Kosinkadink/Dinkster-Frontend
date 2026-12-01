@@ -53,7 +53,7 @@ try {
       window.shellFrames = []
       const frame = () => {
         const heading = document.querySelector('main h1')
-        if (heading && getComputedStyle(heading).visibility !== 'hidden' && window.shellFrames.length < 90) {
+        if (heading && getComputedStyle(document.querySelector('.dinkster-shell')).opacity !== '0' && window.shellFrames.length < 90) {
           const images = [...document.querySelectorAll('.dinkster-brand img')]
           const notices = [...document.querySelectorAll('[role="note"]')]
           window.shellFrames.push({ time: performance.now(), font: document.fonts.check('14px "Noto Sans"'), brand: Boolean(document.querySelector('.dinkster-brand .dinkster-wordmark svg')), fonts: [...document.fonts].filter((face) => face.family.includes('Noto')).map((face) => [face.family, face.status]), images: images.map((image) => ({ complete: image.complete, width: image.naturalWidth })), heading: heading.textContent, notices: notices.map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height })) })
@@ -79,6 +79,7 @@ try {
         await page.goto(url)
       }
       await page.getByRole('heading', { level: 1 }).waitFor({ state: 'visible' })
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.dinkster-shell')).opacity !== '0')
       await page.screenshot({ path: `${out}/${surface}-${visit}-first.png` })
       await page.waitForTimeout(500)
       await page.screenshot({ path: `${out}/${surface}-${visit}-settled.png` })

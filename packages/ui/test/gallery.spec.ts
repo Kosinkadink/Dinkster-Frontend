@@ -523,7 +523,10 @@ for (const width of [1280, 390]) {
       await page.goto(`/#${section}`)
       await page.evaluate(() => document.fonts.ready)
       await expect(page.getByRole('main')).toBeVisible()
-      if (section === 'confirmations') expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      if (section === 'confirmations') {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0)
+        await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
+      }
       if (section === 'lists') {
         const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
         const name = await heading.locator('strong').boundingBox()
