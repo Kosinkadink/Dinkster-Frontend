@@ -2238,7 +2238,7 @@ describe('replace a node or selection', () => {
     const shown = (document: WorkflowDocument) =>
       elaborateInterface(deriveBoundarySchema(document.graphs.g0!, resolve).schema!, document.graphs.parent!.nodes.instance!)
     expect(shown(test.document).choices).toEqual({ publicMode: callerPick ?? 'a' })
-    const effectivePick = (document: WorkflowDocument, path = ['instance'], root = document.root) =>
+    const effectivePick = (document: WorkflowDocument, path = ['instance'], root: string = document.root) =>
       occurrenceDynamicView(document, resolve, path, root).dynamic.get('secondary')?.mode?.selected ??
       document.graphs.g0!.nodes.secondary!.dynamic?.mode?.selected
     expect(effectivePick(test.document)).toBe(callerPick ?? survivor)
