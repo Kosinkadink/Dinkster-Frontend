@@ -345,7 +345,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
     const usableWidth = Math.max(0, width - leftControl - rightControl)
     const lead = labelMarkReserve(row)
-    const naturalLabelWidth = lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
+    const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
     // Deficit-proportional label/value split (text-fit.ts): when both fit,
     // the label takes exactly its natural width; when they do not, each side
@@ -408,6 +408,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ? Math.min(naturalLabelWidth, Math.max(0, fieldWidth - modeIconReserve))
         : shareRowWidth(fieldWidth - modeIconReserve, naturalLabelWidth, naturalValueWidth, true)
     const paintLabel = () => {
+      if (args.labelHidden) return
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       if (row.recordSelection !== undefined && row.recordSelection.depth > 0) {
@@ -542,7 +543,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             ctx.fillStyle = tokens.colors.valueMark
             ctx.textAlign = 'left'
             paintCenteredText(ctx, ellipsize(ctx, viewRun, Math.max(0, sketchLeft - joinLeft - paint.labelValueGap)),
-              joinLeft, nameY + paint.curve.lineStep, tokens.fontSize)
+              joinLeft, nameY + (args.labelHidden ? 0 : paint.curve.lineStep), tokens.fontSize)
             return
           }
           const summary = viewStyle['role'] === 'widgetValue' ? args.editorSummary : undefined
@@ -610,7 +611,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               ctx.rect(alignRight ? zoneRight - zoneWidth : px + reserveLeft, clipTop, zoneWidth, clipBottom - clipTop)
               ctx.clip()
               const before = marked ? wordReserve : 0
-              const textX = alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
+              const textX = args.labelHidden && alignRight && sketch === undefined
+                ? contentStart + TEXT_PAD + measureWidth(ctx, text)
+                : alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
               else if (!(alignRight && paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens))) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)

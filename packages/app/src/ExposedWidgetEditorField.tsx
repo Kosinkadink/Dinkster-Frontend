@@ -2,6 +2,7 @@ import { createEffect, createSignal, Match, onCleanup, Show, Switch, untrack } f
 import { Portal } from 'solid-js/web'
 import { buildGraphConnectivity, defaultValuesOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json, type JsonObject } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
+import type { PreviewData } from '@dinkster/client'
 import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessage, ProductSecretDialog, useProductStrings } from '@dinkster/ui'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
@@ -14,8 +15,12 @@ import { WidgetEditor, type WidgetEditorState } from './WidgetEditor.js'
 import { withMaterializeFrames } from './widget-editor-command.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
+import { HostUiProviderHost } from './host-ui.js'
+import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
+import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 
-export const exposedInlineEditor = (kind: string | undefined): boolean => kind === 'AUDIO_RECORD' || kind === 'WEBCAM'
+export const exposedInlineEditor = (kind: string | undefined): boolean =>
+  kind === 'AUDIO_RECORD' || kind === 'WEBCAM' || kind === 'IMAGECOMPARE' || kind === 'BUTTON'
 
 export const exposedEditorField = (kind: string | undefined): boolean =>
   kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind) || exposedInlineEditor(kind)
@@ -44,6 +49,7 @@ export function ExposedWidgetEditorField(props: {
   const tick = useSignal(props.app.backendsTick)
   const [secretRevision, setSecretRevision] = createSignal(0)
   const [secretFacts, setSecretFacts] = createSignal<Record<string, Json>>({})
+  const buttonProblemOwner = Symbol('exposed-button')
   const [opened, setOpened] = createSignal<ReturnType<typeof props.open> & { readonly ed: WidgetEditorState }>()
   onCleanup(() => { live = false })
   createEffect(() => {
@@ -91,7 +97,7 @@ export function ExposedWidgetEditorField(props: {
       document.removeEventListener('pointerdown', outside, true)
     })
   })
-  return <Show when={exposedInlineEditor(props.row.spec?.widgetType)} fallback={<>
+  return <Switch fallback={<>
     <ProductButton ref={button} class="app-view-widget-action" type="button" aria-label={message('choiceList.editLabel', { label: props.row.label })}
       aria-describedby={props.labelId}
       aria-description={props.row.item.spec.secret === true
@@ -138,7 +144,62 @@ export function ExposedWidgetEditorField(props: {
         </Show>
       </div>
     </Portal>}</Show>
-  </>}><ExposedCaptureField {...props} /></Show>
+  </>}>
+    <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.button'}>
+      <div onDblClick={(event) => event.stopPropagation()}><HostUiProviderHost owner={buttonProblemOwner}
+        provider={appViewWidgetPresentation(props.row, props.app.widgetRegistry)!.view.editorUi!}
+        surface="widget-editor" commands={props.app.commands} replaceProblems={(owner, diagnostics) => props.app.replaceProblems(owner, diagnostics)}
+        data={{ value: props.row.value ?? null,
+          widget: { type: 'BUTTON', options: { ...props.row.spec!.options, disabled: props.disabled === true || props.row.spec!.options['disabled'] === true } },
+          target: { kind: 'input', graphId: props.row.entry.graphId, nodeId: props.row.entry.nodeId, inputId: props.row.valueKey } }} /></div>
+    </Match>
+    <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.imageCompare'}>
+      <Show when={props.row} keyed>{(row) => <ExposedImageCompare app={props.app} row={row} tab={untrack(props.open).tab} />}</Show>
+    </Match>
+    <Match when={exposedInlineEditor(props.row.spec?.widgetType)}><ExposedCaptureField {...props} /></Match>
+  </Switch>
+}
+
+function ExposedImageCompare(props: {
+  readonly app: AppState
+  readonly row: Extract<ParamRow, { kind: 'live' }>
+  readonly tab: Tab
+}) {
+  const document = useSignal(props.tab.store.document)
+  const executions = useSignal(props.app.store.executions)
+  const tick = useSignal(props.app.backendsTick)
+  const backend = props.app.backendForTab(props.tab)
+  const principal = useSignal(backend.connection.principalGeneration)
+  const [arriving, setArriving] = createSignal<Readonly<Record<ImageCompareSide, readonly PreviewData[]>>>({ image_a: [], image_b: [] })
+  createEffect(() => {
+    document()
+    executions()
+    tick()
+    principal()
+    setArriving({ image_a: [], image_b: [] })
+    if (props.row.spec?.options['fromInputs'] !== true) return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    for (const side of IMAGE_COMPARE_SIDES) {
+      const inputId = props.row.item.parts?.reads[side] ?? props.row.item.parts?.writes[side]
+      if (inputId === undefined) continue
+      void readImageCompareInput(props.app, props.tab, { ...props.row.entry, inputId }, abort.signal).then((frames) => {
+        if (!abort.signal.aborted) setArriving((previous) => ({ ...previous, [side]: frames }))
+      }).catch(() => undefined)
+    }
+  })
+  const frames = () => {
+    document()
+    executions()
+    tick()
+    principal()
+    const streamed = imageCompareFrames(props.app, props.tab, { ...props.row.entry, parts: props.row.item.parts })
+    return { image_a: streamed.image_a.length ? streamed.image_a : arriving().image_a,
+      image_b: streamed.image_b.length ? streamed.image_b : arriving().image_b }
+  }
+  return <div onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
+    <CanvasEditorSpace><ImageCompareSpace frames={frames()} /></CanvasEditorSpace>
+  </div>
 }
 
 function ExposedCaptureField(props: {

@@ -12,6 +12,62 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('runs exposed buttons through their canvas command and compares inputs without storing divider changes', async () => {
+  const schema: NodeSchema = { type: 'Compare', displayName: 'Compare', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'action', optional: false, type: { kind: 'wildcard' },
+      widget: { widgetType: 'BUTTON', options: { display_name: 'Inspect images', command: 'fixture.inspect' }, default: null } },
+    ...['left', 'right'].map((id) => ({ kind: 'input' as const, id, optional: false, type: { kind: 'wildcard' as const },
+      widget: { widgetType: 'ASSET', options: {}, default: null } })),
+    { kind: 'editor', id: 'comparison', widget: { widgetType: 'IMAGECOMPARE', options: { fromInputs: true }, reads: { image_a: 'left', image_b: 'right' } } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 300, height: 150, close() {} }))
+  const invoked: (Json | undefined)[] = []
+  app.commands.register({ id: 'fixture.inspect', label: 'Inspect images', run: (payload) => { invoked.push(payload) } })
+  const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const asset = (letter: string) => ({ digest: `blake3:${letter.repeat(64)}`, mediaType: 'image/png', name: `${letter}.png`, size: 3, virtualPath: `${letter}.png` })
+  await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'compare', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Compare', nodes: { n0: { id: 'n0', type: schema.type,
+      values: { left: asset('a'), right: asset('b') } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: {} }, ext: { 'dinkster.exposed': ['action', 'comparison'].map(entry) } }, 'Compare')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'compare', scope: 'local', name: 'Compare',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'compare', kind: 'workflow', name: 'Compare', source: { kind: 'library', recordId: 'compare' },
+    rect: { x: 0, y: 0, width: 340, height: 400 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { compare: card }, order: [card.id] }, 'Compare', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => <BoardCard app={app} entry={board} card={card} onRemove={() => undefined} />, root)
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      await vi.waitFor(() => expect(root.querySelector('.node-image-compare')?.getAttribute('data-images')).toBe('2'))
+      expect(root.querySelector('.app-view-readonly')).toBeNull()
+      const button = [...root.querySelectorAll('button')].find((element) => element.textContent === 'Inspect images')!
+      button.click()
+      expect(invoked.at(-1)).toEqual({ value: null, target: { kind: 'input', ...entry('action') } })
+      const dividerRow = [...root.querySelectorAll<HTMLElement>('.dinkster-canvas-editor-field-slot')].find((element) => element.textContent?.includes('wipe divider (%)'))!
+      dividerRow.querySelector<HTMLButtonElement>('.dinkster-canvas-closed-row-open')!.click()
+      const divider = root.querySelector<HTMLInputElement>('input[aria-label="wipe divider (%)"]')!
+      expect(divider).not.toBeNull()
+      divider.value = '27'
+      divider.dispatchEvent(new Event('input', { bubbles: true }))
+      divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(dividerRow.textContent).toContain('27')
+      expect(JSON.stringify(tab.store.doc)).toBe(before)
+      expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+    }
+  } finally { dispose(); app.dispose() }
+})
+
 it('records into the exposed node value on both surfaces and retires pending recordings after an external change', async () => {
   const schema: NodeSchema = { type: 'Capture', displayName: 'Capture', category: 'test', source: 'v3', isOutputNode: false,
     body: ['AUDIO_RECORD', 'WEBCAM'].map((widgetType) => ({ kind: 'input', id: widgetType, optional: false,

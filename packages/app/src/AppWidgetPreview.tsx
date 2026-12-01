@@ -50,7 +50,7 @@ export function AppWidgetPreview(props: {
       inset: 0,
       inputId: props.row.entry.inputId,
       valueKey: props.row.valueKey,
-      label: props.row.label,
+      label: props.row.item.spec.displayName ?? props.row.entry.inputId,
       type: props.row.item.spec.type,
       viewId: resolved.view.id,
       rows: resolved.rows,
@@ -74,6 +74,7 @@ export function AppWidgetPreview(props: {
       rowHeight: defaultTokens.rowHeight,
       connected: props.row.linked,
       tokens: defaultTokens,
+      labelHidden: props.row.label === row.label,
       ...(props.facts === undefined ? {} : { facts: props.facts }),
     })
   }
