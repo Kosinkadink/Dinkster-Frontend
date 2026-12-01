@@ -283,7 +283,7 @@ for (const file of sources) {
               declaration.getSourceFile().fileName.replaceAll('\\', '/'),
             ),
         )
-      let componentType
+      let componentTypes = []
       let tags = [tag]
       if (dynamic) {
         tags = []
@@ -297,25 +297,38 @@ for (const file of sources) {
               initializer && ts.isJsxExpression(initializer)
                 ? initializer.expression
                 : initializer
-            componentType = expression && checker.getTypeAtLocation(expression)
-            tags = text(initializer) === undefined ? [] : [text(initializer)]
+            const literal = text(initializer)
+            componentTypes =
+              literal !== undefined
+                ? [checker.getStringLiteralType(literal)]
+                : expression
+                  ? [checker.getTypeAtLocation(expression)]
+                  : []
           } else if (ts.isJsxSpreadAttribute(attribute)) {
-            const component = checker
-              .getTypeAtLocation(attribute.expression)
-              .getProperty('component')
-            if (component) {
-              componentType = checker.getTypeOfSymbolAtLocation(
-                component,
-                attribute.expression,
-              )
-              tags = []
+            const spread = checker.getTypeAtLocation(attribute.expression)
+            const candidates = spread.isUnion() ? spread.types : [spread]
+            const components = candidates.map((candidate) =>
+              candidate.getProperty('component'),
+            )
+            if (components.some(Boolean)) {
+              componentTypes = [
+                ...components
+                  .filter(Boolean)
+                  .map((component) =>
+                    checker.getTypeOfSymbolAtLocation(
+                      component,
+                      attribute.expression,
+                    ),
+                  ),
+                ...(components.includes(undefined) ? componentTypes : []),
+              ]
             }
           }
         }
-        if (tags.length === 0 && componentType) {
-          const candidates = componentType.isUnion()
-            ? componentType.types
-            : [componentType]
+        if (componentTypes.length) {
+          const candidates = componentTypes.flatMap((type) =>
+            type.isUnion() ? type.types : [type],
+          )
           tags = candidates
             .filter((candidate) => candidate.isStringLiteral())
             .map((candidate) => candidate.value)
@@ -370,68 +383,80 @@ for (const file of sources) {
             'Only hidden inputs may open the operating system file picker',
           )
       }
-      const signature = checker.getSignaturesOfType(
-        checker.getNonNullableType(
-          componentType ?? checker.getTypeAtLocation(node.tagName),
-        ),
-        ts.SignatureKind.Call,
-      )[0]
-      const parameter = signature?.parameters[0]
-      const title =
-        parameter &&
-        checker
-          .getTypeOfSymbolAtLocation(parameter, node.tagName)
-          .getProperty('title')
-      const nativeTitle = intrinsic || browserDeclaration(title)
-      if (attributes.has('title') && (nativeTitle || !title))
+      const titles = (
+        dynamic ? componentTypes : [checker.getTypeAtLocation(node.tagName)]
+      )
+        .flatMap((type) => (type.isUnion() ? type.types : [type]))
+        .flatMap((type) => {
+          const signature = checker.getSignaturesOfType(
+            checker.getNonNullableType(type),
+            ts.SignatureKind.Call,
+          )[0]
+          const parameter = signature?.parameters[0]
+          if (!parameter) return []
+          const props = checker.getTypeOfSymbolAtLocation(
+            parameter,
+            node.tagName,
+          )
+          return (props.isUnion() ? props.types : [props])
+            .map((candidate) => candidate.getProperty('title'))
+            .filter(Boolean)
+        })
+      const nativeTitle = intrinsic || titles.some(browserDeclaration)
+      if (attributes.has('title') && (nativeTitle || titles.length === 0))
         report(
           attributes.get('title'),
           'Use product help instead of a browser title tooltip',
         )
       for (const attribute of node.attributes.properties) {
         if (!ts.isJsxSpreadAttribute(attribute)) continue
-        const spread = checker.getTypeAtLocation(attribute.expression)
-        if (media && spread.getProperty('controls'))
-          report(attribute, 'This spread enables browser media controls')
-        const title = spread.getProperty('title')
-        let owner = node.parent
-        while (owner && !ts.isFunctionDeclaration(owner)) owner = owner.parent
-        const forwarding =
-          browserDeclaration(title) &&
-          forwarders.get(file)?.includes(owner?.name?.text)
-        if (
-          nativeTitle &&
-          !forwarding &&
-          (title ||
-            spread.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
-            spread.getStringIndexType())
-        )
-          report(
-            attribute,
-            'This spread forwards a browser title; use product help',
-          )
-        const inputType = spread.getProperty('type')
-        const overriddenType =
-          attributes.get('type')?.getStart(source) > attribute.getStart(source)
-        if (tags.includes('input') && inputType && !overriddenType) {
-          const type = checker.getTypeOfSymbolAtLocation(
-            inputType,
-            attribute.expression,
-          )
-          const candidates = type.isUnion() ? type.types : [type]
+        const spreadType = checker.getTypeAtLocation(attribute.expression)
+        for (const spread of spreadType.isUnion()
+          ? spreadType.types
+          : [spreadType]) {
+          if (media && spread.getProperty('controls'))
+            report(attribute, 'This spread enables browser media controls')
+          const title = spread.getProperty('title')
+          let owner = node.parent
+          while (owner && !ts.isFunctionDeclaration(owner)) owner = owner.parent
+          const forwarding =
+            browserDeclaration(title) &&
+            forwarders.get(file)?.includes(owner?.name?.text)
           if (
-            candidates.some(
-              (candidate) =>
-                candidate.flags &
-                  (ts.TypeFlags.String |
-                    ts.TypeFlags.Any |
-                    ts.TypeFlags.Unknown) ||
-                (candidate.isStringLiteral() &&
-                  (browserInputs.has(candidate.value) ||
-                    ['checkbox', 'radio', 'file'].includes(candidate.value))),
-            )
+            nativeTitle &&
+            !forwarding &&
+            (title ||
+              spread.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+              spread.getStringIndexType())
           )
-            report(attribute, 'This spread can enable a browser-drawn input')
+            report(
+              attribute,
+              'This spread forwards a browser title; use product help',
+            )
+          const inputType = spread.getProperty('type')
+          const overriddenType =
+            attributes.get('type')?.getStart(source) >
+            attribute.getStart(source)
+          if (tags.includes('input') && inputType && !overriddenType) {
+            const type = checker.getTypeOfSymbolAtLocation(
+              inputType,
+              attribute.expression,
+            )
+            const candidates = type.isUnion() ? type.types : [type]
+            if (
+              candidates.some(
+                (candidate) =>
+                  candidate.flags &
+                    (ts.TypeFlags.String |
+                      ts.TypeFlags.Any |
+                      ts.TypeFlags.Unknown) ||
+                  (candidate.isStringLiteral() &&
+                    (browserInputs.has(candidate.value) ||
+                      ['checkbox', 'radio', 'file'].includes(candidate.value))),
+              )
+            )
+              report(attribute, 'This spread can enable a browser-drawn input')
+          }
         }
       }
     }
