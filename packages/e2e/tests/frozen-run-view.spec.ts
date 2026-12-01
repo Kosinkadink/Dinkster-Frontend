@@ -80,13 +80,13 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
   })
   await openRun(page)
   await expect(frozenTab(page).locator('svg.lucide-snowflake')).toBeVisible()
-  // Named by the workflow and the time the run was queued; the job id and state are in the tooltip.
+  // Named by the workflow and the time the run was queued; the state is in the tooltip.
   const queuedAt = await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()][0]!.queuedAt)
   const clock = (at: Date) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
   await expect(frozenTab(page).locator('.tab-title')).toHaveText(`Portrait, ${clock(new Date(queuedAt))}`)
-  await expect(frozenTab(page).getByRole('tab')).toHaveAttribute('data-tooltip-label', 'Frozen run frozen-p, completed')
+  await expect(frozenTab(page).getByRole('tab')).toHaveAttribute('data-tooltip-label', 'Frozen run, completed')
   await frozenTab(page).getByRole('tab').hover()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Frozen run frozen-p, completed')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Frozen run, completed')
   await expect(page.getByTestId('app-tooltip').locator('img')).toBeVisible()
   await page.screenshot({ path: info.outputPath('frozen-tab-tooltip.png') })
   await page.mouse.move(1100, 700)
