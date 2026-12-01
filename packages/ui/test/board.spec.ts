@@ -42,13 +42,15 @@ test('background crosses keep one device-pixel arms and uniform color after pan 
             colors.add(color)
             if (color !== '14,20,20') marked.add(i / 4)
           }
-          const components: { width: number; height: number; area: number }[] = []
+          const components: { width: number; height: number; area: number; symmetric: boolean }[] = []
           for (const first of marked) {
             const pending = [first]
+            const component = new Set<number>()
             marked.delete(first)
             let left = image.width, right = 0, top = image.height, bottom = 0, area = 0
             while (pending.length) {
               const i = pending.pop()!
+              component.add(i)
               const x = i % image.width, y = Math.floor(i / image.width)
               left = Math.min(left, x); right = Math.max(right, x)
               top = Math.min(top, y); bottom = Math.max(bottom, y)
@@ -58,7 +60,16 @@ test('background crosses keep one device-pixel arms and uniform color after pan 
               }
             }
             if (left > 0 && top > 0 && right < image.width - 1 && bottom < image.height - 1)
-              components.push({ width: right - left + 1, height: bottom - top + 1, area })
+              components.push({
+                width: right - left + 1,
+                height: bottom - top + 1,
+                area,
+                symmetric: [...component].every((i) => {
+                  const x = i % image.width, y = Math.floor(i / image.width)
+                  return component.has(y * image.width + left + right - x) &&
+                    component.has((top + bottom - y) * image.width + x)
+                }),
+              })
           }
           return { colors: [...colors].sort(), components }
         }, image.toString('base64'))
@@ -67,8 +78,12 @@ test('background crosses keep one device-pixel arms and uniform color after pan 
         for (const cross of pixels.components) {
           // A one-pixel plus has width + height - 1 pixels, including its intersection once.
           expect(cross.area).toBe(cross.width + cross.height - 1)
-          expect(cross.width / density).toBeGreaterThanOrEqual(6 - 1 / density)
-          expect(cross.width / density).toBeLessThanOrEqual(Math.max(6, 8 * zoom / 100) + 1 / density)
+          expect(cross.width % 2).toBe(1)
+          expect(cross.height).toBe(cross.width)
+          expect(cross.symmetric).toBe(true)
+          expect(cross.width / density).toBeGreaterThanOrEqual(5)
+          expect(cross.width / density).toBeLessThanOrEqual(Math.max(5, 7 * zoom / 100) + 1 / density)
+          if (density === 1) expect(cross.width).toBe(zoom === 100 ? 7 : zoom === 121 ? 9 : 5)
         }
       }
     } finally {
@@ -86,6 +101,16 @@ test('empty board actions create editable notes and media and return after undo'
   await expect(start).toContainText(
     'Drag pictures, video or sound onto the board',
   )
+  await expect(
+    start
+      .getByRole('button', { name: 'Add media', exact: true })
+      .locator('svg.dinkster-icon.lucide-images'),
+  ).toBeVisible()
+  await expect(
+    start
+      .getByRole('button', { name: 'Add note', exact: true })
+      .locator('svg.dinkster-icon.lucide-type'),
+  ).toBeVisible()
   await expect(
     start.getByRole('button', { name: 'Add workflow', exact: true }),
   ).toHaveCount(0)
@@ -106,6 +131,18 @@ test('empty board actions create editable notes and media and return after undo'
   await expect(start).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(start).toBeVisible()
+  await page.goto('/#board-cards')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  const workflow = start.getByRole('button', {
+    name: 'Add workflow',
+    exact: true,
+  })
+  await expect(
+    workflow.locator('svg.dinkster-icon.lucide-workflow'),
+  ).toBeVisible()
+  await workflow.click()
+  await expect(page.locator('[data-kind="workflow"]')).toHaveCount(1)
+  await expect(start).toHaveCount(0)
 })
 
 test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({
