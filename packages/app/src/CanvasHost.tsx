@@ -5416,7 +5416,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === target.valueKey)
           if (node !== undefined && row?.kind === 'widget' && !row.inert && (row.readOnly || row.disabled || editorDriven)) {
             setRowFocus({ ...rowFocusAt(tab, node, row), ...(editorDriven ? {
-              cancellation: 'A wire now feeds this field. Your edit was not kept.',
+              cancellation: message('fieldSide.wiredEdit'),
             } : {}) })
           }
         }
@@ -6637,8 +6637,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const item = schema?.body.find((candidate) => candidate.kind === 'input' && candidate.id === row.inputId)
       const driven = rowIsDriven(node.id, row)
       const help = [
-        ...(row.readOnly ? ['Read-only'] : []),
-        ...(row.disabled ? [row.disabledReason || 'Disabled'] : []),
+        ...(row.readOnly ? [message('fieldSide.readOnly')] : []),
+        ...(row.disabled ? [row.disabledReason || message('fieldSide.disabled')] : []),
         ...(!driven && item?.kind === 'input' && item.tooltip ? [item.tooltip] : []),
       ].join('. ') || undefined
       const declared = row.recordSelection !== undefined && row.recordSelection.depth > 0
@@ -6657,8 +6657,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const arriving = !driven ? undefined
         : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={`The wire brings ${formatReadOnlyWidgetValue(companion.value, row.spec)}.`} />
-            <CanvasSidePart result={`Stored ${stored}, used again when the wire is removed.`} /></>
+          : <><CanvasSidePart result={message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })} />
+            <CanvasSidePart result={message('fieldSide.fieldStored', { value: stored })} /></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
