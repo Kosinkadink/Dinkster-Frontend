@@ -29,8 +29,9 @@ export function ResourceLimits(props: {
   const bytes = (value: unknown) => typeof value === 'number' ? value : typeof value === 'string' ? /^\d+$/u.test(value.trim()) ? Number(value) : parseByteSize(value) : undefined
   const budget = (id: string, value: unknown) => {
     const next = { ...budgets() }
+    const stored = (props.settings.settings['memory-budgets']?.value as Record<string, unknown>)[id]
     if (value === undefined) delete next[id]
-    else next[id] = value
+    else next[id] = bytes(stored) === value ? stored : value
     change('memory-budgets', next)
   }
   const apply = async () => {
@@ -60,7 +61,7 @@ export function ResourceLimits(props: {
   }
   const number = (label: () => string, current: () => number | undefined, onChange: (value: number) => void) =>
     <CanvasEditorNumber label={label()} value={current()} min={0} step={64 * 1024 ** 2} draggable
-      format={(value, editing) => value === undefined ? 'auto' : formatByteSize(value, editing ? 'B' : undefined)} parse={parseByteSize} invalidMessage={message('resources.invalidBudget')} onChange={onChange} />
+      format={(value, editing) => value === undefined ? 'auto' : formatByteSize(value, editing ? 'B' : undefined)} parse={parseByteSize} invalidMessage={message('resources.invalidBudget')} onChange={(value) => { if (value !== current()) onChange(value) }} />
   return <div class="dinkster-resource-limits" aria-busy={pending()} inert={pending() || props.stale}>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <Show when={revision()} keyed><div ref={rows}>
