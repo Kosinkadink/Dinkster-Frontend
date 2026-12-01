@@ -1422,8 +1422,14 @@ describe('what a press may write', () => {
     ])
     SCHEMAS.set('test.count_reader', { ...SCHEMAS.get('test.count_reader')!,
       validate: [{ check: { formula: 'list_count(items) > 0' }, message: 'The list is empty.', fix: [], severity: 'warning' }] })
-    for (const [port, count, expected] of [['items', 0, 0], ['items', 3, 3], ['unknown', 7, undefined], ['scalar', 1, 1]] as const) {
-      const doc = documentOf({ n1: { type: 'test.count_reader' }, src: { type: 'test.count_source', values: { count } } }, link('l1', ['src', port], ['n1', 'items']))
+    const reader = SCHEMAS.get('test.count_reader')!
+    SCHEMAS.set('test.wildcard_count_reader', { ...reader, type: 'test.wildcard_count_reader',
+      body: reader.body.map((row) => row.kind === 'input' && row.id === 'items' ? { ...row, type: { kind: 'wildcard' } } : row) })
+    for (const [reader, port, count, length] of ['test.count_reader', 'test.wildcard_count_reader'].flatMap((reader) =>
+      ([['items', 0, 0], ['items', 3, 3], ['unknown', 7, undefined], ['scalar', 1, 1]] as const)
+        .map(([port, count, length]) => [reader, port, count, length] as const))) {
+      const expected = reader === 'test.wildcard_count_reader' && port === 'scalar' ? undefined : length
+      const doc = documentOf({ n1: { type: reader }, src: { type: 'test.count_source', values: { count } } }, link('l1', ['src', port], ['n1', 'items']))
       const host = hostOf({ call: async () => ({ kind: 'answer', fields: {}, notes: [] }) })
       const session = sessionOf(doc)
       const available = buttonAvailability(doc, at('read'), host)
@@ -1453,7 +1459,7 @@ describe('what a press may write', () => {
       empty: { type: 'test.count_source', values: { count: 0 } }, full: { type: 'test.count_source', values: { count: 3 } } }, {
       ...link('l1', ['empty', 'items'], ['left', 'items']), ...link('l2', ['full', 'items'], ['right', 'items']),
     })
-    const inner = documentOf({ n1: { type: 'test.count_reader' } }).graphs.g0!
+    const inner = documentOf({ n1: { type: 'test.wildcard_count_reader' } }).graphs.g0!
     const doc: WorkflowDocument = { ...outer, graphs: { ...outer.graphs, g1: { ...inner, id: asGraphDefId('g1'),
       boundary: { body: [{ kind: 'input', id: asPortId('items'), binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('items') } }] },
     } } }

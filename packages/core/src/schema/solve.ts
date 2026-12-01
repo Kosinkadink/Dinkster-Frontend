@@ -1214,6 +1214,25 @@ export function solveGraphTypes(
     const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(port) : undefined
     return declared === undefined ? undefined : substitute(declared, node)
   }
+  // Wildcards stay unconstrained, but an arriving list still carries its count.
+  const isListPort = (node: NodeId, side: 'input' | 'output', port: string, seen = new Set<string>()): boolean => {
+    const cardinality = cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' })
+    if (cardinality !== 'unknown') return cardinality === 'list'
+    if (side !== 'input') return false
+    const key = JSON.stringify([node, port])
+    if (seen.has(key)) return false
+    const next = new Set([...seen, key])
+    const projected = (options.projectedInputs ?? []).filter((input) => input.to.node === node && input.to.port === port)
+    const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
+    const arrivals = [
+      ...projected.map((input) => cardinalityOf(input.type) === 'list'),
+      ...traces.flatMap((trace): boolean[] => projected.length > 0 && (trace.kind === 'undriven' ||
+        trace.kind === 'tapValue' && trace.node === node && trace.input === port) ? []
+        : [trace.kind === 'output' ? isListPort(trace.ref.node, 'output', trace.ref.port, next)
+          : trace.kind === 'tapValue' ? isListPort(trace.node, 'input', trace.input, next) : false]),
+    ]
+    return arrivals.length > 0 && arrivals.every(Boolean)
+  }
   const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
   let activeCountFiles: Set<string> | undefined
   const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
@@ -1231,7 +1250,7 @@ export function solveGraphTypes(
           if (fact === 'list_count') {
             const path = context.paths.get(name)
             const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) ||
-              cardinalityOf(portTypeOf(node, 'input', path) ?? { kind: 'wildcard' }) !== 'list'
+              !isListPort(node, 'input', path)
               ? undefined : countOf(node, 'input', path)
             if (count?.kind === 'known') facts.set(`list_count(${name})`, BigInt(count.count))
             else unresolved = true
@@ -1420,10 +1439,10 @@ export function solveGraphTypes(
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     portTypeOf,
     itemCountOf: exactCountOf,
-    listCountOf: (node, side, port) => cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' }) === 'list' ? exactCountOf(node, side, port) : undefined,
-    listCountFactOf: (node, side, port) => cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' }) === 'list' ? countOf(node, side, port) : undefined,
+    listCountOf: (node, side, port) => isListPort(node, side, port) ? exactCountOf(node, side, port) : undefined,
+    listCountFactOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
     listCountFilesOf: (node, side, port) => {
-      if (cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' }) !== 'list') return []
+      if (!isListPort(node, side, port)) return []
       countOf(node, side, port)
       return [...countFiles.get(JSON.stringify([node, side, port])) ?? []]
     },
