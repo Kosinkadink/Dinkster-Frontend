@@ -98,4 +98,57 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   await expect(next).toBeEnabled()
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(controls.locator('.video-preview-frame')).toHaveCount(0)
+
+  const vfr = await page.request.post('/api/assets/media?scope=local&kind=media%2Fvideo&mount=output&name=vfr-frame-stepping.webm', {
+    headers: { 'Content-Type': 'video/webm' },
+    data: readFileSync(new URL('../fixtures/media-overlay/vfr-frame-stepping.webm', import.meta.url)),
+  })
+  expect(vfr.ok(), await vfr.text()).toBe(true)
+  const diagnostics = await page.evaluate(async (asset) => {
+    const app = window.__dinksterTest!.app
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'trimmed-video-frame-stepping', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Trimmed video', nodes: {
+        source: { id: 'source', type: 'dinkster.video.load_video', values: { file: asset } },
+        video: { id: 'video', type: 'dinkster.video.video_trim', values: { trim: { trim: { start_time: 0.15, duration: 0.5 } } } },
+      }, links: { l0: { id: 'l0', from: { node: 'source', port: 'VIDEO' }, to: { node: 'video', port: 'video' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: { video: {
+        position: { x: 80, y: 80 }, size: { width: 640, height: 440 },
+        video: { autoplay: false, muted: true, loop: false },
+      } } } } },
+      ext: { 'dinkster.exposedPreviews': [{ graphId: 'g0', nodeId: 'video' }] },
+    }, 'Trimmed video frame stepping')
+    if (diagnostics.length) return diagnostics
+    await app.queueSelection(app.activeTab()!, ['video'])
+    return diagnostics
+  }, (await vfr.json()).asset)
+  expect(diagnostics).toEqual([])
+  await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
+  await expect(video).toHaveJSProperty('duration', 0.5)
+  // Source PTS are 0, .11, .27, .61, .94; trimming .15 leaves blue at .12 and yellow at .46.
+  for (const [time, color] of [[0.4, [18, 39, 244]], [0.46, [224, 193, 13]]] as const) {
+    const picture = await video.evaluate(async (element, time) => {
+      const native = element as HTMLVideoElement
+      await new Promise<void>((resolve) => { native.onseeked = () => resolve(); native.currentTime = time })
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const canvas = document.createElement('canvas')
+      canvas.width = native.videoWidth; canvas.height = native.videoHeight
+      const context = canvas.getContext('2d')!
+      context.drawImage(native, 0, 0)
+      return { time: native.currentTime, pixel: [...context.getImageData(100, 15, 1, 1).data].slice(0, 3) }
+    }, time)
+    expect(picture.time).toBeCloseTo(time, 5)
+    expect(Math.max(...picture.pixel.map((value, index) => Math.abs(value - color[index]!)))).toBeLessThanOrEqual(10)
+  }
+  await previous.click()
+  await expect(readout).toContainText('Frame 0 ')
+  await expect(slider).toHaveAttribute('aria-valuenow', '0.12')
+  await next.click()
+  await expect(readout).toContainText('Frame 1 ')
+  await expect(slider).toHaveAttribute('aria-valuenow', '0.46')
+  await expect(video).toHaveJSProperty('currentTime', 0.46)
+  await controls.screenshot({ path: info.outputPath('trimmed-video-selected-frame.png') })
 })
