@@ -6,6 +6,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
@@ -160,10 +161,10 @@ function EngineSettingRows(props: {
               <ProductTextInput aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} onInput={(event) => setLoggersDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
               <ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setLoggersDraft((rows) => rows.filter((item) => item.id !== row().id))} />
             </div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.logging.addOverride')} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])} />
+            <ProductTextButton icon={Plus} label={message('runtimeSettings.logging.addOverride')} onClick={() => setLoggersDraft((rows) => [...rows, { id: ++loggingRowId, name: '', level: 'info' }])} />
           </>}>
             <Index each={argumentsDraft()}>{(row, index) => <div class="dinkster-actions"><ProductTextInput aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => setArgumentsDraft((rows) => rows.map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} /><ProductTextButton label={message('runtimeSettings.action.remove')} onClick={() => setArgumentsDraft((rows) => rows.filter((item) => item.id !== row().id))} /></div>}</Index>
-            <ProductTextButton label={message('runtimeSettings.worker.addArgument')} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])} />
+            <ProductTextButton icon={Plus} label={message('runtimeSettings.worker.addArgument')} onClick={() => setArgumentsDraft((rows) => [...rows, { id: ++comfyArgRowId, value: '' }])} />
           </Show>
           <div class="dinkster-actions"><ProductTextButton label={message('runtimeSettings.page.done')} onClick={() => { void finishList() }} />
           <ProductTextButton label={message('runtimeSettings.page.cancel')} onClick={() => { setEditing(false); setError(undefined) }} />
@@ -440,7 +441,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
 
   return (
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-      <Show when={props.alwaysOpen !== true}><ProductButton icon={ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
+      <Show when={props.alwaysOpen !== true}><ProductButton icon={open() ? ChevronDown : ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
         <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
         <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}

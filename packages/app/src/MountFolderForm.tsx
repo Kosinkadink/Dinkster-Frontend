@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
+import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
 import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -157,8 +158,8 @@ export function MountFolderForm(props: {
         <div class="dinkster-actions"><ProductSwitch label={message('storagePanel.allowSaving')} checked={mode() === 'readwrite'} disabled={busy()}
           onChange={(checked) => setMode(checked ? 'readwrite' : 'read')} /><span>{message('storagePanel.allowSaving')}</span></div>
         <div class="dinkster-dialog-actions">
-          <Show when={props.onCancel}><SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
-          <SharedButton type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
+          <Show when={props.onCancel}><SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
+          <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
         </div>
       </form>
     </Show>

@@ -292,8 +292,8 @@ export function ModelSettings(props: {
       <div class="dinkster-actions"><ProductSwitch checked={writable()} label={message('storagePanel.downloadInto')} disabled={disabled()} onChange={setWritable} /><span>{message('storagePanel.downloadInto')}</span></div>
       <Show when={!current().changesAllowed}><ProductNotice tone="info">{message('projectFolders.disabled')}</ProductNotice></Show>
       <div class="dinkster-dialog-actions">
-        <SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton>
-        <SharedButton type="submit" intent="add" fill="solid" pending={busy()} disabled={disabled() || !path().trim()}>{message('storagePanel.addFolder')}</SharedButton>
+        <SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton>
+        <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={busy()} disabled={disabled() || !path().trim()}>{message('storagePanel.addFolder')}</SharedButton>
       </div>
       <p class="dinkster-description">{message('storagePanel.restartHint')}</p>
     </form>}</Show>

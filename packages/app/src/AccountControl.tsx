@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { AccountStatus, DinksterConnection } from '@dinkster/client'
-import { CircleAlert, LogIn, X } from 'lucide-solid'
+import { CircleAlert, ExternalLink, LogIn, X } from 'lucide-solid'
 import { ProductAccountMenu, ProductButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 
@@ -197,7 +197,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         <footer class="dinkster-dialog-actions">
           <Show when={state() === 'waiting' && props.session.authorizationUrl() !== undefined}>
             <div class="dinkster-dialog-secondary-action">
-              <ProductTextButton label={message('shell.account.openPageAgain')} onClick={() => props.session.openSignInPage()} />
+              <ProductTextButton icon={ExternalLink} label={message('shell.account.openPageAgain')} onClick={() => props.session.openSignInPage()} />
             </div>
           </Show>
           <div class="dinkster-dialog-primary-actions">

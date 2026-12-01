@@ -6,6 +6,7 @@ import { failureMessage } from './request-failure.js'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Film from 'lucide-solid/icons/film'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
@@ -222,7 +223,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
         <ProductNotice tone="status">Preview color transform: {frame().color ?? thumbs().color ?? preview().color}</ProductNotice>
       </Show>
       <Show when={!features().has('crop') && frame().url}>{(url) => <img class="video-edit-source-frame" src={url()} alt="Selected source frame" onError={() => setDecodeError('The source frame could not be displayed.')} />}</Show>
-      <ProductButton icon={playPreview() ? X : undefined} labels={['Close bounded preview', 'Load bounded source preview']} type="button" size="compact" disabled={!previewAvailable()} onClick={() => setPlayPreview((value) => !value)}>
+      <ProductButton icon={playPreview() ? X : Film} labels={['Close bounded preview', 'Load bounded source preview']} type="button" size="compact" disabled={!previewAvailable()} onClick={() => setPlayPreview((value) => !value)}>
         {playPreview() ? 'Close bounded preview' : 'Load bounded source preview'}
       </ProductButton>
       <Show when={preview().error}><ProductNotice tone="status">{preview().error}</ProductNotice></Show>
