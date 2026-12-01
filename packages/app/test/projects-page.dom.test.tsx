@@ -111,6 +111,7 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
   const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
+    unsavedWorkflows: async () => new Map(),
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
     deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
