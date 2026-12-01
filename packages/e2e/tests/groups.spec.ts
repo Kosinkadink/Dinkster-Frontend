@@ -281,6 +281,7 @@ test('group rename covers the title across zoom levels; Enter commits and Escape
 })
 
 test('Group belongs to one drawn surface and covers selected frame descendants', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'group-surfaces', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -432,10 +433,58 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
     .filter(node => node.source?.nodeId === id).map(node => node.source!.instancePath[0]), replacementId)
   expect(appearances.sort()).toEqual(['first', 'second'])
   await page.screenshot({ path: test.info().outputPath('inner-surface-extraction.png'), animations: 'disabled' })
+  const selectedReplacement = await page.evaluate((id) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.source?.nodeId === id)!
+    return { id: node.id, width: node.layout.width, height: node.layout.height }
+  }, replacementId)
+  const replacementHeader = await headerPoint(page, selectedReplacement.id)
+  await page.mouse.click(replacementHeader.x, replacementHeader.y, { button: 'right' })
+  await expect(page.locator('[data-item-id="core.subgraph.flatten"]')).toHaveAttribute('aria-disabled', 'false')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+Shift+F')
+  await expect.poll(async () => (await activeDoc(page)).graphs.leaf!.nodes[replacementId]).toBeUndefined()
+  const flattened = await activeDoc(page)
+  expect(flattened.graphs.root).toEqual(innerExtracted.graphs.root)
+  expect(flattened.graphs.body).toEqual(innerExtracted.graphs.body)
+  const splicedIds = Object.keys(flattened.graphs.leaf!.nodes)
+  expect(splicedIds).toHaveLength(2)
+  const splicedPositions = splicedIds.map(id => flattened.view.graphs.leaf!.nodes[id]!.position!).sort((a, b) => a.x - b.x)
+  expect(splicedPositions[1]!.x - splicedPositions[0]!.x).toBe(300)
+  expect(splicedPositions[1]!.y - splicedPositions[0]!.y).toBe(100)
+  expect({ x: (splicedPositions[0]!.x + splicedPositions[1]!.x + firstB.width) / 2,
+    y: (splicedPositions[0]!.y + splicedPositions[1]!.y + firstB.height) / 2 }).toEqual({
+    x: placement.x + selectedReplacement.width / 2, y: placement.y + selectedReplacement.height / 2,
+  })
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '2')
+  expect(await page.evaluate((ids) => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter(node => node.source !== undefined && ids.includes(node.source.nodeId)).length, splicedIds)).toBe(4)
+  await page.screenshot({ path: test.info().outputPath('inner-surface-flattened.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  const flattenUndone = await activeDoc(page)
+  const { actorCursors: _flattenCursors, ...restoredLeaf } = flattenUndone.graphs.leaf!
+  const { actorCursors: _extractCursors, ...extractedLeaf } = innerExtracted.graphs.leaf!
+  expect(restoredLeaf).toEqual(extractedLeaf)
   await page.keyboard.press('Control+z')
   const innerUndone = await activeDoc(page)
   for (const [id, graph] of Object.entries(before.graphs)) {
     const { actorCursors: _cursors, ...restored } = innerUndone.graphs[id]!
+    expect(restored).toEqual(graph)
+  }
+  await select(['first'])
+  await page.locator('[data-item-id="core.subgraph.flatten"]').click()
+  await expect.poll(async () => (await activeDoc(page)).graphs.root!.nodes.first).toBeUndefined()
+  const outerFlattened = await activeDoc(page)
+  expect(outerFlattened.graphs.body).toEqual(innerUndone.graphs.body)
+  expect(outerFlattened.graphs.leaf).toEqual(innerUndone.graphs.leaf)
+  expect(outerFlattened.graphs.root!.nodes.second).toEqual(before.graphs.root!.nodes.second)
+  const outerSpliced = Object.entries(outerFlattened.graphs.root!.nodes).find(([id]) => id !== 'second' && id !== 'beside')!
+  expect(outerSpliced[1].type).toBe('#leaf')
+  expect(outerFlattened.view.graphs.root!.nodes[outerSpliced[0]]!.frame!.open).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('outer-frame-flattened.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  const outerUndone = await activeDoc(page)
+  for (const [id, graph] of Object.entries(before.graphs)) {
+    const { actorCursors: _cursors, ...restored } = outerUndone.graphs[id]!
     expect(restored).toEqual(graph)
   }
 })

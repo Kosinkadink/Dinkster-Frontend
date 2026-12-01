@@ -801,10 +801,10 @@ export async function flattenSubgraphThroughBridge(args: {
   return true
 }
 
-const geometryOfLifecycleScene = (source: Scene): readonly ResolvedGeometryItem[] => [
-  ...source.nodes.map((node): ResolvedGeometryItem => ({ id: node.id, kind: 'node', x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
-  ...source.reroutes.map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'reroute', x: item.x, y: item.y, width: 0, height: 0 })),
-  ...source.groups.map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'group', x: item.x, y: item.y, width: item.width, height: item.height })),
+const geometryOfLifecycleScene = (source: Scene, frameId?: string): readonly ResolvedGeometryItem[] => [
+  ...source.nodes.filter((node) => node.source?.frameId === frameId).map((node): ResolvedGeometryItem => ({ id: node.id, kind: 'node', x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
+  ...source.reroutes.filter((item) => item.source?.frameId === frameId).map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'reroute', x: item.x, y: item.y, width: 0, height: 0 })),
+  ...source.groups.filter((item) => item.source?.frameId === frameId).map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'group', x: item.x, y: item.y, width: item.width, height: item.height })),
 ]
 
 /**
@@ -3318,7 +3318,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         nodeIds: surface?.nodes.map((node) => node.source?.nodeId ?? node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
         rerouteIds: surface?.reroutes.map((point) => point.source?.id ?? point.id) ?? [...controller.getRerouteSelection()],
         groupIds: surface?.groups.map((group) => group.source?.id ?? group.id) ?? [...controller.getGroupSelection()],
-        geometry: geometryOfLifecycleScene(localScene),
+        geometry: geometryOfLifecycleScene(localScene, frameId),
         ...(groupMembership !== undefined ? { groupMembership } : {}),
       }
     }
@@ -3330,13 +3330,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     const canFlattenSubgraph = (): boolean => {
       const tab = activeTab()
-      return tab !== undefined && isFlattenSelection(tab.store.doc, currentGraphId(tab), [...controller.getSelection()], lifecycleOtherSelectionCount(controller))
+      const selection = lifecycleSelection()
+      return tab !== undefined && controller.getSelection().size === 1 &&
+        isFlattenSelection(tab.store.doc, selection.graphId, selection.nodeIds, lifecycleOtherSelectionCount(controller))
     }
     /** Why the one selected subgraph node cannot be flattened, when canFlattenSubgraph holds. */
     const flattenRefusalOfSelection = (tab: Tab) => {
-      const graphId = currentGraphId(tab)
-      const nodeId = [...controller.getSelection()][0]!
-      return flattenShellRefusalDiagnostic(tab.store.doc.graphs[graphId]!.nodes[nodeId]!, graphId, viewInstancePath(tab) ?? [], nodeId)
+      const { graphId, nodeIds, instancePath } = lifecycleSelection()
+      const nodeId = nodeIds[0]!
+      return flattenShellRefusalDiagnostic(tab.store.doc.graphs[graphId]!.nodes[nodeId]!, graphId, instancePath, nodeId)
     }
     const captureLifecycleTarget = (tab: Tab, graphId: string) => {
       const store = tab.store
@@ -3423,27 +3425,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const flattenSelectedSubgraph = async (): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
-      const graphId = tab ? currentGraphId(tab) : ''
-      const nodeId = [...controller.getSelection()][0]
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
+      const nodeId = selection.nodeIds[0]
       if (!tab || isReadOnlyTab(tab) || !reg || !nodeId || !canFlattenSubgraph()) return false
-      const occurrenceNode = scene.nodes.find((node) => node.id === nodeId)
-      const target = captureLifecycleTarget(tab, graphId)
+      const occurrence = selection.geometry.find((item) => item.kind === 'node' && item.id === nodeId)
+      const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         return await flattenSubgraphThroughBridge({
           document: tab.store.doc,
           graphId,
-          instancePath: viewInstancePath(tab) ?? [],
+          instancePath: selection.instancePath,
           nodeId,
-          occurrence: occurrenceNode === undefined
-            ? undefined
-            : { id: nodeId, kind: 'node', x: occurrenceNode.x, y: occurrenceNode.y, width: occurrenceNode.layout.width, height: occurrenceNode.layout.height },
+          occurrence,
           resolveSchema: reg.resolve,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
           measure,
           widgetMeasure,
           report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
           dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
-          selectNodes: target.selectNodes,
+          selectNodes: (ids) => target.selectNodes(selection.frameId === undefined ? ids
+            : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
+              ids.includes(node.source.nodeId)).map((node) => node.id)),
         })
       } finally {
         target.dispose()
