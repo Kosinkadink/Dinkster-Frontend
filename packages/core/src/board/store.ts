@@ -34,6 +34,8 @@ export type BoardCommandInvocation =
       readonly job: string
       readonly card: string
       readonly items: readonly BoardItemInput[]
+      readonly values?: JsonObject
+      readonly names?: Readonly<Record<string, string>>
     } }
   | { readonly command: 'board.item.move'; readonly params: { readonly moves: readonly { readonly id: string; readonly x: number; readonly y: number }[] } }
   | { readonly command: 'board.item.resize'; readonly params: { readonly id: string; readonly rect: BoardRect } }
@@ -107,7 +109,7 @@ export function planBoardCommand(
   const missing = (id: string): Refusal => refuse('item.missing', `no item '${id}' on this board`)
   switch (invocation.command) {
     case 'board.run.add': {
-      const { job, card, items } = invocation.params
+      const { job, card, items, values, names } = invocation.params
       if (Object.hasOwn(board.runs ?? {}, job)) return { ok: true, forward: [], created: [] }
       const source = board.items[card]
       if (source?.kind !== 'workflow' && source?.kind !== 'blueprint') return missing(card)
@@ -118,7 +120,9 @@ export function planBoardCommand(
       if (!addition.ok) return addition
       const forward: PatchOp[] = [...addition.forward]
       if (board.runs === undefined) forward.push({ op: 'add', path: ['runs'], value: {} })
-      forward.push({ op: 'add', path: ['runs', job], value: { card, items: [...addition.created] } })
+      forward.push({ op: 'add', path: ['runs', job], value: owned({ card, items: [...addition.created],
+        ...(values === undefined ? {} : { values }), ...(names === undefined ? {} : { names }),
+      }) })
       return { ok: true, forward, created: addition.created }
     }
     case 'board.item.add': {

@@ -191,7 +191,7 @@ try {
     await expect(selection.locator('details')).toHaveAttribute('open', '')
     await capture(page, 'details')
     await selection.getByText('Details', { exact: true }).click()
-    await panel.getByText('Pictures', { exact: true }).click()
+    await panel.getByRole('radio', { name: 'Grid', exact: true }).check()
     await expect(panel.getByTestId('collection-items')).toHaveAttribute(
       'data-mode',
       'grid',
@@ -207,7 +207,7 @@ try {
     await expect(rows).toHaveCount(84)
     await expect(panel.getByTestId('collection-total')).toHaveCount(0)
     await capture(page, 'scrolled')
-    await panel.getByText('Names', { exact: true }).click()
+    await panel.getByRole('radio', { name: 'List', exact: true }).check()
     const mount = panel.getByTestId('asset-source-select')
     await mount.click()
     await expect(page.locator('[data-option-id="mount:input"]')).toBeVisible()
@@ -226,9 +226,9 @@ try {
     await expect(portraits).toContainText('50 items')
     await expect(panel.getByTestId('collection-total')).toHaveCount(0)
     await capture(page, 'mount-depth')
-    await panel.getByText('Pictures', { exact: true }).click()
+    await panel.getByRole('radio', { name: 'Grid', exact: true }).check()
     await capture(page, 'mount-depth-pictures')
-    await panel.getByText('Names', { exact: true }).click()
+    await panel.getByRole('radio', { name: 'List', exact: true }).check()
     await portraits.click()
     await panel
       .locator('[data-entry="mount:renders:portraits/studies"]')
@@ -269,7 +269,7 @@ try {
     await expect(rows).toHaveCount(60)
     await page.setViewportSize({ width: 900, height: 700 })
     await capture(page, 'names-narrow')
-    await panel.getByText('Pictures', { exact: true }).click()
+    await panel.getByRole('radio', { name: 'Grid', exact: true }).check()
     await capture(page, 'pictures-narrow')
     await page.close()
 

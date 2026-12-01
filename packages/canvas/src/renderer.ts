@@ -1822,6 +1822,25 @@ export class CanvasRenderer {
     return layoutNodeBadges(node, this.badges[node.id] ?? [], this.badgeLayoutOptions(node))
   }
 
+  /** World title box shared by painting and the name editor. */
+  getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
+    const t = this.tokens
+    let x = node.x + TITLE_START
+    if (node.regionKind !== undefined && this.getDetailLevel() !== 'overview') {
+      const paint = canvasPaintTokens.region
+      const ctx = this.canvas.getContext('2d')!
+      ctx.save()
+      ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
+      x += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
+      ctx.restore()
+    }
+    const marks = badges.filter((entry) => entry.badge.placement === 'title')
+    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x)) : node.x + node.layout.width - t.padX
+    const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
+    return { x, y: node.y + (node.layout.headerHeight - height) / 2,
+      width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
+  }
+
   /** The words actually painted, so help can distinguish a full label from a cut or hidden one. */
   getBadgeText(entry: BadgePlacement): string {
     const { badge } = entry
@@ -4250,8 +4269,6 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       const badgeLayout = this.getNodeBadgeLayout(node)
-      const markLefts = badgeLayout.filter((entry) => entry.badge.placement === 'title').map((entry) => entry.x)
-      const badgeLeft = markLefts.length > 0 ? Math.min(...markLefts) : node.x + l.width - t.padX
       let titleX = node.x + TITLE_START
       if (node.regionKind !== undefined) {
         const paint = canvasPaintTokens.region
@@ -4270,10 +4287,11 @@ export class CanvasRenderer {
         ctx.fill()
         ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
         paintCenteredText(ctx, node.regionKind, titleX + paint.labelInset, glyphY, Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction))
-        titleX += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
         ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       }
-      const titleRoom = Math.max(0, badgeLeft - titleX - canvasPaintTokens.node.titleBadgeGap)
+      const titleRect = this.getNodeTitleRect(node, badgeLayout)
+      titleX = titleRect.x
+      const titleRoom = titleRect.width
       const titleWidth = measureWidth(ctx, title)
       if (t.titleOverflow === 'ellipsis') {
         paintCenteredText(ctx, fitText(ctx, title, titleRoom), titleX, node.y + l.headerHeight / 2, t.titleFontSize)

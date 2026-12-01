@@ -75,7 +75,7 @@ test.beforeEach(async ({ page, request }, testInfo) => {
 
 test('ASSET empty rows preserve the label before the placeholder and ellipsize long values', async ({ page }) => {
   const natural = await paintNode(page)
-  expect(natural.calls).toContain('ckpt_name')
+  expect(natural.calls).toContain('ckpt name')
   expect(natural.calls.some((call) => /^Cho[a-z ]*\.\.\.$/.test(call))).toBe(true)
   await test.info().attach('asset-placeholder-default-width', {
     body: await page.screenshot({ clip: natural.clip, animations: 'disabled' }),
@@ -83,14 +83,14 @@ test('ASSET empty rows preserve the label before the placeholder and ellipsize l
   })
 
   const wide = await paintNode(page, 320)
-  expect(wide.calls).toContain('ckpt_name')
+  expect(wide.calls).toContain('ckpt name')
   expect(wide.calls).toContain('Choose model')
 
   // The label keeps its room; fewer than three placeholder letters fit,
   // so the empty text disappears instead of drawing a lone ellipsis.
   const narrow = await paintNode(page, 160)
   expect(narrow.nodeWidth).toBe(160)
-  expect(narrow.calls).toContain('ckpt_name')
+  expect(narrow.calls).toContain('ckpt name')
   expect(narrow.calls.some((call) => call.startsWith('Cho') || call === '...')).toBe(false)
   await test.info().attach('asset-placeholder-narrow-width', {
     body: await page.screenshot({ clip: narrow.clip, animations: 'disabled' }),
@@ -120,9 +120,23 @@ test('ASSET empty rows preserve the label before the placeholder and ellipsize l
   const populated = await paintNode(page, 140)
   expect(populated.nodeWidth).toBe(140)
   expect(populated.calls).not.toContain(longName)
-  expect(populated.calls.some((call) => call.startsWith('this-') && call.endsWith('...'))).toBe(true)
+  // The full extension and a readable stem cannot fit at this width.
+  expect(populated.calls).toContain('')
   await test.info().attach('asset-long-value-narrow-width', {
     body: await page.screenshot({ clip: populated.clip, animations: 'disabled' }),
+    contentType: 'image/png',
+  })
+
+  const populatedWide = await paintNode(page, 320)
+  expect(populatedWide.nodeWidth).toBe(320)
+  expect(populatedWide.calls).not.toContain(longName)
+  const fileName = populatedWide.calls.find((call) => call.endsWith('.safetensors'))
+  expect(fileName).toMatch(/^this-.*\.\.\..+\.safetensors$/)
+  const [beginning, ending] = fileName!.split('...')
+  expect(longName.startsWith(beginning!)).toBe(true)
+  expect(longName.endsWith(ending!)).toBe(true)
+  await test.info().attach('asset-long-value-wide-width', {
+    body: await page.screenshot({ clip: populatedWide.clip, animations: 'disabled' }),
     contentType: 'image/png',
   })
 })

@@ -1,11 +1,12 @@
-import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
+import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, jsonSameValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef, type Json } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
 import X from 'lucide-solid/icons/x'
 import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
-import type { BoardEntry } from './board-workspace.js'
+import { boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { ExecutedImageViewer } from './ExecutedImageViewer.js'
 import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { boardMinimapGraph, setupMinimapSurface } from './minimap.js'
 import { useSignal } from './solid-adapter.js'
@@ -91,6 +92,28 @@ function BoardResultActions(props: {
   const executions = useSignal(props.app.store.executions)
   const board = useSignal(props.entry.session.document)
   const backend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
+  const take = createMemo(() => Object.values(board().runs ?? {}).find((run) => run.items.includes(props.item().id)))
+  const [currentValues, setCurrentValues] = createSignal<Readonly<Record<string, Json>>>()
+  createEffect(() => {
+    const run = take()
+    const card = run && board().items[run.card]
+    tick()
+    const resolve = backend()?.registry.get()?.resolve
+    setCurrentValues(undefined)
+    if (!run?.values || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint') || !resolve) return
+    let wanted = true
+    onCleanup(() => { wanted = false })
+    void props.app.boards.loadCard(props.entry.id, card.id, resolve, () => wanted).then((document) => {
+      if (wanted) setCurrentValues(boardTakeValues(document, resolve).values)
+    }).catch(() => { /* A missing source cannot accept restored values. */ })
+  })
+  const differences = createMemo(() => {
+    const now = currentValues()
+    const run = take()
+    return now && run?.values ? Object.entries(run.values).flatMap(([key, value]) =>
+      jsonSameValue(value, now[key]) ? [] : [{ name: run.names?.[key] ?? key,
+        value: typeof value === 'string' ? value : JSON.stringify(value) }]) : []
+  })
   const [loaded, setLoaded] = createSignal<{
     continuation: Continuation; sources: Awaited<ReturnType<typeof boardContinuationSources>>
     current: () => boolean
@@ -163,6 +186,13 @@ function BoardResultActions(props: {
     } finally { placing = false }
   }
   return <ProductBoardResultBar onRemove={props.remove} actionsRef={props.actionsRef}
+    differences={differences()}
+    onUseValues={differences().length ? () => {
+      const run = take()
+      if (!run?.values) return
+      const outcome = props.entry.session.dispatch({ command: 'board.card.inputs', params: { id: run.card, values: run.values } })
+      if (!outcome.ok) props.onError(outcome.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+    } : undefined}
     onOpenWorkflow={openRef() ? () => void props.app.openExecutionView(openRef()!) : undefined}
     continuation={loaded() ? {
       kind: props.item().kind,
@@ -175,6 +205,7 @@ function BoardResultActions(props: {
 
 function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string | undefined; clearSaveError: () => void }) {
   const [menu, setMenu] = createSignal<CanvasCornerMenu>()
+  const [compare, setCompare] = createSignal<readonly BoardMediaItem[]>()
   const [error, setError] = createSignal<string>()
   const [wheelNavigationMode, setWheelNavigationMode] = createSignal(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))
   onCleanup(props.app.settings.changed.subscribe(() => setWheelNavigationMode(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))))
@@ -380,6 +411,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
+    onCompare={setCompare}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}
       item={item} select={select} remove={remove} actionsRef={actionsRef} choose={chooseCard} onError={setError} />}
     onAddCard={boardBackend() ? {
@@ -457,6 +489,19 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       menu={menu()} onMenu={setMenu}
     />}
   /></div>
+    <Show when={compare()}>{(items) => <ExecutedImageViewer
+      images={items().map((item) => ({ key: item.id, runtimeId: item.asset.origin?.['node'] ?? item.id,
+        outputId: 'picture', descriptorIndex: 0, kind: 'asset' as const,
+        url: `${props.entry.baseUrl}/api/assets/${encodeURIComponent(item.asset.digest)}`,
+        mediaType: item.asset.mediaType, name: item.asset.name, digest: item.asset.digest,
+      }))}
+      initialIndex={0} initialMode="side-by-side"
+      provenance={{ backendId: boardBackend()?.id ?? '', backendLabel: boardBackend()?.label ?? 'Board',
+        backendAvailable: !!boardBackend(), showBackend: false, workflowName: props.entry.title,
+        nodeTitle: () => 'Board',
+      }}
+      backendUrl={props.entry.baseUrl} onRequestClose={() => setCompare(undefined)}
+    />}</Show>
     <Show when={mediaPicker()} keyed>{(request) => {
       const authority = request.backend.scopedClient.remoteChoiceAuthority()
       const current = () => live && mediaPicker() === request && props.entry === request.entry &&

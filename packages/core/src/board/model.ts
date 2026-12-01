@@ -93,6 +93,14 @@ export type BoardItem = (BoardMediaItem | BoardNoteItem | BoardSectionItem | Boa
   readonly sectionId?: string
 }
 
+export type BoardTake = {
+  readonly card: string
+  readonly items: readonly string[]
+  /** Resolved exposed values at submission, shared by every result of this run. */
+  readonly values?: JsonObject
+  readonly names?: Readonly<Record<string, string>>
+}
+
 export interface BoardDocument {
   readonly format: typeof BOARD_FORMAT
   readonly formatVersion: typeof BOARD_FORMAT_VERSION
@@ -100,7 +108,7 @@ export interface BoardDocument {
   readonly items: Readonly<Record<string, BoardItem>>
   readonly order: readonly string[]
   /** Delivered runs outlive removed cards/results, so replay never restores dismissed media. */
-  readonly runs?: Readonly<Record<string, { readonly card: string; readonly items: readonly string[] }>>
+  readonly runs?: Readonly<Record<string, BoardTake>>
 }
 
 export const emptyBoard = (): BoardDocument =>
@@ -313,7 +321,10 @@ export function loadBoard(input: unknown): BoardLoadResult {
     if (!isObject(runs)) return { diagnostics: [fail('runs.invalid', 'runs must be an object')] }
     for (const [job, run] of Object.entries(runs)) {
       if (!text(job, 2048) || job.length === 0 || !isObject(run) ||
-        Object.keys(run).length !== 2 || typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
+        Object.keys(run).some((key) => !['card', 'items', 'values', 'names'].includes(key)) ||
+        (run['values'] !== undefined && !isObject(run['values'])) ||
+        (run['names'] !== undefined && (!isObject(run['names']) || !Object.values(run['names']).every((name) => typeof name === 'string'))) ||
+        typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
         !Array.isArray(run['items']) || run['items'].length > BOARD_MAX_ITEMS ||
         new Set(run['items']).size !== run['items'].length ||
         !run['items'].every((id) => typeof id === 'string' && ITEM_ID.test(id))) {
