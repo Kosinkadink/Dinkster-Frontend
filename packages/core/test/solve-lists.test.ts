@@ -16,8 +16,9 @@ import { asNodeId, asPortId } from '../src/ids.js'
 import type { GraphDef } from '../src/format/document.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
 import { type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
-import { solveGraphTypes } from '../src/schema/solve.js'
+import { solveGraphTypes, typeProblemWords } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
 import { registerCatalog } from '../src/i18n/index.js'
 import english from '../../app/src/locales/en.json'
@@ -95,6 +96,43 @@ const defOf = (parts: {
 const n = asNodeId
 
 describe('declared record connections', () => {
+  it.each([
+    [undefined, ['a record', 'record', 'records', 'one record']],
+    ['Generation settings', ['a Generation settings record', 'Generation settings record', 'Generation settings records', 'one Generation settings record']],
+  ] as const)('uses record display words in every form and in solver problems (%s)', (displayName, expected) => {
+    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: {
+      kind: 'record', types: ['pack.bundle'], fields: [], ...(displayName === undefined ? {} : { displayName }),
+    } }] } as never).schema!
+    const record = elabOutputsOf(elaborateInterface(source, { values: {} }, EMPTY_CONNECTIVITY))[0]!.spec.type
+    const forms = ['value', 'name', 'plural', 'one'] as const
+    expect(forms.map((form) => typeProblemWords(record, form))).toEqual(expected)
+    const names = typeDisplayNamesForCatalog(new Map([['pack.bundle', 'pack']]), new Set(['pack']), [source])
+    expect(forms.map((form) => typeProblemWords(concrete('pack.bundle'), form, names))).toEqual(expected)
+    expect(typeProblemWords(list(record))).toBe(`a list of ${expected[2]}`)
+    const sink = schemaOf('Int', [input('in', concrete('INT'))])
+    const graph = defOf({ nodes: { source: { type: 'Source' }, sink: { type: 'Int' } }, links: {
+      wrong: { from: ['source', 'out'], to: ['sink', 'in'] },
+    } })
+    const result = solveGraphTypes(graph, (type) => type === 'Source' ? source : sink)
+    expect(result.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+    expect(result.diagnostics.map((problem) => problem.message)).toEqual([`Int: Expected a whole number; got ${expected[0]}.`])
+    const target: TypeExpr = { kind: 'record', name: 'private.target', fields: [], displayName: 'Wanted' }
+    const outer = (name: string, value: TypeExpr): TypeExpr => ({ kind: 'record', name, fields: [
+      { id: `${name}.field`, name: 'value', type: value, optional: false },
+    ] })
+    for (const [from, to, message] of [
+      [list(record), list(list(target)), `Expected a list of Wanted records; got ${expected[0]}.`],
+      [outer('private.source', record), outer('private.sink', list(target)), `Record field 'value': Expected a list of Wanted records; got ${expected[0]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'Record field \'value\': Expected a list of Wanted records; got a group of 1 values.'],
+    ] as const) {
+      const producer = schemaOf('Source', [output('out', from)])
+      const consumer = schemaOf('Sink', [input('in', to)])
+      const solved = solveGraphTypes(graph, (type) => type === 'Source' ? producer : consumer)
+      expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+      expect(solved.diagnostics.map((problem) => problem.message)).toEqual([`Sink: ${message}`])
+    }
+  })
+
   it.each([false, true])('binds a generated Change to its complete producer record through independent subgraph instances (catalog=%s)', (withAcceptance) => {
     const atom = (name: string) => ({ kind: 'concrete', types: [name] })
     const field = (id: string, name: string, type: unknown) => ({ id, name, type, optional: false })

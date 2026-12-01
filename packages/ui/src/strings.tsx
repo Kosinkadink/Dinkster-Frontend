@@ -85,8 +85,7 @@ export const defaultProductStrings = {
   modelCopyName: 'Copy name',
   modelHide: 'Hide in this project',
   modelVersions: '{count} versions',
-  modelHere: '{count} here',
-  modelToDownload: '{count} to download',
+  modelInstalled: '{installed} of {total} installed',
 }
 
 export type ProductStrings = Readonly<

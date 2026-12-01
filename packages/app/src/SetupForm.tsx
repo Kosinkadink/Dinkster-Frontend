@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
+import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
 import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
@@ -116,9 +117,10 @@ export function SetupForm(props: {
     const counts = new Map<string, number>()
     for (const card of plan?.detectedCards ?? []) {
       if (!assigned?.includes(card.id) || (graphicsVendor() && (card.vendor ?? 'nvidia') !== graphicsVendor())) continue
+      if (!card.name) continue
       counts.set(card.name, (counts.get(card.name) ?? 0) + 1)
     }
-    return [...counts].map(([name, count]) => count > 1 ? `${count} x ${name}` : name)
+    return [...counts].map(([name, count]) => count > 1 ? `${count} x ${graphicsCardName(name)}` : graphicsCardName(name))
   }
   const repairable = () => setup.plan()?.unusableCards?.some((card) =>
     card.reason === 'driver-too-old' || card.reason === 'detection-tool-missing' || card.reason === 'detection-tool-failed') ?? false
@@ -137,7 +139,7 @@ export function SetupForm(props: {
     }
     return [...groups.values()].map(({ card, count }) => {
       const vendor = card.vendor ? { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel' }[card.vendor] : ''
-      const name = card.name || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
+      const name = graphicsCardName(card.name ?? '') || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
       const params = {
         name: count > 1 ? `${count} x ${name}` : name,
         vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
@@ -145,7 +147,12 @@ export function SetupForm(props: {
       }
       if (card.vendor === 'intel' && card.reason === 'driver-too-old' && card.driverSource !== 'kernel') {
         if (!card.minimumDriver) return message(description ? 'setup.graphics.unused.driverRequirementUnknown' : 'setup.graphics.driverRequirementUnknown', params)
-        if (!description) return message('setup.graphics.driverRequirement', params)
+        if (!description && setup.plan()?.system === 'linux') return message('setup.graphics.driverRequirement', params)
+      }
+      if (card.reason === 'driver-too-old' && (card.driverSource === 'kernel' || !card.minimumDriver)) {
+        const kind = card.driverSource === 'kernel' ? 'kernel' : 'driver'
+        const suffix = !card.minimumDriver ? '-unknown' : !description && card.driver ? '-known' : ''
+        return message(`setup.graphics.${description ? 'unused' : 'warning'}.${kind}${suffix}`, params)
       }
       if (card.reason === 'driver-too-old' && (card.driverSource === 'kernel' || !card.minimumDriver)) {
         const kind = card.driverSource === 'kernel' ? 'kernel' : 'driver'

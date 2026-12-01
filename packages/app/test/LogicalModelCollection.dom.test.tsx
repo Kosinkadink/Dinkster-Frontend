@@ -166,7 +166,7 @@ describe('logical model CollectionPanel adapter', () => {
     expect(installed.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('keeps variant facts and explains run-time download approval without a picker download action', () => {
+  it('shows model locations and other names without diagnostics, including a version not downloaded', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const detailVariant = withoutLocalRef(variant({
@@ -183,42 +183,31 @@ describe('logical model CollectionPanel adapter', () => {
 
     const text = root.textContent!
     expect(text).toContain('renamed.safetensors')
-    expect(text).toContain(`${A.slice(0, 12)}...${A.slice(-8)}`)
-    expect(root.querySelector('.logical-model-digest code')?.getAttribute('data-tooltip-label')).toBe(A)
-    expect(root.querySelector('.logical-model-digest code[title]')).toBeNull()
-    expect(root.querySelector('.logical-model-digest [aria-label="Copy checksum"]')).not.toBeNull()
-    expect(text).toContain('fp16')
-    expect(text).toContain('safetensors')
+    expect(text).not.toContain(A)
+    expect(root.querySelector('[aria-label="Copy checksum"]')).toBeNull()
+    expect(text).not.toContain('fp16')
     expect(text).toContain('Fixture')
-    expect(text).toContain('incompatible')
-    expect(text).toContain('Name conflict')
-    expect(text).toContain('Not on disk. A download is offered when the workflow runs.')
+    expect(text).not.toContain('incompatible')
+    expect(text).not.toContain('Name conflict')
+    expect(text).toContain('Not downloaded')
     expect(text).not.toContain('Download unavailable')
     expect(root.querySelector('[data-testid="logical-model-download"]')).toBeNull()
 
     setSelectedVariant({ ...detailVariant, availability: 'unavailable' })
-    expect(root.textContent).toContain('Not on disk. A download is offered when the workflow runs.')
+    expect(root.textContent).toContain('Not downloaded')
     setSelectedVariant(variant())
-    expect(root.textContent).not.toContain('Not on disk.')
+    expect(root.textContent).not.toContain('Not downloaded')
+    expect(root.textContent).toContain('models/model.safetensors')
   })
 
-  it('updates an open variant disclosure while model and provider data stay raw', () => {
+  it('updates an open variant disclosure while model folder and other names stay raw', () => {
     registerCatalog('de-DE', {
       'assets.details.forVariant': '[Details fur {model} Variante {variant}]',
       'assets.details.title': '[Details DE]',
-      'assets.digest.copy': '[Kopieren]',
-      'assets.digest.copyLabel': '[Digest kopieren]',
-      'assets.fact.digest': '[Digest DE]',
-      'assets.logicalModel.aliases': '[Aliase]',
-      'assets.logicalModel.availability': '[Verfugbarkeit]',
-      'assets.logicalModel.notOnDisk': '[Nicht auf Datentrager. Download beim Ausfuhren.]',
-      'assets.logicalModel.format': '[Format DE]',
-      'assets.logicalModel.incompatible': '[inkompatibel]',
-      'assets.logicalModel.model': '[Modell]',
-      'assets.logicalModel.nameConflict': '[Namenskonflikt.]',
-      'assets.logicalModel.precision': '[Prazision]',
-      'assets.logicalModel.providers': '[Anbieter]',
-      'assets.logicalModel.variant': '[Variante]',
+      'library.models.file': '[Datei]',
+      'library.models.folder': '[Modellordner]',
+      'library.models.aliases': '[Andere Namen]',
+      'assets.logicalModel.notDownloaded': '[Nicht heruntergeladen]',
     })
     const root = document.createElement('div')
     document.body.append(root)
@@ -241,16 +230,10 @@ describe('logical model CollectionPanel adapter', () => {
     expect(details.open).toBe(true)
     expect(details.querySelector('summary')?.textContent).toBe('[Details DE]')
     expect(details.querySelector('summary')?.getAttribute('aria-label')).toBe('[Details fur RAW Model Variante RAW-variant]')
-    expect(details.querySelector('.logical-model-providers')?.getAttribute('aria-label')).toBe('[Anbieter]')
-    expect(details.textContent).toContain('[Modell]RAW Model')
-    expect(details.textContent).toContain('[Variante]RAW-variant')
-    expect(details.textContent).toContain('[Prazision]RAW-fp16')
-    expect(details.textContent).toContain('[Format DE]RAW-format')
-    expect(details.textContent).toContain('Fixture')
-    expect(details.textContent).toContain('RAW alias')
-    expect(details.textContent).toContain('[inkompatibel]: RAW runtime reason')
-    expect(details.textContent).toContain('[Namenskonflikt.]')
-    expect(details.textContent).toContain('[Nicht auf Datentrager. Download beim Ausfuhren.]')
+    expect(details.textContent).toContain('[Modellordner]Fixture')
+    expect(details.textContent).toContain('[Andere Namen]RAW alias')
+    expect(details.textContent).toContain('[Nicht heruntergeladen]')
+    expect(details.textContent).not.toContain('[Datei]')
     expect(details.querySelector('[data-testid="logical-model-download"]')).toBeNull()
   })
 })

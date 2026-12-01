@@ -1,4 +1,5 @@
 import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { useFieldFocus } from '@dinkster/ui'
 
 export interface ProductTab {
   readonly id: string
@@ -61,6 +62,7 @@ const assertUniqueIds = (tabs: readonly ProductTab[]): void => {
 }
 
 export function ProductTabs(props: ProductTabsProps) {
+  useFieldFocus()
   assertUniqueIds(props.tabs)
   const generatedId = createUniqueId()
   const baseId = () => props.id ?? `product-tabs-${generatedId}`

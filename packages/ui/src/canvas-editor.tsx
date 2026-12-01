@@ -14,6 +14,7 @@ import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from 
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
+import { useFieldFocus } from './field-focus.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -50,6 +51,7 @@ export function CanvasEditorPicture(props: {
   resizeLabel?: string
   children?: JSX.Element
 }) {
+  useFieldFocus()
   return (
     <div class="dinkster-canvas-editor-picture" ref={(element) => props.ref?.(element)}>
       {props.children}
@@ -139,7 +141,7 @@ export function CanvasFileCopy(props: { state: CanvasFileCopyState }) {
     onCleanup(() => observer.disconnect())
   })
   return <div class="dinkster-canvas-file-copy" data-phase={props.state.phase} role="status">
-    <div class="dinkster-canvas-file-copy-heading" ref={heading} title={description()}>
+    <div class="dinkster-canvas-file-copy-heading" ref={heading} data-tooltip-label={description()} data-tooltip-visible-label>
       <span class="dinkster-canvas-file-copy-label" data-hidden={hideDestination() ? 'true' : undefined}>
         <span class="dinkster-canvas-file-copy-prefix" data-measuring={shortLabel() !== undefined ? 'true' : undefined} ref={prefix}>{props.state.label}</span>
         <Show when={shortLabel()}>{(label) => <span>{label()}</span>}</Show>
@@ -744,6 +746,7 @@ export function CanvasCurvePlot(props: {
   onAdd?: (point: CanvasCurvePoint) => void
   onDelete?: (index: number) => void
 }) {
+  useFieldFocus()
   const id = createUniqueId()
   const [pointerFocus, setPointerFocus] = createSignal(false)
   // The plot and its strips sit at one margin on every side; the border sits
