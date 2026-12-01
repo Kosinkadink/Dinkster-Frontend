@@ -398,7 +398,7 @@ export function BoardCard(props: {
           <Show when={(row() as LiveRow).item.spec.secret !== true}>
           <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={supported(row() as LiveRow) && (isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing()) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
             {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
-              : !supported(row() as LiveRow) ? `${(row() as LiveRow).spec?.widgetType ?? (row() as LiveRow).label} - ${t('appView.readOnly.unsupported')}`
+              : !supported(row() as LiveRow) ? t('appView.readOnly.unsupported')
                 : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
           </Show>

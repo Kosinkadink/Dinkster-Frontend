@@ -4,6 +4,8 @@ import { ProductButton, ProductErrorBanner, ProductTemplateDetail, ProductTempla
 import { normalizeTemplateSearch, type TemplateCollectionRef } from '../collections.js'
 import { useAppMessage } from '../locale.js'
 import { WorkflowPicture } from './workflow-picture.js'
+import X from 'lucide-solid/icons/x'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
 
 export interface ProjectTemplateCatalog {
   readonly entries: readonly CollectionEntry[]
@@ -114,7 +116,7 @@ export function TemplatePicker(props: {
       onCancel={props.onCancel} pending={pending()}
       clearSearchLabel={message('common.clearSearch')}
       searchLabel={message('templatesPage.search')} search={search()} onSearch={(value) => { if (search().trim() === '' && value.trim() !== '') setGroup('all'); setSearch(value) }}
-      leave={<ProductButton disabled={pending()} onClick={props.onCancel}>{message('projects.action.cancel')}</ProductButton>}
+      leave={<ProductButton icon={X} disabled={pending()} onClick={props.onCancel}>{message('projects.action.cancel')}</ProductButton>}
       templates={shown().map(tile)} selected={current()?.id} onSelect={(id) => { setSelected(id); setView('result') }}
       onOpen={(id) => { const entry = shown().find((entry) => entry.id === id); if (entry) void choose(entry) }} drawing={drawing}
       loadingLabel={message('templateGallery.loading')} empty={message(props.catalog.entries.length === 0 ? 'templatesPage.empty' : 'templatesPage.noMatches')}>
@@ -122,7 +124,7 @@ export function TemplatePicker(props: {
         viewLabels={{ result: message('templatesPage.result'), workflow: message('templatesPage.workflow') }}
         summary={family(entry())} description={entry().description}
         facts={[{ label: message('templatesPage.pack'), value: ref(entry()).template.pack }]}
-        actions={<ProductButton fill="solid" pending={pending()} onClick={() => { void choose(entry()) }}>{message('templatesPage.use')}</ProductButton>} />}</Show>
+        actions={<ProductButton icon={LayoutTemplate} fill="solid" pending={pending()} onClick={() => { void choose(entry()) }}>{message('templatesPage.use')}</ProductButton>} />}</Show>
     </ProductTemplatesPage>
   </section>
 }

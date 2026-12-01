@@ -5,6 +5,8 @@ import { ProductFixesCount, ProductRunActivity, ProductRunIcon } from '@dinkster
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import Download from 'lucide-solid/icons/download'
+import Server from 'lucide-solid/icons/server'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { backendConnectionStatus, type AppState, type Backend, type Tab } from './app-state.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
@@ -202,7 +204,7 @@ export function StatusBar(props: {
       hidden={!props.visible() && props.placement() === undefined}>
       <div ref={row} class="status-items">
         <Show when={props.placement()}>{(value) => <span class="placement-status" data-testid="placement-status">{value()}</span>}</Show>
-        <ProductButton variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
+        <ProductButton icon={Server} variant="ghost" size="compact" class="status-item status-connection" data-testid="status-connection"
           data-state={connection()} aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
           <Show when={props.setupStatus?.() !== undefined || connection() !== 'connected'}><span>{connectionWords()}</span></Show>
@@ -218,7 +220,7 @@ export function StatusBar(props: {
             <Show when={runWords()}>{(words) => <span>{words()}</span>}</Show>
           </ProductButton>
         </Show>
-        <Show when={props.problems()}>{(problem) => <ProductButton variant="ghost" size="compact" class="status-item status-problems"
+        <Show when={props.problems()}>{(problem) => <ProductButton icon={TriangleAlert} variant="ghost" size="compact" class="status-item status-problems"
           data-testid="status-problems" data-severity={problem().severity} aria-label={problem().label} data-tooltip-label={problem().label}
           onClick={() => props.openPanel('problems')}>{message('shell.status.problemCount', { count: problem().count })}</ProductButton>}</Show>
         <Show when={adjusted() > 0}>

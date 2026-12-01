@@ -4,6 +4,7 @@ import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoa
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Server from 'lucide-solid/icons/server'
 import { useAppMessage } from './locale.js'
 
 export function EngineRunControl(props: {
@@ -89,8 +90,8 @@ export function EngineRunControl(props: {
           </span>
         </Match>
         <Match when={props.status.state === 'stopped'}>
-          <ProductButton data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
-            <ProductIcon icon={Power} />{message('shell.engine.start')}
+          <ProductButton icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
+            {message('shell.engine.start')}
           </ProductButton>
         </Match>
         <Match when={props.status.state === 'failed'}>
@@ -99,8 +100,8 @@ export function EngineRunControl(props: {
             onClick={() => setReasonOpen((open) => !open)}>
             <ProductIcon icon={CircleAlert} />{message('shell.engine.failed')}
           </ProductButton>
-          <ProductButton data-testid="engine-restart" pending={restarting()} onClick={() => void restart()}>
-            <ProductIcon icon={RotateCw} />{message('shell.engine.restartShort')}
+          <ProductButton icon={RotateCw} data-testid="engine-restart" pending={restarting()} onClick={() => void restart()}>
+            {message('shell.engine.restartShort')}
           </ProductButton>
         </Match>
       </Switch>
@@ -116,10 +117,10 @@ export function EngineRunControl(props: {
           </Show>
           <div class="engine-run-reason-actions">
             <Show when={props.status.reason?.code === 'sandbox-unavailable' && props.onOpenInstallation}>
-              {(open) => <ProductButton onClick={() => { closeReason(); open()() }}>{message('shell.engine.openInstallation')}</ProductButton>}
+              {(open) => <ProductButton icon={Server} onClick={() => { closeReason(); open()() }}>{message('shell.engine.openInstallation')}</ProductButton>}
             </Show>
-            <ProductButton pending={restarting()} onClick={() => void restart()}>
-              <ProductIcon icon={RotateCw} />{message('shell.engine.restart')}
+            <ProductButton icon={RotateCw} pending={restarting()} onClick={() => void restart()}>
+              {message('shell.engine.restart')}
             </ProductButton>
             <ProductTextButton label={message('shell.engine.showLog')} onClick={() => void showLog()} />
           </div>
