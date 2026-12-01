@@ -20,7 +20,7 @@ import Lock from 'lucide-solid/icons/lock'
 import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
-import { ProductTextArea } from './controls.js'
+import { ProductButton, ProductTextArea } from './controls.js'
 import { useProductStrings } from './strings.js'
 
 /** A box in screen pixels. */
@@ -1068,8 +1068,7 @@ export function CanvasSideRow(props: {
 }
 
 /**
- * The buttons that end a side part, such as Cancel and Apply, drawn as a
- * node's buttons sharing one line; the primary one is marked.
+ * The buttons that end a side part, such as Cancel and Apply, sharing one line.
  */
 export function CanvasSideActions(props: {
   actions: readonly {
@@ -1085,16 +1084,15 @@ export function CanvasSideActions(props: {
       {/* By place, so a button stays the same element while its state changes under a press. */}
       <Index each={props.actions}>
         {(action) => (
-          <button
+          <ProductButton
             type="button"
-            class="dinkster-canvas-side-action"
-            data-primary={action().primary === true}
+            intent={action().primary === true ? 'add' : 'neutral'}
             data-testid={action().testId}
             disabled={action().disabled === true}
             onClick={() => action().onClick()}
           >
             {action().label}
-          </button>
+          </ProductButton>
         )}
       </Index>
     </div>

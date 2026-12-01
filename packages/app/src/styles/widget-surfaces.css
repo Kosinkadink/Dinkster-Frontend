@@ -326,25 +326,6 @@
 
 .detached-workspace-state h2 { color: var(--dinkster-text-primary); font-size: var(--dinkster-type-title-size); }
 
-.detached-workspace-state button,
-.native-panel-window-missing button {
-  min-height: var(--dinkster-control-compact-height);
-  padding: var(--dinkster-space-4) var(--dinkster-space-12);
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-raised);
-  border: 1px solid var(--dinkster-border-subtle);
-  border-radius: var(--dinkster-radius-control);
-  font: inherit;
-  cursor: pointer;
-}
-.detached-workspace-state button:where(:hover:not(:disabled)), .native-panel-window-missing button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-
-.detached-workspace-state button:hover,
-.native-panel-window-missing button:hover { background: var(--dinkster-interaction-hover); }
-
-.detached-workspace-state button:focus-visible,
-.native-panel-window-missing button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
-
 .seed-controller-menu {
   position: absolute;
   width: max-content;
@@ -489,21 +470,6 @@
 
 .frozen-schema-warning {
   color: var(--dinkster-warning-foreground);
-}
-
-.banner-button {
-  background: var(--dinkster-surface-raised);
-  color: var(--dinkster-text-primary);
-  border: 1px solid var(--dinkster-border-subtle);
-  border-radius: 4px;
-  padding: 2px 10px;
-  font: var(--dinkster-type-canvas-size)/1.4 var(--dinkster-font-family);
-  cursor: pointer;
-}
-.banner-button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-
-.banner-button:hover {
-  background: var(--dinkster-interaction-hover);
 }
 
 .badge-popover {

@@ -4262,9 +4262,8 @@ export class CanvasRenderer {
       const closedHeight = t.rowHeight - t.rowGeometry.fieldInsetY * 2
       const boxHovered = (id: string): boolean =>
         this.overlay.hoveredBox?.nodeId === sceneNode.id && this.overlay.hoveredBox.boxId === id
-      // A button stands raised: a lighter face than the node with a lit top
-      // edge and a dark line under it. Pointed at, the face lightens; pressed,
-      // it sinks to a field's dark; disabled, the whole button fades.
+      // Enabled buttons share the DOM button's dim fill and stronger hover
+      // and pressed steps. Disabled buttons keep their existing paint.
       // A declared button draws its own contents (an icon, or its work) on the face.
       const paintButton = (
         x: number, rowY: number, width: number, height: number, label: string, key: string, enabled: boolean,
@@ -4278,27 +4277,28 @@ export class CanvasRenderer {
         const rowAlpha = ctx.globalAlpha
         if (!enabled) ctx.globalAlpha = rowAlpha * paint.disabledOpacity
         const radius = chrome.radius
-        if (!pressed) {
+        if (!enabled) {
           ctx.fillStyle = t.colors.buttonShade
           ctx.beginPath()
           ctx.roundRect(chrome.x, chrome.y + paint.stroke, chrome.width, chrome.height, radius)
           ctx.fill()
         }
-        ctx.fillStyle = pressed ? t.colors.buttonPressed : hovered ? t.colors.buttonHover : t.colors.buttonFace
+        ctx.fillStyle = !enabled ? t.colors.buttonFace
+          : pressed ? t.colors.buttonFillPressed : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
         ctx.beginPath()
         ctx.roundRect(chrome.x, chrome.y, chrome.width, chrome.height, radius)
         ctx.fill()
-        const half = paint.stroke / 2
-        const left = chrome.x + half
-        const top = chrome.y + half
-        const right = chrome.x + chrome.width - half
-        const inner = Math.max(0, radius - half)
-        ctx.strokeStyle = t.colors.boxOutline
-        ctx.lineWidth = paint.stroke
-        ctx.beginPath()
-        ctx.roundRect(left, top, right - left, chrome.height - paint.stroke, inner)
-        ctx.stroke()
-        if (!pressed) {
+        if (!enabled) {
+          const half = paint.stroke / 2
+          const left = chrome.x + half
+          const top = chrome.y + half
+          const right = chrome.x + chrome.width - half
+          const inner = Math.max(0, radius - half)
+          ctx.strokeStyle = t.colors.boxOutline
+          ctx.lineWidth = paint.stroke
+          ctx.beginPath()
+          ctx.roundRect(left, top, right - left, chrome.height - paint.stroke, inner)
+          ctx.stroke()
           // The top line and the upper half of both corners.
           ctx.strokeStyle = t.colors.buttonLitEdge
           ctx.beginPath()
@@ -4308,7 +4308,7 @@ export class CanvasRenderer {
           ctx.arcTo(right, top, right, top + inner, inner)
           ctx.stroke()
         }
-        const color = pressed ? t.colors.label : t.colors.value
+        const color = t.colors.value
         if (content !== undefined) content(chrome, color)
         else {
           ctx.fillStyle = color
