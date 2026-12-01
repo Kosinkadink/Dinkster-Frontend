@@ -293,6 +293,8 @@ interface CanvasRowFrameProps {
   sideLeft?: number
   /** The visible canvas width, at normal size. */
   sideMaxWidth?: number
+  /** Reserve the existing width limit when names or values can arrive later. */
+  sideFullWidth?: boolean
   side?: JSX.Element
   /** The side part's own size, before any height limit. */
   onSideSize?: (size: CanvasSideSize) => void
@@ -360,8 +362,9 @@ export function CanvasRowFrame(
       ? '' : `min(calc(var(--dinkster-space-32) * 8), ${props.sideMaxWidth}px)`
     side.style.minWidth = props.sideMaxWidth === undefined || !detached
       ? '' : `min(calc(var(--dinkster-space-32) * 5), ${props.sideMaxWidth}px)`
-    side.style.width = opening === undefined || props.place === 'above-field' || props.place === 'below-field'
-      ? '' : `${opening.width}px`
+    side.style.width = props.place === 'above-field' || props.place === 'below-field'
+      ? '' : opening !== undefined ? `${opening.width}px`
+        : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
     const above = props.place === 'above-node' || props.place === 'above-field'
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
@@ -399,6 +402,7 @@ export function CanvasRowFrame(
       props.sideMaxHeight,
       props.sideLeft,
       props.sideMaxWidth,
+      props.sideFullWidth,
       props.side,
       props.panel,
       props.panelPlace,
@@ -559,6 +563,7 @@ export function CanvasRowField(
         : { sideMaxHeight: props.sideMaxHeight })}
       {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
+      {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
       {...(props.ref === undefined ? {} : { ref: props.ref })}

@@ -579,6 +579,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
+          sideFullWidth={mount || lookup !== undefined}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           listPlace={placement().listPlace}
           {...(placement().listMaxHeight === undefined ? {} : { listMaxHeight: placement().listMaxHeight! })}
