@@ -132,11 +132,11 @@ export function CanvasGraphPath(props: {
       <span class="crumb-level" data-current={index() === props.levels.length - 1 ? '' : undefined}>
         <Show when={index() > 0}><Icon icon={ChevronRight} /></Show>
         <Show when={index() < props.levels.length - 1} fallback={
-          <span class="canvas-chrome-button crumb" aria-current="location" title={name}>
+          <span class="canvas-chrome-button crumb" aria-current="location" data-tooltip-label={name}>
             <Icon icon={index() === 0 ? Workflow : Subgraph} /><span class="crumb-name">{name}</span>
           </span>
         }>
-          <ProductButton variant="ghost" class="canvas-chrome-button crumb" title={name}
+          <ProductButton variant="ghost" class="canvas-chrome-button crumb" data-tooltip-label={name}
             onClick={() => props.onNavigate(index() + 1)}>
             <Icon icon={index() === 0 ? Workflow : Subgraph} /><span class="crumb-name">{name}</span>
           </ProductButton>
