@@ -916,6 +916,8 @@ export interface DesignTokens {
     readonly groupDefault: string
     readonly title: string
     readonly label: string
+    /** The accent mark on a pressed canvas icon toggle. */
+    readonly pressedIcon: string
     readonly valueMark: string
     /** The two squares of the pattern under a color square with opacity. */
     readonly swatchChecker: string
@@ -1165,6 +1167,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     groupDefault: tokens.border.strong,
     title: tokens.text.primary,
     label: tokens.text.secondary,
+    pressedIcon: tokens.meaning.accent.foreground,
     // A word or icon before a value that describes it, such as a seed's mode.
     valueMark: tokens.text.muted,
     swatchChecker: tokens.checker.dark,

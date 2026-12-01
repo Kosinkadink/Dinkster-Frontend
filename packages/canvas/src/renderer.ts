@@ -3993,15 +3993,16 @@ export class CanvasRenderer {
       const title = badge.placement === 'title'
       const color = this.badgeColor(badge)
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
-      const words = badge.pressed ? t.colors.title : tintHex(t.colors.title, color, paint.textMix)
+      const neutralWords = tintHex(t.colors.title, color, paint.textMix)
+      const words = badge.pressed ? t.colors.pressedIcon : neutralWords
       ctx.save()
       ctx.globalAlpha = 1
       ctx.beginPath()
       ctx.roundRect(x + paint.stroke / 2, y + paint.stroke / 2, width - paint.stroke, height - paint.stroke, canvasPaintTokens.badge.radius)
-      ctx.fillStyle = badge.pressed ? t.colors.nodeSelectedHeader : tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
+      ctx.fillStyle = tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
       ctx.lineWidth = paint.stroke
-      ctx.strokeStyle = hover ? words : tintHex(ground, color, paint.lineMix)
+      ctx.strokeStyle = hover ? neutralWords : tintHex(ground, color, paint.lineMix)
       ctx.stroke()
       ctx.clip()
       ctx.fillStyle = words

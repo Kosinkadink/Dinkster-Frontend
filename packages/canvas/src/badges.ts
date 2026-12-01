@@ -25,7 +25,7 @@ export interface NodeBadge {
   readonly placement?: 'above' | 'below' | 'title'
   /** False for presentation-only tabs that must not intercept node gestures. */
   readonly interactive?: false
-  /** A pressed title control uses the neutral chosen fill and title text. */
+  /** A pressed title control marks its icon without changing its chrome. */
   readonly pressed?: boolean
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
