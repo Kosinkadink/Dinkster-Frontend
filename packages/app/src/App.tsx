@@ -484,7 +484,7 @@ export function App(props: {
     const tab = dom.element?.hasAttribute('data-tooltip-picture') ? app.tabs.get().find((tab) => tab.id === tabId) : undefined
     const picture = tab === undefined ? undefined : workflowTabPicture(app, tab)
     return dom.label || picture ? {
-      lines: dom.label ? [dom.label] : [],
+      lines: dom.label ? picture ? dom.label.split('\n') : [dom.label] : [],
       ...(picture === undefined ? {} : { picture }),
       ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
       ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}),
