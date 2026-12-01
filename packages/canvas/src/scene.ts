@@ -48,6 +48,7 @@ import {
   portRefKey,
   projectedParentTypes,
   regionBoundaryLabels,
+  repeatPinChoices,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
   outputsOf,
@@ -2401,6 +2402,19 @@ export function buildScene(input: BuildSceneInput): Scene {
 
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
+  scene = { ...scene, nodes: scene.nodes.map((node) => {
+    const region = node.node.region
+    if (region?.kind !== 'repeat') return node
+    return { ...node, layout: { ...node.layout, pins: node.layout.pins.map((pin) => {
+      if (pin.widgetTap) return pin
+      const role = region.outputRoles?.[pin.portId]?.kind ?? 'gather'
+      const entering = scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === node.id && link.to.port === pin.portId)?.fromType
+      const type = pin.direction === 'in' ? entering ?? pin.type
+        : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
+      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type) }
+    }) } }
+  }) }
   const open = scene.nodes.filter((node) => node.isSubgraph &&
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true &&
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.collapsed !== true)
@@ -2422,17 +2436,24 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
     })
+    const choiceWidth = (pin: PinLayout): number => pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2 ? 0
+      : Math.max(...pin.repeatChoice.choices.map((choice) => input.measure(choice.label, 'label')))
+        + input.tokens.padX * 2 + input.tokens.rowGeometry.stepperZone
     const pad = Math.max(input.tokens.padX * 2,
       ...node.layout.pins.map((pin) => input.measure(pin.label ?? '', 'label') + input.tokens.padX * 2))
+    const edgePad = Math.max(pad,
+      ...node.layout.pins.filter((pin) => choiceWidth(pin) > 0)
+        .map((pin) => input.measure(pin.label ?? '', 'label') + choiceWidth(pin)
+          + input.tokens.padX * 2 + input.tokens.rowGeometry.fieldInsetX))
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
     const left = Math.min(0, ...geometry.map((item) => item.x))
     const top = Math.min(0, ...geometry.map((item) => item.y))
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
-    const offsetX = node.x + pad - left
+    const offsetX = node.x + edgePad - left
     const offsetY = node.y + node.layout.headerHeight + pad - top
-    const minWidth = Math.max(node.layout.minWidth, right - left + pad * 2)
+    const minWidth = Math.max(node.layout.minWidth, right - left + edgePad * 2)
     const minHeight = node.layout.headerHeight + bottom - top + pad * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
     const width = Math.max(minWidth, view?.width ?? 0)
@@ -2462,6 +2483,21 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
+    layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
+      if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
+      const width = choiceWidth(pin)
+      const nameWidth = input.measure(pin.label ?? '', 'label') + input.tokens.padX * 2
+      const key = `$repeat:${pin.direction}:${pin.portId}`
+      return [{ kind: 'widget', inputId: key, valueKey: key, address: pin.address, label: '', rows: 1,
+        repeatPin: { side: pin.direction, port: pin.portId },
+        y: pin.y - input.tokens.fontSize - input.tokens.rowHeight / 2 - input.tokens.rowGeometry.fieldInsetY * 2,
+        height: input.tokens.rowHeight, width,
+        inset: pin.direction === 'in' ? nameWidth : frame.layout.width - nameWidth - width,
+        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+        derivedValue: pin.repeatChoice.value,
+        spec: { widgetType: 'COMBO', default: pin.repeatChoice.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
+      }]
+    })
     delete layout.preview
     delete layout.textOutput
     delete layout.minimized

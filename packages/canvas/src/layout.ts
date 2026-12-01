@@ -259,6 +259,8 @@ export type LayoutRow = (
        * Renderers/editors read and write THIS, never inputId.
        */
       readonly valueKey: string
+      /** A Repeat pin's choice edits its contract, not a node value. */
+      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string }
       /** The drawn label. */
       readonly label: string
       /** The full name, when the drawn label is shorter: a row inside its member's box. */
@@ -542,6 +544,10 @@ export interface LayoutLine {
 
 export interface PinLayout extends DynamicAnnotations {
   readonly portId: string
+  readonly repeatChoice?: {
+    readonly value: string
+    readonly choices: readonly { readonly value: string; readonly label: string }[]
+  }
   /** Human-readable port label retained when rows are hidden. */
   readonly label?: string
   readonly direction: 'in' | 'out'

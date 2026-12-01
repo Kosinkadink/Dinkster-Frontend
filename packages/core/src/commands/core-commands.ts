@@ -257,7 +257,7 @@ const regionSetCarriedPair: CommandDefinition = {
 
 const regionSetPortRole: CommandDefinition = {
   id: 'region.setPortRole',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params) || params.side !== 'input' || typeof params.portId !== 'string' || params.portId.length === 0)
       return [err('params.invalid', "region.setPortRole: params must be {graphId, nodeId, side:'input', portId, role}")]
     const found = regionNode(doc, params, 'region.setPortRole')
@@ -284,6 +284,24 @@ const regionSetPortRole: CommandDefinition = {
     if (elements.length === 0) delete next.elementPorts
     if (states.length === 0) delete next.statePorts
     if (Object.keys(outputRoles).length === 0) delete next.outputRoles
+    if (region.kind === 'repeat') {
+      const def = doc.graphs[graphId]!
+      if (elements.length > 0 && region.countPort !== undefined) {
+        const countPort = region.countPort
+        removeDriver(def, graphId, { node: asNodeId(nodeId), port: asPortId(countPort) }, tx)
+        for (const item of boundaryItems(def.boundary, 'inputs')) {
+          for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+            if (binding.kind !== 'port' || binding.node !== nodeId || binding.port !== countPort) continue
+            const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) => command.id === 'boundary.unbind')!,
+              tx.current, { graphId, side: 'inputs', itemId: item.id, node: nodeId, port: countPort }, tx, context)
+            if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+          }
+        }
+        delete next.countPort
+      } else if (elements.length === 0 && region.countPort === undefined) {
+        next.countPort = '$times'
+      }
+    }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
     return []
   },

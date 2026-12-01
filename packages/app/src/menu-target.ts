@@ -356,6 +356,9 @@ export function widgetMenuTarget(
 
 /** Canvas hit -> plain menu target. */
 export function menuTargetOf(hit: Hit): MenuTarget {
+  if (hit.kind === 'widget' && hit.row.repeatPin !== undefined) {
+    return { kind: 'pin', nodeId: hit.node.id, portId: hit.row.repeatPin.port, direction: hit.row.repeatPin.side }
+  }
   switch (hit.kind) {
     case 'empty':
       return { kind: 'canvas' }

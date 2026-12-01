@@ -2866,6 +2866,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       if (editorOpen) {
+        const active = editor()!
+        if (active.target.kind === 'input' && active.target.repeatPin !== undefined && !dismissBlocked()) {
+          const viewport = editorViewport()
+          const canvas = canvasEl.getBoundingClientRect()
+          const x = (event.clientX - canvas.left - viewport.x) / viewport.scale
+          const y = (event.clientY - canvas.top - viewport.y) / viewport.scale
+          if (x >= active.rect.x && x <= active.rect.x + active.rect.width &&
+              y >= active.rect.y && y <= active.rect.y + active.rect.height) {
+            dismiss(event, () => setEditor(undefined))
+            return
+          }
+        }
         const insideEditor = isInside(event, EDITOR_SURFACES)
         // A dismiss-blocked editor is modal: an outside press must neither
         // dismiss it NOR activate anything underneath (a second widget
@@ -4101,6 +4113,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (!tab) return
         const additionalGroups: ResolvedMenuGroup[] = []
+        const repeatPin = hit.kind === 'pin' ? hit.pin
+          : hit.kind === 'widget' && hit.row.repeatPin !== undefined
+            ? hit.node.layout.pins.find((pin) => pin.direction === hit.row.repeatPin!.side && pin.portId === hit.row.repeatPin!.port)
+            : undefined
+        if (repeatPin?.repeatChoice !== undefined && 'node' in hit && repeatPin.repeatChoice.choices.length > 1) {
+          const node = hit.node
+          additionalGroups.push({ group: '40-repeat-choice', items: repeatPin.repeatChoice.choices.map((choice) => ({
+            id: `core.repeat.${choice.value}`, label: choice.label, checked: choice.value === repeatPin.repeatChoice!.value,
+            action: { kind: 'command' as const, invocation: {
+              command: repeatPin.direction === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
+              params: { graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id,
+                ...(repeatPin.direction === 'in' ? { side: 'input', portId: repeatPin.portId } : { outputId: repeatPin.portId }), role: choice.value },
+            } },
+          })) })
+        }
         if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
           // A subgraph node that clears its variant runs the one its
@@ -4165,7 +4192,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         // A field on a subgraph's Inputs panel opens the canvas menu: its view
         // and editors are chosen on the subgraph node itself.
-        if (hit.kind === 'widget' && hit.bnode === undefined) {
+        if (hit.kind === 'widget' && hit.bnode === undefined && hit.row.repeatPin === undefined) {
           const address = widgetRepresentationAddress(hit, currentGraphId(tab))
           const representationGroup = widgetRepresentationMenuGroup({
             ...address,
@@ -6460,6 +6487,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? Object.values(hit.row.parts.writes)[0]!
             : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
+          ...(hit.row.repeatPin !== undefined ? { repeatPin: hit.row.repeatPin } : {}),
           ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
           ...(hit.row.optionsTarget !== undefined ? { optionsTarget: hit.row.optionsTarget } : {}),
           ...(hit.row.materialize !== undefined ? { materialize: hit.row.materialize } : {}),

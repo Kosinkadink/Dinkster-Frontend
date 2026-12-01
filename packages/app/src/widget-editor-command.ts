@@ -34,6 +34,14 @@ export function widgetInputValueCommand(
   value: Json,
 ): CommandInvocation {
   const owner = target.familyOwner
+  if (target.repeatPin !== undefined) {
+    const { side, port } = target.repeatPin
+    return {
+      command: side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
+      params: { graphId: owner?.graphId ?? graphId, nodeId: owner?.nodeId ?? target.nodeId,
+        ...(side === 'in' ? { side: 'input', portId: port } : { outputId: port }), role: String(value) },
+    }
+  }
   if (target.selector === undefined) {
     return withMaterializeFrames(owner?.graphId ?? graphId, owner?.nodeId ?? target.nodeId, target.materialize, {
       command: 'node.setValue',

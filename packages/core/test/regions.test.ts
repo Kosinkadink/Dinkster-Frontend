@@ -1231,6 +1231,35 @@ describe('region commands and atomic composition', () => {
     expect(each.dispatch({ command: 'region.setCarriedPair', params: { ...params, inputId: 'item', carried: true } }).ok).toBe(false)
   })
 
+  it('switches Repeat to lists and back without losing the count, and undoes its wire and promotion together', () => {
+    const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
+    const root = doc.graphs.root!
+    ;(root.nodes.n0!.values as Record<string, Json>).$times = 7
+    ;(root.nodes as Record<string, unknown>).source = { id: 'source', type: 'Producer', values: {} }
+    ;(root.links as Record<string, unknown>).count = { id: 'count', from: { node: 'source', port: 'value' }, to: { node: 'n0', port: '$times' } }
+    ;(root as { boundary: unknown }).boundary = boundaryOf([
+      { id: 'limit' as never, binds: { kind: 'port', node: 'n0' as never, port: '$times' as never },
+        alsoBinds: [{ kind: 'port', node: 'n0' as never, port: 'other' as never }] },
+    ], [])
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const choose = (portId: string, role: string) => store.dispatch({ command: 'region.setPortRole',
+      params: { graphId: 'root', nodeId: 'n0', side: 'input', portId, role } })
+    expect(choose('item', 'element').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ['item'] })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
+    expect(store.doc.graphs.root!.links).toEqual({})
+    expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n0', port: 'other' })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+    expect(store.redo()).toBe(true)
+    expect(choose('other', 'element').ok).toBe(true)
+    expect(choose('item', 'broadcast').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ['other'] })
+    expect(choose('other', 'broadcast').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
+  })
+
   it('edits binding, max iterations, and paired roles with atomic undo', () => {
     const store = new DocumentStore(documentWith({ kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }), coreCommandRegistry())
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'broadcast' } }).ok).toBe(true)
