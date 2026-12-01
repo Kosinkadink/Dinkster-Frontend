@@ -163,7 +163,8 @@ function listScene(
 
 interface SideContent {
   readonly problem?: string
-  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean }[]
+  readonly facts?: readonly { readonly key: string; readonly value: string; readonly link?: boolean; readonly focused?: boolean; readonly transient?: boolean }[]
+  readonly unbounded?: boolean
   readonly help?: string
 }
 
@@ -410,8 +411,9 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         },
         side: {
           facts: [
-            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
             defaultLink,
+            { key: 'highlighted', value: 'watercolor-wash-with-soft-edges-and-paper-grain' },
+            { key: 'detail', value: 'drawing / painterly' },
           ],
           help: PRESET_HELP,
         },
@@ -430,6 +432,21 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         canvas: { height: 'fit', nodeY: 150 },
         list: { options: presets(), highlight: 0, actions: refresh },
         side: presetSide,
+      },
+      {
+        id: 'above-name',
+        title: 'Long name above the field',
+        caption: 'Above the field, names start under their labels at the full column width. The arriving name grows upward, leaving Default next to the field.',
+        node: 'preset',
+        open: 'preset',
+        scale: 0.7,
+        canvas: { height: 340, nodeY: 360 },
+        list: {
+          options: [option('portrait'), option('dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors')],
+          highlight: 1,
+          actions: refresh,
+        },
+        side: { facts: [defaultLink, { key: 'highlighted', value: 'dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors', transient: true }] },
       },
       {
         id: 'narrow',
@@ -564,6 +581,8 @@ function sidePart(side: SideContent) {
       {...(side.problem === undefined ? {} : { problem: side.problem })}
       facts={(side.facts ?? []).map((fact) => ({
         key: fact.key,
+        unbounded: side.unbounded !== false,
+        transient: fact.transient === true,
         value: fact.link === true
           ? <CanvasListSideLink focused={fact.focused === true} onClick={() => undefined}>{fact.value}</CanvasListSideLink>
           : fact.value,
@@ -681,7 +700,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeBelow = ((node.y + node.layout.height) * s - screen.y) / zoom + MARGIN / 2
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', sideMaxWidth: bounds.width / zoom }
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
       : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeBelow, nodeAbove)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }
@@ -695,7 +714,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const listBottom = current.listPlace === 'below' ? fieldHeight + (current.listMaxHeight ?? listSize()) : fieldHeight
     // The side part's top is measured from the top of the row and list together.
     const columnTop = current.listPlace === 'above' ? -(current.listMaxHeight ?? listSize()) : 0
-    const sideBottom = columnTop + current.sideTop + (current.sideMaxHeight ?? sideSize().height)
+    const sideBottom = columnTop + current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height)
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + Math.max(listBottom, sideBottom) + MARGIN)}px`
   })
   const list = () => example().list
@@ -715,7 +734,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               onSideSize={setSideSize}
               side={sidePart(
                 example().id === 'locked'
-                  ? { facts: [{ key: 'default', value: '1.00' }], help: 'How strongly the preset applies.' }
+                  ? { facts: [{ key: 'default', value: '1.00' }], unbounded: false, help: 'How strongly the preset applies.' }
                   : { facts: [{ key: 'default', value: 'portrait' }], help: PRESET_HELP },
               )}
             />

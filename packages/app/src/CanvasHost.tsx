@@ -77,7 +77,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -5298,6 +5298,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           resolve,
           schemasPending: reg === undefined,
+          ...(shown?.unreadableNodes === undefined ? {} : {
+            missingNodeTitles: new Map([...shown.unreadableNodes].map(([type, node]) => [type, node.displayName ?? message('executionLog.field.node')])),
+          }),
           // A hidden row shows while its stored value has a problem, as Problems lists it.
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey) &&
             storedValueProblems(valueRegistry, graphId, row, value).some((d) => d.severity !== 'info'),
@@ -5790,7 +5793,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation')),
+          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.code === 'schema.unreadableNode')),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -6691,11 +6694,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         storedValue !== undefined && storedValue !== null &&
         (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
         !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
+      const unknown = companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+      const unbounded = row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType)
       const arriving = !driven ? undefined
-        : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
+        : unknown
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })} />
-            <CanvasSidePart result={message('fieldSide.fieldStored', { value: stored })} /></>
+          : <><p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) }))}</p>
+            <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.fieldStored', { value: stored }))}</p></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
@@ -6718,6 +6723,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
+        sideFullWidth: driven && unknown && unbounded,
+        unboundedValue: unbounded,
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),
       }
     }

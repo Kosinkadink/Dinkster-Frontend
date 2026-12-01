@@ -22,14 +22,14 @@ describe('app locale', () => {
     const field = { widgetType: 'INT', options: { min: -7, max: 83, step: 3 } }
     setLocale('zh-CN')
     expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
-      kind: 'keep', problem: '\u4e0d\u662f\u6570\u5b57\u3002 Enter \u4fdd\u7559 41\u3002',
+      kind: 'keep', problem: '\u4e0d\u662f\u6570\u5b57\u3002', result: 'Enter \u4fdd\u7559 41\u3002',
     })
     expect(resolveTypedNumber('100', field, 41)).toEqual({
-      kind: 'store', value: 83, problem: '\u9ad8\u4e8e 83\u3002Enter \u4f7f\u7528 83\u3002',
+      kind: 'store', value: 83, problem: '\u9ad8\u4e8e 83\u3002', result: '= 83',
     })
     setLocale('en')
     expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
-      kind: 'keep', problem: 'Not a number. Enter keeps 41.',
+      kind: 'keep', problem: 'Not a number.', result: 'Enter keeps 41.',
     })
   })
 
