@@ -4756,6 +4756,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMenu(undefined)
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
+      canvasEl.focus()
       if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id === 'core.widget.histogramVisibility') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         props.app.dispatchTo(m.tab, item.action.invocation)
