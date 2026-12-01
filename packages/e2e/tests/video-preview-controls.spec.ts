@@ -249,8 +249,10 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
     await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await expect(slider).toBeEnabled()
-    const firstFrame = waitForFrameResponse(page, '0s')
     await slider.focus()
+    await page.keyboard.press('End')
+    await expect(readout).toContainText('Frame')
+    const firstFrame = waitForFrameResponse(page, '0s')
     await page.keyboard.press('Home')
     await firstFrame
     await expect(readout).toContainText('Frame 0')
