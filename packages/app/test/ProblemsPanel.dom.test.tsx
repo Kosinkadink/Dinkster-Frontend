@@ -108,8 +108,9 @@ afterEach(() => {
 
 describe('ProblemsPanel browser interactions', () => {
   it('translates list refusals in Problems and the node box without reading engine prose', () => {
-    const problems = ['list-into-scalar', 'scalar-into-list'].map((code) => diag(
-      'error', 'validation', `validation.${code}`, 'Engine log details, not editor wording.', {
+    const problems = ['validation.list-into-scalar', 'validation.scalar-into-list',
+      'solve.listIntoScalar', 'solve.scalarIntoList'].map((code) => diag(
+      'error', 'validation', code, 'Engine log details, not editor wording.', {
         anchor: { occurrence: { instancePath: [], node: asNodeId('n1') },
           port: { node: asNodeId('n1'), port: 'model' as never } },
       },
@@ -129,7 +130,7 @@ describe('ProblemsPanel browser interactions', () => {
     ] as const) {
       setLocale(locale)
       for (const root of [panel.root, box]) {
-        for (const sentence of sentences) expect(root.textContent).toContain(sentence)
+        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(3)
         expect(root.textContent).not.toContain('Engine log details')
       }
     }
