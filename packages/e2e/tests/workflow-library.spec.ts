@@ -383,6 +383,73 @@ test('failed new save surfaces a Problem, stays dirty, and retries successfully'
   await expect(workflowRow(page, title)).toHaveCount(1)
 })
 
+test('saved workflows and blueprints drag from the library onto a Board at the drop point with one undo', async ({ page }, testInfo) => {
+  await page.evaluate(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await page.reload()
+  await targetNativeBackend(page)
+  const title = uniqueName('Board source')
+  await openNamedCopy(page, title)
+  await saveWorkflowUntilClean(page)
+  const saved = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return { tab: app.activeTabId.get(), document: structuredClone(app.activeTab()!.store.doc) }
+  })
+  const uploaded = await page.request.post(`${NATIVE_BACKEND}/api/assets`, {
+    data: JSON.stringify(saved.document), headers: { 'Content-Type': 'application/octet-stream' },
+  })
+  expect(uploaded.ok()).toBe(true)
+  const blueprintName = `${title} blueprint`
+  const blueprint = await page.request.post(`${NATIVE_BACKEND}/api/library`, { data: {
+    scope: 'local', project: 'default', name: blueprintName, digest: (await uploaded.json()).digest,
+    mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'],
+  } })
+  expect(blueprint.ok()).toBe(true)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('features.board.enabled', true)
+    ;(app.commands.get('board.new') as { id: string; run(): void }).run()
+  })
+  await openWorkflows(page)
+  const board = page.locator('.dinkster-board').first()
+  const bounds = (await board.boundingBox())!
+  const drop = { x: Math.round(bounds.width * 0.63), y: Math.round(bounds.height * 0.41) }
+  const screen = { x: bounds.x + drop.x, y: bounds.y + drop.y }
+  for (const [source, name, kind] of [['workflows', title, 'workflow'], ['blueprints', blueprintName, 'blueprint']] as const) {
+    if (source === 'blueprints') {
+      const library = page.getByTestId('library-overlay')
+      const tab = library.locator('[data-testid=collection-source][data-source=blueprints]')
+      if (await tab.isVisible()) await tab.click()
+      else await library.locator('.library-source-segmented label').filter({ hasText: /^Blueprints$/ }).click()
+    }
+    const row = workflowRow(page, name)
+    await expect(row).toBeVisible()
+    await expect(row).toHaveAttribute('draggable', 'true')
+    await row.dragTo(board, { targetPosition: drop })
+    const card = board.locator('.dinkster-board-card').filter({ hasText: name })
+    await expect(card).toBeVisible()
+    const placed = (await card.boundingBox())!
+    expect(placed.x + placed.width / 2).toBeCloseTo(screen.x, 0)
+    expect(placed.y).toBeCloseTo(screen.y - 94, 0)
+    await expect(board.locator(`[data-board-item][data-kind=${kind}]`)).toHaveCount(1)
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-board-drop.png`) })
+    await board.click({ position: { x: 20, y: 20 } })
+    await page.keyboard.press('Control+z')
+    await expect(board.locator('.dinkster-board-card')).toHaveCount(0)
+    await page.keyboard.press('Control+Shift+z')
+    await expect(card).toBeVisible()
+    await page.keyboard.press('Control+z')
+    await expect(board.locator('.dinkster-board-card')).toHaveCount(0)
+  }
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), saved.tab)
+  // A library drag is not a file import and must leave the workflow canvas alone.
+  const library = page.getByTestId('library-overlay')
+  const workflows = library.locator('[data-testid=collection-source][data-source=workflows]')
+  if (await workflows.isVisible()) await workflows.click()
+  else await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+  await workflowRow(page, title).dragTo(page.getByTestId('graph-canvas'))
+  expect(await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))).toEqual(saved.document)
+})
+
 test.describe('project of a saved workflow', () => {
   test.use({ seedWorkflows: false })
 
