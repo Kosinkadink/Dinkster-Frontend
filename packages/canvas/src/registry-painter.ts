@@ -492,11 +492,16 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           }
           const rectHeight = rh * unitHeight - (multiline ? 0 : geometry.fieldInsetY * 2)
           const rectWidth = style['fixedAspect'] === 'square' ? rectHeight : rw * contentWidth
+          const rectLeft = contentStart + rx * contentWidth
+          if (!multiline && style['role'] !== 'curveSample' && rectTop < nameY + tokens.fontSize / 2
+            && rectBottom > nameY - tokens.fontSize / 2) {
+            labelRight = Math.min(labelRight, rectLeft - paint.labelValueGap)
+          }
           ctx.save()
           ctx.beginPath()
-          ctx.rect(contentStart + rx * contentWidth, clipTop, rectWidth, clipBottom - clipTop)
+          ctx.rect(rectLeft, clipTop, rectWidth, clipBottom - clipTop)
           ctx.clip()
-          ctx.fillRect(contentStart + rx * contentWidth, rectTop, rectWidth, rectHeight)
+          ctx.fillRect(rectLeft, rectTop, rectWidth, rectHeight)
           ctx.restore()
         },
         text: (tx, ty, viewRun, viewStyle) => {
@@ -575,14 +580,16 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               ctx.rect(alignRight ? zoneRight - zoneWidth : px + reserveLeft, clipTop, zoneWidth, clipBottom - clipTop)
               ctx.clip()
               const before = marked ? wordReserve : 0
+              const drawnWidth = parts === undefined ? measureWidth(ctx, text) : summaryPartsWidth(ctx, parts)
               const textX = args.labelHidden && alignRight && sketch === undefined
                 ? contentStart + TEXT_PAD + measureWidth(ctx, text)
-                : alignRight ? zoneRight - TEXT_PAD : px + reserveLeft + TEXT_PAD + before
-              const drawnWidth = parts === undefined ? measureWidth(ctx, text) : summaryPartsWidth(ctx, parts)
+                : alignRight ? zoneRight - TEXT_PAD
+                  : Math.max(px + reserveLeft + TEXT_PAD + before,
+                    Math.min(x + leftControl + naturalLabelWidth + TEXT_PAD + before, zoneRight - TEXT_PAD - drawnWidth))
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               const partsLeft = parts === undefined && alignRight
                 ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens) : undefined
-              if (text.length > 0 || iconReserve > 0 || drawnWidth > 0) {
+              if (Math.abs(textY - nameY) < tokens.fontSize && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - iconReserve : textX - before) - paint.labelValueGap)
               }
               if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)

@@ -197,5 +197,5 @@ export function rowLabelFloor(ctx: CanvasRenderingContext2D, label: string): num
     if (/\S/u.test(letters[end]!)) count++
     end++
   }
-  return measureWidth(ctx, end < letters.length ? letters.slice(0, end).join('') + ELLIPSIS : label)
+  return Math.ceil(measureWidth(ctx, end < letters.length ? letters.slice(0, end).join('') + ELLIPSIS : label))
 }

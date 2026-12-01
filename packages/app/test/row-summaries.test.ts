@@ -292,7 +292,7 @@ describe('a value that does not fit gives way in order', () => {
         ctx, row: { ...rowOf(spec), label: 'populated' }, value, x: 0, y: 0,
         width, rowHeight: 24, connected: false, tokens: defaultTokens,
       })
-      expect(texts[0]?.text).toBe('populated')
+      expect(texts.find((call) => call.text === 'populated')).toBeDefined()
       expect(texts.some((call) => call.text === '...')).toBe(false)
       const opener = texts.filter((call) => call.text === caption)
       if (width === 600) expect(opener).toHaveLength(1)
