@@ -58,6 +58,13 @@ describe('Dinkster schema wire', () => {
     expect(noFix.diagnostics).toEqual([])
     expect(noFix.schema!.validate![0]!.fix).toEqual([])
     expect(noFix.schema!.validate![0]!.fixLabel).toBeUndefined()
+    for (const severity of ['warning', 'error']) {
+      expect(decode({ severity }).diagnostics).toEqual([])
+      expect(decode({ severity, fix }).schema).toBeUndefined()
+    }
+    for (const severity of ['info', '', null, false, 0]) {
+      expect(decode({ severity }).schema).toBeUndefined()
+    }
   })
 
   it('keeps portable Mount inputs and their legacy string union without accepting other sockets', () => {

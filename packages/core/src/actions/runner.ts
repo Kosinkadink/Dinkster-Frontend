@@ -621,6 +621,7 @@ export interface StoredRuleFix {
   readonly rule: number
   readonly label: string
   readonly message: string
+  readonly severity: 'error' | 'warning'
   readonly fields: readonly string[]
   readonly stamp: string
 }
@@ -646,7 +647,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
     const fields = diagnostic.data?.['fields'] as readonly string[]
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, fields, stamp,
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, severity: rule.severity ?? 'warning', fields, stamp,
       part: { ...target, prefix: '', steps } }]
   })
 }

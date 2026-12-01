@@ -1609,11 +1609,17 @@ describe('formula properties', () => {
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'fit' } })).toEqual(['mode', 'mode.m'])
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'gone' } })).not.toContain('mode')
     // A failed rule that reads one hidden field is that field's problem.
-    const ruled = (w: number) => {
-      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix: [] }] } as never)
+    const ruled = (w: number, severity?: 'warning' | 'error', fix: unknown[] = []) => {
+      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix,
+        ...(fix.length > 0 ? { fixLabel: 'Use 4' } : {}), ...(severity === undefined ? {} : { severity }) }] } as never)
       return hiddenInputs(elaborateInterface(schema!, { values: { w, extra: 9 } } as never, EMPTY_CONNECTIVITY, { promoteGhosts: false }))
     }
     expect(ruled(3)).toEqual([])
+    expect(ruled(3, 'warning')).toEqual(['extra'])
+    const fix = [{ step: 'set', field: 'extra', value: { value: 4 } }]
+    expect(ruled(3, undefined, fix)).toEqual([])
+    expect(ruled(3, 'error', fix)).toEqual([])
+    expect(ruled(3, 'warning', fix)).toEqual(['extra'])
   })
 
   it('labels a row by its formula, and by its id while the formula is unknown or fails', () => {

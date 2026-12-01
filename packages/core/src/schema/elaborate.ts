@@ -2688,17 +2688,16 @@ function elaboratePass(
     return [...fields]
   }
 
-  // A rule of the node. Unknown, or a check that cannot be worked out,
-  // passes; a failed rule is an error, or a warning when it has a fix. It
-  // names the fields its check reads; with exactly one, it is that field's
-  // problem.
+  // Unknown checks pass. Omitted severity keeps the fix-derived behavior,
+  // including revealing the one referenced hidden field. Explicit warnings
+  // are diagnostic-only and do not change which fields are shown.
   if (!census && !halted) {
     for (const [index, rule] of (schema.validate ?? []).entries()) {
       const outcome = evaluate(rule.check.formula, topScope)
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
-      if (fields.length === 1) problems.add(fields[0]!)
-      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', rule.message, {
+      if (fields.length === 1 && rule.severity !== 'warning') problems.add(fields[0]!)
+      diagnostics.push(diag(rule.severity ?? (rule.fix.length > 0 ? 'warning' : 'error'), 'schema', 'node.rule.failed', rule.message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }

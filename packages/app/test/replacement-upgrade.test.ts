@@ -354,7 +354,7 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual([{ amount: 14, cap: 9 }, { amount: 29, cap: 20 }])
   })
 
-  it('always offers declared fixes and stores mixed fixes as one stale-checked undo step', async () => {
+  it.each([undefined, 'error', 'warning'] as const)('keeps declared severity %s while offering and applying fixes as one stale-checked undo step', async (severity) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {
       displayName: 'Resize', body: ['width', 'cap', 'amount'].map((id) => ({
@@ -362,6 +362,7 @@ describe('native open-time replacement', () => {
         ...(id === 'amount' ? { widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } } : {}),
       })),
       validate: [{ check: { formula: 'width <= cap' }, message: 'Width exceeds cap.', fixLabel: 'Use less than the cap',
+        ...(severity === undefined ? {} : { severity }),
         fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 1' } }] }],
     } } }))
     app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
@@ -375,6 +376,7 @@ describe('native open-time replacement', () => {
     const rule = diagnostics.find((diagnostic) => diagnostic.code === 'node.rule.failed')!
     const numeric = diagnostics.find((diagnostic) => diagnostic.code === 'automatic.numberOutsideLimits')!
     expect(rule.message).toBe('Resize: Width exceeds cap.')
+    expect(rule.severity).toBe(severity ?? 'warning')
     app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
     const ruleFix = app.problemFixes.forProblem(tab, rule)?.offered
     expect(ruleFix?.kind === 'rule' ? ruleFix.label : undefined).toBe('Use less than the cap')

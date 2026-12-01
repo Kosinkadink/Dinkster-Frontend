@@ -135,8 +135,16 @@ describe('golden pairs', () => {
     expect(document).toEqual(before)
   })
 
-  it('refuses a run on a failed rule without a fix, runs with a warning when it has one, and names the node and its one field', () => {
-    const schemaWith = (fix: unknown[]) => parseDinksterSchema('Ruled', {
+  it.each([
+    { severity: undefined, fixed: false, accepted: false, level: 'error' },
+    { severity: undefined, fixed: true, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: false, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: true, accepted: true, level: 'warning' },
+    { severity: 'error', fixed: false, accepted: false, level: 'error' },
+    { severity: 'error', fixed: true, accepted: false, level: 'error' },
+  ] as const)('honors rule severity $severity with fix=$fixed without changing the workflow', ({ severity, fixed, accepted, level }) => {
+    const fix = fixed ? [{ step: 'Set', row: 'w', value: { value: 6 } }] : []
+    const schema = parseDinksterSchema('Ruled', {
       schemaVersion: 2,
       nodeType: 'Ruled',
       outputNode: true,
@@ -145,8 +153,9 @@ describe('golden pairs', () => {
         { kind: 'input', id: 'h', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 3, widget: { type: 'NUMBER', min: 0 } },
       ],
       validate: [
-        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
-        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
+        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: '1 // 0 > 0' }, message: 'Unknown checks pass', ...(severity === undefined ? {} : { severity }) },
       ],
     } as never).schema!
     const base = loadWorkflow('minimal')
@@ -156,15 +165,14 @@ describe('golden pairs', () => {
     const rules = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((item) => item.code === 'node.rule.failed')
       .map((item) => [item.severity, item.refs, item.data])
 
-    const refused = compile(compileInput(document, { kind: 'full' }, () => schemaWith([])))
-    expect(refused.ok).toBe(false)
-    if (!refused.ok) expect(rules(refused.diagnostics)).toEqual([
-      ['error', [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: false, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
-      ['error', [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: false, fields: ['w', 'h'], nodeMessage: 'Too big' }],
+    const before = structuredClone(document)
+    const result = compile(compileInput(document, { kind: 'full' }, () => schema))
+    expect(result.ok).toBe(accepted)
+    expect(rules(result.ok ? result.artifact.diagnostics : result.diagnostics)).toEqual([
+      [level, [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: fixed, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
+      [level, [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: fixed, fields: ['w', 'h'], nodeMessage: 'Too big' }],
     ])
-    const warned = compile(compileInput(document, { kind: 'full' }, () => schemaWith([{ step: 'Set', row: 'w', value: { value: 6 } }])))
-    expect(warned.ok).toBe(true)
-    if (warned.ok) expect(rules(warned.artifact.diagnostics).map(([severity]) => severity)).toEqual(['warning', 'warning'])
+    expect(document).toEqual(before)
   })
 
   it('requires explicit supported type stamps for nonconcrete additional literals', () => {

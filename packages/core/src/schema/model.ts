@@ -545,6 +545,7 @@ export interface RuleSpec {
   readonly message: string
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly severity?: 'error' | 'warning'
 }
 
 // ---------------------------------------------------------------------------
