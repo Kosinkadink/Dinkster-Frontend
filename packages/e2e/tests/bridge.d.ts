@@ -342,6 +342,7 @@ interface DinksterTestBridge {
     }
     boards: {
       entries: { get(): readonly { id: string; session: import('@dinkster/core').BoardSession }[] }
+      open(document: import('@dinkster/core').BoardDocument, title: string | undefined, baseUrl: string): { id: string }
     }
     pages: { open(id: string): void }
     searchRegistry: Pick<import('@dinkster/core').SearchRegistry, 'register'>

@@ -439,6 +439,8 @@ export interface SceneLink {
    * commands, never link commands, so these are not link hit targets.
    */
   readonly boundary?: true
+  /** Authored attachment, retained when its visible anchor is a junction. */
+  readonly boundaryBinding?: BoundaryItem['binds']
   /** Concrete target input -> Inputs panel row for this construct binding. */
   readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
@@ -2156,7 +2158,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
       if (binds.kind === 'unbound') return undefined
       if (binds.viaReroute !== undefined) {
-        const reroute = direction === 'in' ? rerouteById.get(binds.viaReroute) : undefined
+        const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
       const node = byId.get(binds.node)
@@ -2282,6 +2284,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(type === undefined ? {} : { fromType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
+            boundaryBinding: b,
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
