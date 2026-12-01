@@ -2697,6 +2697,8 @@ export class InteractionController {
           }
         } else if (bound.from.kind === 'widgetTap') {
           boundaryPrev = { node: bound.from.node, tap: bound.from.input }
+        } else if (bound.from.kind === 'reroute') {
+          boundaryPrev = this.rerouteOutputEndpoint(scene, bound.from.reroute)
         }
       }
     }

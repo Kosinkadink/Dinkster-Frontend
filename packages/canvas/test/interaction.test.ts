@@ -2361,8 +2361,21 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   expect(result.ok).toBe(true)
   expect(baseline.ok).toBe(true)
   if (result.ok && baseline.ok) expect(result.artifact.prompt).toEqual(baseline.artifact.prompt)
+  const exposed = store.doc
+  const exposedScene = scene()
+  const exposedOutputs = exposedScene.boundaryNodes.find((node) => node.side === 'outputs')!
+  const exposedPin = exposedOutputs.layout.pins.find((pin) => pin.portId === item!.id)!
+  const disconnect = interactionHarness(exposedScene, { dispatch: (invocation) => store.dispatch(invocation) })
+  disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
+  disconnect.fire('pointermove', 950, 500)
+  disconnect.fire('pointerup', 950, 500)
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+  expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(exposed)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(before)
+  disconnect.controller.dispose()
   harness.controller.dispose()
 })
 
