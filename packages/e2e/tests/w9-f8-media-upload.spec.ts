@@ -34,6 +34,8 @@ const canonicalVideo = {
 }
 
 async function openAsset(page: Page, nodeId = 'source', inputId = 'files'): Promise<void> {
+  await expect(page.getByTestId('widget-modal-surface')).toHaveCount(0)
+  await page.getByTestId('graph-canvas').focus()
   const point = await page.evaluate(({ nodeId, inputId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
@@ -41,7 +43,11 @@ async function openAsset(page: Page, nodeId = 'source', inputId = 'files'): Prom
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   }, { nodeId, inputId })
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 test('source media upload adopts canonical refs and preserves list and cancel semantics', async ({ page }, testInfo) => {
@@ -200,7 +206,8 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   await openAsset(page, 'scalar', 'file')
   await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
   await page.getByTestId('upload-destination-folder').fill('scene-17')
-  await page.getByTestId('upload-destination-remember').click()
+  await page.getByText('Remember for this project', { exact: true }).click()
+  await expect(page.getByTestId('upload-destination-remember')).toBeChecked()
   await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
     name: 'c.png', mimeType: 'image/png', buffer: bytesA,
   })

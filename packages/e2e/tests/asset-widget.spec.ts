@@ -209,8 +209,9 @@ test.describe('native asset uploads', () => {
     await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
     await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
     const png = validPng()
+    const name = `tiny-${crypto.randomUUID()}.png`
     await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
-      name: 'tiny.png',
+      name,
       mimeType: 'image/png',
       buffer: png,
     })
@@ -223,7 +224,7 @@ test.describe('native asset uploads', () => {
     const stored = await value(page)
     expect(stored).not.toBeNull()
     if (stored === null) throw new Error('asset upload committed null')
-    expect(stored).toMatchObject({ name: 'tiny.png', size: png.length, mediaType: 'image/png' })
+    expect(stored).toMatchObject({ name, size: png.length, mediaType: 'image/png' })
     expect(stored.digest).toMatch(/^blake3:[0-9a-f]{64}$/)
     const fetched = await request.get(`${NATIVE_BACKEND}/api/assets/${encodeURIComponent(stored.digest)}`)
     expect(fetched.ok()).toBe(true)
