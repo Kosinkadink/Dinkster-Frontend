@@ -2460,7 +2460,10 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
-    const origin = view?.origin ?? { x: pad - left, y: node.layout.headerHeight + pad - top }
+    const origin = {
+      x: Math.max(view?.origin?.x ?? 0, pad - left),
+      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + pad - top),
+    }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
     const minWidth = Math.max(node.layout.minWidth, origin.x + right + pad)

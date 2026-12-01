@@ -574,6 +574,32 @@ it('edits and moves shared inner nodes through their frame without moving the bo
     expect(store.undo()).toBe(true)
     expect(scene()).toEqual(before)
   }
+  expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'second', open: true } }).ok).toBe(true)
+  for (const frameId of ['first', 'second']) {
+    const current = scene()
+    const moving = current.nodes.find((node) => node.source?.frameId === frameId && node.source.nodeId === 'inner')!
+    expect(store.dispatch(commandForScene(current, { command: 'node.move', params: {
+      graphId: 'root', positions: { [moving.id]: { x: moving.x + 1, y: moving.y + 1 } },
+    } })).ok).toBe(true)
+  }
+  const sharedBefore = store.doc
+  const sharedScene = scene()
+  const sharedMoving = sharedScene.nodes.find((node) => node.source?.frameId === 'first' && node.source.nodeId === 'inner')!
+  expect(store.dispatch(commandForScene(sharedScene, { command: 'node.move', params: {
+    graphId: 'root', positions: { [sharedMoving.id]: { x: sharedMoving.x - 250, y: sharedMoving.y - 160 } },
+  } })).ok).toBe(true)
+  const sharedAfter = scene()
+  const peerFrame = sharedAfter.nodes.find((node) => node.id === 'second')!
+  const peerNode = sharedAfter.nodes.find((node) => node.source?.frameId === 'second' && node.source.nodeId === 'inner')!
+  expect({ x: peerFrame.x, y: peerFrame.y }).toEqual({ x: 900, y: 200 })
+  expect(peerNode.x).toBeGreaterThanOrEqual(peerFrame.x + peerFrame.frame!.padding!.x)
+  expect(peerNode.y).toBeGreaterThanOrEqual(peerFrame.y + peerFrame.layout.headerHeight + peerFrame.frame!.padding!.y)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(sharedBefore)
+  expect(scene()).toEqual(sharedScene)
+  expect(store.undo()).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'second', open: false } }).ok).toBe(true)
   harness.replaceScene(scene())
   harness.fire('pointerdown', child.x + 35, child.y + 10)
   harness.fire('pointermove', child.x + 66, child.y + 27)
