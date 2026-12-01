@@ -175,7 +175,7 @@ it('chooses an exposed picture through the canvas quick list without changing th
       .find((button) => button.textContent?.includes('Browse folders'))!
     browse.click()
     await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
-    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('Could not load storage settings'))
+    await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The backend is not connected.'))
   } finally { dispose(); app.dispose() }
 })
 
