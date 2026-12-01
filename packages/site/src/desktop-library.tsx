@@ -260,62 +260,98 @@ function Library() {
                 }
                 keyed
               >
-                {(selectedProject) => (
-                  <>
-                    <Show when={typeof bridge?.history === 'function'}>
-                      <SoftwareHistory
-                        load={() =>
-                          bridge!.history!(
-                            selectedInstallation.id,
-                            selectedProject.id,
-                          )
-                        }
-                        review={
-                          typeof bridge?.reviewRestore === 'function' &&
-                          typeof bridge?.applyRestore === 'function'
-                            ? (entry, scope) =>
-                                bridge.reviewRestore!(
+                {(selectedProject) => {
+                  const history = bridge?.history?.(
+                    selectedInstallation.id,
+                    selectedProject.id,
+                  )
+                  const workflows = bridge!.workflows(
+                    selectedInstallation.id,
+                    selectedProject.id,
+                    null,
+                  )
+                  const assets = bridge!.assets(
+                    selectedInstallation.id,
+                    selectedProject.id,
+                    null,
+                  )
+                  const first =
+                    createPageLoad<PromiseSettledResult<unknown>[]>()
+                  const read = () =>
+                    Promise.allSettled([history, workflows, assets])
+                  void first.load(read)
+                  return (
+                    <div class="dinkster-stack">
+                      <ProductPageLoad
+                        page={first}
+                        read={read}
+                        loadingLabel="Loading project"
+                        arrival="fade"
+                      >
+                        {(_answers) => (
+                          <div class="dinkster-stack">
+                            <Show when={typeof bridge?.history === 'function'}>
+                              <SoftwareHistory
+                                initial={history}
+                                load={() =>
+                                  bridge!.history!(
+                                    selectedInstallation.id,
+                                    selectedProject.id,
+                                  )
+                                }
+                                review={
+                                  typeof bridge?.reviewRestore === 'function' &&
+                                  typeof bridge?.applyRestore === 'function'
+                                    ? (entry, scope) =>
+                                        bridge.reviewRestore!(
+                                          selectedInstallation.id,
+                                          selectedProject.id,
+                                          entry,
+                                          scope,
+                                        )
+                                    : undefined
+                                }
+                                apply={(token, alternative) =>
+                                  bridge!.applyRestore!(token, alternative)
+                                }
+                                onSuccess={() =>
+                                  setNotification({
+                                    message:
+                                      'Software restored and project opened.',
+                                  })
+                                }
+                              />
+                            </Show>
+                            <Entries
+                              title="Saved workflows"
+                              empty="No workflows yet"
+                              initial={workflows}
+                              load={(cursor) =>
+                                bridge!.workflows(
                                   selectedInstallation.id,
                                   selectedProject.id,
-                                  entry,
-                                  scope,
+                                  cursor,
                                 )
-                            : undefined
-                        }
-                        apply={(token, alternative) =>
-                          bridge!.applyRestore!(token, alternative)
-                        }
-                        onSuccess={() =>
-                          setNotification({
-                            message: 'Software restored and project opened.',
-                          })
-                        }
-                      />
-                    </Show>
-                    <Entries
-                      title="Saved workflows"
-                      empty="No workflows yet"
-                      load={(cursor) =>
-                        bridge!.workflows(
-                          selectedInstallation.id,
-                          selectedProject.id,
-                          cursor,
-                        )
-                      }
-                    />
-                    <Entries
-                      title="Files"
-                      empty="No files yet"
-                      load={(cursor) =>
-                        bridge!.assets(
-                          selectedInstallation.id,
-                          selectedProject.id,
-                          cursor,
-                        )
-                      }
-                    />
-                  </>
-                )}
+                              }
+                            />
+                            <Entries
+                              title="Files"
+                              empty="No files yet"
+                              initial={assets}
+                              load={(cursor) =>
+                                bridge!.assets(
+                                  selectedInstallation.id,
+                                  selectedProject.id,
+                                  cursor,
+                                )
+                              }
+                            />
+                          </div>
+                        )}
+                      </ProductPageLoad>
+                    </div>
+                  )
+                }}
               </Show>
             </>
           )}
@@ -326,6 +362,7 @@ function Library() {
 }
 
 function SoftwareHistory(props: {
+  initial?: Promise<LibraryHistory> | undefined
   load: () => Promise<LibraryHistory>
   review:
     | ((entry: number, scope: RestoreScope) => Promise<RestoreReview>)
@@ -335,69 +372,67 @@ function SoftwareHistory(props: {
 }) {
   const [restoring, setRestoring] =
     createSignal<LibraryHistory['entries'][number]>()
-  const [failed, setFailed] = createSignal(false)
-  let active = true
-  onCleanup(() => {
-    active = false
-  })
-  const [history, { refetch }] = createResource(async () => {
+  let initial = props.initial
+  const history = createPageLoad<LibraryHistory>()
+  const readHistory = async () => {
+    const first = initial
+    initial = undefined
     try {
-      setFailed(false)
-      const result = await props.load()
-      return active ? result : undefined
+      return await (first ?? props.load())
     } catch {
-      if (active) setFailed(true)
-      return undefined
+      throw new PageLoadError('Could not load software history')
     }
-  })
+  }
+  const refetch = () => history.load(readHistory)
+  void refetch()
   return (
     <ProductSection
       title="Environment software history"
       description="Recorded software snapshots, not finished workflow runs. Reading history does not start an engine or restore software."
     >
-      <Show when={failed()}><ProductPanelMessage tone="error" message="Could not load software history"
-        action={<ProductTextButton label="Try again" onClick={() => void refetch()} />} /></Show>
-      <Show when={history.loading}>
-        <ProductLoading label="Loading software history" />
-      </Show>
-      <Show when={history()}>
-        {(value) => (
-          <>
-            <ProductNotice>
-              {value().installation.name}: active snapshot{' '}
-              {value().environment.snapshot}. A recorded snapshot is not a
-              promise that it can open the current library.
-            </ProductNotice>
-            <For each={value().notices}>
-              {(notice) => <ProductNotice>{notice}</ProductNotice>}
-            </For>
-            <Show
-              when={value().entries.length}
-              fallback={
-                <ProductPanelMessage message="No snapshots yet" />
-              }
-            >
-              <ProductList label="Environment software history">
-                <For each={value().entries}>
-                  {(entry) => (
-                    <ProductListRow
-                      title={`Snapshot ${entry.generation} - ${new Date(entry.timestamp).toLocaleString()}`}
-                      description={`History entry ${entry.id} - ${entry.reason === 'rollback' ? 'Restore previous' : entry.reason}. Engine ${entry.snapshot.engine.version} (${entry.snapshot.engine.release}). Base ${entry.snapshot.base.id}, variant ${entry.snapshot.base.variant}. ${entry.exact ? 'Recorded without software substitutions.' : 'Recorded with software substitutions.'}`}
-                      action={
-                        <Show when={props.review}>
-                          <ProductButton onClick={() => setRestoring(entry)}>
-                            Review restore
-                          </ProductButton>
-                        </Show>
-                      }
-                    />
-                  )}
-                </For>
-              </ProductList>
-            </Show>
-          </>
-        )}
-      </Show>
+      <ProductPageLoad
+        page={history}
+        read={readHistory}
+        loadingLabel="Loading software history"
+        arrival="fade"
+      >
+        <Show when={history.value()}>
+          {(value) => (
+            <div class="dinkster-stack">
+              <ProductNotice>
+                {value().installation.name}: active snapshot{' '}
+                {value().environment.snapshot}. A recorded snapshot is not a
+                promise that it can open the current library.
+              </ProductNotice>
+              <For each={value().notices}>
+                {(notice) => <ProductNotice>{notice}</ProductNotice>}
+              </For>
+              <Show
+                when={value().entries.length}
+                fallback={<ProductPanelMessage message="No snapshots yet" />}
+              >
+                <ProductList label="Environment software history">
+                  <For each={value().entries}>
+                    {(entry) => (
+                      <ProductListRow
+                        title={`Snapshot ${entry.generation} - ${new Date(entry.timestamp).toLocaleString()}`}
+                        description={`History entry ${entry.id} - ${entry.reason === 'rollback' ? 'Restore previous' : entry.reason}. Engine ${entry.snapshot.engine.version} (${entry.snapshot.engine.release}). Base ${entry.snapshot.base.id}, variant ${entry.snapshot.base.variant}. ${entry.exact ? 'Recorded without software substitutions.' : 'Recorded with software substitutions.'}`}
+                        action={
+                          <Show when={props.review}>
+                            <ProductButton onClick={() => setRestoring(entry)}>
+                              Review restore
+                            </ProductButton>
+                          </Show>
+                        }
+                      />
+                    )}
+                  </For>
+                </ProductList>
+              </Show>
+            </div>
+          )}
+        </Show>
+      </ProductPageLoad>
       <Show when={restoring()} keyed>
         {(entry) => (
           <RestoreSoftware
@@ -619,19 +654,23 @@ function RestoreSoftware(props: {
 function Entries(props: {
   title: string
   empty: string
+  initial?: Promise<LibraryPage>
   load: (cursor: string | null) => Promise<LibraryPage>
   onSelect?: (entry: LibraryEntry) => void
 }) {
   const [entries, setEntries] = createSignal<readonly LibraryEntry[]>([])
   const [cursor, setCursor] = createSignal<string | null>(null)
   const [failed, setFailed] = createSignal(false)
+  let initial = props.initial
   let active = true
   onCleanup(() => {
     active = false
   })
   const [page, { refetch }] = createResource(async () => {
+    const first = initial
+    initial = undefined
     try {
-      const result = await props.load(cursor())
+      const result = await (first ?? props.load(cursor()))
       if (!active) return undefined
       setEntries((previous) => [...previous, ...result.items])
       setCursor(result.cursor)
