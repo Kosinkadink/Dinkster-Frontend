@@ -499,49 +499,33 @@ export function CanvasColorKeys(props: { control?: CanvasColorControl; point: Ca
   const strings = useProductStrings()
   const percent = (value: number) => Math.round(value * 100)
   return (
-    <CanvasSideAlternatives alternatives={[
-      <>
-        <CanvasColorLine>{strings.fieldSaturationValue.replace('{saturation}', '100').replace('{value}', '100')}</CanvasColorLine>
+    <Switch>
+      <Match when={props.control === 'square'}>
+        <CanvasColorLine>
+          {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
+        </CanvasColorLine>
         <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
-      </>,
-      <>
-        <CanvasColorLine>{strings.fieldHue.replace('{hue}', '360')}</CanvasColorLine>
+      </Match>
+      <Match when={props.control === 'hue'}>
+        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
-      </>,
-      <>
-        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', '100')}</CanvasColorLine>
+      </Match>
+      <Match when={props.control === 'opacity'}>
+        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
-      </>,
-      <CanvasColorLine>{strings.fieldSwatchKeys}</CanvasColorLine>,
-    ]}>
-      <Switch>
-        <Match when={props.control === 'square'}>
-          <CanvasColorLine>
-            {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
-          </CanvasColorLine>
-          <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
-        </Match>
-        <Match when={props.control === 'hue'}>
-          <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
-          <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
-        </Match>
-        <Match when={props.control === 'opacity'}>
-          <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
-          <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
-        </Match>
-        <Match when={props.control === 'swatches'}>
-          <CanvasColorLine>
-            {strings.fieldSwatchKeys}
-          </CanvasColorLine>
-        </Match>
-      </Switch>
-    </CanvasSideAlternatives>
+      </Match>
+      <Match when={props.control === 'swatches'}>
+        <CanvasColorLine>
+          {strings.fieldSwatchKeys}
+        </CanvasColorLine>
+      </Match>
+    </Switch>
   )
 }
 
 /**
- * An open color field's reading, picker help and value controls, followed
- * by changing messages. A saved-color control arriving later follows the
+ * An open color field's reading and value controls, followed by changing
+ * messages and picker help. A saved-color control arriving later follows the
  * default control, with its space reserved even while hidden.
  */
 export function CanvasColorSide(props: {
@@ -624,10 +608,9 @@ export function CanvasColorSide(props: {
             </CanvasColorLine>
           )}
         </Show>
+        {props.children}
       </>}
-    >
-      {props.children}
-    </CanvasSidePart>
+    />
   )
 }
 
