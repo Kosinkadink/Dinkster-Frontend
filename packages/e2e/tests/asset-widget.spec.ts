@@ -1,4 +1,4 @@
-import { expect, selectProductOption, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 test.use({ hasTouch: true })
 
@@ -173,10 +173,20 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
 })
 
 test('choosing the stored row again stages an empty selection and Apply commits null', async ({ page }) => {
+  const stored = { ...(await value(page))!, virtualPath: 'mounts/plates/old.png' }
+  await page.evaluate(async (ref) => {
+    const app = window.__dinksterTest!.app
+    const document = structuredClone(app.activeTab()!.store.doc)
+    document.graphs.g0!.nodes.asset!.values.image = ref
+    await app.openDocument(document, 'Asset Widget')
+  }, stored)
+  const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready', kind: 'media/image' }
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
+  await page.route(/\/api\/mounts(?:\/plates)?\/entries/, (route) => route.fulfill({ json: { entries: [{ ...stored, virtualPath: 'mounts/plates/old.png', kind: 'media/image' }] } }))
   await openAsset(page)
   const name = (await value(page))!.name
   await page.getByTestId('asset-editor').getByRole('option').filter({ hasText: name }).click()
-  // Clear only stages: the editor stays open until Apply commits.
+  // Deselecting only stages: the editor stays open until Apply commits.
   await expect(page.getByTestId('asset-editor')).toBeVisible()
   await page.getByTestId('asset-apply').click()
   await expect(page.getByTestId('asset-editor')).not.toBeVisible()
@@ -572,8 +582,7 @@ test.describe('multi-select on list-of-asset declarations', () => {
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
-    // Clear is staged under multi-select: the editor stays open and the
-    // stored array is untouched until Apply (scalar keeps commit-and-close).
+    // Removing chips leaves the stored array untouched until Apply.
     await editor.getByRole('button', { name: 'Remove img1.png' }).click()
     await editor.getByRole('button', { name: 'Remove img2.png' }).click()
     await expect(editor.getByTestId('asset-chip')).toHaveCount(0)
